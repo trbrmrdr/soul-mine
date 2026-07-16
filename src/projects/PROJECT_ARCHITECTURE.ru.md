@@ -15,7 +15,9 @@ Standalone entry импортирует только собственную па
 
 Multisite launcher не импортирует приложения напрямую. `ProjectRegistry` загружает bundle выбранного проекта только после выбора кнопки или URL-параметра `?project=...`.
 
-В development launcher перед повторным входом в уже загруженный проект делает `HEAD` его bundle. Если ETag/Last-Modified/size изменились после одноразовой сборки в Dev Control, старый constructor заменяется новой ревизией без перезапуска `dev:site`. Активную сцену hot-swap не затрагивает: для применения нужно переключиться на другой проект и обратно либо вручную перезагрузить вкладку.
+В development `dev:site` наблюдает только оболочку launcher (`SITE LIVE`). Загружаемые project bundle являются заранее собранными статическими файлами (`JS BUNDLE`) и не пересобираются watcher оболочки.
+
+Глобальный launcher runtime проверяет ревизию активного bundle через `HEAD`, пока вкладка видима. После одноразовой сборки в Dev Control состояние становится `JS BUNDLE · NEW`: в `APPLY` активная сцена пересоздаётся под общей заставкой автоматически, в `HOLD` продолжает работать до команды `Apply bundle`. Проверка или пересоздание сцены не перезапускает `dev:site` и не перезагружает shell.
 
 Собственный `public/bundle.js` launcher не может заменить уже выполняющийся shell-код: `build:launcher` не требует рестарта сервера, но открытая вкладка применяет его только после ручной перезагрузки.
 
@@ -24,7 +26,7 @@ Multisite launcher не импортирует приложения напрям
 1. Создать `src/projects/<project-id>/` и обязательный короткий `PROJECT_RULES.ru.md`: назначение, runtime owner/entry, target/URL/commands, storage, defaults, loader queues, release membership и ссылки на сложные системы.
 2. Создать project entry, который регистрирует constructor в `window.apps[projectName]`, и отдельный standalone entry.
 3. Создать standalone shell в `public/labs/<project-id>/index.html`. Он подключает общий ранний loader и только dev bundle своего target; lazy/release bundle проекта лежит отдельно в `public/projects/<project-id>/`.
-4. Добавить одну запись `id/name/bundleUrl/labUrl` в корневой `project-manifest.json` для launcher.
+4. Добавить одну запись `id/name/bundleUrl/labUrl/loaderAccent/loaderAccentEnd` в корневой `project-manifest.json` для launcher; accent-пара задаёт цвет бесконечности на холодном старте проекта.
 5. Добавить target `id/name/kind/projectId/sourceRoot/entry/output/html/storageKey/port/openUrls/command` с уникальным постоянным портом в корневой `dev-targets.json`.
 6. Проверить, что `storageKey` совпадает с реальным `BaseOptions.mainKey`; старые ключи объявляются migration aliases владельца, а не основным ключом target.
 7. Добавить `dev:<id>` и `build:<id>` в существующие смысловые блоки `package.json`, production webpack-конфиг и `build:projects`. Fake scripts ради комментариев не использовать.
@@ -38,12 +40,15 @@ Multisite launcher не импортирует приложения напрям
 - `name` — имя в launcher и `data-name` кнопки;
 - `bundleUrl` — lazy bundle multisite;
 - `labUrl` — standalone URL;
+- `loaderAccent` / `loaderAccentEnd` — начало и конец gradient бесконечности холодного старта;
 
 Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `command` находятся только в `dev-targets.json`; webpack-конфигурации читают их через `webpack/dev-targets.js`.
 
 `id`, `kind` и `projectId` являются техническими тегами, `name` — понятным названием для Dev Control. Причины существования target и сложные связи хранятся в project/profile rules; JSON-комментарии и фиктивные npm-команды для описания запрещены. При будущем расширении manifest поля `description/tags/docs` добавляются одновременно в validator и UI, а не как неиспользуемая мета.
 
 Общие framework-модули не копируются в project folders. Их изменение ожидаемо затрагивает каждый запущенный dev-server, который их импортирует.
+
+Внутренние варианты одного приложения при общем source root, bundle, runtime owner и storage оформляются одним launcher project, одной кнопкой, одной manifest-записью и одним dev-target. Выбранный вариант хранится в стабильной project-конфигурации; его переключатель просит launcher пересоздать текущую сцену под глобальным переходом. Отдельная кнопка допустима только для действительно независимого проекта или output.
 
 Каждый dev-server имеет уникальный постоянный порт из `dev-targets.json`. Это исключает внутренние конфликты и дополнительно изолирует browser origin/localStorage. `mainKey` всё равно обязателен: storage-контракт не должен зависеть только от номера порта.
 
@@ -53,7 +58,9 @@ Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `com
 
 Dev Control отдельно рассчитывает свежесть release output по mtime профильных inputs. `missing` означает отсутствующий/пустой JS, `stale` — более новый исходник или отсутствующий input, `fresh` — output не старше отслеживаемых файлов. Одновременно запускается только одна whitelisted release-сборка; живые dev-target при этом не перезапускаются.
 
-Каждый dev-target использует общий reload gate в `Base → Dev Reload`. Webpack всегда пересобирает dependency graph, но `LOCKED` удерживает текущую вкладку и показывает `NEW BUILD`; `AUTO` применяет успешную сборку перезагрузкой, а `Reload now` делает это вручную. Ошибка компиляции вкладку не перезагружает. `Loader & transitions`, reload gate и `Tools` создаются BaseApp один раз внутри `Base`; project/lab GUI их не дублирует.
+Каждый standalone dev-target использует общий reload gate в `Base → Dev Reload`. Webpack всегда пересобирает dependency graph, но `LOCKED` удерживает текущую вкладку и показывает `NEW BUILD`; `AUTO` применяет успешную сборку перезагрузкой, а `Reload now` делает это вручную. Ошибка компиляции вкладку не перезагружает.
+
+В multisite launcher заголовок одновременно показывает `SITE LIVE` для shell и `JS BUNDLE/FRESH/NEW/ERROR` для активной сцены. Для bundle используются `APPLY/HOLD`, потому что его исходники не наблюдаются `dev:site`. Глобальные loader/scene-transition settings принадлежат launcher runtime, отображаются в `Base → Loader & transitions · SITE`, не копируются в project JSON и переживают смену проекта. Project-specific `presetTransition`, reload gate standalone и `Tools` остаются у своих owner; project/lab GUI не создаёт зеркальное состояние.
 
 Регистрация target не даёт ему автозапуск. `npm run dev:control` поднимает только контроллер; пользователь запускает target кнопкой. Controlled-запуск не открывает лишнюю вкладку, а прямой `npm run dev:<id>` выполняется и может открыть браузер только по действию пользователя. Codex и его дочерние агенты наследуют `AGENTS.md` и без прямой команды текущего сообщения процессы не запускают.
 
@@ -85,11 +92,14 @@ Dev Control отдельно рассчитывает свежесть release o
 
 ## Loader, переходы и release policy
 
-- `BaseOptions.base.loader` является общей конфигурацией движка. Development-профиль показывает canvas сразу (`criticalBackdropOpacity = 0`, `backgroundBackdropOpacity = 0.01`), release-профиль по умолчанию использует мягкий critical backdrop `0.42` и minimum `520 ms`.
-- Каноническая настройка находится в `Base → Loader & transitions`. Loader, transition и wind-adapter читают descriptions/field help из `BaseGuiMeta.ts` и имеют локальные Reset на границе своей сохраняемой конфигурации.
+- В multisite launcher визуальная конфигурация loader и перехода является одной глобальной настройкой сайта, живёт у launcher runtime и показывается как акцентированная группа `Base → Loader & transitions · SITE`. Она не копируется в project JSON и не меняется при переключении сцены. `presetTransition` остаётся project-настройкой и не входит в глобальный SITE config.
+- Standalone-проект без launcher runtime использует локальный `BaseOptions.base.loader` как совместимый fallback. Development-профиль показывает canvas сразу (`criticalBackdropOpacity = 0`, `backgroundBackdropOpacity = 0.01`), release-профиль по умолчанию использует мягкий critical backdrop `0.42` и minimum `520 ms`.
+- Loader, transition, Preview Studio и встроенный wind-dissolve shader читают descriptions/field help из `BaseGuiMeta.ts`; глобальная SITE-группа и сохраняемые project-подгруппы имеют Reset только на границе собственного owner-state.
 - Первая загрузка показывает прогресс критичной подготовки поверх уже рисуемого canvas. После критичной готовности loader переходит в фоновую фазу/верхний compact; поздние модели не блокируют input.
 - Явную критичную очередь проект оформляет через `SoulmineLoader.criticalStart/criticalProgress/criticalDone`; parse/GPU/preload после первого управляемого кадра — через `backgroundStart/backgroundProgress/backgroundDone`. Пока конкретные asset-группы не размечены, loader сохраняет ранний render-first flow.
-- При смене проекта launcher сначала копирует последний кадр в overlay, под ним уничтожает старый app и создаёт новый, затем раскрывает готовую сцену fade с настраиваемыми duration/easing.
-- `wind-dissolve` описан настройками `enabled/speed/color/lifetimeMs`, но до регистрации `window.SoulmineProjectTransitionEffects.windDissolve` всегда используется fade. Adapter получает snapshot canvas и настройки и должен вернуть `true` либо `{ handled: true, durationMs }`; иначе launcher безопасно применяет fade. Shader и визуальные defaults подключаются отдельной итерацией после получения эталона.
+- При смене проекта launcher сначала копирует последний стабильный кадр A в overlay, под ним уничтожает старый app и создаёт новый, затем фиксирует готовый кадр B и передаёт оба кадра общему transition compositor.
+- Холодный старт launcher не имеет предыдущей сцены: тёмный backdrop с project-colored бесконечностью раскрывает первый стабильный кадр обычным Fade. При последующей смене launcher захватывает стабильные A/B после полного `draw()`, удерживает обе сцены на pause-lease, проигрывает встроенный `wind-dissolve` и снимает паузу только после финального Fade к live B.
+- `wind-dissolve` настраивается полями `enabled/speed/directionDeg/noiseScale/turbulence/smear/edgeSoftness/color/lifetimeMs`. Он принадлежит launcher, использует один lazy WebGL fullscreen pass и при ошибке или потере context безопасно возвращается к Fade.
+- Preview Studio хранит кадры A/B только в памяти вкладки. `Preview current dissolve` тестирует один кадр, `Capture source A` + `Capture B and play A → B` тестируют реальную двухкадровую схему; Fast/Normal/Slow имитируют 1/3/5 секунд подготовки сцены и не запускают сборку.
 - Release policy существует до bundle в `window.__SOULMINE_RELEASE__`. `assetCacheRevision` управляет namespace Cache Storage, `settingsRevision` — одноразовым сбросом project storage и seed штатного JSON/code defaults.
 - Команды: `npm run release`, `release:reset-assets`, `release:reset-settings`, `release:reset-all`; `-- --dry-run` ничего не меняет и не публикует, `-- --build-only` готовит release без Firebase deploy.

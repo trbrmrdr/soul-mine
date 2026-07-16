@@ -8,6 +8,7 @@ import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
 export type HeroFlightControlMode = "CAMERA_LEVEL" | "CAMERA_3D" | "FREE_ORBIT";
+export type HeroPoseHeadingMode = "INTENT" | "MOTION_SYNC";
 export type HeroAirCapability = "JUMP_ONLY" | "GLIDE" | "POWERED_FLIGHT";
 
 export type GrassInteractionState = {
@@ -311,6 +312,7 @@ export type HeroMotionConfig = {
         z_turn_curve_preset: CurvePresetName;
         horizontal_pose: {
             enabled: boolean;
+            heading_mode: HeroPoseHeadingMode;
             z_roll_hold: boolean;
             z_roll_hold_min: number;
             z_roll_release_t: number;

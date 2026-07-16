@@ -183,9 +183,10 @@ production chunk-storage и не каноническая мировая XYZ-с�
 использовать Ground/Mid/Sky в разных местах мира, вводится отдельный region registry.
 
 Текущий `world_regions_v1` реализует grid, registry, fixed-Y trace, Far particle
-residency и legacy fallback. `Preload` в этой версии является только planned/debug
-границей. Overlap particle candidates выбирают одного владельца по `priority` и
-stable `regionId`; canonical physics sampler ещё не переключается между профилями.
+residency, отдельные residency-cell points, focus cell и legacy fallback. `Preload`
+в этой версии является только planned/debug границей. Overlap particle candidates
+выбирают одного владельца по `priority` и stable `regionId`; canonical physics sampler
+ещё не переключается между профилями.
 При достаточном pool cap каждый candidate-cell сохраняет постоянное число slot-ов.
 Если даже один slot на весь максимальный Far-охват не помещается, runtime явно
 показывает `sparse_pool`; это диагностический fallback, а не обещание plane-stability.
@@ -213,10 +214,15 @@ stable `regionId`; canonical physics sampler ещё не переключает�
   создаёт Object3D/record на каждый потенциальный voxel. Один-cell shift обновляет
   только входящие/уходящие planes; fast movement использует swept preload, teleport —
   отдельный bounded reseed.
-- 3D trace одним draw показывает fixed bounds всех регионов одновременно, global
-  origin, focus cell и residency. `Selected Region` только подчёркивает выбранный
-  record. Реализованные режимы `Color by Region / Profile Domain / Residency` имеют
-  разные легенды; настоящий Physical Domain появится только вместе с terrain/cloud sampler.
+- 3D trace использует один кешированный `LineSegments` draw для planned/bounds и один
+  постоянный `Points` buffer для samples математических residency shells. Он одновременно
+  показывает fixed bounds всех регионов, global origin, focus cell и непересекающиеся
+  Near/Mid/Far/Preload shells. `Selected Region` только подчёркивает выбранный record.
+  Это eligibility/debug evidence: Preload остаётся planned и не выдаётся за реально
+  выделенный particle record.
+  Trace `Color by Region / Profile Domain / Residency` и Sample
+  `Appearance / Region / Physical Domain / Residency / Strength / Density` имеют
+  независимые легенды и палитры.
   `Ground/Hero/Cloud/Custom slice` остаётся настройкой 2D map/Scene Vectors и не
   перемещает или скрывает 3D region volumes.
 
@@ -233,7 +239,9 @@ stable `regionId`; canonical physics sampler ещё не переключает�
   `vertical_cells`. Группа доступна только при legacy layout и не показывается в Quick.
 
 Миграция сохраняет текущий renderer как `layout_mode = legacy_slab`; новый Reset может
-выбрать `region_grid`, а старые save без `regions` остаются визуально прежними. Сначала
+выбрать `region_grid`, а старые save без `regions` остаются визуально прежними. Если в
+сохранённой visualization ещё нет `sample_color_by`, normalize выбирает `Appearance` и
+сохраняет прежние `color_low / color_high`; fresh defaults используют `Region`. Сначала
 Region Grid работает как выключаемая particle/debug проекция текущего аналитического
 поля. Только после визуального сравнения отдельный opt-in включает region profiles в
 canonical resolver; отсутствие resident visual cells никогда не обнуляет physics.
@@ -270,16 +278,30 @@ World Wind не нужен.
   `visualization.mode = vectors/both` мигрируется в этот флаг и больше не является
   пользовательским selector-ом.
 - Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`, `scene_depth_mode`,
-  `scene_window_chunks` и диапазон высоты. 2D-карты используют отдельный
-  `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты. Hero,
-  Cloud и Custom samples сейчас используют центры legacy snapped slab; Ground сохраняет
-  terrain-relative Y. После Region Grid Scene Vectors читают canonical cell centers,
-  но остаются sample view, а не region trace.
+  `scene_scope`, `scene_window_chunks` и диапазон высоты. `scene_scope = slice`
+  сохраняет локальное legacy sample-окно; `all_regions` читает cell centers всех
+  включённых fixed regions; `resident_cells` читает их Far-resident intersections.
+  2D-карты используют отдельный `map_grid_xz`; увеличение вертикальных слоёв сцены не
+  увеличивает цену карты. Hero, Cloud и Custom samples задают Y только для Slice;
+  Ground сохраняет terrain-relative Y. Scene Vectors являются sample view, а не
+  planned region trace.
 - Источники `base`, `volume`, `resolved`, `difference` используют общие цвета из
-  `WorldWindGuiMeta`; renderer и легенда не дублируют HEX-значения.
+  `WorldWindGuiMeta`; `volume` в GUI подписан как компоненты Gust/Noise/Density и не
+  означает spatial volume. Renderer и легенда не дублируют HEX-значения.
 - Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а;
   Cloud использует общий `resolveCloudFieldVerticalBounds`, а не приблизительную
   `altitude + height * 0.5` формулу. Смена slice не должна менять 3D Region Grid.
+- `region_grid.debug.sample_color_by` одинаково классифицирует GPU particles и Scene
+  Vectors: художественный Appearance, Region owner, фактический Physical Domain,
+  Residency tier, Strength или Density. Region и Physical Domain используют разные
+  палитры; сила категориального sample читается по яркости, density — по числу
+  одинаковых точек и отдельному scalar-градиенту, но не по размеру.
+- `WorldWindSample` публикует `surfaceWeight / airWeight / cloudWeight` независимо от
+  `vertical_profiles.enabled`. Эти веса являются evidence реального terrain/cloud
+  домена и сами по себе не включают физическую модуляцию профиля.
+- Region trace имеет собственный `depth_mode`: `scene` учитывает depth сцены, `xray`
+  показывает debug насквозь, `depth_aware` разрешает запись глубины только маленьким
+  residency-shell points. Прозрачные линии не пишут main depth и не вырезают CloudScreenPass.
 - Provider `world-wind` публикует независимые CPU-каналы существующему
   `DebugMapDock`: `Wind Density`, `Wind Vectors` и resolved consumer maps
   `Surface / Grass / Cloud / Trees`. Dock решает, показать их отдельными
@@ -296,8 +318,10 @@ World Wind не нужен.
   поле ветра. Surface/Grass сэмплируются у земли, Cloud — на рабочей высоте облачного
   слоя. Если production consumer ещё не подключён, как сейчас у Trees, provider
   возвращает unavailable reason и не рисует фиктивные данные.
-- Легенда Scene Vectors показывает только цвета фактически выбранного source. Цвет
-  Wind Vectors Map тоже вычисляется из текущего source, а Wind Density всегда использует
+- Легенда Scene Vectors показывает цвета source только в `Sample Color = Appearance`.
+  В Region/Physical Domain/Residency/Strength/Density она переключается на фактическую
+  semantic-палитру renderer; `outside` текущего Preload в Residency-режиме не рисуется.
+  Цвет Wind Vectors Map вычисляется из текущего source, а Wind Density всегда использует
   собственный density-token.
 - Density map рисует детерминированные точки одинакового размера/opacity. Число попыток,
   размер, opacity и jitter настраиваются отдельно; только принятие точки читает

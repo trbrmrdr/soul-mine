@@ -43,6 +43,18 @@ main { width: 100%; min-width: 0; padding: 24px clamp(18px, 4vw, 56px) calc(56px
 .release-bundle.status-missing .release-badge { color: var(--red); }
 .release-path, .release-reason { display: block; margin-top: 7px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .release-reason { color: #bdd0ca; }
+.watch-build-control { margin-top: 12px; }
+.watch-build-card { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 14px; padding: 12px; border: 1px solid rgba(130,184,232,.25); border-radius: 11px; background: rgba(28, 52, 70, .22); }
+.watch-build-card.watch-watching { border-color: rgba(124,221,184,.48); background: rgba(25, 62, 49, .24); }
+.watch-build-card.watch-building, .watch-build-card.watch-starting, .watch-build-card.watch-stopping { border-color: rgba(232,197,111,.56); }
+.watch-build-card.watch-error, .watch-build-card.watch-exited { border-color: rgba(239,126,120,.56); background: rgba(72, 31, 30, .2); }
+.watch-build-copy { min-width: 0; flex: 1; }
+.watch-build-title, .watch-build-description { display: block; }
+.watch-build-title { color: var(--blue); font-size: 12px; letter-spacing: .03em; }
+.watch-build-description { margin-top: 4px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.watch-build-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.watch-build-select { min-height: 32px; max-width: 220px; padding: 5px 28px 5px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: #10201d; font-size: 11px; }
+.watch-build-select:disabled { opacity: .45; }
 .build-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .build-action { display: flex; min-width: 0; align-items: center; flex: 1 1 260px; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .16); }
 .build-action-copy { min-width: 0; flex: 1; }
@@ -96,6 +108,10 @@ main { width: 100%; min-width: 0; padding: 24px clamp(18px, 4vw, 56px) calc(56px
     .network-link { max-width: 100%; overflow-wrap: anywhere; }
     .release-head { flex-direction: column; gap: 8px; }
     .release-note { max-width: none; text-align: left; }
+    .watch-build-card { align-items: stretch; flex-direction: column; }
+    .watch-build-actions { justify-content: flex-start; }
+    .watch-build-select { max-width: none; flex: 1 1 100%; min-height: 40px; }
+    .watch-build-actions .button { min-height: 40px; flex: 1 1 120px; }
     .build-action { flex-basis: 100%; flex-wrap: wrap; }
     .build-action-copy { flex-basis: calc(100% - 8px); }
     .build-action .button { min-height: 40px; flex: 1 1 120px; }

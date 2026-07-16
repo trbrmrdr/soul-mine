@@ -30,7 +30,10 @@
   `LineSegments` draw call, полная сетка зон и optional привязка углов к высоте
   `WorldField`, без создания production instances.
 - `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
-  Центральные tabs `Morph / Grass / Objects / Trees / Wind` и двусторонняя навигация.
+  Центральные tabs `Morph / Grass / Objects / Trees / Wind / Islands` и двусторонняя навигация.
+- `src/projects/sun_fly/Components/IslandField/IslandField.ts`
+  Первый production sparse XYZ owner: stable records, Near/Mid/Far/Preload, record cap,
+  camera-frustum geometry allocation и закрытые top/side/bottom shell meshes.
 - `src/projects/sun_fly/Components/ChunkHelper.ts`
   Хелперы, которые подгоняют локальные окна травы/частиц/деревьев под реальное окно чанков.
 - `src/projects/sun_fly/Components/MorphMesh/MorphMesh.ts`
@@ -220,7 +223,7 @@ Camera. Camera может запросить визуализацию удалё
 - `surface_shell` — MorphMesh, Grass, Surface Objects и Trees. Они сохраняют XZ records
   и terrain height; вертикальная оптимизация является visibility/residency policy
   поверхности, а не массивом пустых Y-чанков.
-- `volume_3d` — Wind Particles и будущие dust/air/space/gameplay volumes. Они используют
+- `volume_3d` — IslandField placement, Wind Particles и будущие dust/air/space/gameplay volumes. Они используют
   стабильные XYZ cell IDs и раздельные XZ/Y окна.
 - `fullscreen_field` — текущий CloudScreenPass. Он семплирует непрерывное поле внутри
   world-space slab и получает общий spatial/domain snapshot, но не называется
@@ -254,9 +257,13 @@ Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/e
 - `Selected Region` только усиливает линии и подписи выбранной области. Он не скрывает
   остальные области. Отдельный `Show All Regions` может отключить общий обзор ради
   локальной проверки, но не меняет physics или particle placement.
-- Planned region bounds, active residency cells и фактические particle samples — три
-  независимых debug-канала. В `Color by Residency` Near/Mid/Far показывают загрузку;
+- Planned region bounds, samples плановых residency shells и фактические particle samples — три
+  независимых debug-канала. В `Color by Residency` Near/Mid/Far показывают eligibility;
   в `Color by Region` видно, какой профиль назначен каждой области.
+- Реализованный Region Grid показывает residency не только вложенными bounds, но и
+  одним ограниченным `Points` buffer: Near/Mid/Far/Preload считаются
+  непересекающимися shells, focus cell рисуется отдельно. Большой объём получает
+  детерминированный subsampling до hard cap без JS-record на каждый куб.
 - Высотные границы Surface/Cloud рисуются отдельно от кубической сетки. Surface trace
   следует sampled terrain; Cloud bottom/top являются world-space planes. Info выводит
   численные `start..end`, толщину и fade каждого домена. Core Cloud slab, внешний
@@ -335,16 +342,20 @@ altitude policy или освобождение памяти. Fullscreen Cloud p
    `fullscreen_field`; независимый conservative frustum-test пропускает raymarch,
    только когда оба padded AABB вне camera demand. Он не создаёт/выгружает chunks;
    brick streaming вводится только если profiling покажет пользу.
-9. **Generated volumes:** только после gameplay-требования добавить sparse XYZ records,
-   deterministic generation/reuse и отдельный cache budget.
+9. **Generated volumes (первая итерация реализована):** `IslandField` добавляет sparse
+   XYZ records, deterministic generation/reuse, Near/Mid/Far/Preload и отдельный
+   record budget. Grass/scatter/physics adapters остаются следующими задачами.
 
 Текущий статус `world_regions_v1`: этапы 2–3 реализованы, этапы 4–5 работают до Far
 в одном GPU pool, а Preload остаётся planned/debug. Visual overlap выбирает владельца
-по priority/stable region id. `Profile Domain` пока показывает назначение
-Ground/Mid/Sky → Surface/Air/Cloud и не называется Physical Domain. Если pool cap не
-вмещает хотя бы один slot на максимальный Far-охват, включается явно видимый
-`sparse_pool` fallback; swept preload/hysteresis и строгая plane-stability в нём ещё
-не считаются реализованными.
+по priority/stable region id. Region trace дополнен focus cell и детерминированными
+samples плановых residency shells; они не выдаются за фактическую allocation. GPU
+particles и Scene Vectors имеют независимую классификацию
+`Appearance / Region / Physical Domain / Residency / Strength / Density`; Profile
+Domain planned-trace по-прежнему означает назначение региона, а Physical Domain samples
+читает фактические terrain/cloud weights. Если pool cap не вмещает хотя бы один slot
+на максимальный Far-охват, включается явно видимый `sparse_pool` fallback; swept
+preload/hysteresis и строгая plane-stability в нём ещё не считаются реализованными.
 
 Критерии приёмки каждого этапа:
 
@@ -473,7 +484,7 @@ MorphMesh не управляют сроком жизни этих production-д
 - `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass/Cloud сохраняют собственный предел `31`; увеличение Tree-окна не расширяет их визуальные сетки.
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
-- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
+- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
 - Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
 - `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
@@ -508,9 +519,11 @@ MorphMesh не управляют сроком жизни этих production-д
 Дополнительные возможности объявляются самим владельцем:
 
 - MorphMesh: surface resolution, frustum и legacy Center/Outer;
-- Grass: Camera Tiles, Organic Roots, per-band grass count и transition blend;
+- Grass: Camera Tiles, Organic Roots, per-band grass count, transition blend и одна проекция настоящего `Interaction Atlas` config (`Full Atlas / Dirty Chunks`, trail window, resolution);
 - Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
+- Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload, record budget,
+  per-tier shell resolution и camera-frustum mesh allocation.
 - Wind Particles в текущем legacy: active XZ window, Y Cells, Min/Max Height, Height
   Reference, particles per chunk, total GPU pool cap и Hero/Camera XZ anchor. Это
   распределение общего instanced pool, а не production wind chunks.
@@ -562,7 +575,7 @@ MorphMesh не управляют сроком жизни этих production-д
   - `debugShowTexture`
 - `WorldFieldDebugView` не должен пересобираться каждый кадр: он держит `state key` и пересобирает debug-объекты только при изменении данных или режима показа.
 - Header `D` включает только лёгкие `Layout Trace` слои. `Texture Preview` находится в отдельной дочерней группе, по умолчанию выключен и исключён из родительской debug-иерархии, потому что большая плоскость может закрывать сцену.
-- Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects, Trees или Wind Particles.
+- Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects, Trees, Wind Particles или IslandField production.
 - Morph и Grass используют общий flat planned-grid поверх текущего диапазона
   поверхности; Surface Objects и Trees тем же renderer-ом проводят четыре угла
   каждой клетки по `WorldField`. Во всех случаях `Trace Height Offset` является
@@ -575,9 +588,12 @@ MorphMesh не управляют сроком жизни этих production-д
   плоскости поля. Он показывает `Active Window × Y Cells` одним `LineSegments` draw;
   это не доказательство существования Ground/Mid/Sky регионов.
 - Целевой Region Grid trace показывает fixed bounds всех registered regions и отдельно
-  их active residency. Для `world_stratum` меняется только показанный XZ residency
+  их математические residency intersections. Для `world_stratum` меняется только показанный XZ residency
   fragment бесконечной страты; её Y identity и границы остаются мировыми. Trace не
   зависит от density-culling частиц и не увеличивает GPU pool.
+- IslandField trace показывает вложенные Near/Mid/Far XYZ lattice одним
+  `LineSegments` draw и может работать при выключенном production; record budget,
+  density и frustum не вырезают клетки из planned trace.
 
 ## Зафиксированные решения из старого WorkPlan
 

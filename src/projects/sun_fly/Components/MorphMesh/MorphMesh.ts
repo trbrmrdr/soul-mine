@@ -1450,6 +1450,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this.worldField.applyScroll(move);
     }
 
+    resetTravelOffset() {
+        this.worldField.resetTravelOffset();
+    }
+
     private _preserveFieldPhaseOnSpeedChange(prevSpeed: Vector2, nextSpeed: Vector2, time: number) {
         const t = Number(time) || 0;
         if (Math.abs(t) <= 0.000001) return;

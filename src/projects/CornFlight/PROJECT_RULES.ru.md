@@ -8,8 +8,9 @@
 
 ## Точки запуска
 
-- Главное приложение: `/?project=Полёт%20туда`.
+- Главное приложение: `/?project=Полёт%20туда`; в launcher отображается одна кнопка проекта.
 - Изолированная разработка: `http://localhost:3336/labs/corn-flight/`, команда `npm run dev:corn-flight`.
+- Один проект использует один target `corn-flight`, один bundle и одну кнопку launcher `Полёт туда`. Standalone deep-link `?variant=classic|planetary` является авторитетным для стартового варианта, но не создаёт второй target или launcher-проект.
 - Третья версия Corridor Lab: `http://localhost:3337/labs/corn-flight-corridor/`, команда пользователя `npm run dev:corn-flight-corridor`.
 - Main bundle проекта: `public/projects/corn-flight/corn-flight.js`.
 - Lab bundle: `public/projects/corn-flight/corn-flight-lab.js`.
@@ -18,6 +19,8 @@
 ## Архитектура
 
 - `CornFlightApp.ts` — lifecycle, сцена, свет, input, GUI и сборка систем.
+- `CornFlightClassicApp.ts` и `CornFlightApp.ts` — две scene-реализации одного проекта; текущий `Classic / Planetary` выбирается в канонической группе `Project Variant`.
+- `CornFlightVariant.ts` — общий project-level config варианта и его storage key; смена просит launcher выполнить controlled relaunch через общий transition.
 - `CornFlightConfig.ts` — типы, defaults и in-place normalization.
 - `CornFlightGuiMeta.ts` — локальные Info и runtime monitors.
 - `Objects` — самолёт, пилот, море и небо.
@@ -37,9 +40,10 @@
 - Не создавать второй runtime специально для лаборатории.
 - Все listeners, DOM-элементы, geometry/material и animation loop должны освобождаться через `dispose()`.
 - Production storage: `Corn-Flight`; standalone lab storage: `CornFlight-Lab`; `Corn-Flight-Lab` является только legacy alias миграции и не выдаётся за canonical key.
+- Project-level вариант хранится отдельно под `corn_flight_project_config_v1`; Classic и Planetary остаются одним `projectId`, одним bundle и одним manifest-entry `Полёт туда`.
 - Production, standalone Classic/Planetary и Corridor имеют отдельные локальные папки `saves` и общий Project Save Catalog из `src/base/settings`; пустой каталог использует `00 · Code defaults`.
 - Новые GUI-группы оформлять по `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
-- Production и обе лаборатории получают `AUTO/LOCKED`, `FPS`, Copy Project JSON, общий `↺` и иерархический Debug Contract из `BaseApp`; собственные header actions, performance overlay/state, reload/clipboard state и mirror debug mask запрещены.
+- Standalone Classic/Planetary и Corridor получают `AUTO/LOCKED`; CornFlight внутри multisite launcher показывает общий `SITE LIVE`, отдельный `JS BUNDLE` и `APPLY/HOLD`. Во всех режимах `FPS`, Copy Project JSON, общий `↺` и иерархический Debug Contract приходят из `BaseApp`; собственные header actions, performance overlay/state, reload/clipboard state и mirror debug mask запрещены.
 - Palette содержит готовые `Default / Neon / Night / Vintage`; ручное изменение цвета переводит палитру в `Custom`.
 - Общие renderer/camera/effects инструменты остаются в `src/base`; локальная игровая логика остаётся в CornFlight.
 - `CornFlightApp` является единственным владельцем `inputRouter.sample()` в кадре. Planetary и Corridor регистрируют отдельные desktop-source, а общий TouchControls — единственный touch-source.

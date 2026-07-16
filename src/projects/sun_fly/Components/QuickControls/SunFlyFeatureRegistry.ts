@@ -14,8 +14,10 @@ import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
-import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
+import type { HeroFlightControlMode, HeroPoseHeadingMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
+import type { IslandField } from "../IslandField/IslandField";
+import type { IslandFieldIslandType } from "../IslandField/IslandFieldConfig";
 import type {
     HeroSpiritAmount,
     HeroSpiritInterval,
@@ -67,6 +69,7 @@ export type CloudQuickSkyTimeMode = "day" | "cycle" | "night";
 export type SunFlyFeatureSnapshot = {
     cameraMode: HeroCameraRuntimeMode;
     flightControlMode: HeroFlightControlMode;
+    poseHeadingMode: HeroPoseHeadingMode;
     lights: boolean;
     sceneLights: boolean;
     ambientLight: boolean;
@@ -315,6 +318,12 @@ export type SunFlyFeatureSnapshot = {
         lodDebug: boolean;
         densityDebug: boolean;
     };
+    islands: {
+        enabled: boolean;
+        islandType: IslandFieldIslandType;
+        density: number;
+        spacingCells: number;
+    };
     chunks: Record<ChunkLayerId, ChunkLayerSnapshot>;
     effects: {
         state: "off" | "mixed" | "on";
@@ -339,6 +348,7 @@ type SunFlyFeatureSources = {
     debugMapDock: () => DebugMapDock | null;
     morphMesh: () => MorphMesh | null;
     grass: () => Grass | null;
+    islandField: () => IslandField | null;
     worldVisualLab: () => WorldVisualLab | null;
     worldWind: () => WorldWind | null;
     effects: () => PostEffectsController | null;
@@ -349,9 +359,11 @@ export class SunFlyFeatureRegistry {
     private _lightEnableSnapshot: { scene: boolean; ambient: boolean; local: boolean } | null = null;
     private readonly _unsubscribeEnableSync: () => void;
     private readonly _unsubscribeHeroControlMode: () => void;
+    private readonly _unsubscribePoseHeadingMode: () => void;
     private readonly _unsubscribeSpiritConfig: () => void;
     private readonly _unsubscribeCloudFieldConfig: () => void;
     private readonly _unsubscribeMorphMeshConfig: () => void;
+    private readonly _unsubscribeIslandFieldConfig: () => void;
     private readonly _unsubscribeWorldVisualLabConfig: () => void;
     private readonly _unsubscribeWorldWindConfig: () => void;
     private readonly _unsubscribeDebugMapConfig: () => void;
@@ -361,6 +373,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeHeroControlMode = this._sources.hero()?.subscribeFlightControlMode(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribePoseHeadingMode = this._sources.hero()?.subscribePoseHeadingMode(
+            () => this._emit(),
+        ) ?? (() => undefined);
         this._unsubscribeSpiritConfig = this._sources.spirit()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
@@ -368,6 +383,9 @@ export class SunFlyFeatureRegistry {
             () => this._emit(),
         ) ?? (() => undefined);
         this._unsubscribeMorphMeshConfig = this._sources.morphMesh()?.subscribeConfig(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribeIslandFieldConfig = this._sources.islandField()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
         this._unsubscribeWorldVisualLabConfig = this._sources.worldVisualLab()?.subscribeConfig(
@@ -389,9 +407,11 @@ export class SunFlyFeatureRegistry {
     dispose() {
         this._unsubscribeEnableSync();
         this._unsubscribeHeroControlMode();
+        this._unsubscribePoseHeadingMode();
         this._unsubscribeSpiritConfig();
         this._unsubscribeCloudFieldConfig();
         this._unsubscribeMorphMeshConfig();
+        this._unsubscribeIslandFieldConfig();
         this._unsubscribeWorldVisualLabConfig();
         this._unsubscribeWorldWindConfig();
         this._unsubscribeDebugMapConfig();
@@ -406,6 +426,7 @@ export class SunFlyFeatureRegistry {
         const cloud = this._sources.cloudField();
         const morph = this._sources.morphMesh();
         const grass = this._sources.grass();
+        const islandField = this._sources.islandField();
         const effects = this._sources.effects();
         const worldVisualLab = this._sources.worldVisualLab();
         const worldWind = this._sources.worldWind();
@@ -446,11 +467,13 @@ export class SunFlyFeatureRegistry {
             objects: morph?.getSurfaceObjectChunkLayerControl().snapshot() ?? emptyChunk("objects", "Surface Objects"),
             trees: worldVisualLab?.getTreeChunkLayerControl().snapshot() ?? emptyChunk("trees", "Tree Chunks"),
             wind: worldWind?.getParticleChunkLayerControl().snapshot() ?? emptyChunk("wind", "Wind Particles"),
+            islands: islandField?.getChunkLayerControl().snapshot() ?? emptyChunk("islands", "Island Chunks"),
         };
 
         return {
             cameraMode,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
+            poseHeadingMode: hero?.getPoseHeadingMode() ?? "INTENT",
             lights: sceneLights || ambientLight || heroLocalLight,
             sceneLights,
             ambientLight,
@@ -711,6 +734,12 @@ export class SunFlyFeatureRegistry {
                 lodDebug: trees?.lod_debug === true,
                 densityDebug: trees?.density_debug === true,
             },
+            islands: {
+                enabled: islandField?.config.enabled === true,
+                islandType: islandField?.config.generation.island_type ?? "balanced",
+                density: islandField?.config.generation.density ?? 0.22,
+                spacingCells: islandField?.config.generation.spacing_cells ?? 3,
+            },
             chunks,
             effects: {
                 state: effects?.getEnableState() ?? "off",
@@ -741,6 +770,10 @@ export class SunFlyFeatureRegistry {
 
     setFlightControlMode(mode: HeroFlightControlMode) {
         this._sources.hero()?.setFlightControlMode(mode);
+    }
+
+    setPoseHeadingMode(mode: HeroPoseHeadingMode) {
+        this._sources.hero()?.setPoseHeadingMode(mode);
     }
 
     setLights(enabled: boolean) {
@@ -1191,6 +1224,24 @@ export class SunFlyFeatureRegistry {
         this._applyDebugMapConfig({ update_hz: updateHz }, commit);
     }
 
+    setIslandEnabled(enabled: boolean) {
+        this._sources.islandField()?.applyQuickPatch({ enabled });
+        this._changed();
+    }
+
+    setIslandType(islandType: IslandFieldIslandType) {
+        this._sources.islandField()?.applyQuickPatch({ islandType });
+        this._changed();
+    }
+
+    setIslandGeneration(
+        patch: Pick<Parameters<IslandField["applyQuickPatch"]>[0], "density" | "spacingCells">,
+        commit = true,
+    ) {
+        this._sources.islandField()?.applyQuickPatch(patch, commit);
+        if (commit) this._changed();
+    }
+
     setTrees(patch: Parameters<WorldVisualLab["applyQuickTreePatch"]>[0], commit = true) {
         this._sources.worldVisualLab()?.applyQuickTreePatch(patch, commit);
         if (commit) this._changed();
@@ -1201,6 +1252,7 @@ export class SunFlyFeatureRegistry {
         if (id === "grass") return this._sources.grass()?.getChunkLayerControl() ?? null;
         if (id === "objects") return this._sources.morphMesh()?.getSurfaceObjectChunkLayerControl() ?? null;
         if (id === "wind") return this._sources.worldWind()?.getParticleChunkLayerControl() ?? null;
+        if (id === "islands") return this._sources.islandField()?.getChunkLayerControl() ?? null;
         return this._sources.worldVisualLab()?.getTreeChunkLayerControl() ?? null;
     }
 

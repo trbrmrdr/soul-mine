@@ -6,6 +6,7 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding,
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import type { WorldField } from "../WorldField/WorldField";
 import { FieldProfile } from "../../Physics/FieldSample";
 import { BaseHero, createHeroLightDefaults, HERO_INPUT_ACTIONS } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
@@ -23,6 +24,8 @@ import {
     HeroMotionAnimationState,
     HeroMotionDebugVector,
     HeroMotionHudState,
+    MotionMode,
+    HeroPoseHeadingMode,
     HeroBoostResourceGate,
 } from "./HeroMotionTypes";
 import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
@@ -97,6 +100,7 @@ export class Hero extends BaseHero {
     private _lightFolder: FolderApi | null = null;
     private _legacyContactOffsetBinding: { disabled: boolean } | null = null;
     private _disposeLightQuickControlTarget: (() => void) | null = null;
+    private _grassInteractionWorldField: WorldField | null = null;
     private readonly _heroDebug = options.Read("hero_debug_config", {
         root: false,
         light: false,
@@ -844,9 +848,10 @@ export class Hero extends BaseHero {
         this.add(this._surfaceDebugObj);
     }
 
-    getGrassInteractionState(): GrassInteractionState {
+    getGrassInteractionState(worldField?: WorldField | null): GrassInteractionState {
+        if (worldField) this._grassInteractionWorldField = worldField;
         const state = this._heroMotion.getGrassInteractionState(this.posHero);
-        return this._applyActorInteractionState(state);
+        return this._applyActorInteractionState(state, worldField ?? this._grassInteractionWorldField);
     }
 
     getEnergyCollectionAnchor(out: Vector3 = new Vector3()) {
@@ -877,16 +882,28 @@ export class Hero extends BaseHero {
         return Math.max(0.0001, this._getActorResolvedRadius() * this._actorProfile.interaction.softnessScale);
     }
 
-    private _applyActorInteractionState(state: GrassInteractionState) {
+    private _applyActorInteractionState(state: GrassInteractionState, worldField: WorldField | null) {
         this._syncActorDebugRuntime();
 
         const offset = this._actorProfile.interaction.contactOffset;
-        if (this._actorProfile.interaction.auto === true && offset.lengthSq() > 0.0000001) {
+        if (this._actorProfile.interaction.auto === true) {
+            this._tmpActorRight.copy(state.up).cross(state.forward);
+            if (this._tmpActorRight.lengthSq() <= 0.0000001) {
+                this._tmpActorRight.set(1, 0, 0);
+            } else {
+                this._tmpActorRight.normalize();
+            }
             state.position.copy(this.posHero)
-                .addScaledVector(this._tmpActorRight.copy(this._heroMotion.surfaceUp).cross(state.forward).normalize(), offset.x)
+                .addScaledVector(this._tmpActorRight, offset.x)
                 .addScaledVector(state.up, offset.y)
                 .addScaledVector(state.forward, offset.z);
-            state.heightAboveSurface = Math.max(0, state.heightAboveSurface + offset.y);
+        }
+
+        if (worldField) {
+            state.heightAboveSurface = Math.max(
+                0,
+                state.position.y - worldField.sampleHeightWorld(state.position),
+            );
         }
 
         state.bottomHeightAboveSurface = state.heightAboveSurface;
@@ -1009,6 +1026,32 @@ export class Hero extends BaseHero {
         out.cruiseSpeed = cruiseSpeed;
         out.boostSpeed = cruiseSpeed * boostMultiplier;
         return out;
+    }
+
+    getWorldMotionMode(): MotionMode {
+        return this._heroMotion.getWorldMotionMode();
+    }
+
+    setWorldMotionMode(mode: MotionMode, save = true) {
+        this._heroMotion.setWorldMotionMode(mode, save);
+    }
+
+    setDebugTravelFrame(delta: Vector3, pointerActive: boolean) {
+        this._heroMotion.setDebugTravelFrame(delta, pointerActive);
+    }
+
+    resetToSpawn() {
+        this.posHero.copy(this.confHero.spawn.position);
+        this.helperBox.to.position.copy(this.posHero);
+        this._heroMotion.resetAfterTeleport();
+    }
+
+    getDebugMapMinimumWorldSize() {
+        return Math.max(
+            0.25,
+            this._getActorResolvedRadius() * 4,
+            this._getActorResolvedHeight() * 2,
+        );
     }
 
     getFlightVisualState() {
@@ -1214,6 +1257,19 @@ export class Hero extends BaseHero {
 
     subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
         return this._heroMotion.subscribeFlightControlMode(listener);
+    }
+
+    getPoseHeadingMode() {
+        return this._heroMotion.getPoseHeadingMode();
+    }
+
+    setPoseHeadingMode(mode: HeroPoseHeadingMode, save = true) {
+        this._heroMotion.setPoseHeadingMode(mode, save);
+        options.gui?.refresh?.();
+    }
+
+    subscribePoseHeadingMode(listener: (mode: HeroPoseHeadingMode) => void) {
+        return this._heroMotion.subscribePoseHeadingMode(listener);
     }
 
     setCameraFlightControlEnabled(enabled: boolean, save = true) {

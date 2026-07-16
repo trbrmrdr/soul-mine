@@ -9,6 +9,7 @@ export type HeroProceduralPoseFrame = {
     yaw: number;
     yawRate: number;
     yawAngle: number;
+    bankAngle: number;
     yawSpeed: number;
     yawSource: "disabled" | "velocity" | "none";
     yawK: number;
@@ -42,6 +43,8 @@ type HeroProceduralPoseUpdateArgs = {
     conf: HeroMotionConfig;
     delta: number;
     effectiveMoveVelocity: Vector3;
+    headingVelocity?: Vector3;
+    turnIntentVelocity?: Vector3;
     forwardVelocity: Vector3;
     inputDir: Vector3;
     idleSpeed: number;
@@ -53,10 +56,12 @@ type HeroProceduralPoseUpdateArgs = {
 
 export class HeroProceduralPose {
     private readonly _yawCommandVelocity = new Vector3();
+    private readonly _bankCommandVelocity = new Vector3();
     private readonly _frame: HeroProceduralPoseFrame = {
         yaw: 0,
         yawRate: 0,
         yawAngle: 0,
+        bankAngle: 0,
         yawSpeed: 0,
         yawSource: "none",
         yawK: 0,
@@ -93,9 +98,12 @@ export class HeroProceduralPose {
 
     private _yawTarget = 0;
     private _yawAngle = 0;
+    private _bankAngle = 0;
     private _yawSpeed = 0;
     private _yawSource: "disabled" | "velocity" | "none" = "none";
     private _yawTurnDir = 0;
+    private _bankTurnDir = 0;
+    private _bankSourceActive = false;
     private _turnBank = 0;
     private _rollHoldPeak = 0;
     private _rollHoldSign = 0;
@@ -160,6 +168,8 @@ export class HeroProceduralPose {
         conf,
         delta,
         effectiveMoveVelocity,
+        headingVelocity = effectiveMoveVelocity,
+        turnIntentVelocity = headingVelocity,
         inputDir,
         idleSpeed,
     }: HeroProceduralPoseUpdateArgs) {
@@ -173,9 +183,12 @@ export class HeroProceduralPose {
             this._yawTarget = this.yaw;
             this.yawRate = 0;
             this._yawAngle = 0;
+            this._bankAngle = 0;
             this._yawSpeed = 0;
             this._yawSource = "disabled";
             this._yawTurnDir = 0;
+            this._bankTurnDir = 0;
+            this._bankSourceActive = false;
             this._yawStepFinal = 0;
             this._bankTargetRaw = 0;
             this._turnBank += (0 - this._turnBank) * bankBlend;
@@ -184,7 +197,7 @@ export class HeroProceduralPose {
             return;
         }
 
-        this._yawCommandVelocity.copy(effectiveMoveVelocity);
+        this._yawCommandVelocity.copy(headingVelocity);
         this._yawCommandVelocity.y = 0;
         this._yawSpeed = this._yawCommandVelocity.length();
         // Гистерезис источника: у порога скорость шумит, target не должен каждый кадр
@@ -217,11 +230,44 @@ export class HeroProceduralPose {
             this._yawTurnDir = 0;
         }
 
+        let bankDeltaYaw = deltaYaw;
+        let bankSpeed = this._yawSpeed;
+        if (turnIntentVelocity !== headingVelocity) {
+            this._bankCommandVelocity.copy(turnIntentVelocity);
+            this._bankCommandVelocity.y = 0;
+            bankSpeed = this._bankCommandVelocity.length();
+            this._bankSourceActive = this._bankSourceActive
+                ? bankSpeed > yawExitSpeed
+                : bankSpeed > yawEnterSpeed;
+
+            if (this._bankSourceActive) {
+                const bankTarget = Math.atan2(this._bankCommandVelocity.x, this._bankCommandVelocity.z);
+                bankDeltaYaw = bankTarget - this.yaw;
+                while (bankDeltaYaw > Math.PI) bankDeltaYaw -= Math.PI * 2;
+                while (bankDeltaYaw < -Math.PI) bankDeltaYaw += Math.PI * 2;
+
+                if (Math.abs(bankDeltaYaw) >= reverseBand) {
+                    if (this._bankTurnDir === 0) {
+                        this._bankTurnDir = bankDeltaYaw >= 0 ? 1 : -1;
+                    }
+                    bankDeltaYaw = this._bankTurnDir * Math.abs(bankDeltaYaw);
+                } else {
+                    this._bankTurnDir = 0;
+                }
+            } else {
+                bankDeltaYaw = 0;
+                this._bankTurnDir = 0;
+            }
+        } else {
+            this._bankSourceActive = this._yawSource === "velocity";
+            this._bankTurnDir = this._yawTurnDir;
+        }
+
         const absYaw = Math.abs(deltaYaw);
         const turnT = evalCurve(conf.animation.y_curve, heroMotionRangeT(absYaw, conf.animation.y_angle_range));
         const turnSpeed = conf.animation.y_speed_range.min
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
-        // Yaw читает desired/effective-направление даже на старте; Bank activation гасит
+        // Yaw читает выбранный heading-сигнал даже на старте; Bank activation гасит
         // только видимый Z-roll, чтобы модель не выглядела приклеенной к земле.
         const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
@@ -230,10 +276,12 @@ export class HeroProceduralPose {
         this._yawAngle = deltaYaw;
         this._yawStepFinal = yawStep;
 
-        const turnRollT = evalCurve(conf.animation.z_turn_curve, heroMotionRangeT(absYaw, conf.animation.z_turn_angle_range));
-        this._bankTargetRaw = this._yawSource === "none" || absYaw <= 0.0001
+        this._bankAngle = bankDeltaYaw;
+        const absBankYaw = Math.abs(bankDeltaYaw);
+        const turnRollT = evalCurve(conf.animation.z_turn_curve, heroMotionRangeT(absBankYaw, conf.animation.z_turn_angle_range));
+        this._bankTargetRaw = !this._bankSourceActive || absBankYaw <= 0.0001
             ? 0
-            : -Math.sign(deltaYaw) * conf.animation.z_turn_roll * turnRollT * poseK;
+            : -Math.sign(bankDeltaYaw) * conf.animation.z_turn_roll * turnRollT * poseK;
         const bankTarget = this._bankTargetRaw * this._yzMotionK;
         const bankBlend = 1 - Math.exp(-safeDelta / conf.animation.z_turn_t);
         this._turnBank += (bankTarget - this._turnBank) * bankBlend;
@@ -241,7 +289,7 @@ export class HeroProceduralPose {
             conf,
             delta: safeDelta,
             bankTarget,
-            horizontalSpeed: this._yawSpeed,
+            horizontalSpeed: bankSpeed,
             inputX: Math.max(-1, Math.min(1, inputDir.x)),
             idleSpeed,
         });
@@ -461,6 +509,7 @@ export class HeroProceduralPose {
         this._frame.yaw = this.yaw;
         this._frame.yawRate = this.yawRate;
         this._frame.yawAngle = this._yawAngle;
+        this._frame.bankAngle = this._bankAngle;
         this._frame.yawSpeed = this._yawSource === "velocity" ? this._yawSpeed : 0;
         this._frame.yawSource = this._yawSource;
         this._frame.yawK = this._yawK;

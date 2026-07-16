@@ -16,6 +16,7 @@ import {
     HeroFlightControlMode,
     HeroMotionConfig,
     HeroMotionRange,
+    HeroPoseHeadingMode,
 } from "./HeroMotionTypes";
 
 export function normalizeHeroAirCapability(
@@ -51,6 +52,10 @@ export function normalizeHeroFlightControlMode(
         return value;
     }
     return legacyCameraVerticalEnabled ? "CAMERA_3D" : "CAMERA_LEVEL";
+}
+
+export function normalizeHeroPoseHeadingMode(value: unknown): HeroPoseHeadingMode {
+    return value === "MOTION_SYNC" ? "MOTION_SYNC" : "INTENT";
 }
 
 export function createHeroMotionDefaultConfig(): HeroMotionConfig {
@@ -194,6 +199,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             z_turn_curve_preset: "jump_arc",
             horizontal_pose: {
                 enabled: true,
+                heading_mode: "INTENT",
                 z_roll_hold: true,
                 z_roll_hold_min: 0.05,
                 z_roll_release_t: 0.35,
@@ -566,6 +572,11 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             const horizontalPose = source.animation.horizontal_pose;
             if (horizontalPose.enabled != null) {
                 conf.animation.horizontal_pose.enabled = horizontalPose.enabled !== false;
+            }
+            if (horizontalPose.heading_mode != null) {
+                conf.animation.horizontal_pose.heading_mode = normalizeHeroPoseHeadingMode(
+                    horizontalPose.heading_mode,
+                );
             }
             if (horizontalPose.z_roll_hold != null) {
                 conf.animation.horizontal_pose.z_roll_hold = horizontalPose.z_roll_hold !== false;
@@ -1014,11 +1025,15 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     normalizeCurveConfig(conf.animation as unknown as Record<string, any>, "z_turn_curve", "z_turn_curve_preset", CURVE_PRESETS.jump_arc);
     conf.animation.horizontal_pose = conf.animation.horizontal_pose ?? {
         enabled: true,
+        heading_mode: "INTENT",
         z_roll_hold: true,
         z_roll_hold_min: 0.05,
         z_roll_release_t: 0.35,
     };
     conf.animation.horizontal_pose.enabled = conf.animation.horizontal_pose.enabled !== false;
+    conf.animation.horizontal_pose.heading_mode = normalizeHeroPoseHeadingMode(
+        conf.animation.horizontal_pose.heading_mode,
+    );
     conf.animation.horizontal_pose.z_roll_hold = conf.animation.horizontal_pose.z_roll_hold !== false;
     conf.animation.horizontal_pose.z_roll_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_roll_hold_min, 0.05)));
     conf.animation.horizontal_pose.z_roll_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_roll_release_t, 0.35));

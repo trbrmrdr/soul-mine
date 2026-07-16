@@ -222,7 +222,9 @@ Frame строится parallel transport, а не из постоянного `
 
 Обязательны четыре состояния маршрута:
 
-- `activeRoute` — единственный источник фактического движения;
+- `activeRoute` — semantic-план landing/capture и редактируемого будущего;
+- `activeFlightRoute` — единственный runtime sampler фактического движения:
+  защищённый C2-префикс и suffix `activeRoute` без переключения в точке join;
 - `candidateRoute` — редактируемый preview во время `Q`.
 - `desiredRoute` — геометрическая цель `routeEdit`;
 - `workingRoute` — плавно сходящийся к desired путь, из которого обновляется
@@ -231,6 +233,14 @@ Frame строится parallel transport, а не из постоянного `
 Candidate не подменяет active route до commit. Перестройка активного будущего
 маршрута начинается из фактической позиции и переносит world velocity; она не
 сбрасывает героя в начало sampler.
+
+При любой смене route/domain фактические `position/velocity/acceleration`
+World Flow являются стартовой C2-границей. Первый join нового route находится
+не ближе `joinGuardDistance`: внутри этой сферы нет промежуточных anchors,
+скрытого rebase и второго runtime sampler. C2-префикс входит в исходящую ветку
+semantic route по точным position/tangent/frame. Motion, тоннель, live debug и
+Timeline читают один `activeFlightRoute`; route edit и capture thresholds
+используют явное отображение его distance в semantic distance.
 
 Маршрут делится на `consumed | protected | editable tail`. Участок до
 `routeDistance + protectedDistance` не меняется. Стык protected/editable обязан
@@ -270,7 +280,7 @@ rails обновляют существующие typed arrays; per-frame соз
 - отдельные `Planet Aim`, `Space Aim` и `Capture Camera`.
 
 Профиль содержит pose, focus/operator response и max lag, единое время перехода,
-а для Aim/Transfer — framing padding и hero framing radius.
+жёсткий `maxHeroRadius`, а для Aim/Transfer — framing padding и hero framing radius.
 Эти значения читаются каждый кадр, поэтому slider должен немедленно менять
 кадр без перегенерации маршрута и без перезапуска проекта.
 
@@ -294,6 +304,14 @@ bounding sphere героя и двух планет, сохраняет ближ
 - проверяется луч от камеры к герою;
 - при перекрытии выбирается минимальный боковой обход с hysteresis;
 - сторона не меняется без реального выигрыша видимости.
+
+После overview, dynamics, mode/handoff transition и planet safety применяется
+последний hero-relative guard. Camera position не выходит за фактический
+`maxHeroRadius`, focus остаётся внутри собственного hero-relative предела, а на
+границе удаляется только наружная радиальная производная. При смене профиля
+радиус переходит монотонной C2-envelope: первый кадр сохраняет уже показанную
+pose, последний строго достигает нового значения. Debug-сфера показывает
+именно фактическую envelope текущего кадра.
 
 ### 6.3 Переходы
 

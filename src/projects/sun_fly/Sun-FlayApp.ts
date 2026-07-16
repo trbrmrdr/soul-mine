@@ -38,6 +38,8 @@ import Grass from './Components/Grass/Grass';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
+import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
+import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { HeroSpirit } from './Components/HeroSpirit/HeroSpirit';
 import { HeroSpiritPostPass } from './Components/HeroSpirit/HeroSpiritPostPass';
@@ -99,6 +101,7 @@ export default class SunFlyApp extends BaseApp {
 	};
 	private readonly _cloudScreenFieldShift = new Vector3();
 	private readonly _cloudSunDirection = new Vector3();
+	private readonly _debugMapTravelDelta = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
 	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
@@ -112,7 +115,10 @@ export default class SunFlyApp extends BaseApp {
 	private _releaseHudTweakpaneObstacle: (() => void) | null = null;
 	private _releaseHudDebugMapObstacle: (() => void) | null = null;
 	private readonly _quickControlTargetDisposers: Array<() => void> = [];
+	private _disposeChunkControlPanel: (() => void) | null = null;
+	private _islandGuiAncestors: FolderApi[] = [];
 	private _disposePresetAdapters: (() => void) | null = null;
+	private _disposeIslandConfigPersistence: (() => void) | null = null;
 	private _windDebugMapDispose: (() => void) | null = null;
 	private readonly _windDebugSourceDisposers: Array<() => void> = [];
 	private readonly _cloudWorldWindState: WorldWindResolvedState = {
@@ -138,6 +144,16 @@ export default class SunFlyApp extends BaseApp {
 
 	_make_object = () => {
 		this.worldField = new WorldField();
+		const islandConfig = options.Read(
+			ISLAND_FIELD_CONFIG_KEY,
+			createIslandFieldConfig(),
+			true,
+		);
+		this.islandField = new IslandField({ worldField: this.worldField, config: islandConfig });
+		this._disposeIslandConfigPersistence?.();
+		this._disposeIslandConfigPersistence = this.islandField.subscribeConfig((config, change) => {
+			if (change.commit) options.Set(ISLAND_FIELD_CONFIG_KEY, config);
+		});
 		this.morph_mesh = new MorphMesh(this.worldField);
 		const legacyEnvironment = this.morph_mesh.config.environment;
 		const legacyWind = {
@@ -150,6 +166,7 @@ export default class SunFlyApp extends BaseApp {
 		);
 		this.morph_mesh.setWorldWind(this.worldWind);
 		return [
+			this.islandField,
 			this.morph_mesh,
 			this.worldWind,
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
@@ -170,6 +187,7 @@ export default class SunFlyApp extends BaseApp {
 		]
 	}
 	morph_mesh: MorphMesh | null;
+	islandField: IslandField | null;
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
 	fieldDebug: FieldDebugSystem | null;
@@ -253,6 +271,7 @@ export default class SunFlyApp extends BaseApp {
 			this._make_object();
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
+			this.islandField && this.mainGroup.add(this.islandField);
 			this.worldWind && this.mainGroup.add(this.worldWind);
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
@@ -388,6 +407,7 @@ export default class SunFlyApp extends BaseApp {
 			debugMapDock: () => this.debugMapDock,
 			morphMesh: () => this.morph_mesh,
 			grass: () => this.grass,
+			islandField: () => this.islandField,
 			worldVisualLab: () => this.worldVisualLab,
 			worldWind: () => this.worldWind,
 			effects: () => this._postEffects,
@@ -815,6 +835,8 @@ export default class SunFlyApp extends BaseApp {
 	override dispose() {
 		this._disposePresetAdapters?.();
 		this._disposePresetAdapters = null;
+		this._disposeIslandConfigPersistence?.();
+		this._disposeIslandConfigPersistence = null;
 		this._syncXrHeroCameraMode(false);
 		this._unbindHeroCameraDevelopmentInput();
 		this.hero?.setCameraDevelopmentObserverCompositionHandler(null);
@@ -845,6 +867,8 @@ export default class SunFlyApp extends BaseApp {
 		this._windDebugMapDispose = null;
 		this._windDebugSourceDisposers.splice(0).forEach(dispose => dispose());
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+		this._disposeChunkControlPanel?.();
+		this._disposeChunkControlPanel = null;
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.setBoostResourceGate(null);
@@ -869,6 +893,7 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox?.dispose?.();
 		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
+		this.islandField?.dispose?.();
 		this.worldWind?.dispose?.();
 		this.debugMapDock.dispose();
 		this.worldField?.dispose?.();
@@ -878,6 +903,7 @@ export default class SunFlyApp extends BaseApp {
 		CloudField.guiFolder = null;
 		Grass.guiFolder = null;
 		WorldVisualLab.guiFolder = null;
+		IslandField.guiFolder = null;
 		HeroSpirit.guiFolder = null;
 		WorldField.guiFolder = null;
 		options._inited = false;
@@ -948,6 +974,13 @@ export default class SunFlyApp extends BaseApp {
 			title: "World Surface",
 			expanded: false,
 		});
+		const islandFolder = this.islandField
+			? worldSurfaceFolder.addFolder({ title: "IslandField", expanded: false })
+			: null;
+		this._islandGuiAncestors = islandFolder
+			? [visualWorldFolder, worldSurfaceFolder, islandFolder]
+			: [];
+		if (islandFolder) this.islandField?.addGui(islandFolder);
 		const surfaceContentFolder = visualWorldFolder.addFolder({
 			title: "Surface Content",
 			expanded: false,
@@ -1076,7 +1109,8 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.worldField?.initGUI(chunksFolder);
 
-		initChunkControlPanel({
+		this._disposeChunkControlPanel?.();
+		this._disposeChunkControlPanel = initChunkControlPanel({
 			folder: chunksFolder,
 			morphMesh: this.morph_mesh,
 			morphFolder,
@@ -1090,6 +1124,9 @@ export default class SunFlyApp extends BaseApp {
 			treesFolder,
 			treesAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldWind: this.worldWind,
+			islandField: this.islandField,
+			islandFolder,
+			islandAncestors: [visualWorldFolder, worldSurfaceFolder],
 			windParticlesFolder: worldWindGui?.particlesFolder ?? null,
 			windParticlesAncestors: worldWindGui
 				? [visualWorldFolder, worldWindGui.folder]
@@ -1147,6 +1184,13 @@ export default class SunFlyApp extends BaseApp {
 
 		register(SUNFLY_QUICK_CONTROL_TARGETS.sceneLights, [this.lights.dirLightFolder], this.lights.dirLightFolder);
 		register(SUNFLY_QUICK_CONTROL_TARGETS.ambientLight, [this.lights.ambLightFolder], this.lights.ambLightFolder);
+		const islandFolder = this.islandField?.guiFolder ?? null;
+		if (islandFolder) {
+			const islandAncestors = this._islandGuiAncestors;
+			register(SUNFLY_QUICK_CONTROL_TARGETS.islandRoot, islandAncestors, islandFolder);
+			register(SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled, islandAncestors, islandFolder);
+			register(SUNFLY_QUICK_CONTROL_TARGETS.islandType, islandAncestors, islandFolder);
+		}
 
 		const effects = this._postEffects;
 		const effectsRoot = effects?.guiFolder ?? null;
@@ -1572,7 +1616,22 @@ export default class SunFlyApp extends BaseApp {
 			this.secondView.renderer.domElement.style.visibility = options.gui.expanded ? "visible" : "hidden";
 		}
 
-		if (this.morph_mesh) {
+			if (this.hero && this.morph_mesh) {
+				const travelFrame = this.debugMapDock.consumeTravelFrame();
+				if (travelFrame.modeRequested) {
+					this.hero.setWorldMotionMode(travelFrame.modeRequested, true);
+				}
+				this.debugMapDock.syncTravelMode(this.hero.getWorldMotionMode());
+				if (travelFrame.resetRequested) {
+					this.morph_mesh.resetTravelOffset();
+					this.hero.resetToSpawn();
+					travelFrame.delta.set(0, 0);
+				}
+				this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
+				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+			}
+
+			if (this.morph_mesh) {
 			// Сначала синхронизируем runtime-поле на текущий кадр для CPU-клиентов.
 			// После отвязки phase от camera target это безопасно: Hero читает тот же мир,
 			// который потом будет нарисован в MorphMesh.draw().
@@ -1639,6 +1698,7 @@ export default class SunFlyApp extends BaseApp {
 				cloudVerticalBounds?.center,
 				cloudVerticalBounds?.halfHeight,
 			);
+			this.islandField?.update(optimizationCamera);
 		if (this.worldField && this.morph_mesh) {
 			this.debugMapDock.update(
 				frameDelta,
@@ -1650,9 +1710,10 @@ export default class SunFlyApp extends BaseApp {
 				this.hero?.getSkyMotionVelocity?.() ?? null,
 				optimizationCamera,
 				this.cloudField,
-				this.hero?.confCamera.debug.preview === true,
-				debugPreviewCamera != null,
-			);
+					this.hero?.confCamera.debug.preview === true,
+					debugPreviewCamera != null,
+					this.hero?.getDebugMapMinimumWorldSize() ?? 0,
+				);
 		}
 
 		this.worldFieldDebug?.update();
@@ -1686,7 +1747,7 @@ export default class SunFlyApp extends BaseApp {
 			frameDelta,
 			frameElapsed,
 			this.morph_mesh,
-			this.hero?.getGrassInteractionState() ?? null,
+			this.hero?.getGrassInteractionState(this.morph_mesh?.worldField) ?? null,
 			optimizationCamera,
 			this.worldWind,
 		);

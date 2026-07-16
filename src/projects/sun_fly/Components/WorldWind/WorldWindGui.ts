@@ -59,16 +59,19 @@ import {
     WORLD_WIND_REGION_COLOR_BY_OPTIONS,
     WORLD_WIND_REGION_COLORS,
     WORLD_WIND_REGION_COVERAGE_OPTIONS,
+    WORLD_WIND_REGION_DEPTH_MODE_OPTIONS,
     WORLD_WIND_REGION_DEBUG_INFO,
     WORLD_WIND_REGION_GRID_INFO,
     WORLD_WIND_REGION_INFO,
     WORLD_WIND_REGION_OPTIONS,
     WORLD_WIND_REGION_RUNTIME_MONITORS,
     WORLD_WIND_REGION_RESIDENCY_INFO,
+    WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS,
     WORLD_WIND_WORLD_GRID_INFO,
     WORLD_WIND_SAMPLE_DOMAIN_INFO,
     WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS,
     WORLD_WIND_SCENE_DEBUG_INFO,
+    WORLD_WIND_SCENE_SCOPE_OPTIONS,
     WORLD_WIND_VISUALIZATION_MODE_OPTIONS,
     WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS,
     WORLD_WIND_VERTICAL_PROFILE_INFO,
@@ -140,9 +143,14 @@ export const WORLD_WIND_GUI_TARGETS = {
     regionDebugSelected: "sunfly.wind.region_grid.debug.selected_region",
     regionDebugShowAll: "sunfly.wind.region_grid.debug.show_all_regions",
     regionDebugShowPlanned: "sunfly.wind.region_grid.debug.show_planned",
+    regionDebugShowFocusCell: "sunfly.wind.region_grid.debug.show_focus_cell",
+    regionDebugShowResidencyCells: "sunfly.wind.region_grid.debug.show_residency_cells",
+    /** Compatibility-target для старых Quick-проекций. */
     regionDebugShowResidency: "sunfly.wind.region_grid.debug.show_residency",
     regionDebugShowOrigin: "sunfly.wind.region_grid.debug.show_origin",
     regionDebugColorBy: "sunfly.wind.region_grid.debug.color_by",
+    regionDebugSampleColorBy: "sunfly.wind.region_grid.debug.sample_color_by",
+    regionDebugDepthMode: "sunfly.wind.region_grid.debug.depth_mode",
     regionGround: "sunfly.wind.region_grid.regions.ground",
     regionGroundEnabled: "sunfly.wind.region_grid.regions.ground.enabled",
     regionGroundCoverage: "sunfly.wind.region_grid.regions.ground.coverage",
@@ -179,6 +187,7 @@ export const WORLD_WIND_GUI_TARGETS = {
     debugScene: "sunfly.wind.debug.scene",
     debugSceneGridXZ: "sunfly.wind.debug.scene.grid_xz",
     debugSceneGridY: "sunfly.wind.debug.scene.grid_y",
+    debugSceneScope: "sunfly.wind.debug.scene.scope",
     debugSceneDepthMode: "sunfly.wind.debug.scene.depth_mode",
     debugSceneWindow: "sunfly.wind.debug.scene.window",
     debugSceneMinHeight: "sunfly.wind.debug.scene.min_height",
@@ -1376,12 +1385,22 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         {},
         "region_grid.debug.show_planned",
     );
-    const regionShowResidencyBinding = addBinding(
+    const regionShowFocusCellBinding = addBinding(
         regionDebugFolder,
         config.region_grid.debug,
-        "show_residency",
+        "show_focus_cell",
         {},
-        "region_grid.debug.show_residency",
+        "region_grid.debug.show_focus_cell",
+    );
+    const regionShowResidencyCellsBinding = addBinding(
+        regionDebugFolder,
+        config.region_grid.debug,
+        "show_residency_cells",
+        {},
+        "region_grid.debug.show_residency_cells",
+        () => {
+            config.region_grid.debug.show_residency = config.region_grid.debug.show_residency_cells;
+        },
     );
     const regionShowOriginBinding = addBinding(
         regionDebugFolder,
@@ -1396,6 +1415,20 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         "color_by",
         { options: WORLD_WIND_REGION_COLOR_BY_OPTIONS },
         "region_grid.debug.color_by",
+    );
+    const regionSampleColorByBinding = addBinding(
+        regionDebugFolder,
+        config.region_grid.debug,
+        "sample_color_by",
+        { options: WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS },
+        "region_grid.debug.sample_color_by",
+    );
+    const regionDepthModeBinding = addBinding(
+        regionDebugFolder,
+        config.region_grid.debug,
+        "depth_mode",
+        { options: WORLD_WIND_REGION_DEPTH_MODE_OPTIONS },
+        "region_grid.debug.depth_mode",
     );
 
     const debugFolder = folder.addFolder({ title: WORLD_WIND_GUI.debug, expanded: false });
@@ -1439,7 +1472,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         model: config.debug as unknown as Record<string, any>,
         key: "enabled",
         tooltip: WORLD_WIND_GUI.sceneVectors,
-        legend: createWorldWindSceneDebugLegend(config.debug),
+        legend: createWorldWindSceneDebugLegend(config),
         onChange: () => notifyChange("debug.enabled"),
     });
     addConfigDescriptionList({ folder: sceneDebugFolder, expanded: false, items: [...WORLD_WIND_SCENE_DEBUG_INFO] });
@@ -1450,6 +1483,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             const defaults = getDefaults().debug;
             return {
                 enabled: defaults.enabled,
+                scene_scope: defaults.scene_scope,
                 scene_grid_xz: defaults.scene_grid_xz,
                 scene_grid_y: defaults.scene_grid_y,
                 scene_depth_mode: defaults.scene_depth_mode,
@@ -1462,12 +1496,18 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         tooltip: "Reset Scene Vectors",
         onReset: () => notifyReset({ scope: "debug" }),
     });
+    const debugSceneScopeBinding = addBinding(sceneDebugFolder, config.debug, "scene_scope", { options: WORLD_WIND_SCENE_SCOPE_OPTIONS }, "debug.scene_scope");
     const debugSceneGridXZBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_xz", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_xz, "debug.scene_grid_xz");
     const debugSceneGridYBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_y", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_y, "debug.scene_grid_y");
     const debugSceneDepthModeBinding = addBinding(sceneDebugFolder, config.debug, "scene_depth_mode", { options: WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS }, "debug.scene_depth_mode");
     const debugSceneWindowBinding = addBinding(sceneDebugFolder, config.debug, "scene_window_chunks", WORLD_WIND_CONTROL_LIMITS.debug.scene_window_chunks, "debug.scene_window_chunks");
     const debugSceneMinHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_min_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_min_height, "debug.scene_min_height");
     const debugSceneMaxHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_max_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_max_height, "debug.scene_max_height");
+    const sceneSliceLayoutBindings = [
+        debugSceneWindowBinding,
+        debugSceneMinHeightBinding,
+        debugSceneMaxHeightBinding,
+    ];
     addBinding(sceneDebugFolder, config.debug, "vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.vector_scale, "debug.vector_scale");
 
     const mapDensityFolder = debugFolder.addFolder({ title: WORLD_WIND_GUI.mapDensity, expanded: true });
@@ -1588,6 +1628,19 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         lifecycleFolder.hidden = !tracers;
         indicatorFolder.hidden = !hybrid;
         mapFlowSpeedBinding.disabled = !config.debug.map_flow_enabled;
+        debugSceneScopeBinding.disabled = !regionLayout;
+        debugSceneScopeBinding.element.title = regionLayout
+            ? ""
+            : "Legacy Slab has no Region registry; Scene Vectors use Slice until Region Grid is enabled.";
+        const sceneUsesSlice = !regionLayout || config.debug.scene_scope === "slice";
+        sceneSliceLayoutBindings.forEach((binding) => {
+            binding.disabled = !sceneUsesSlice;
+            binding.element.title = sceneUsesSlice
+                ? (regionLayout
+                    ? ""
+                    : "Legacy Slab uses the local Slice window.")
+                : "Scene Scope uses canonical Region Grid cells; the local Slice window and height interval are not sampled.";
+        });
         verticalProfileBindings.forEach((binding) => {
             binding.disabled = !config.vertical_profiles.enabled;
         });
@@ -1749,8 +1802,18 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         [...folderAncestors, regionGridFolder, regionDebugFolder],
     );
     registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionDebugShowFocusCell,
+        regionShowFocusCellBinding,
+        [...folderAncestors, regionGridFolder, regionDebugFolder],
+    );
+    registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionDebugShowResidencyCells,
+        regionShowResidencyCellsBinding,
+        [...folderAncestors, regionGridFolder, regionDebugFolder],
+    );
+    registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebugShowResidency,
-        regionShowResidencyBinding,
+        regionShowResidencyCellsBinding,
         [...folderAncestors, regionGridFolder, regionDebugFolder],
     );
     registerTarget(
@@ -1761,6 +1824,16 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebugColorBy,
         regionColorByBinding,
+        [...folderAncestors, regionGridFolder, regionDebugFolder],
+    );
+    registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionDebugSampleColorBy,
+        regionSampleColorByBinding,
+        [...folderAncestors, regionGridFolder, regionDebugFolder],
+    );
+    registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionDebugDepthMode,
+        regionDepthModeBinding,
         [...folderAncestors, regionGridFolder, regionDebugFolder],
     );
     WORLD_WIND_REGION_IDS.forEach((id) => {
@@ -1783,6 +1856,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridY, debugSceneGridYBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneScope, debugSceneScopeBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneDepthMode, debugSceneDepthModeBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneWindow, debugSceneWindowBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneMinHeight, debugSceneMinHeightBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);

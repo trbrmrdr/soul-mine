@@ -113,6 +113,17 @@ export class CorridorCameraDirector {
     private _handoffNeedsConfigure = false;
     private _handoffElapsed = 0;
     private _handoffDuration = 0.45;
+    private _effectiveMaxHeroRadius = 1;
+    private _effectiveMaxFocusRadius = 1;
+    private _modeFromMaxHeroRadius = 1;
+    private _modeFromMaxFocusRadius = 1;
+    private _modeToMaxHeroRadius = 1;
+    private _modeToMaxFocusRadius = 1;
+    private _handoffFromMaxHeroRadius = 1;
+    private _handoffFromMaxFocusRadius = 1;
+    private _handoffToMaxHeroRadius = 1;
+    private _handoffToMaxFocusRadius = 1;
+    private _boundsInitialized = false;
 
     constructor(evaluator = new CorridorCameraShotEvaluator()) {
         this.evaluator = evaluator;
@@ -120,6 +131,12 @@ export class CorridorCameraDirector {
 
     update(input: CorridorCameraDirectorInput, realDelta: number) {
         const explicitSnap = input.snap === true;
+        const profileMaxHeroRadius = this.evaluator.resolveMaxHeroRadius(input);
+        const profileMaxFocusRadius = this.evaluator.resolveMaxFocusRadius(input);
+        if (!this._boundsInitialized) {
+            this._setEffectiveBounds(profileMaxHeroRadius, profileMaxFocusRadius);
+            this._boundsInitialized = true;
+        }
         const previousMode = this._mode;
         const modeChanged = this._hasMode && previousMode !== input.mode;
         let modeTransitionStarted = false;
@@ -127,12 +144,15 @@ export class CorridorCameraDirector {
         if (explicitSnap) {
             this.cancelObserverHandoff();
             this._cancelModeTransition(input.mode);
+            this._setEffectiveBounds(profileMaxHeroRadius, profileMaxFocusRadius);
         } else if (modeChanged) {
             if (this._initialized && !this._handoffActive) {
                 this._startModeTransition(
                     previousMode,
                     input.mode,
                     input.transitionDuration,
+                    profileMaxHeroRadius,
+                    profileMaxFocusRadius,
                 );
                 modeTransitionStarted = true;
             } else {
@@ -192,6 +212,7 @@ export class CorridorCameraDirector {
         this._preSafetyPose.fov = this._fov;
         this.evaluator.enforceSafety(input, this._preSafetyPose, this._normalPose, this._finalSafetyResult);
         this._updateNormalKinematics(realDelta, shouldSnap);
+        this.evaluator.enforceHeroBounds(input, this._normalPose, this._normalKinematics);
         if (modeTransitionStarted) {
             this._modeTransition.configure(
                 this._modeTransitionFrom,
@@ -209,6 +230,8 @@ export class CorridorCameraDirector {
                 this._normalKinematics,
                 this._handoffDuration,
             );
+            this._handoffToMaxHeroRadius = profileMaxHeroRadius;
+            this._handoffToMaxFocusRadius = profileMaxFocusRadius;
             this._handoffNeedsConfigure = false;
         }
 
@@ -219,6 +242,7 @@ export class CorridorCameraDirector {
                 0,
                 1,
             );
+            this._updateHandoffBounds(weight);
             this._handoffTransition.sampleElapsed(
                 this._handoffElapsed,
                 this._normalPose,
@@ -230,6 +254,8 @@ export class CorridorCameraDirector {
                 this._handoffSample.pose,
                 this.snapshot.final,
                 this._finalSafetyResult,
+                this._effectiveMaxHeroRadius,
+                this._effectiveMaxFocusRadius,
             );
             this.snapshot.handoffWeight = weight;
             if (weight >= 1 - 1e-6) this._handoffActive = false;
@@ -242,6 +268,7 @@ export class CorridorCameraDirector {
                 0,
                 1,
             );
+            this._updateModeTransitionBounds(weight);
             if (weight <= 1e-8) {
                 // The previous rendered pose and its derivatives are the exact
                 // first sample. The residual quintic then rejoins the moving
@@ -260,22 +287,43 @@ export class CorridorCameraDirector {
                     this._modeTransitionSample.pose,
                     this.snapshot.final,
                     this._finalSafetyResult,
+                    this._effectiveMaxHeroRadius,
+                    this._effectiveMaxFocusRadius,
                 );
             }
             this.snapshot.modeTransitionWeight = weight;
             if (weight >= 1 - 1e-6) this._modeTransitionActive = false;
         } else {
+            this._setEffectiveBounds(profileMaxHeroRadius, profileMaxFocusRadius);
             this._copyPose(this._normalPose, this.snapshot.final);
             this.snapshot.handoffWeight = 1;
         }
 
+        // Residual/handoff и planet safety не могут вывести итоговую pose за
+        // hero-relative границы текущего live-профиля.
+        this.evaluator.enforceHeroBounds(
+            input,
+            this.snapshot.final,
+            undefined,
+            this._effectiveMaxHeroRadius,
+            this._effectiveMaxFocusRadius,
+        );
         this._updateFinalKinematics(realDelta, shouldSnap, modeTransitionStarted);
+        this.evaluator.enforceHeroBounds(
+            input,
+            this.snapshot.final,
+            this._finalKinematics,
+            this._effectiveMaxHeroRadius,
+            this._effectiveMaxFocusRadius,
+        );
 
         this.snapshot.safetyResult.copy(this._finalSafetyResult);
         this.snapshot.focusTarget.copy(this._focusSpring.value);
         this.snapshot.operatorTarget.copy(this._operatorSpring.value);
         this.snapshot.handoffActive = this._handoffActive;
         this.snapshot.modeTransitionActive = this._modeTransitionActive;
+        this.snapshot.maxHeroRadius = this._effectiveMaxHeroRadius;
+        this.snapshot.maxFocusRadius = this._effectiveMaxFocusRadius;
         if (!this._modeTransitionActive && this.snapshot.modeTransitionWeight < 1) {
             this.snapshot.modeTransitionWeight = 1;
         }
@@ -309,6 +357,12 @@ export class CorridorCameraDirector {
         }
         const observerFov = Number((observerCamera as THREE.PerspectiveCamera).fov);
         this._handoffFrom.fov = Number.isFinite(observerFov) ? observerFov : this.snapshot.final.fov;
+        const observerRadius = this._handoffFrom.position.distanceTo(this.snapshot.heroPosition);
+        const observerFocusRadius = this._handoffFrom.lookAt.distanceTo(this.snapshot.heroPosition);
+        this._handoffFromMaxHeroRadius = Math.max(this._effectiveMaxHeroRadius, observerRadius);
+        this._handoffFromMaxFocusRadius = Math.max(this._effectiveMaxFocusRadius, observerFocusRadius);
+        this._handoffToMaxHeroRadius = this._effectiveMaxHeroRadius;
+        this._handoffToMaxFocusRadius = this._effectiveMaxFocusRadius;
         this._handoffElapsed = 0;
         this._handoffDuration = Math.max(0.001, finite(duration, 0.45));
         this._handoffFromKinematics.reset();
@@ -343,8 +397,12 @@ export class CorridorCameraDirector {
         this._initialized = false;
         this._mode = "surface";
         this._hasMode = false;
+        this._boundsInitialized = false;
+        this._setEffectiveBounds(1, 1);
         this.snapshot.mode = "surface";
         this.snapshot.framingWeight = 0;
+        this.snapshot.maxHeroRadius = 1;
+        this.snapshot.maxFocusRadius = 1;
         this.evaluator.resetContinuity();
         this._cancelModeTransition("surface");
         this.cancelObserverHandoff();
@@ -463,17 +521,44 @@ export class CorridorCameraDirector {
         from: CorridorCameraExperience,
         to: CorridorCameraExperience,
         durationValue?: number,
+        targetMaxHeroRadius = this._effectiveMaxHeroRadius,
+        targetMaxFocusRadius = this._effectiveMaxFocusRadius,
     ) {
         this._copyPose(this.snapshot.final, this._modeTransitionFrom);
         this._modeTransitionFromKinematics.copy(this._finalKinematics);
         this._modeTransitionFromSafetyResult.copy(this.snapshot.safetyResult);
         this._modeTransitionElapsed = 0;
+        this._modeFromMaxHeroRadius = this._effectiveMaxHeroRadius;
+        this._modeFromMaxFocusRadius = this._effectiveMaxFocusRadius;
+        this._modeToMaxHeroRadius = Math.max(0.001, finite(targetMaxHeroRadius, 1));
+        this._modeToMaxFocusRadius = Math.max(0.001, finite(targetMaxFocusRadius, 1));
         this._modeTransitionDuration = Math.max(
             0.001,
             finite(durationValue, DEFAULT_MODE_TRANSITION_DURATION),
         );
         this._modeTransitionActive = true;
         this._setModeTransitionSnapshot(from, to, true, 0);
+    }
+
+    private _updateModeTransitionBounds(weightValue: number) {
+        const weight = smootherstep01(weightValue);
+        this._setEffectiveBounds(
+            THREE.MathUtils.lerp(this._modeFromMaxHeroRadius, this._modeToMaxHeroRadius, weight),
+            THREE.MathUtils.lerp(this._modeFromMaxFocusRadius, this._modeToMaxFocusRadius, weight),
+        );
+    }
+
+    private _updateHandoffBounds(weightValue: number) {
+        const weight = smootherstep01(weightValue);
+        this._setEffectiveBounds(
+            THREE.MathUtils.lerp(this._handoffFromMaxHeroRadius, this._handoffToMaxHeroRadius, weight),
+            THREE.MathUtils.lerp(this._handoffFromMaxFocusRadius, this._handoffToMaxFocusRadius, weight),
+        );
+    }
+
+    private _setEffectiveBounds(maxHeroRadius: number, maxFocusRadius: number) {
+        this._effectiveMaxHeroRadius = Math.max(0.001, finite(maxHeroRadius, 1));
+        this._effectiveMaxFocusRadius = Math.max(0.001, finite(maxFocusRadius, 1));
     }
 
     private _cancelModeTransition(mode: CorridorCameraExperience) {
@@ -507,4 +592,9 @@ export class CorridorCameraDirector {
 function finite(value: unknown, fallback: number) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function smootherstep01(value: number) {
+    const t = THREE.MathUtils.clamp(finite(value, 0), 0, 1);
+    return t * t * t * (t * (t * 6 - 15) + 10);
 }

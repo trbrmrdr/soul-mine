@@ -61,6 +61,12 @@ import {
     CORN_FLIGHT_TRANSFER_DEBUG_COLORS,
     CornFlightTransferDebugRenderer,
 } from "./Debug/CornFlightTransferDebugRenderer";
+import {
+    loadCornFlightProjectConfig,
+    type CornFlightProjectConfig,
+    type CornFlightVariantChangeHandler,
+} from "./CornFlightVariant";
+import { addCornFlightVariantControl } from "./CornFlightVariantGui";
 
 export const CORN_FLIGHT_PLANETARY_CONFIG_KEY = "corn_flight_planetary_config_v2";
 
@@ -74,6 +80,7 @@ export type CornFlightAppParams = {
     mode?: CornFlightMode;
     options?: typeof BaseOptions;
     variantClassName?: string;
+    onVariantChange?: CornFlightVariantChangeHandler;
     extension?: CornFlightAppExtension;
     projectGuiMode?: "default" | "extensionOnly";
 };
@@ -95,6 +102,7 @@ export interface CornFlightAppExtension {
 
 export default class CornFlightApp extends BaseApp {
     readonly config: CornFlightConfig;
+    readonly projectConfig: CornFlightProjectConfig;
     readonly airplane: CornFlightAirplane;
     readonly game: CornFlightGame;
     readonly planets: CornFlightPlanetSystem;
@@ -105,6 +113,7 @@ export default class CornFlightApp extends BaseApp {
     private readonly _variantClassName: string;
     private readonly _extension: CornFlightAppExtension | null;
     private readonly _projectGuiMode: "default" | "extensionOnly";
+    private readonly _onVariantChange: CornFlightVariantChangeHandler | null;
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
     private readonly _input: CornFlightInputController;
@@ -200,6 +209,7 @@ export default class CornFlightApp extends BaseApp {
         this._variantClassName = params.variantClassName ?? "corn-flight-variant-planetary";
         this._extension = params.extension ?? null;
         this._projectGuiMode = params.projectGuiMode ?? "default";
+        this._onVariantChange = params.onVariantChange ?? null;
         this._root = divRoot;
         this.keyboard.controlEnabled = false;
         this._root.classList.add("corn-flight-root", this._variantClassName, `corn-flight-mode-${this._mode}`);
@@ -208,6 +218,8 @@ export default class CornFlightApp extends BaseApp {
         this._paneWrapper?.classList.add("corn-flight-pane");
         (this.canvas as HTMLElement).style.touchAction = "none";
         (this.canvas as HTMLElement).tabIndex = 0;
+
+        this.projectConfig = loadCornFlightProjectConfig(this.options);
 
         const storedConfig = this.options.Get(CORN_FLIGHT_PLANETARY_CONFIG_KEY, createCornFlightDefaults()) as any;
         const legacyDebug = storedConfig?.debug ?? {};
@@ -355,6 +367,14 @@ export default class CornFlightApp extends BaseApp {
             this._extension?.initGUI?.(this, gui);
             return;
         }
+
+        addCornFlightVariantControl({
+            folder: project,
+            storage: this.options,
+            config: this.projectConfig,
+            activeVariant: "planetary",
+            onVariantChange: this._onVariantChange,
+        });
 
         const flightModes = project.addFolder({ title: "Flight Modes", expanded: true });
         addConfigDescriptionList({ folder: flightModes, items: FLIGHT_MODES_INFO });

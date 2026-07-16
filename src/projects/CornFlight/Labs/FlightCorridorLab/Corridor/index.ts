@@ -5,6 +5,8 @@ export * from "./PlanetLoopSampler";
 export * from "./PlanetSurfaceNavigator";
 export * from "./Route/RouteMorphController";
 export * from "./Route/RouteEditController";
+export * from "./Route/ProtectedRouteContinuationSegment";
+export * from "./Route/ProtectedRouteCorridorSampler";
 export * from "./Sectors/SectorField";
 export * from "./SpaceSplineSampler";
 export * from "./InterplanetRoutePlan";

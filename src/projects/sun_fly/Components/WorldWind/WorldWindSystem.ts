@@ -38,6 +38,12 @@ export type WorldWindSample = {
     strength01: number;
     gust01: number;
     noise01: number;
+    /** Вес домена у поверхности; не зависит от включения физической модуляции профиля. */
+    surfaceWeight: number;
+    /** Остаточный вес свободного воздуха между Surface и Cloud. */
+    airWeight: number;
+    /** Вес реального CloudField slab; не зависит от включения физической модуляции. */
+    cloudWeight: number;
 };
 
 export type WorldWindRuntimeState = {
@@ -71,6 +77,9 @@ export function createWorldWindSample(): WorldWindSample {
         strength01: 0,
         gust01: 0,
         noise01: 0,
+        surfaceWeight: 0,
+        airWeight: 1,
+        cloudWeight: 0,
     };
 }
 
@@ -139,6 +148,9 @@ function clearSample(sample: WorldWindSample, frame: number) {
     sample.strength01 = 0;
     sample.gust01 = 0;
     sample.noise01 = 0;
+    sample.surfaceWeight = 0;
+    sample.airWeight = 1;
+    sample.cloudWeight = 0;
     return sample;
 }
 
@@ -227,34 +239,38 @@ export class WorldWindSystem {
         let verticalMultiplier = 1;
         let densityMultiplier = 1;
 
+        const rawSurfaceDistance = context?.surfaceDistance;
+        const surfaceWeight = Number.isFinite(rawSurfaceDistance)
+            ? 1 - smoothstep(
+                verticalProfiles.surface_full_height,
+                verticalProfiles.surface_fade_height,
+                Math.max(0, Number(rawSurfaceDistance)),
+            )
+            : 0;
+        const cloudCenterY = context?.cloudCenterY;
+        const cloudHalfHeight = context?.cloudHalfHeight;
+        const cloudOutsideDistance = Number.isFinite(cloudCenterY)
+            && Number.isFinite(cloudHalfHeight)
+            ? Math.max(
+                0,
+                Math.abs(position.y - Number(cloudCenterY))
+                    - Math.max(0, Number(cloudHalfHeight)),
+            )
+            : Number.POSITIVE_INFINITY;
+        const cloudRawWeight = Number.isFinite(cloudOutsideDistance)
+            ? 1 - smoothstep(
+                0,
+                verticalProfiles.cloud_fade_height,
+                cloudOutsideDistance,
+            )
+            : 0;
+        const cloudWeight = cloudRawWeight * (1 - surfaceWeight);
+        const airWeight = Math.max(0, 1 - surfaceWeight - cloudWeight);
+        out.surfaceWeight = surfaceWeight;
+        out.airWeight = airWeight;
+        out.cloudWeight = cloudWeight;
+
         if (verticalProfiles.enabled) {
-            const rawSurfaceDistance = context?.surfaceDistance;
-            const surfaceWeight = Number.isFinite(rawSurfaceDistance)
-                ? 1 - smoothstep(
-                    verticalProfiles.surface_full_height,
-                    verticalProfiles.surface_fade_height,
-                    Math.max(0, Number(rawSurfaceDistance)),
-                )
-                : 0;
-            const cloudCenterY = context?.cloudCenterY;
-            const cloudHalfHeight = context?.cloudHalfHeight;
-            const cloudOutsideDistance = Number.isFinite(cloudCenterY)
-                && Number.isFinite(cloudHalfHeight)
-                ? Math.max(
-                    0,
-                    Math.abs(position.y - Number(cloudCenterY))
-                        - Math.max(0, Number(cloudHalfHeight)),
-                )
-                : Number.POSITIVE_INFINITY;
-            const cloudRawWeight = Number.isFinite(cloudOutsideDistance)
-                ? 1 - smoothstep(
-                    0,
-                    verticalProfiles.cloud_fade_height,
-                    cloudOutsideDistance,
-                )
-                : 0;
-            const cloudWeight = cloudRawWeight * (1 - surfaceWeight);
-            const airWeight = Math.max(0, 1 - surfaceWeight - cloudWeight);
             const surface = verticalProfiles.surface;
             const air = verticalProfiles.air;
             const cloud = verticalProfiles.cloud;

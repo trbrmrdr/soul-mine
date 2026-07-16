@@ -40,10 +40,7 @@
     "webpackConfig": "webpack/webpack.project-dev.js",
     "storageKey": "CornFlight-Lab",
     "port": 3336,
-    "openUrls": [
-      "http://localhost:3336/labs/corn-flight/?variant=classic",
-      "http://localhost:3336/labs/corn-flight/?variant=planetary"
-    ],
+    "openUrls": ["http://localhost:3336/labs/corn-flight/"],
     "command": ["npm", "run", "dev:corn-flight"]
   },
   {

@@ -31,8 +31,8 @@
   только цвет. Он не создаёт вторую карту, не деформирует геометрию и не связан с
   World Wind particles. Рост `peak` ведёт заливку от кончика вниз во время контакта,
   затем `age` завершает проход и затухание. По умолчанию эффект выключен.
-- `Interaction / Island Influence` является отдельным событийным полем цвета. Свежие
-  источники берутся из production trail, а связность — из effective Grass Density ×
+- `Interaction / Island Influence` является отдельным событийным полем цвета. Один явный
+  источник берётся из текущего production surface-contact, а связность — из effective Grass Density ×
   Ground Mask. Волна проходит только через соседние разрешённые клетки, не меняет
   roots/physics и не пересекает нулевой разрыв острова. Максимальную дальность задаёт
   меньшее из `radius` и `speed × life`, а каждая принявшая клетка повторяет общий tip-to-base travel.
@@ -78,6 +78,7 @@
 25. Главный Morph opacity не участвует в размещении растений. Источником является только Terrain Alpha с `source = Height`; при отключённом источнике Ground Height Mask возвращает единицу.
 26. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
 27. `Island Influence` не создаёт вторую density-noise систему. Его связная маска обязана читать тот же effective Density × Ground Height Mask sampler, а выключенный эффект не держит полноразмерное поле или отдельный update loop.
+28. `Interaction Atlas` сохраняет два A/B-режима одного owner-config. `Full Atlas` является эталоном, `Dirty Chunks` обязан выдавать тот же RGBA и меняет только CPU-сборку занятых тайлов. Частичный GPU upload нельзя заявлять, пока renderer действительно не использует texture sub-image.
 
 ## Проверка перед приёмкой
 

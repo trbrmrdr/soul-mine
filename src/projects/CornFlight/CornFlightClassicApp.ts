@@ -31,11 +31,19 @@ import { CornFlightSea } from "./Objects/Sea";
 import { CornFlightSky } from "./Objects/Sky";
 import { CornFlightGame } from "./Gameplay/CornFlightGame";
 import { CornFlightHud } from "./CornFlightHud";
+import {
+    loadCornFlightProjectConfig,
+    type CornFlightProjectConfig,
+    type CornFlightVariantChangeHandler,
+} from "./CornFlightVariant";
+import { addCornFlightVariantControl } from "./CornFlightVariantGui";
 
 const CLASSIC_CONFIG_KEY = "corn_flight_classic_config_v1";
 
 export type CornFlightClassicAppParams = {
     mode?: "main" | "lab";
+    options?: typeof BaseOptions;
+    onVariantChange?: CornFlightVariantChangeHandler;
 };
 
 const initOptions = (mode: "main" | "lab"): typeof BaseOptions => (
@@ -44,6 +52,7 @@ const initOptions = (mode: "main" | "lab"): typeof BaseOptions => (
 
 export default class CornFlightClassicApp extends BaseApp {
     readonly config: CornFlightConfig;
+    readonly projectConfig: CornFlightProjectConfig;
     readonly airplane: CornFlightAirplane;
     readonly sea: CornFlightSea;
     readonly sky: CornFlightSky;
@@ -51,6 +60,7 @@ export default class CornFlightClassicApp extends BaseApp {
 
     private readonly _mode: "main" | "lab";
     private readonly _root: HTMLElement;
+    private readonly _onVariantChange: CornFlightVariantChangeHandler | null;
     private readonly _hud: CornFlightHud;
     private readonly _hemisphere = new THREE.HemisphereLight();
     private readonly _ambient = new THREE.AmbientLight();
@@ -88,12 +98,13 @@ export default class CornFlightClassicApp extends BaseApp {
         super({
             canvas,
             div_click: divRoot,
-            options: initOptions(params.mode ?? "main"),
+            options: params.options ?? initOptions(params.mode ?? "main"),
             processLoader: loaderCb ?? (() => undefined),
             antialias: true,
             alpha: true,
         });
         this._mode = params.mode ?? "main";
+        this._onVariantChange = params.onVariantChange ?? null;
         this._root = divRoot;
         this.keyboard.controlEnabled = false;
         this._root.classList.add("corn-flight-root", "corn-flight-variant-classic", `corn-flight-mode-${this._mode}`);
@@ -101,6 +112,8 @@ export default class CornFlightClassicApp extends BaseApp {
         this._paneWrapper = paneWrapper instanceof HTMLElement ? paneWrapper : null;
         this._paneWrapper?.classList.add("corn-flight-pane");
         (this.canvas as HTMLElement).style.touchAction = "none";
+
+        this.projectConfig = loadCornFlightProjectConfig(this.options);
 
         const storedConfig = this.options.Get(CLASSIC_CONFIG_KEY, createCornFlightDefaults()) as any;
         const legacyDebug = storedConfig?.debug ?? {};
@@ -187,6 +200,14 @@ export default class CornFlightClassicApp extends BaseApp {
 
         const project = gui as any;
         addConfigDescriptionList({ folder: project, items: CLASSIC_PROJECT_INFO });
+
+        addCornFlightVariantControl({
+            folder: project,
+            storage: this.options,
+            config: this.projectConfig,
+            activeVariant: "classic",
+            onVariantChange: this._onVariantChange,
+        });
 
         const palette = project.addFolder({ title: "Palette", expanded: true });
         addConfigDescriptionList({ folder: palette, items: PALETTE_INFO });

@@ -72,6 +72,16 @@
 - тот же visual forward-offset сдвигает camera focus socket, чтобы модель и
   камера не расходились в `WORLD_SCROLL`.
 
+`Character Motion / Procedural Pose / Heading & Bank` имеет два режима источника Yaw:
+
+- `INTENT` сохраняет прежнюю реакцию на быстрый desired/effective-вектор;
+- `MOTION_SYNC` ведёт Yaw по собственной сглаженной `_moveVelocity`, поэтому
+  разворот корпуса совпадает с фактическим изменением направления движения;
+- в `MOTION_SYNC` Z-bank отдельно читает быстрый turn intent и может начать
+  крен до завершения разворота корпуса;
+- оба режима изменяют только визуальную позу модели. Они не меняют velocity,
+  transform героя, Space Field или Hero Camera.
+
 `Space field` отвечает за среду:
 - высоту/толщину поля `field_h`;
 - кривую влияния поля по высоте;

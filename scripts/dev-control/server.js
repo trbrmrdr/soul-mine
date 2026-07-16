@@ -8,6 +8,7 @@ const { promisify } = require("util");
 const { ROOT, loadAndValidateTargets } = require("./manifest.js");
 const { DevControlLogStore } = require("./log-store.js");
 const { ReleaseBuildController, loadReleaseBuildManifest } = require("./release-builds.js");
+const { WatchBuildController } = require("./watch-builds.js");
 
 const execFileAsync = promisify(execFile);
 const PUBLIC_ROOT = path.join(ROOT, "public/dev-control");
@@ -94,12 +95,23 @@ function createRuntime(target) {
 
 for (const target of targets) processes.set(target.id, createRuntime(target));
 
+let watchBuildController = null;
 const releaseBuildController = new ReleaseBuildController({
     manifest: releaseBuildManifest,
     logStore,
     sessionId: controlSessionId,
     broadcast,
     broadcastState,
+    getBlockingJob: () => watchBuildController?.getBlockingJob() || null,
+});
+watchBuildController = new WatchBuildController({
+    manifest: releaseBuildManifest,
+    logStore,
+    sessionId: controlSessionId,
+    broadcast,
+    broadcastState,
+    getActiveReleaseJob: () => releaseBuildController.activeActionId,
+    onBuildFinished: () => releaseBuildController.invalidateBundleStatusCache(),
 });
 
 function persistLogEntry(targetId, entry) {
@@ -185,6 +197,7 @@ function createState() {
         },
         targets: targets.map((target) => serializeRuntime(processes.get(target.id))),
         release: releaseBuildController.createState(),
+        watchBuild: watchBuildController.createState(),
     };
 }
 
@@ -412,6 +425,7 @@ async function inspectAllPorts() {
 
 async function stopAllManaged() {
     for (const target of targets) await stopTarget(target.id);
+    await watchBuildController.shutdown();
 }
 
 async function freeAllSoulminePorts() {
@@ -514,6 +528,13 @@ async function handleApi(request, response, url) {
     if (buildMatch) {
         return writeJson(response, 202, { action: releaseBuildController.run(buildMatch[1]) });
     }
+    const watchBuildMatch = url.pathname.match(/^\/api\/watch-build\/([^/]+)\/activate$/);
+    if (watchBuildMatch) {
+        return writeJson(response, 202, { watchBuild: await watchBuildController.activate(watchBuildMatch[1]) });
+    }
+    if (url.pathname === "/api/watch-build/stop") {
+        return writeJson(response, 200, { watchBuild: await watchBuildController.stop() });
+    }
     return writeJson(response, 404, { error: "Unknown API route" });
 }
 
@@ -565,6 +586,6 @@ server.listen(CONTROL_PORT, CONTROL_BIND_HOST, () => {
     } else {
         process.stdout.write("Soulmine Dev Control LAN: приватный IPv4-адрес не найден.\n");
     }
-    process.stdout.write(`Manifest: ${targets.length} target(s), ${releaseBuildManifest.actions.length} release action(s), PID ${process.pid}\n`);
+    process.stdout.write(`Manifest: ${targets.length} target(s), ${releaseBuildManifest.actions.length} release action(s), ${watchBuildController.projects.length} WATCH BUILD candidate(s), PID ${process.pid}\n`);
     openDashboard();
 });

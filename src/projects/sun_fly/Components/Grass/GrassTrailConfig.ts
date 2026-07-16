@@ -54,6 +54,7 @@ export type GrassInteractionPulseConfig = {
 };
 
 export type GrassTrailInteractionMode = "legacy" | "actor";
+export type GrassTrailAtlasUpdateMode = "full_atlas" | "dirty_chunks";
 
 export type GrassTrailPreviewMode =
     | "applied"
@@ -67,6 +68,7 @@ export type GrassTrailPreviewMode =
 export type GrassTrailConfig = {
     enabled: boolean;
     mode: GrassTrailInteractionMode;
+    atlas_update_mode: GrassTrailAtlasUpdateMode;
     ch_size: number;
     resolution: number;
     radius: number;
@@ -130,6 +132,7 @@ export const GRASS_TRAIL_LIMITS = {
 export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     enabled: true,
     mode: "legacy",
+    atlas_update_mode: "full_atlas",
     ch_size: 3,
     resolution: 256,
     radius: 0.8,
@@ -225,6 +228,12 @@ const readInteractionMode = (value: unknown, fallback: GrassTrailInteractionMode
         : fallback;
 };
 
+const readAtlasUpdateMode = (value: unknown, fallback: GrassTrailAtlasUpdateMode): GrassTrailAtlasUpdateMode => {
+    return value === "dirty_chunks" || value === "full_atlas"
+        ? value
+        : fallback;
+};
+
 const readPreviewMode = (value: unknown, fallback: GrassTrailPreviewMode): GrassTrailPreviewMode => {
     return typeof value === "string" && PREVIEW_MODES.includes(value as GrassTrailPreviewMode)
         ? value as GrassTrailPreviewMode
@@ -273,6 +282,10 @@ export class GrassTrailConfigModel {
         return {
             enabled: raw.enabled !== false,
             mode,
+            atlas_update_mode: readAtlasUpdateMode(
+                raw.atlas_update_mode ?? raw.atlasUpdateMode,
+                defaults.atlas_update_mode,
+            ),
             ch_size: Math.max(
                 minChunkSize,
                 normalizeChSize(raw.ch_size ?? defaults.ch_size, minChunkSize)

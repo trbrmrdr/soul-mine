@@ -28,10 +28,14 @@ media-src *" />
     <link rel="stylesheet" href="css/main.css">
 
     <link rel="stylesheet" href="fonts/stylesheet.css">
+    <style>
+        html, body { background: #02070f; }
+        #loader[data-initial="true"] { display: flex; background: #02070f; }
+    </style>
     <!-- <link rel="stylesheet" href="style.css"> -->
 
     <script src="/runtime/soulmine-release-policy.js"></script>
-    <script src="bundle.js?v=2.14" onload="window.initApp();" defer></script>
+    <script src="bundle.js?v=2.15" onload="window.initApp();" defer></script>
 
 </head>
 
@@ -52,12 +56,7 @@ media-src *" />
                 <canvas class="canvas"></canvas>
             </div>
         </div>
-        <div data-name="Полёт туда · Classic">
-            <div class="canvas-container">
-                <canvas class="canvas"></canvas>
-            </div>
-        </div>
-        <div data-name="Полёт туда · Planetary">
+        <div data-name="Полёт туда">
             <div class="canvas-container">
                 <canvas class="canvas"></canvas>
             </div>
@@ -206,7 +205,7 @@ media-src *" />
     </style>
 
    
-    <div id="loader" class="full_back" style="display: none;">
+    <div id="loader" class="full_back show" data-initial="true" style="display: flex;">
         <div class="project-loader-panel">
             <button id="loader-retry" class="project-loader-retry" type="button" aria-label="Повторить загрузку">
                 <svg class="project-loader-mark" width="300" height="200" viewBox="0 0 187.3 93.7"
@@ -214,9 +213,9 @@ media-src *" />
                     aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                     <defs>
                         <linearGradient id="loader-progress-gradient" x1="45" y1="28" x2="143" y2="66" gradientUnits="userSpaceOnUse">
-                            <stop offset="0" stop-color="#ededed" />
-                            <stop offset="0.52" stop-color="#bfe9e7" />
-                            <stop offset="1" stop-color="#f3dfbd" />
+                            <stop id="loader-gradient-start" offset="0" stop-color="#ededed" />
+                            <stop id="loader-gradient-middle" offset="0.52" stop-color="#bfe9e7" />
+                            <stop id="loader-gradient-end" offset="1" stop-color="#f3dfbd" />
                         </linearGradient>
                         <filter id="loader-soft-bloom" x="-40%" y="-80%" width="180%" height="260%">
                             <feGaussianBlur stdDeviation="2.2" result="loaderBlur" />

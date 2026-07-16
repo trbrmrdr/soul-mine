@@ -333,13 +333,17 @@ export class WorldWind extends Group {
             deltaSeconds,
             this._cloudSliceHeight,
             this._cloudHalfHeight,
+            this.config.visualization.layout_mode === "world_regions_v1"
+                ? this.particleRenderer.regionLayout
+                : null,
         );
     }
 
     sampleWorld(position: Vector3, out: WorldWindSample = this.system.sample) {
+        const logicalPosition = this._toLogicalFieldPosition(position);
         this._prepareSampleContext(position);
         return this.system.sampleWorld(
-            this._toLogicalFieldPosition(position),
+            logicalPosition,
             out,
             this._sampleContext,
         );
@@ -352,11 +356,12 @@ export class WorldWind extends Group {
         out: Vector3 = this.system.consumerVelocity,
         worldOut?: Vector3,
     ) {
+        const logicalPosition = this._toLogicalFieldPosition(position);
         this._prepareSampleContext(position);
         return this.system.resolveConsumer(
             consumerId,
             localVelocity,
-            this._toLogicalFieldPosition(position),
+            logicalPosition,
             out,
             this._sampleContext,
             worldOut,
@@ -534,6 +539,7 @@ export class WorldWind extends Group {
         }
         if (patch.regionShowResidency != null) {
             this.config.region_grid.debug.show_residency = patch.regionShowResidency;
+            this.config.region_grid.debug.show_residency_cells = patch.regionShowResidency;
         }
         if (patch.regionShowOrigin != null) {
             this.config.region_grid.debug.show_origin = patch.regionShowOrigin;
@@ -1051,7 +1057,7 @@ export class WorldWind extends Group {
                 this.particleRenderer.regionLayout,
                 this.config.region_grid.debug,
                 visualization.chunk_debug_height_offset,
-                this.config.debug.scene_depth_mode,
+                this.config.region_grid.debug.depth_mode,
             );
             return;
         }
@@ -1094,20 +1100,14 @@ export class WorldWind extends Group {
 
     private _prepareSampleContext(position: Vector3) {
         const usesSurfaceDensity = this.worldField.isGroundHeightMaskEnabled();
-        const needsSurfaceDistance = usesSurfaceDensity
-            || this.config.vertical_profiles.enabled;
-        if (needsSurfaceDistance) {
-            this.worldField.worldToFieldPosition(position, this._surfaceField);
-        }
-        if (needsSurfaceDistance) {
-            this._sampleContext.surfaceDistance = position.y
-                - (
-                    this.worldField.origin.y
-                    + this.worldField.sampleHeightField(this._surfaceField.x, this._surfaceField.y)
-                );
-        } else {
-            delete this._sampleContext.surfaceDistance;
-        }
+        // _toLogicalFieldPosition() prepares _surfaceField immediately before
+        // this call. Domain evidence is always published, even when physical
+        // profile modulation and Ground Height Mask are disabled.
+        this._sampleContext.surfaceDistance = position.y
+            - (
+                this.worldField.origin.y
+                + this.worldField.sampleHeightField(this._surfaceField.x, this._surfaceField.y)
+            );
 
         const surfaceDensity = usesSurfaceDensity
             ? this.worldField.sampleGroundHeightMaskAtField(

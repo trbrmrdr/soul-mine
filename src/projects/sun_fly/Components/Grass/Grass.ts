@@ -42,6 +42,7 @@ import {
 	GRASS_DEBUG_INFO_MONITORS,
 	GRASS_GUI,
 	GRASS_INTERACTION_INFO,
+	GRASS_INTERACTION_SPACE_MONITORS,
 	GRASS_INTERACTION_ISLAND_SPREAD_INFO,
 	GRASS_INTERACTION_ISLAND_DEBUG_LEGEND,
 	GRASS_INTERACTION_ISLAND_SPREAD_MONITORS,
@@ -705,11 +706,18 @@ export default class Grass extends Group {
 		if (this._chunkLayerControl) return this._chunkLayerControl;
 		const tree = this.config.tree;
 		const tiles = tree.camera_tiles;
+		const interaction = tree.interaction;
 		const applyWindow = (band: "near" | "mid" | "far") => (event?: { last?: boolean }) => {
 			this._applyHeavyRenderLayoutChange(event, () => this._applyRenderLayoutWindowChange(band));
 		};
 		const heavy = (event?: { last?: boolean }) => this._applyHeavyRenderLayoutChange(event);
 		const material = (event?: { last?: boolean }) => this._saveRenderMaterialChange(event);
+		const interactionStorage = () => {
+			this._normalizeConfig();
+			this.saveConfig();
+			this._chunkLayerControl?.refresh();
+			(options.gui as any)?.refresh?.();
+		};
 		this._chunkLayerControl = new ChunkLayerControl({
 			id: "grass",
 			title: "Grass Chunks",
@@ -771,6 +779,15 @@ export default class Grass extends Group {
 				{ band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("far") },
 			],
 			sections: [
+				{
+					id: "interaction_storage",
+					title: "Interaction Atlas (Карта следа)",
+					fields: [
+						{ id: "interaction_atlas_mode", label: "Atlas Update (Обновление)", model: interaction as unknown as Record<string, any>, key: "atlas_update_mode", kind: "select", options: { "Full Atlas": "full_atlas", "Dirty Chunks": "dirty_chunks" }, onChange: interactionStorage },
+						{ id: "interaction_window", label: "Trail Window, ch (Окно)", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
+						{ id: "interaction_resolution", label: "Atlas Resolution (Разрешение)", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
+					],
+				},
 				{
 					id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
 						{ id: "experimental", label: "N / M / F Layout (Три зоны)", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
@@ -1033,9 +1050,29 @@ export default class Grass extends Group {
 			},
 		}).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
+		interactionSpaceFolder.addInput(trail, 'atlas_update_mode', {
+			label: 'atlas mode',
+			options: {
+				'Full Atlas': "full_atlas",
+				'Dirty Chunks': "dirty_chunks",
+			},
+		}).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
-		addConfigDescriptionList({ folder: interactionSpaceFolder, expanded: false, items: GRASS_INTERACTION_INFO.space });
+		const interactionSpaceInfo = addConfigDescriptionList({
+			folder: interactionSpaceFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_INFO.space,
+			model: this._interactionField.debugState,
+			monitors: GRASS_INTERACTION_SPACE_MONITORS,
+			lazyMonitors: true,
+			includeGraphs: true,
+		});
+		const syncAtlasMetrics = () => {
+			this._interactionField.setAtlasMetricsEnabled(interactionSpaceInfo.expanded === true);
+		};
+		interactionSpaceInfo.on('fold', syncAtlasMetrics);
+		syncAtlasMetrics();
 		interactionShapeFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
@@ -2026,13 +2063,13 @@ export default class Grass extends Group {
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.position.copy(morphMesh.position);
 
-				const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
-				this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
-				this._flowOffset.copy(this._interactionRootOffset);
-			this.green_mat.uniforms.uInteractionRootOffset.value.copy(this._interactionRootOffset);
+		const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
+		this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
+		this._flowOffset.copy(this._interactionRootOffset);
+		this.green_mat.uniforms.uInteractionRootOffset.value.copy(this._interactionRootOffset);
 
-			if (this.config.tree.interaction.enabled) {
-				this._interactionField.update(
+		if (this.config.tree.interaction.enabled) {
+			this._interactionField.update(
 				renderer,
 				delta,
 				elapsed,
@@ -2042,36 +2079,37 @@ export default class Grass extends Group {
 				this.config.tree.interaction,
 				this.config.tree.h,
 			);
-			} else {
-				this._interactionField.reset();
-			}
+		} else {
+			this._interactionField.reset();
+		}
 
-			this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
-			const pulseIsland = this.config.tree.interaction.pulse.island;
-			const pulseSpreadEnabled = this.config.tree.interaction.enabled
-				&& pulseIsland.enabled;
-			if (pulseSpreadEnabled) {
-				const chunkWorld = Math.max(0.25, Number(morphMesh.worldField.chunkConfig.chunkSize) || 0.25);
-				this._pulseSpreadMaskWorldField = morphMesh.worldField;
-				this._pulseSpreadMaskChunkWorld = chunkWorld;
-				this._pulsePropagationField.update({
-					elapsed,
-					windowCenterX: this._interactionWindowFieldCenter.x,
-					windowCenterZ: this._interactionWindowFieldCenter.y,
-					windowSize: nextInteractionWidth,
-					chunkSize: chunkWorld,
-					samplesPerChunk: this.config.tree.camera_tiles.density_map.samples_per_chunk,
-					maskKey: this._getPulseSpreadMaskKey(morphMesh.worldField, chunkWorld),
-					pulseThreshold: this.config.tree.interaction.pulse.threshold,
-					pulseTravelTime: this.config.tree.interaction.pulse.travel_time,
-					seeds: this._interactionField.getPulseSeeds(),
-					config: pulseIsland,
-					sampleEffectiveDensity: this._samplePulseSpreadMask,
-				});
-			} else {
-				this._pulsePropagationField.reset();
-			}
-			this._interactionWindowCenter
+		this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
+		const pulseIsland = this.config.tree.interaction.pulse.island;
+		const pulseSpreadEnabled = this.config.tree.interaction.enabled
+			&& pulseIsland.enabled;
+		if (pulseSpreadEnabled) {
+			const chunkWorld = Math.max(0.25, Number(morphMesh.worldField.chunkConfig.chunkSize) || 0.25);
+			this._pulseSpreadMaskWorldField = morphMesh.worldField;
+			this._pulseSpreadMaskChunkWorld = chunkWorld;
+			this._pulsePropagationField.update({
+				elapsed,
+				windowCenterX: this._interactionWindowFieldCenter.x,
+				windowCenterZ: this._interactionWindowFieldCenter.y,
+				windowSize: nextInteractionWidth,
+				chunkSize: chunkWorld,
+				samplesPerChunk: this.config.tree.camera_tiles.density_map.samples_per_chunk,
+				maskKey: this._getPulseSpreadMaskKey(morphMesh.worldField, chunkWorld),
+				pulseThreshold: this.config.tree.interaction.pulse.threshold,
+				pulseTravelTime: this.config.tree.interaction.pulse.travel_time,
+				pulseSoftness: this.config.tree.interaction.pulse.softness,
+				seeds: this._interactionField.getPulseSeeds(),
+				config: pulseIsland,
+				sampleEffectiveDensity: this._samplePulseSpreadMask,
+			});
+		} else {
+			this._pulsePropagationField.reset();
+		}
+		this._interactionWindowCenter
 			.copy(this._interactionWindowFieldCenter)
 			.sub(this._meshFieldCenter);
 		this.green_mat.uniforms.uInteractionWindowCenter.value.copy(this._interactionWindowCenter);

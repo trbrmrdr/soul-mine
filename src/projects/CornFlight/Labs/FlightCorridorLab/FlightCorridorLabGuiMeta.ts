@@ -89,6 +89,7 @@ export const AIM_BOOST_INFO = [
     { name: "arrivalBlendDistance", label: "Длина захода", desc: "Расстояние выравнивания маршрута с касательной целевой планеты." },
     { name: "landingContinuationDistance", label: "Продолжение посадки", desc: "Длина будущей surface-дуги, задающей точную landing tangent." },
     { name: "protectedDistance", label: "Защищённый путь", desc: "Часть активного маршрута перед героем, которую macro-steering не может перестраивать." },
+    { name: "joinGuardDistance", label: "Защита стыка", desc: "Минимальный радиус продолжения текущего направления: внутри него новый маршрут не создаёт узлов и не меняет уже идущий spline." },
     { name: "routeEditResponse", label: "Плавность morph", desc: "Частота critically-damped morph только редактируемых control points будущего хвоста." },
     { name: "routeEditMaxPointSpeed", label: "Лимит morph", desc: "Максимальная world-space скорость одной control point; не позволяет будущей трубе дёрнуться." },
     { name: "Route Preview", label: "Маршрут Q", desc: "Начинается из текущей позиции и касательной скорости героя.", legend: FLIGHT_CORRIDOR_ROUTE_PREVIEW_LEGEND },
@@ -119,6 +120,7 @@ export const OPEN_SPACE_INFO = [
 
 export const CAMERA_PROFILE_INFO = [
     { name: "distance", label: "Дистанция", desc: "Продольное расстояние камеры от героя в этом игровом состоянии." },
+    { name: "maxHeroRadius", label: "Максимальный радиус от героя", desc: "Жёсткий предел расстояния от камеры до героя после overview, сглаживания и safety-коррекции; камера не может выйти за эту сферу." },
     { name: "height", label: "Высота", desc: "Смещение камеры вдоль локального up текущего маршрута или поверхности." },
     { name: "lateral", label: "Боковое смещение", desc: "Смещение вдоль локального right для бокового или 2.5D ракурса." },
     { name: "lookAhead", label: "Упреждение", desc: "Сдвиг focus вперёд по направлению движения героя." },

@@ -13,9 +13,10 @@ import {
 import {
     addChunkWindowBandGui,
     type ChunkWindowBandDefinition,
+    type ChunkWindowDimensions,
 } from "./ChunkWindowGui";
 
-export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind";
+export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
 
 export type ChunkLayerField = {
     id: string;
@@ -93,6 +94,13 @@ export type ChunkLayerSnapshot = {
     enabled: boolean;
     debug: boolean;
     windows: Record<string, number>;
+    dimensions?: Record<string, ChunkWindowDimensions>;
+    windowBands?: Record<string, {
+        min: number;
+        max: number;
+        step: number;
+        dimensions: ChunkWindowDimensions;
+    }>;
     values: Record<string, string | number | boolean>;
     quickFields: Array<{
         id: string;
@@ -170,7 +178,7 @@ export class ChunkLayerControl {
 
         if (definition.bands.length > 0) {
             addLabeledSectionBlade({ folder, title: "Window Bands (Зоны окна)", accent: definition.accent });
-            const bands = addChunkWindowBandGui(folder, definition.bands);
+            const bands = addChunkWindowBandGui(folder, this._resolveBandDimensions(definition.bands));
             this._refreshers.add(bands.refresh);
         }
 
@@ -183,7 +191,7 @@ export class ChunkLayerControl {
             const advanced = folder.addFolder({ title: "Advanced (Дополнительно)", expanded: false });
             if ((definition.advancedBands?.length ?? 0) > 0) {
                 addLabeledSectionBlade({ folder: advanced, title: "Preload Window (Предзагрузка)", accent: definition.accent });
-                const bands = addChunkWindowBandGui(advanced, definition.advancedBands!);
+                const bands = addChunkWindowBandGui(advanced, this._resolveBandDimensions(definition.advancedBands!));
                 this._refreshers.add(bands.refresh);
             }
             advancedSections.forEach((section) => this._addSection(advanced, section, definition.accent));
@@ -196,8 +204,17 @@ export class ChunkLayerControl {
     snapshot(): ChunkLayerSnapshot {
         const definition = this.definition;
         const windows: Record<string, number> = {};
+        const dimensions: Record<string, ChunkWindowDimensions> = {};
+        const windowBands: NonNullable<ChunkLayerSnapshot["windowBands"]> = {};
         [...definition.bands, ...(definition.advancedBands ?? [])].forEach((band) => {
             windows[band.band] = band.getOuterWindow();
+            dimensions[band.band] = this._getBandDimensions(band);
+            windowBands[band.band] = {
+                min: band.min,
+                max: band.max,
+                step: band.step ?? 2,
+                dimensions: this._getBandDimensions(band),
+            };
         });
         const values: Record<string, string | number | boolean> = {};
         const quickFields: ChunkLayerSnapshot["quickFields"] = [];
@@ -227,6 +244,8 @@ export class ChunkLayerControl {
             enabled: definition.enabled.model[definition.enabled.key] === true,
             debug: definition.debug.model[definition.debug.key] === true,
             windows,
+            dimensions,
+            windowBands,
             values,
             quickFields,
         };
@@ -272,6 +291,21 @@ export class ChunkLayerControl {
 
     refresh() {
         this._refreshers.forEach((refresh) => refresh());
+    }
+
+    private _getBandDimensions(band: ChunkWindowBandDefinition): ChunkWindowDimensions {
+        if (band.dimensions != null) return band.dimensions;
+        if (this.definition.id === "islands") return 3;
+        if (this.definition.id === "wind" && band.band !== "active") return 3;
+        return 2;
+    }
+
+    private _resolveBandDimensions(
+        bands: readonly ChunkWindowBandDefinition[],
+    ): readonly ChunkWindowBandDefinition[] {
+        return bands.map((band) => band.dimensions == null
+            ? { ...band, dimensions: this._getBandDimensions(band) }
+            : band);
     }
 
     private _addSection(folder: FolderApi, section: ChunkLayerSection, accent: string) {

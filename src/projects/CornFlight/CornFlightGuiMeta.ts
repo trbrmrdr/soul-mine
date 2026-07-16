@@ -3,8 +3,13 @@ import type { ConfigDescriptionItem, MonitorListItem } from "../../base/tweakpan
 export const CORN_FLIGHT_GUI_ACCENT = "#f25346";
 
 export const PROJECT_INFO: ConfigDescriptionItem[] = [
-    { name: "Planetary", desc: "Экспериментальная вариация с полными планетами и перелётами. Classic сохраняется отдельным приложением и не меняется вместе с этой сценой." },
+    { name: "Planetary", desc: "Режим единого проекта с полными планетами и перелётами. Classic и Planetary используют один launcher-entry, но сохраняют раздельные настройки своих сцен." },
     { name: "↺", desc: "Сбрасывает только текущую группу. Кнопка в заголовке всего Pane возвращает проект к штатным значениям." },
+];
+
+export const PROJECT_VARIANT_INFO: ConfigDescriptionItem[] = [
+    { name: "variant", desc: "Выбирает Classic или Planetary внутри одного проекта «Полёт туда». Изменение сохраняется до перезапуска сцены и применяется через общий launcher transition." },
+    { name: "relaunch", desc: "Переключение варианта пересоздаёт активную сцену: WebGL-ресурсы старого режима освобождаются, а launcher удерживает переход до готовности нового кадра." },
 ];
 
 export const FLIGHT_MODES_INFO: ConfigDescriptionItem[] = [
@@ -23,7 +28,7 @@ export const CHASE_MODE_INFO: ConfigDescriptionItem[] = [
 
 export const CLASSIC_PROJECT_INFO: ConfigDescriptionItem[] = [
     { name: "Classic · как было", desc: "Эталонная вариация по The Aviator: цилиндрическое море, кольцо облаков, исходная камера и плоская орбита бонусов." },
-    { name: "Изоляция", desc: "Classic использует отдельный storage-конфиг. Настройки Planetary не меняют море, небо и раскладку Classic." },
+    { name: "Изоляция", desc: "Classic использует отдельный scene-конфиг внутри единого проекта. Настройки Planetary не меняют море, небо и раскладку Classic." },
     { name: "↺", desc: "Сбрасывает текущую группу к классическим значениям без перезапуска приложения." },
 ];
 

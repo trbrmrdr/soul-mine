@@ -4,17 +4,20 @@ import * as THREE from 'three';
 import type { BaseApp } from "./base/BaseApp";
 import { installDevRafShimFromQuery } from "./helper/DevRafShim";
 import S from "./helper/S_Cookies";
+import SS from "./helper/SS_localStorage";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
 import {
     PROJECT_DEFINITIONS,
     getProjectDefinition,
     loadProjectApp,
 } from "./projects/ProjectRegistry";
+import { resolveSoulmineLoaderPresentation } from "./base/loader/SoulmineLoaderConfig";
 import {
-    applySoulmineLoaderConfigToDocument,
-    createSoulmineLoaderConfig,
-    type SoulmineLoaderConfig,
-} from "./base/loader/SoulmineLoaderConfig";
+    LAUNCHER_RUNTIME_PORT_VERSION,
+    type LauncherProjectRelaunchRequest,
+    type ProjectLaunchContext,
+} from "./base/launcher/LauncherRuntimePort";
+import { LauncherRuntimeController } from "./launcher/LauncherRuntimeController";
 
 //@ts-ignore
 window.THREE = THREE;
@@ -24,16 +27,14 @@ registerLauncherAssetCache();
 
 window['apps'] = {};
 
+const launcherRuntime = new LauncherRuntimeController();
+
 const div_root_proj = document.querySelector(".projects") as HTMLElement;
 const div_root_btns = document.querySelector(".buttons-proj") as HTMLElement;
 const appKeys = PROJECT_DEFINITIONS.map((definition) => definition.name);
 
-let transitionCanvas: HTMLCanvasElement | null = null;
-let transitionHideTm: number | null = null;
 let switchingProject = false;
 let switchToken = 0;
-let activeLoaderConfig = createSoulmineLoaderConfig();
-let activeLoaderPresentation = applySoulmineLoaderConfigToDocument(activeLoaderConfig);
 
 function registerLauncherAssetCache() {
     if (!("serviceWorker" in navigator)) return;
@@ -50,118 +51,6 @@ function registerLauncherAssetCache() {
     }).catch((error) => {
         console.warn("[Soulmine] Не удалось подключить Service Worker cache.", error);
     });
-}
-
-function applyProjectLoaderConfig(application: BaseApp | null | undefined) {
-    const projectConfig = application?.options?.base?.loader as Partial<SoulmineLoaderConfig> | undefined;
-    activeLoaderConfig = createSoulmineLoaderConfig(projectConfig ?? activeLoaderConfig);
-    activeLoaderPresentation = applySoulmineLoaderConfigToDocument(activeLoaderConfig);
-}
-
-function getTransitionCanvas() {
-    if (transitionCanvas) return transitionCanvas;
-
-    transitionCanvas = document.createElement('canvas');
-    transitionCanvas.className = 'project-switch-overlay';
-    document.body.appendChild(transitionCanvas);
-    return transitionCanvas;
-}
-
-function showCanvasTransition(sourceCanvas: HTMLCanvasElement | null) {
-    if (!(sourceCanvas instanceof HTMLCanvasElement)) return;
-
-    try {
-        const overlay = getTransitionCanvas();
-        const ctx = overlay.getContext('2d', { alpha: true });
-        if (!ctx) return;
-
-        const width = Math.max(window.innerWidth, 1);
-        const height = Math.max(window.innerHeight, 1);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-        overlay.width = Math.max(1, Math.floor(width * dpr));
-        overlay.height = Math.max(1, Math.floor(height * dpr));
-        overlay.style.width = `${width}px`;
-        overlay.style.height = `${height}px`;
-
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(sourceCanvas, 0, 0, width, height);
-
-        if (transitionHideTm != null) {
-            clearTimeout(transitionHideTm);
-            transitionHideTm = null;
-        }
-
-        overlay.classList.remove('fade-out');
-        overlay.classList.add('show');
-        overlay.dataset.effect = resolveProjectTransitionEffect();
-    } catch (ex) {
-        console.log(ex);
-    }
-}
-
-function hideCanvasTransition() {
-    if (!transitionCanvas) return;
-
-    const overlay = transitionCanvas;
-    if (transitionHideTm != null) {
-        clearTimeout(transitionHideTm);
-    }
-
-    const adapterResult = runProjectTransitionAdapter(overlay);
-    if (!adapterResult.handled) overlay.classList.add('fade-out');
-    const hideDurationMs = adapterResult.durationMs;
-    transitionHideTm = window.setTimeout(() => {
-        const ctx = overlay.getContext('2d');
-        ctx?.clearRect(0, 0, overlay.width, overlay.height);
-        overlay.classList.remove('show');
-        overlay.classList.remove('fade-out');
-        transitionHideTm = null;
-    }, hideDurationMs);
-}
-
-function runProjectTransitionAdapter(overlay: HTMLCanvasElement) {
-    const fallback = {
-        handled: false,
-        durationMs: activeLoaderPresentation.fadeDurationMs,
-    };
-    if (overlay.dataset.effect !== "wind-dissolve") return fallback;
-
-    const adapter = (window as any).SoulmineProjectTransitionEffects?.windDissolve;
-    if (typeof adapter !== "function") return fallback;
-    try {
-        const result = adapter({
-            snapshotCanvas: overlay,
-            durationMs: activeLoaderConfig.transition.windDissolve.lifetimeMs,
-            speed: activeLoaderConfig.transition.windDissolve.speed,
-            color: activeLoaderConfig.transition.windDissolve.color,
-            fadeEasing: activeLoaderPresentation.fadeEasing,
-        });
-        const handled = result === true || (result && result.handled === true);
-        const requestedDuration = Number(result?.durationMs);
-        return {
-            handled,
-            durationMs: handled && Number.isFinite(requestedDuration)
-                ? Math.max(16, requestedDuration)
-                : handled
-                    ? activeLoaderConfig.transition.windDissolve.lifetimeMs
-                    : fallback.durationMs,
-        };
-    } catch (error) {
-        console.warn("[ProjectLoader] Wind dissolve adapter завершился с ошибкой; используется fade.", error);
-        return fallback;
-    }
-}
-
-function resolveProjectTransitionEffect() {
-    const requested = activeLoaderPresentation.transitionMode;
-    const windConfig = activeLoaderConfig.transition.windDissolve;
-    const adapter = (window as any).SoulmineProjectTransitionEffects?.windDissolve;
-    if (requested === "wind-dissolve" && windConfig.enabled && typeof adapter === "function") {
-        return "wind-dissolve";
-    }
-    return "fade";
 }
 
 function applyAppTheme(application: BaseApp | null | undefined) {
@@ -187,7 +76,41 @@ function applyAppTheme(application: BaseApp | null | undefined) {
     document.body.style.scrollbarDarkshadowColor = application.scrollColor;
 }
 
+function formatRuntimeError(error: unknown) {
+    if (error instanceof Error) {
+        return `${error.name}: ${error.message}${error.stack ? `\n${error.stack}` : ""}`;
+    }
+    if (error && typeof error === "object") {
+        const value = error as Record<string, unknown>;
+        const name = String(value.name || (error as any).constructor?.name || "Object");
+        const message = String(value.message || value.code || "");
+        const stack = typeof value.stack === "string" ? value.stack : "";
+        if (message || stack) return `${name}: ${message}${stack ? `\n${stack}` : ""}`;
+        try {
+            return `${name}: ${JSON.stringify(error, Object.getOwnPropertyNames(error))}`;
+        } catch (serializationError) {
+            return `${name}: ${String(error)}`;
+        }
+    }
+    return String(error);
+}
+
 const START_PROJECT_NAME = "Sun-Flye";
+const CORN_FLIGHT_PROJECT_NAME = "Полёт туда";
+const CORN_FLIGHT_PROJECT_CONFIG_STORAGE_KEY = "Corn-Flight-corn_flight_project_config_v1";
+const LEGACY_CORN_FLIGHT_VARIANTS: Record<string, "classic" | "planetary"> = {
+    "полёт туда · classic": "classic",
+    "полёт туда · planetary": "planetary",
+};
+
+function normalizeStoredProjectName(rawName: string | null | undefined) {
+    const name = String(rawName || "").trim();
+    const variant = LEGACY_CORN_FLIGHT_VARIANTS[name.toLowerCase()];
+    if (!variant) return name;
+    SS.Set(CORN_FLIGHT_PROJECT_CONFIG_STORAGE_KEY, { variant });
+    return CORN_FLIGHT_PROJECT_NAME;
+}
+
 // var name_ruun_proj = window['apps'][START_PROJECT_NAME]
 //     ? START_PROJECT_NAME
 //     : S.Get("name_ruun_proj", appKeys[0] || "Letaiz");
@@ -196,16 +119,23 @@ function getProjectNameFromUrl() {
     const rawName = params.get("project") || params.get("app");
     if (!rawName) return null;
 
-    const normalizedName = rawName.trim().toLowerCase();
+    const normalizedName = normalizeStoredProjectName(rawName).toLowerCase();
     return appKeys.find((key) => key.toLowerCase() === normalizedName) || null;
 }
 
 const urlProjectName = getProjectNameFromUrl();
-var name_ruun_proj = urlProjectName || S.Get("name_ruun_proj", START_PROJECT_NAME);
+var name_ruun_proj = urlProjectName
+    || normalizeStoredProjectName(S.Get("name_ruun_proj", START_PROJECT_NAME));
+if (name_ruun_proj === CORN_FLIGHT_PROJECT_NAME) S.Set("name_ruun_proj", name_ruun_proj);
 if (urlProjectName) {
     S.Set("name_ruun_proj", urlProjectName);
 }
 
+
+type ProjectStartOptions = {
+    relaunch?: boolean;
+    forceBundleReload?: boolean;
+};
 
 class BtnProj {
     name = "";
@@ -237,15 +167,17 @@ class BtnProj {
         this.proc = false;
     }
 
-    async start() {
-        if (this.proc || curr === this || !this.canvas) return;
+    async start(options: ProjectStartOptions = {}): Promise<boolean> {
+        if (this.proc || (!options.relaunch && curr === this) || !this.canvas) return false;
         const localSwitchToken = ++switchToken;
+        const previousProject = curr;
+        let previousProjectStopped = false;
 
         this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`);
 
         if (this.name == "ShadowFluid") {
             window.location.href = '/shadow_fluid/';
-            return;
+            return false;
         }
 
         this.proc = true;
@@ -253,10 +185,9 @@ class BtnProj {
 
         let hasLoaderSignal = false;
         let finished = false;
-
-        applyProjectLoaderConfig(curr?.application);
-        showCanvasTransition(curr?.canvas || null);
         const definition = getProjectDefinition(this.name);
+        applyProjectLoaderTheme(definition);
+        await launcherRuntime.beginProjectSwitch();
         showProjectLoader({
             title: this.name,
             status: "Подготовка проекта…",
@@ -265,14 +196,50 @@ class BtnProj {
         });
 
         try {
+            let finalizeStarted = false;
+            let resolveReady: (value: boolean) => void = () => undefined;
+            const ready = new Promise<boolean>((resolve) => {
+                resolveReady = resolve;
+            });
+            const finalizeReady = () => {
+                if (finalizeStarted) return;
+                finalizeStarted = true;
+                Promise.resolve().then(async () => {
+                    if (localSwitchToken !== switchToken || curr !== this || !this.application) {
+                        resolveReady(false);
+                        return;
+                    }
+                    this.proc = false;
+                    updateProjectLoader({
+                        status: "Проект готов",
+                        meta: "Стабильный кадр подготовлен",
+                        progress: 1,
+                    });
+                    setProjectLoaderPhase("background");
+                    try {
+                        await launcherRuntime.completeProjectSwitch(() => hideProjectLoader(180));
+                        finished = true;
+                        switchingProject = false;
+                        resolveReady(true);
+                    } catch (error) {
+                        launcherRuntime.abortProjectSwitch();
+                        switchingProject = false;
+                        showProjectLoaderError(this.name, error);
+                        resolveReady(false);
+                    }
+                });
+            };
+
             updateProjectLoader({
                 status: definition?.bundleUrl ? "Загрузка кода проекта…" : "Подключение встроенного проекта…",
                 progress: 0.2,
             });
-            const AppConstructor = await loadProjectApp(this.name);
+            const AppConstructor = await loadProjectApp(this.name, {
+                forceReload: options.forceBundleReload === true,
+            });
             if (localSwitchToken !== switchToken) {
                 this.proc = false;
-                return;
+                return false;
             }
             updateProjectLoader({
                 status: "Код проекта загружен",
@@ -280,6 +247,7 @@ class BtnProj {
                 progress: 0.48,
             });
             curr?.stop();
+            previousProjectStopped = Boolean(previousProject);
             this.projHtmlEl.style.display = "";
 
             const click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas;
@@ -287,6 +255,13 @@ class BtnProj {
                 status: "Создание WebGL-сцены…",
                 progress: 0.62,
             });
+            const launchContext: ProjectLaunchContext = {
+                version: LAUNCHER_RUNTIME_PORT_VERSION,
+                projectId: definition?.id || this.name,
+                projectName: this.name,
+                bundleUrl: definition?.bundleUrl || null,
+                launcherRuntime,
+            };
             this.application = new AppConstructor(click_div, this.canvas, (isFinish, process, canvas) => {
                 if (localSwitchToken !== switchToken) return;
 
@@ -297,6 +272,7 @@ class BtnProj {
                     this.canvas.parentElement.appendChild(canvas);
                     this.canvas.parentElement.removeChild(this.canvas);
                     this.canvas = canvas;
+                    launcherRuntime.updateActiveProjectCanvas(this.canvas);
                 }
 
                 const numericProgress = Number(process);
@@ -313,25 +289,33 @@ class BtnProj {
                 }
 
                 if (isFinish === true) {
-                    finished = true;
-                    this.proc = false;
-                    switchingProject = false;
-                    updateProjectLoader({
-                        status: "Проект готов",
-                        meta: "Запуск render loop",
-                        progress: 1,
-                    });
-                    setProjectLoaderPhase("background");
-                    hideProjectLoader(180);
-                    hideCanvasTransition();
+                    finalizeReady();
                 }
-            });
+            }, launchContext);
 
-            applyProjectLoaderConfig(this.application);
             applyAppTheme(this.application);
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
             this.div_btn?.classList.add("sel");
             curr = this;
+            launcherRuntime.setActiveProject({
+                projectId: definition?.id || this.name,
+                projectName: this.name,
+                bundleUrl: definition?.bundleUrl || null,
+                canvas: this.canvas,
+                captureFrameAndPause: async (reason: string) => {
+                    const application = this.application;
+                    if (!application) throw new Error(`Project is not active: ${this.name}`);
+                    const capture = await application.captureNextRenderFrameAndPause(
+                        reason,
+                        (canvas) => launcherRuntime.captureCanvas(canvas),
+                    );
+                    return { snapshot: capture.value, release: capture.release };
+                },
+                relaunch: (request: LauncherProjectRelaunchRequest) => this.start({
+                    relaunch: true,
+                    forceBundleReload: request.reason !== "variant-change",
+                }),
+            });
 
             window.setTimeout(() => {
                 if (localSwitchToken !== switchToken || curr !== this) return;
@@ -344,9 +328,7 @@ class BtnProj {
                         meta: "Loader callback не используется этим проектом",
                         progress: 1,
                     });
-                    setProjectLoaderPhase("background");
-                    hideProjectLoader(220);
-                    hideCanvasTransition();
+                    finalizeReady();
                     return;
                 }
 
@@ -355,14 +337,22 @@ class BtnProj {
                     switchingProject = false;
                 }
             }, 120);
+            return await ready;
         } catch (ex) {
-            hideCanvasTransition();
+            launcherRuntime.abortProjectSwitch();
             showProjectLoaderError(this.name, ex);
-            console.error(`[ProjectLoader] ${this.name}`, ex);
-            curr = null;
+            const errorDetails = formatRuntimeError(ex);
+            console.error(`[ProjectLoader] ${this.name}: ${errorDetails}`);
+            if (previousProjectStopped) {
+                curr = null;
+                launcherRuntime.clearActiveProject();
+            } else {
+                curr = previousProject;
+            }
             switchingProject = false;
             this.proc = false;
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
+            return false;
         }
     }
 }
@@ -401,8 +391,20 @@ type ProjectLoaderView = {
 
 let projectLoaderHideTimer: number | null = null;
 let projectLoaderShowTimer: number | null = null;
-let projectLoaderShownAt = 0;
+let projectLoaderShownAt = document.getElementById("loader")?.classList.contains("show")
+    ? Date.now()
+    : 0;
 const PROJECT_LOADER_SHOW_DELAY_MS = 180;
+
+function applyProjectLoaderTheme(definition: ReturnType<typeof getProjectDefinition>) {
+    const start = definition?.loaderAccent || "#bfe9e7";
+    const end = definition?.loaderAccentEnd || start;
+    document.documentElement.style.setProperty("--soulmine-loader-accent", start);
+    document.documentElement.style.setProperty("--soulmine-loader-accent-end", end);
+    document.getElementById("loader-gradient-start")?.setAttribute("stop-color", start);
+    document.getElementById("loader-gradient-middle")?.setAttribute("stop-color", start);
+    document.getElementById("loader-gradient-end")?.setAttribute("stop-color", end);
+}
 
 function getProjectLoaderElements() {
     return {
@@ -459,38 +461,59 @@ function showProjectLoader(view: ProjectLoaderView) {
     setProjectLoaderPhase("critical");
     if (elements.retry) elements.retry.onclick = null;
     updateProjectLoader(view);
-    if (elements.root.classList.contains("show") || projectLoaderShowTimer != null) return;
+    if (elements.root.classList.contains("show")) {
+        elements.root.style.display = "flex";
+        if (projectLoaderShownAt <= 0) projectLoaderShownAt = Date.now();
+        return;
+    }
+    if (projectLoaderShowTimer != null) return;
     elements.root.style.display = "none";
     projectLoaderShowTimer = window.setTimeout(revealProjectLoader, PROJECT_LOADER_SHOW_DELAY_MS);
 }
 
 function hideProjectLoader(delay = 0) {
-    if (projectLoaderHideTimer != null) clearTimeout(projectLoaderHideTimer);
-    if (projectLoaderShowTimer != null) {
-        clearTimeout(projectLoaderShowTimer);
-        projectLoaderShowTimer = null;
-        const elements = getProjectLoaderElements();
-        if (elements.root) {
-            elements.root.style.display = "none";
-            elements.root.classList.remove("show", "hide", "loader-complete");
-        }
-        projectLoaderShownAt = 0;
-        return;
-    }
-    if (projectLoaderShownAt <= 0) return;
-    const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
-    const minimumDelay = Math.max(0, activeLoaderPresentation.criticalMinimumVisibleMs - visibleFor);
-    projectLoaderHideTimer = window.setTimeout(() => {
-        const elements = getProjectLoaderElements();
-        if (!elements.root || elements.root.classList.contains("loader-error")) return;
-        elements.root.classList.remove("show");
-        elements.root.classList.add("hide");
-        window.setTimeout(() => {
-            if (!elements.root?.classList.contains("show")) elements.root.style.display = "none";
+    const activeLoaderPresentation = resolveSoulmineLoaderPresentation(
+        launcherRuntime.getSnapshot().config.loader as any,
+    );
+    return new Promise<void>((resolve) => {
+        if (projectLoaderHideTimer != null) clearTimeout(projectLoaderHideTimer);
+        if (projectLoaderShowTimer != null) {
+            clearTimeout(projectLoaderShowTimer);
+            projectLoaderShowTimer = null;
+            const elements = getProjectLoaderElements();
+            if (elements.root) {
+                elements.root.style.display = "none";
+                elements.root.classList.remove("show", "hide", "loader-complete");
+                delete elements.root.dataset.initial;
+            }
             projectLoaderShownAt = 0;
-        }, activeLoaderPresentation.fadeDurationMs);
-        projectLoaderHideTimer = null;
-    }, Math.max(0, delay, minimumDelay));
+            resolve();
+            return;
+        }
+        if (projectLoaderShownAt <= 0) {
+            resolve();
+            return;
+        }
+        const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
+        const minimumDelay = Math.max(0, activeLoaderPresentation.criticalMinimumVisibleMs - visibleFor);
+        projectLoaderHideTimer = window.setTimeout(() => {
+            const elements = getProjectLoaderElements();
+            if (!elements.root || elements.root.classList.contains("loader-error")) {
+                projectLoaderHideTimer = null;
+                resolve();
+                return;
+            }
+            elements.root.classList.remove("show");
+            elements.root.classList.add("hide");
+            window.setTimeout(() => {
+                if (!elements.root?.classList.contains("show")) elements.root.style.display = "none";
+                if (elements.root) delete elements.root.dataset.initial;
+                projectLoaderShownAt = 0;
+                resolve();
+            }, activeLoaderPresentation.fadeDurationMs);
+            projectLoaderHideTimer = null;
+        }, Math.max(0, delay, minimumDelay));
+    });
 }
 
 function showProjectLoaderError(projectName: string, error: unknown) {

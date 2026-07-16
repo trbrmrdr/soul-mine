@@ -97,10 +97,12 @@ owner-флаг означает выключенную карту, а не ош�
   долю проявленных roots, прозрачность — готовность streamed edge. Карта не создаёт
   дополнительную геометрию и доступна только при активном Grass Camera Tile renderer.
 - `Grass Contact Trail` читает production trail atlas: применённый trail, сохранённый
-  pressure, fresh-contact и короткий локальный Pressure Pulse. Она не включает Island.
+  pressure, fresh-contact и короткий локальный Pressure Pulse. Поверх карты рисуются
+  фактическое trail-окно, границы его WorldField-чанков и текущий contact radius. Она не включает Island.
 - `Grass Island Influence` читает production propagation field и ту же effective
   Density × Ground Mask. Debug reachable-компонента существует только при включённом
-  owner `D`; выключенный Island освобождает production texture/arrays.
+  owner `D`; поверх карты рисуются propagation-чанки, seed и radius. Active-яркость
+  усредняет тот же tip-to-base fill, который читает shader. Выключенный Island освобождает production texture/arrays.
 - `Surface Object Records` обходит существующие retained chunk records и их реальные
   generation points без второго sampler или второй карты материала.
 - `Tree LOD Records` показывает фактические Near/Mid/Far/Preload records и candidates

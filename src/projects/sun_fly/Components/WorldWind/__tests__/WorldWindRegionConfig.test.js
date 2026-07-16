@@ -38,6 +38,28 @@ test("fresh defaults enable canonical World Regions v1 layout", () => {
         far_window: 7,
         preload_window: 9,
     });
+    assert.equal(config.region_grid.debug.show_focus_cell, true);
+    assert.equal(config.region_grid.debug.show_residency_cells, true);
+    assert.equal(config.region_grid.debug.show_residency, true);
+    assert.equal(config.region_grid.debug.sample_color_by, "region");
+    assert.equal(config.region_grid.debug.depth_mode, "scene");
+    assert.equal(config.debug.scene_scope, "slice");
+});
+
+test("stored particle appearance stays unchanged until sample coloring is explicitly saved", () => {
+    const config = normalizeWorldWindConfig({
+        schema_version: 8,
+        visualization: {
+            enabled: true,
+            color_low: "#123456",
+            color_high: "#abcdef",
+        },
+        region_grid: { debug: {} },
+    });
+
+    assert.equal(config.visualization.color_low, "#123456");
+    assert.equal(config.visualization.color_high, "#abcdef");
+    assert.equal(config.region_grid.debug.sample_color_by, "appearance");
 });
 
 test("pre-v8 save with an existing visualization remains legacy", () => {
@@ -112,6 +134,47 @@ test("bounded XZ extents use the same odd 1..255 contract as TwinPeek", () => {
     assert.equal(config.region_grid.regions.ground.size_cells_z, 13);
 });
 
+test("unified debug fields normalize enums and migrate the legacy residency flag", () => {
+    const legacy = normalizeWorldWindConfig({
+        schema_version: 8,
+        visualization: { layout_mode: "world_regions_v1" },
+        region_grid: {
+            debug: {
+                show_residency: false,
+                sample_color_by: "physical_domain",
+                depth_mode: "depth_aware",
+            },
+        },
+        debug: { scene_scope: "all_regions" },
+    });
+
+    assert.equal(legacy.region_grid.debug.show_residency_cells, false);
+    assert.equal(legacy.region_grid.debug.show_residency, false);
+    assert.equal(legacy.region_grid.debug.sample_color_by, "physical_domain");
+    assert.equal(legacy.region_grid.debug.depth_mode, "depth_aware");
+    assert.equal(legacy.debug.scene_scope, "all_regions");
+
+    const canonical = normalizeWorldWindConfig({
+        schema_version: 8,
+        visualization: { layout_mode: "world_regions_v1" },
+        region_grid: {
+            debug: {
+                show_residency_cells: true,
+                show_residency: false,
+                sample_color_by: "unknown",
+                depth_mode: "unknown",
+            },
+        },
+        debug: { scene_scope: "unknown" },
+    });
+
+    assert.equal(canonical.region_grid.debug.show_residency_cells, true);
+    assert.equal(canonical.region_grid.debug.show_residency, true);
+    assert.equal(canonical.region_grid.debug.sample_color_by, "region");
+    assert.equal(canonical.region_grid.debug.depth_mode, "scene");
+    assert.equal(canonical.debug.scene_scope, "slice");
+});
+
 test("in-place apply preserves every object bound by TwinPeek", () => {
     const target = createWorldWindConfig();
     const refs = {
@@ -123,6 +186,7 @@ test("in-place apply preserves every object bound by TwinPeek", () => {
         sky: target.region_grid.regions.sky,
         residency: target.region_grid.residency,
         debug: target.region_grid.debug,
+        sceneDebug: target.debug,
     };
 
     applyWorldWindConfigInPlace(target, {
@@ -140,8 +204,15 @@ test("in-place apply preserves every object bound by TwinPeek", () => {
                 far_window: 11,
                 preload_window: 13,
             },
-            debug: { selected_region: "sky" },
+            debug: {
+                selected_region: "sky",
+                show_focus_cell: false,
+                show_residency_cells: false,
+                sample_color_by: "density",
+                depth_mode: "xray",
+            },
         },
+        debug: { scene_scope: "resident_cells" },
     });
 
     assert.equal(target.visualization, refs.visualization);
@@ -152,7 +223,14 @@ test("in-place apply preserves every object bound by TwinPeek", () => {
     assert.equal(target.region_grid.regions.sky, refs.sky);
     assert.equal(target.region_grid.residency, refs.residency);
     assert.equal(target.region_grid.debug, refs.debug);
+    assert.equal(target.debug, refs.sceneDebug);
     assert.equal(target.region_grid.regions.ground.base_cell_y, -4);
     assert.equal(target.region_grid.regions.sky.height_cells, 6);
     assert.equal(target.region_grid.debug.selected_region, "sky");
+    assert.equal(target.region_grid.debug.show_focus_cell, false);
+    assert.equal(target.region_grid.debug.show_residency_cells, false);
+    assert.equal(target.region_grid.debug.show_residency, false);
+    assert.equal(target.region_grid.debug.sample_color_by, "density");
+    assert.equal(target.region_grid.debug.depth_mode, "xray");
+    assert.equal(target.debug.scene_scope, "resident_cells");
 });

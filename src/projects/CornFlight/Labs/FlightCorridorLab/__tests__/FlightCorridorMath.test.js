@@ -65,6 +65,7 @@ const ROUTE_SETTINGS = {
     aimVertical: 90,
     boostDistance: 140,
     protectedDistance: 24,
+    joinGuardDistance: 0,
 };
 
 function assertNear(actual, expected, epsilon = 1e-6, label = "value") {
@@ -78,6 +79,11 @@ function assertVectorNear(actual, expected, epsilon = 1e-6, label = "vector") {
     assertNear(actual.x, expected.x, epsilon, `${label}.x`);
     assertNear(actual.y, expected.y, epsilon, `${label}.y`);
     assertNear(actual.z, expected.z, epsilon, `${label}.z`);
+}
+
+function smootherstep01(value) {
+    const t = THREE.MathUtils.clamp(value, 0, 1);
+    return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
 function copyControlPoints(route) {
@@ -396,6 +402,116 @@ test("CameraShotEvaluator строит точную hero-relative chase pose", (
     assertVectorNear(secondRaw.lookAt, raw.lookAt, 1e-6, "framingWeight=0 lookAt");
 });
 
+test("CameraShotEvaluator ограничивает overview радиусом героя и не уводит focus к планетам", () => {
+    const evaluator = new CorridorCameraShotEvaluator();
+    const raw = createCorridorCameraPose();
+    const safe = createCorridorCameraPose();
+    const hero = new THREE.Vector3(40, 10, -20);
+    const input = createCameraInput({
+        mode: "aim",
+        frame: {
+            position: hero,
+            tangent: new THREE.Vector3(0, 0, 1),
+            up: new THREE.Vector3(0, 1, 0),
+        },
+        profile: createCameraProfile({
+            distance: 1600,
+            height: 480,
+            lateral: 720,
+            lookAhead: 60,
+            heroFramingRadius: 25,
+            maxHeroRadius: 140,
+        }),
+        sourcePlanet: { center: new THREE.Vector3(-4000, 0, 0), radius: 800 },
+        targetPlanet: { center: new THREE.Vector3(5200, 900, 600), radius: 1200 },
+        framingWeight: 1,
+        safety: { enabled: false },
+    });
+
+    evaluator.evaluate(input, raw, safe, new CorridorCameraSafetyResult());
+    assert.ok(raw.position.distanceTo(hero) <= 140 + 1e-6);
+    assert.ok(safe.position.distanceTo(hero) <= 140 + 1e-6);
+    assertVectorNear(
+        raw.lookAt,
+        new THREE.Vector3(40, 10, 40),
+        1e-6,
+        "overview hero-relative lookAt",
+    );
+    assert.ok(raw.lookAt.distanceTo(hero) <= 60 + 25 + 1e-6);
+});
+
+test("CameraShotEvaluator ограничивает каждую planet-safety candidate hero-радиусом", () => {
+    const evaluator = new CorridorCameraShotEvaluator();
+    const raw = createCorridorCameraPose();
+    const safe = createCorridorCameraPose();
+    const result = new CorridorCameraSafetyResult();
+    const hero = new THREE.Vector3(0, 0, 70);
+    const input = createCameraInput({
+        frame: {
+            position: hero,
+            tangent: new THREE.Vector3(0, 0, 1),
+            up: new THREE.Vector3(0, 1, 0),
+        },
+        profile: createCameraProfile({
+            distance: 170,
+            height: 0,
+            lateral: 0,
+            maxHeroRadius: 180,
+        }),
+        sourcePlanet: { center: new THREE.Vector3(0, 0, 0), radius: 50 },
+        targetPlanet: { center: new THREE.Vector3(200, 0, 0), radius: 1 },
+        safety: {
+            enabled: true,
+            spherePadding: 5,
+            heroEndpointAllowance: 0,
+            angularStep: THREE.MathUtils.degToRad(15),
+            maxAngle: THREE.MathUtils.degToRad(90),
+            radialGrowth: 8,
+            radialAttempts: 3,
+            sideHysteresis: 0,
+            sideSwitchImprovement: 0,
+        },
+    });
+
+    evaluator.evaluate(input, raw, safe, result);
+    assert.equal(result.corrected, true);
+    assert.equal(result.blocked, false);
+    assert.notEqual(result.selectedAngle, 0);
+    assert.ok(safe.position.distanceTo(hero) <= 180 + 1e-6);
+});
+
+test("Camera hero-bound удаляет только наружные radial derivatives", () => {
+    const evaluator = new CorridorCameraShotEvaluator();
+    const pose = createCorridorCameraPose();
+    const motion = new CorridorCameraPoseKinematics();
+    const input = createCameraInput({
+        frame: {
+            position: new THREE.Vector3(0, 0, 0),
+            tangent: new THREE.Vector3(0, 0, 1),
+            up: new THREE.Vector3(0, 1, 0),
+        },
+        profile: createCameraProfile({
+            lookAhead: 10,
+            heroFramingRadius: 5,
+            maxHeroRadius: 50,
+        }),
+    });
+    pose.position.set(100, 0, 0);
+    pose.lookAt.set(30, 0, 0);
+    motion.positionVelocity.set(8, 3, 0);
+    motion.positionAcceleration.set(4, -2, 0);
+    motion.lookAtVelocity.set(6, 2, 0);
+    motion.lookAtAcceleration.set(3, -1, 0);
+
+    evaluator.enforceHeroBounds(input, pose, motion);
+    assertVectorNear(pose.position, new THREE.Vector3(50, 0, 0), 1e-9, "bounded camera");
+    assertVectorNear(pose.lookAt, new THREE.Vector3(15, 0, 0), 1e-9, "bounded focus");
+    assertVectorNear(motion.positionVelocity, new THREE.Vector3(0, 3, 0), 1e-9, "camera velocity");
+    assertVectorNear(motion.positionAcceleration, new THREE.Vector3(0, -2, 0), 1e-9, "camera acceleration");
+    assertVectorNear(motion.lookAtVelocity, new THREE.Vector3(0, 2, 0), 1e-9, "focus velocity");
+    assertVectorNear(motion.lookAtAcceleration, new THREE.Vector3(0, -1, 0), 1e-9, "focus acceleration");
+});
+
 test("CameraShotEvaluator не оставляет final pose внутри safety-сферы", () => {
     const evaluator = new CorridorCameraShotEvaluator();
     const raw = createCorridorCameraPose();
@@ -597,6 +713,118 @@ test("CameraDirector не вставляет остановку при смен�
     );
 });
 
+test("CameraDirector держит hard radius на каждом sample C2 mode transition", () => {
+    const director = new CorridorCameraDirector();
+    const delta = 1 / 120;
+    const frame = {
+        position: new THREE.Vector3(0, 30, 0),
+        tangent: new THREE.Vector3(0, 0, 1),
+        up: new THREE.Vector3(0, 1, 0),
+    };
+    const surfaceInput = createCameraInput({
+        frame,
+        profile: createCameraProfile({
+            distance: 90,
+            height: 20,
+            maxHeroRadius: 130,
+        }),
+        safety: { enabled: false },
+    });
+    for (let index = 0; index < 60; index += 1) {
+        frame.position.z += 80 * delta;
+        director.update(surfaceInput, delta);
+    }
+
+    const overviewInput = createCameraInput({
+        mode: "transfer",
+        frame,
+        profile: createCameraProfile({
+            distance: 2600,
+            height: 900,
+            lateral: 700,
+            lookAhead: 75,
+            heroFramingRadius: 30,
+            maxHeroRadius: 130,
+            damping: 4,
+        }),
+        sourcePlanet: { center: new THREE.Vector3(-4200, 0, 0), radius: 900 },
+        targetPlanet: { center: new THREE.Vector3(5600, 1200, 400), radius: 1400 },
+        framingWeight: 1,
+        transitionDuration: 0.8,
+        safety: { enabled: false },
+    });
+
+    for (let index = 0; index < 180; index += 1) {
+        frame.position.z += 80 * delta;
+        const snapshot = director.update(overviewInput, delta);
+        assert.ok(
+            snapshot.final.position.distanceTo(frame.position) <= 130 + 1e-6,
+            `camera escaped on transition sample ${index}`,
+        );
+        assert.ok(
+            snapshot.final.lookAt.distanceTo(frame.position) <= 105 + 1e-6,
+            `focus escaped on transition sample ${index}`,
+        );
+    }
+});
+
+test("CameraDirector плавно уменьшает radius-envelope без first-frame clamp-jump", () => {
+    const director = new CorridorCameraDirector();
+    const frame = {
+        position: new THREE.Vector3(0, 0, 0),
+        tangent: new THREE.Vector3(0, 0, 1),
+        up: new THREE.Vector3(0, 1, 0),
+    };
+    const largeInput = createCameraInput({
+        mode: "aim",
+        frame,
+        profile: createCameraProfile({
+            distance: 800,
+            height: 0,
+            lateral: 0,
+            maxHeroRadius: 1000,
+            damping: 12,
+        }),
+        framingWeight: 0,
+        safety: { enabled: false },
+    });
+    const before = director.update(largeInput, 0).final.position.clone();
+    assertNear(before.distanceTo(frame.position), 800, 1e-6, "large profile radius");
+
+    const smallInput = createCameraInput({
+        mode: "tunnel",
+        frame,
+        profile: createCameraProfile({
+            distance: 80,
+            height: 0,
+            lateral: 0,
+            maxHeroRadius: 100,
+            damping: 12,
+        }),
+        framingWeight: 0,
+        transitionDuration: 0.8,
+        safety: { enabled: false },
+    });
+    let snapshot = director.update(smallInput, 1 / 120);
+    assertNear(snapshot.modeTransitionWeight, 0, 1e-9, "shrink transition start weight");
+    assertVectorNear(snapshot.final.position, before, 1e-9, "shrink transition first pose");
+
+    for (let index = 0; index < 100; index += 1) {
+        snapshot = director.update(smallInput, 1 / 120);
+        const envelope = THREE.MathUtils.lerp(
+            1000,
+            100,
+            smootherstep01(snapshot.modeTransitionWeight),
+        );
+        assert.ok(
+            snapshot.final.position.distanceTo(frame.position) <= envelope + 1e-6,
+            `camera escaped shrinking envelope on sample ${index}`,
+        );
+    }
+    assert.equal(snapshot.modeTransitionActive, false);
+    assert.ok(snapshot.final.position.distanceTo(frame.position) <= 100 + 1e-6);
+});
+
 test("CameraDirector даёт observer handoff приоритет и snap детерминированно отменяет transitions", () => {
     const director = new CorridorCameraDirector();
     const surfaceInput = createCameraInput();
@@ -627,6 +855,47 @@ test("CameraDirector даёт observer handoff приоритет и snap дет
     assertVectorNear(snapshot.final.position, snapshot.safety.position, 1e-9, "snap final position");
     assertVectorNear(snapshot.final.lookAt, snapshot.safety.lookAt, 1e-9, "snap final lookAt");
     assertNear(snapshot.final.fov, snapshot.safety.fov, 1e-9, "snap final fov");
+});
+
+test("CameraDirector возвращает далёкую observer pose через плавную radius-envelope", () => {
+    const director = new CorridorCameraDirector();
+    const input = createCameraInput({
+        frame: {
+            position: new THREE.Vector3(0, 0, 0),
+            tangent: new THREE.Vector3(0, 0, 1),
+            up: new THREE.Vector3(0, 1, 0),
+        },
+        profile: createCameraProfile({
+            distance: 80,
+            height: 0,
+            lateral: 0,
+            maxHeroRadius: 100,
+            damping: 10,
+        }),
+        safety: { enabled: false },
+    });
+    director.update(input, 0);
+    const observer = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 10000);
+    observer.position.set(800, 0, 0);
+    const observerTarget = new THREE.Vector3(0, 0, 0);
+    director.beginObserverHandoff(observer, observerTarget, 0.5);
+
+    let snapshot = director.update(input, 0);
+    assertVectorNear(snapshot.final.position, observer.position, 1e-9, "observer first pose");
+    for (let index = 0; index < 65; index += 1) {
+        snapshot = director.update(input, 1 / 120);
+        const envelope = THREE.MathUtils.lerp(
+            800,
+            100,
+            smootherstep01(snapshot.handoffWeight),
+        );
+        assert.ok(
+            snapshot.final.position.distanceTo(input.frame.position) <= envelope + 1e-6,
+            `observer escaped handoff envelope on sample ${index}`,
+        );
+    }
+    assert.equal(snapshot.handoffActive, false);
+    assert.ok(snapshot.final.position.distanceTo(input.frame.position) <= 100 + 1e-6);
 });
 
 test("Corridor принимает внешний world-flow boundary без потери P/V и transverse derivatives", () => {

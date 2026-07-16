@@ -9,6 +9,11 @@ export type SoulmineProjectTransitionMode = "fade" | "wind-dissolve";
 export type SoulmineWindDissolveConfig = {
     enabled: boolean;
     speed: number;
+    directionDeg: number;
+    noiseScale: number;
+    turbulence: number;
+    smear: number;
+    edgeSoftness: number;
     color: string;
     lifetimeMs: number;
 };
@@ -49,14 +54,19 @@ export const SOULMINE_LOADER_CONFIG_DEFAULTS: SoulmineLoaderConfig = {
     criticalMinimumVisibleMs: 0,
     releaseCriticalMinimumVisibleMs: 520,
     transition: {
-        mode: "fade",
+        mode: "wind-dissolve",
         fadeDurationMs: 420,
         fadeEasing: "cubic-bezier(0.22, 0.82, 0.24, 1)",
-        // Контракт для следующей итерации. Без зарегистрированного shader-adapter
-        // launcher безопасно использует fade.
+        // Один SITE-owned shader обслуживает preview и реальные переходы. Fade
+        // остаётся обязательным fallback для слабого/потерянного WebGL context.
         windDissolve: {
-            enabled: false,
+            enabled: true,
             speed: 1,
+            directionDeg: 12,
+            noiseScale: 3.2,
+            turbulence: 0.72,
+            smear: 0.18,
+            edgeSoftness: 0.12,
             color: "#dff9ff",
             lifetimeMs: 1400,
         },
@@ -136,8 +146,40 @@ export function createSoulmineLoaderConfig(
             ),
             fadeEasing: String(sourceTransition.fadeEasing || defaults.transition.fadeEasing),
             windDissolve: {
-                enabled: sourceWind.enabled === true,
+                enabled: sourceWind.enabled == null
+                    ? defaults.transition.windDissolve.enabled
+                    : sourceWind.enabled === true,
                 speed: finiteInRange(sourceWind.speed, defaults.transition.windDissolve.speed, 0.01, 20),
+                directionDeg: finiteInRange(
+                    sourceWind.directionDeg,
+                    defaults.transition.windDissolve.directionDeg,
+                    -180,
+                    180,
+                ),
+                noiseScale: finiteInRange(
+                    sourceWind.noiseScale,
+                    defaults.transition.windDissolve.noiseScale,
+                    0.25,
+                    30,
+                ),
+                turbulence: finiteInRange(
+                    sourceWind.turbulence,
+                    defaults.transition.windDissolve.turbulence,
+                    0,
+                    1,
+                ),
+                smear: finiteInRange(
+                    sourceWind.smear,
+                    defaults.transition.windDissolve.smear,
+                    0,
+                    0.45,
+                ),
+                edgeSoftness: finiteInRange(
+                    sourceWind.edgeSoftness,
+                    defaults.transition.windDissolve.edgeSoftness,
+                    0.001,
+                    0.25,
+                ),
                 color: String(sourceWind.color || defaults.transition.windDissolve.color),
                 lifetimeMs: finiteInRange(
                     sourceWind.lifetimeMs,

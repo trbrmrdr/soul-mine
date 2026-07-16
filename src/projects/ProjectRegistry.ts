@@ -1,9 +1,12 @@
 import type { BaseApp } from "../base/BaseApp";
 
 type ProjectManifestEntry = {
+    id?: string;
     name: string;
     bundleUrl: string;
     labUrl?: string;
+    loaderAccent?: string;
+    loaderAccentEnd?: string;
 };
 
 const projectManifest = require("../../project-manifest.json") as ProjectManifestEntry[];
@@ -22,44 +25,73 @@ export type ProjectAppConstructor = new (
     root: HTMLElement,
     canvas: HTMLCanvasElement,
     loaderCb?: Function | null,
+    launchContext?: import("../base/launcher/LauncherRuntimePort").ProjectLaunchContext,
 ) => BaseApp;
 
 export type ProjectDefinition = {
+    id: string;
     name: string;
     bundleUrl?: string;
     labUrl?: string;
+    loaderAccent?: string;
+    loaderAccentEnd?: string;
+};
+
+export type ProjectBundleRevisionCheck = {
+    ok: boolean;
+    revision: string | null;
+    error: string | null;
+};
+
+export type LoadProjectAppOptions = {
+    forceReload?: boolean;
 };
 
 export const PROJECT_DEFINITIONS: ProjectDefinition[] = projectManifest.map((definition) => ({
+    id: definition.id || definition.name,
     name: definition.name,
     bundleUrl: versionedBundleUrl(definition.bundleUrl),
     labUrl: definition.labUrl,
+    loaderAccent: definition.loaderAccent,
+    loaderAccentEnd: definition.loaderAccentEnd,
 }));
 
 const loadingBundles = new Map<string, Promise<ProjectAppConstructor>>();
 const loadedBundleRevisions = new Map<string, string>();
 
-function shouldCheckDevBundleRevision() {
+export function shouldCheckDevBundleRevision() {
     return typeof __SOULMINE_DEV_RELOAD_GATE__ !== "undefined"
         && __SOULMINE_DEV_RELOAD_GATE__ === true;
 }
 
-async function readBundleRevision(bundleUrl: string) {
-    if (!shouldCheckDevBundleRevision() || typeof fetch !== "function") return null;
+async function readBundleRevision(bundleUrl: string): Promise<ProjectBundleRevisionCheck> {
+    if (!shouldCheckDevBundleRevision() || typeof fetch !== "function") {
+        return { ok: true, revision: null, error: null };
+    }
     try {
         const response = await fetch(bundleUrl, {
             method: "HEAD",
             cache: "no-store",
         });
-        if (!response.ok) return null;
+        if (!response.ok) {
+            return {
+                ok: false,
+                revision: null,
+                error: `HTTP ${response.status} ${response.statusText}`.trim(),
+            };
+        }
         const etag = response.headers.get("etag") || "";
         const modified = response.headers.get("last-modified") || "";
         const length = response.headers.get("content-length") || "";
         const revision = [etag, modified, length].filter(Boolean).join("|");
-        return revision || null;
+        return { ok: true, revision: revision || null, error: null };
     } catch (error) {
         console.warn(`[ProjectLoader] Не удалось проверить ревизию ${bundleUrl}`, error);
-        return null;
+        return {
+            ok: false,
+            revision: null,
+            error: error instanceof Error ? error.message : String(error),
+        };
     }
 }
 
@@ -81,7 +113,29 @@ export function getProjectDefinition(name: string | undefined | null) {
     return PROJECT_DEFINITIONS.find((definition) => definition.name === name) ?? null;
 }
 
-export function loadProjectApp(name: string): Promise<ProjectAppConstructor> {
+export async function inspectProjectBundleRevision(
+    name: string | undefined | null,
+): Promise<ProjectBundleRevisionCheck> {
+    const definition = getProjectDefinition(name);
+    if (!definition?.bundleUrl) {
+        return {
+            ok: false,
+            revision: null,
+            error: `Project is not registered: ${name ?? ""}`,
+        };
+    }
+    return readBundleRevision(definition.bundleUrl);
+}
+
+export function getLoadedProjectBundleRevision(name: string | undefined | null) {
+    if (!name) return null;
+    return loadedBundleRevisions.get(name) ?? null;
+}
+
+export function loadProjectApp(
+    name: string,
+    options: LoadProjectAppOptions = {},
+): Promise<ProjectAppConstructor> {
     const apps = (window as any).apps as Record<string, ProjectAppConstructor>;
     const existing = loadingBundles.get(name);
     if (existing) return existing;
@@ -93,9 +147,10 @@ export function loadProjectApp(name: string): Promise<ProjectAppConstructor> {
 
     const previousConstructor = apps?.[name];
     const promise = (async () => {
-        const revision = await readBundleRevision(definition.bundleUrl);
+        const revisionCheck = await readBundleRevision(definition.bundleUrl);
+        const revision = revisionCheck.ok ? revisionCheck.revision : null;
         const previousRevision = loadedBundleRevisions.get(name);
-        if (previousConstructor && (!revision || revision === previousRevision)) {
+        if (previousConstructor && !options.forceReload && (!revision || revision === previousRevision)) {
             if (revision) loadedBundleRevisions.set(name, revision);
             return previousConstructor;
         }
@@ -112,7 +167,8 @@ export function loadProjectApp(name: string): Promise<ProjectAppConstructor> {
                 if (previousConstructor) apps[name] = previousConstructor;
                 reject(new Error(`Project bundle loading timeout: ${definition.bundleUrl}`));
             }, 15000);
-            script.src = versionBundleForDev(definition.bundleUrl, revision);
+            const loadRevision = revision || (options.forceReload ? `force-${Date.now()}` : null);
+            script.src = versionBundleForDev(definition.bundleUrl, loadRevision);
             script.async = true;
             script.dataset.projectBundle = name;
             script.onload = () => {

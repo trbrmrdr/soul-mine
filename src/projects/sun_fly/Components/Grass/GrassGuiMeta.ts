@@ -183,6 +183,7 @@ export const GRASS_INTERACTION_INFO = {
         { name: "mode", desc: "legacy включает Manual Legacy и выключает Actor Auto. actor включает Actor Auto и блокирует ручную legacy-папку." },
     ] as ConfigDescriptionItem[],
     space: [
+        { name: "atlas mode", desc: "Full Atlas сохраняет прежнюю полную CPU-сборку. Dirty Chunks даёт тот же RGBA-результат, но очищает и пересобирает только занятые тайлы; в Three r169 GPU upload DataTexture пока остаётся полным." },
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
@@ -194,8 +195,8 @@ export const GRASS_INTERACTION_INFO = {
         { name: "r_height", desc: "Линейная высота входа pressure. На высоте r_height сила 0, на земле сила 1." },
     ] as ConfigDescriptionItem[],
     actor: [
-        { name: "Actor Auto", desc: "Автонастройка от actor-profile. Доступна только в mode = actor; legacy-параметры остаются художественной базой." },
-        { name: "radius_k / height_k", desc: "Глобально масштабирует ширину и высотный порог actor-contact поверх legacy-базы." },
+        { name: "Actor Auto", desc: "Автонастройка от Hero Actor Profile. В mode = actor геометрия контакта не читает скрытые radius/softness/react-height из Manual Legacy." },
+        { name: "radius_k / height_k", desc: "Масштабирует измеренные ширину и высоту actor-contact. Высота поверхности берётся в фактической точке контакта впереди героя." },
         { name: "pressure_k / edge_k", desc: "Глобальный gain силы и мягкости края записи. Обычно достаточно трогать только эти четыре actor-поля." },
         { name: "resolved", desc: "resolved_* и overlap ниже показывают реальные значения, которыми этот кадр пишет trail." },
     ] as ConfigDescriptionItem[],
@@ -209,7 +210,7 @@ export const GRASS_INTERACTION_INFO = {
         { name: "mix_dbg / mix / trail_only", desc: "Позволяет вручную смотреть pure trail-pose и процент применения без ветровой анимации." },
     ] as ConfigDescriptionItem[],
     debug: [
-        { name: "D", desc: "Включает только 3D preview-plane и height meter. Родительский Interaction D агрегирует этот preview и обе 2D-карты без отдельного config-флага." },
+        { name: "D", desc: "Включает 3D preview-plane, реальные границы trail-чанков и height meter. Contact/Island D включают соответствующие 2D-карты в общем Debug Map Dock." },
         { name: "plane_h", desc: "Высота debug-plane над поверхностью. Увеличивай, если плоскость пересекается с рельефом." },
         { name: "opacity", desc: "Прозрачность debug-plane." },
         { name: "view", desc: "applied показывает реальную силу влияния на траву; direction — направление; stored/age/time_left/raw нужны для диагностики trail-memory." },
@@ -221,6 +222,19 @@ export const GRASS_INTERACTION_INFO = {
         { name: "height meter", desc: "При включенном Interaction Debug рядом с героем рисуется world-space meter от земли до активной высоты реакции. Он показывает, какой участок высоты уже включает pressure." },
     ] as ConfigDescriptionItem[],
 } as const;
+
+export const GRASS_INTERACTION_SPACE_MONITORS: MonitorListItem[] = [
+    { key: "atlas_mode", label: "mode", format: (v: number) => Number(v) >= 0.5 ? "Dirty Chunks" : "Full Atlas" },
+    { key: "atlas_requested_resolution", label: "requested res", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_resolution", label: "effective res", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_chunk_resolution", label: "res / chunk", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_retained_chunks", label: "retained chunks", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_visible_chunks", label: "visible chunks", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_dirty_chunks", label: "updated tiles", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_pixels_written", label: "CPU pixels", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "atlas_upload_kb", label: "GPU upload, KiB", format: (v: number) => Number(v || 0).toFixed(1) },
+    { key: "atlas_compose_ms", label: "compose ms", view: "graph", min: 0, max: 8 },
+];
 
 export const GRASS_RESPONSE_GRAPH_MONITORS: MonitorListItem[] = [
     { key: "speed", label: "speed", view: "graph", min: 0, max: 6 },

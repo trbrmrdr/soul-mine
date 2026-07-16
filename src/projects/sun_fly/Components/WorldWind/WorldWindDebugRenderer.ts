@@ -12,13 +12,25 @@ import {
 } from "three";
 
 import type { WorldField } from "../WorldField/WorldField";
-import { WORLD_WIND_DEBUG_COLORS } from "./WorldWindGuiMeta";
+import {
+    WORLD_WIND_DEBUG_COLORS,
+    WORLD_WIND_HEIGHT_LAYER_COLORS,
+    WORLD_WIND_REGION_COLORS,
+    WORLD_WIND_SAMPLE_DENSITY_COLORS,
+    WORLD_WIND_SAMPLE_STRENGTH_COLORS,
+} from "./WorldWindGuiMeta";
+import {
+    WorldWindRegionSetLayout,
+    type WorldWindRegionId,
+    type WorldWindResolvedRegionLayout,
+} from "./WorldWindRegionLayout";
 import {
     createWorldWindSample,
     type WorldWindSample,
     type WorldWindSystem,
 } from "./WorldWindSystem";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
+import { classifyWorldVolumeResidencyTier } from "./WorldVolumeGrid";
 
 const SEGMENTS_PER_ARROW = 5;
 const VERTICES_PER_SEGMENT = 2;
@@ -31,6 +43,20 @@ const COLOR_NOISE = new Color(WORLD_WIND_DEBUG_COLORS.noise);
 const COLOR_DENSITY = new Color(WORLD_WIND_DEBUG_COLORS.density);
 const COLOR_RESOLVED = new Color(WORLD_WIND_DEBUG_COLORS.resolved);
 const COLOR_DIFFERENCE = new Color(WORLD_WIND_DEBUG_COLORS.difference);
+const COLOR_SURFACE = new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.surface);
+const COLOR_AIR = new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.air);
+const COLOR_CLOUD = new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.cloud);
+const COLOR_REGION_GROUND = new Color(WORLD_WIND_REGION_COLORS.ground);
+const COLOR_REGION_MID = new Color(WORLD_WIND_REGION_COLORS.mid);
+const COLOR_REGION_SKY = new Color(WORLD_WIND_REGION_COLORS.sky);
+const COLOR_RESIDENCY_NEAR = new Color(WORLD_WIND_REGION_COLORS.near);
+const COLOR_RESIDENCY_MID = new Color(WORLD_WIND_REGION_COLORS.midResidency);
+const COLOR_RESIDENCY_FAR = new Color(WORLD_WIND_REGION_COLORS.far);
+const COLOR_RESIDENCY_PRELOAD = new Color(WORLD_WIND_REGION_COLORS.preload);
+const COLOR_STRENGTH_LOW = new Color(WORLD_WIND_SAMPLE_STRENGTH_COLORS.low);
+const COLOR_STRENGTH_HIGH = new Color(WORLD_WIND_SAMPLE_STRENGTH_COLORS.high);
+const COLOR_DENSITY_LOW = new Color(WORLD_WIND_SAMPLE_DENSITY_COLORS.sparse);
+const COLOR_DENSITY_HIGH = new Color(WORLD_WIND_SAMPLE_DENSITY_COLORS.dense);
 
 export class WorldWindDebugRenderer extends Group {
     private readonly _geometry = new BufferGeometry();
@@ -65,6 +91,8 @@ export class WorldWindDebugRenderer extends Group {
     private readonly _viewDirection = new Vector3();
     private readonly _worldUp = new Vector3(0, 1, 0);
     private readonly _fieldXZ = new Vector2();
+    private readonly _sampleCell = new Vector3();
+    private readonly _semanticColor = new Color();
     private readonly _volumeLayout = new WorldWindVolumeLayout();
     private readonly _volumeAnchorWorld = new Vector3();
 
@@ -95,6 +123,7 @@ export class WorldWindDebugRenderer extends Group {
         _deltaSeconds = 0,
         cloudSliceHeight?: number,
         cloudHalfHeight?: number,
+        regionLayout?: WorldWindRegionSetLayout | null,
     ) {
         const config = this._worldWind.config;
         const debug = config.debug;
@@ -120,8 +149,25 @@ export class WorldWindDebugRenderer extends Group {
         const gridXZ = Math.max(1, Math.floor(debug.scene_grid_xz));
         const gridY = Math.max(1, Math.floor(debug.scene_grid_y));
         const componentsPerSample = debug.source === "volume" ? 3 : 1;
-        this._ensureLayout(gridXZ, gridY, componentsPerSample);
+        const usesRegionScope = debug.scene_scope !== "slice" && regionLayout != null;
+        const scopeMultiplier = usesRegionScope ? regionLayout!.regions.length : 1;
+        this._ensureLayout(gridXZ, gridY, componentsPerSample, scopeMultiplier);
         if (!this._positionAttribute || !this._colorAttribute) return;
+
+        if (usesRegionScope && regionLayout) {
+            this._renderRegionScope(
+                worldField,
+                anchorWorld,
+                camera,
+                regionLayout,
+                gridXZ,
+                gridY,
+            );
+            this._geometry.setDrawRange(0, this._vertexCursor);
+            this._positionAttribute.needsUpdate = true;
+            this._colorAttribute.needsUpdate = true;
+            return;
+        }
 
         this._volumeAnchorWorld.copy(anchorWorld);
         if (debug.slice === "cloud" && Number.isFinite(this._cloudSliceHeight)) {
@@ -146,6 +192,7 @@ export class WorldWindDebugRenderer extends Group {
             && config.density.enabled
             && config.density.external_mode !== "ignore"
             && worldField.isGroundHeightMaskEnabled();
+        const needsPhysicalDomain = config.region_grid.debug.sample_color_by === "physical_domain";
         const spacingXZ = gridXZ > 1 ? windowWorld / (gridXZ - 1) : windowWorld;
         const arrowScale = debug.vector_scale;
         const headLimit = Math.max(0.015, spacingXZ * 0.16);
@@ -190,7 +237,11 @@ export class WorldWindDebugRenderer extends Group {
                     } else {
                         this._sampleContext.surfaceDensity01 = undefined;
                     }
-                    if (worldField && (needsExternalDensity || config.vertical_profiles.enabled)) {
+                    if (worldField && (
+                        needsExternalDensity
+                        || config.vertical_profiles.enabled
+                        || needsPhysicalDomain
+                    )) {
                         this._sampleContext.surfaceDistance = this._samplePosition.y
                             - (
                                 worldField.origin.y
@@ -214,20 +265,12 @@ export class WorldWindDebugRenderer extends Group {
                     );
                     if (!sample.enabled) continue;
 
-                    if (debug.source === "base") {
-                        this._writeArrow(sample.base, COLOR_BASE, arrowScale, headLimit);
-                    } else if (debug.source === "volume") {
-                        this._writeArrow(sample.gust, COLOR_GUST, arrowScale, headLimit);
-                        this._writeArrow(sample.noise, COLOR_NOISE, arrowScale, headLimit);
-                        this._writeArrow(sample.density, COLOR_DENSITY, arrowScale, headLimit);
-                    } else if (debug.source === "difference") {
-                        this._difference.copy(sample.gust)
-                            .add(sample.noise)
-                            .add(sample.density);
-                        this._writeArrow(this._difference, COLOR_DIFFERENCE, arrowScale, headLimit);
-                    } else {
-                        this._writeArrow(sample.final, COLOR_RESOLVED, arrowScale, headLimit);
-                    }
+                    this._writeSampleArrows(
+                        sample,
+                        arrowScale,
+                        headLimit,
+                        regionLayout ?? null,
+                    );
                 }
             }
         }
@@ -291,11 +334,320 @@ export class WorldWindDebugRenderer extends Group {
         return this._volumeLayout.centerWorld.y + layerOffset;
     }
 
-    private _ensureLayout(gridXZ: number, gridY: number, componentsPerSample: number) {
-        const nextKey = `${gridXZ}|${gridY}|${componentsPerSample}`;
+    private _renderRegionScope(
+        worldField: WorldField | null,
+        anchorWorld: Vector3,
+        camera: Camera | null,
+        regionLayout: WorldWindRegionSetLayout,
+        gridXZ: number,
+        gridY: number,
+    ) {
+        const debug = this._worldWind.config.debug;
+        const useResidentCells = debug.scene_scope === "resident_cells";
+        const arrowScale = debug.vector_scale;
+        if (camera) camera.getWorldPosition(this._cameraWorld);
+        else this._cameraWorld.set(anchorWorld.x, anchorWorld.y + 1, anchorWorld.z + 1);
+
+        this._vertexCursor = 0;
+        for (let regionIndex = 0; regionIndex < regionLayout.regions.length; regionIndex += 1) {
+            const region = regionLayout.regions[regionIndex];
+            if (!region.enabled) continue;
+            const range = useResidentCells ? region.far : region.planned;
+            if (range.cellCount <= 0) continue;
+
+            const sampleCountX = Math.max(1, Math.min(gridXZ, Math.floor(range.sizeCells.x)));
+            const sampleCountY = Math.max(1, Math.min(gridY, Math.floor(range.sizeCells.y)));
+            const sampleCountZ = Math.max(1, Math.min(gridXZ, Math.floor(range.sizeCells.z)));
+            const spacingCells = Math.max(
+                1,
+                range.sizeCells.x / sampleCountX,
+                range.sizeCells.z / sampleCountZ,
+            );
+            const headLimit = Math.max(0.015, regionLayout.cellSize * spacingCells * 0.16);
+
+            for (let yIndex = 0; yIndex < sampleCountY; yIndex += 1) {
+                const cellY = this._sampleCellIndex(
+                    range.cellBounds.minY,
+                    range.cellBounds.maxY,
+                    yIndex,
+                    sampleCountY,
+                );
+                for (let zIndex = 0; zIndex < sampleCountZ; zIndex += 1) {
+                    const cellZ = this._sampleCellIndex(
+                        range.cellBounds.minZ,
+                        range.cellBounds.maxZ,
+                        zIndex,
+                        sampleCountZ,
+                    );
+                    for (let xIndex = 0; xIndex < sampleCountX; xIndex += 1) {
+                        const cellX = this._sampleCellIndex(
+                            range.cellBounds.minX,
+                            range.cellBounds.maxX,
+                            xIndex,
+                            sampleCountX,
+                        );
+                        regionLayout.grid.cellXYZToWorld(
+                            cellX,
+                            cellY,
+                            cellZ,
+                            this._samplePosition,
+                        );
+                        const ownerId = this._findRegionId(
+                            regionLayout,
+                            cellX,
+                            cellY,
+                            cellZ,
+                        );
+                        // Overlap cells are sampled once by the same
+                        // priority/stable-id owner used by the GPU pool. Without
+                        // this guard the losing Region would draw a second arrow
+                        // and falsely claim the same world cell in Region mode.
+                        if (ownerId !== region.id) continue;
+                        const sample = this._sampleAtCurrentPosition(worldField);
+                        if (!sample.enabled) continue;
+                        this._writeSampleArrows(
+                            sample,
+                            arrowScale,
+                            headLimit,
+                            regionLayout,
+                            ownerId,
+                            cellX,
+                            cellY,
+                            cellZ,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    private _sampleAtCurrentPosition(worldField: WorldField | null) {
+        const config = this._worldWind.config;
+        const needsExternalDensity = worldField != null
+            && config.density.enabled
+            && config.density.external_mode !== "ignore"
+            && worldField.isGroundHeightMaskEnabled();
+        const needsSurfaceDistance = needsExternalDensity
+            || config.vertical_profiles.enabled
+            || config.region_grid.debug.sample_color_by === "physical_domain";
+
+        if (worldField) {
+            worldField.worldToFieldXZ(
+                this._samplePosition.x,
+                this._samplePosition.z,
+                this._fieldXZ,
+            );
+            this._logicalSamplePosition.set(
+                this._fieldXZ.x,
+                this._samplePosition.y - worldField.origin.y,
+                this._fieldXZ.y,
+            );
+            this._sampleContext.surfaceDensity01 = needsExternalDensity
+                ? worldField.sampleGroundHeightMaskAtField(this._fieldXZ.x, this._fieldXZ.y)
+                : undefined;
+            this._sampleContext.surfaceDistance = needsSurfaceDistance
+                ? this._samplePosition.y - (
+                    worldField.origin.y
+                    + worldField.sampleHeightField(this._fieldXZ.x, this._fieldXZ.y)
+                )
+                : undefined;
+            if (this._cloudHalfHeight > 0 && Number.isFinite(this._cloudSliceHeight)) {
+                this._sampleContext.cloudCenterY = this._cloudSliceHeight - worldField.origin.y;
+                this._sampleContext.cloudHalfHeight = this._cloudHalfHeight;
+            } else {
+                this._sampleContext.cloudCenterY = undefined;
+                this._sampleContext.cloudHalfHeight = undefined;
+            }
+        } else {
+            this._logicalSamplePosition.copy(this._samplePosition);
+            this._sampleContext.surfaceDensity01 = undefined;
+            this._sampleContext.surfaceDistance = undefined;
+            this._sampleContext.cloudCenterY = undefined;
+            this._sampleContext.cloudHalfHeight = undefined;
+        }
+        return this._worldWind.sampleWorld(
+            this._logicalSamplePosition,
+            this._sample,
+            this._sampleContext,
+        );
+    }
+
+    private _writeSampleArrows(
+        sample: WorldWindSample,
+        arrowScale: number,
+        headLimit: number,
+        regionLayout: WorldWindRegionSetLayout | null,
+        regionId?: WorldWindRegionId,
+        cellX?: number,
+        cellY?: number,
+        cellZ?: number,
+    ) {
+        const debug = this._worldWind.config.debug;
+        const semanticColor = this._resolveSemanticColor(
+            sample,
+            regionLayout,
+            regionId,
+            cellX,
+            cellY,
+            cellZ,
+        );
+        // Residency has no semantic color outside the configured Preload
+        // window. Hiding that arrow is more truthful than labelling it Preload.
+        if (semanticColor === false) return;
+        if (debug.source === "base") {
+            this._writeArrow(sample.base, semanticColor ?? COLOR_BASE, arrowScale, headLimit);
+        } else if (debug.source === "volume") {
+            this._writeArrow(sample.gust, semanticColor ?? COLOR_GUST, arrowScale, headLimit);
+            this._writeArrow(sample.noise, semanticColor ?? COLOR_NOISE, arrowScale, headLimit);
+            this._writeArrow(sample.density, semanticColor ?? COLOR_DENSITY, arrowScale, headLimit);
+        } else if (debug.source === "difference") {
+            this._difference.copy(sample.gust)
+                .add(sample.noise)
+                .add(sample.density);
+            this._writeArrow(
+                this._difference,
+                semanticColor ?? COLOR_DIFFERENCE,
+                arrowScale,
+                headLimit,
+            );
+        } else {
+            this._writeArrow(sample.final, semanticColor ?? COLOR_RESOLVED, arrowScale, headLimit);
+        }
+    }
+
+    private _resolveSemanticColor(
+        sample: WorldWindSample,
+        regionLayout: WorldWindRegionSetLayout | null,
+        explicitRegionId?: WorldWindRegionId,
+        explicitCellX?: number,
+        explicitCellY?: number,
+        explicitCellZ?: number,
+    ) {
+        const mode = this._worldWind.config.region_grid.debug.sample_color_by;
+        if (mode === "appearance") return null;
+
+        if (mode === "physical_domain") {
+            this._semanticColor.setRGB(
+                COLOR_SURFACE.r * sample.surfaceWeight
+                    + COLOR_AIR.r * sample.airWeight
+                    + COLOR_CLOUD.r * sample.cloudWeight,
+                COLOR_SURFACE.g * sample.surfaceWeight
+                    + COLOR_AIR.g * sample.airWeight
+                    + COLOR_CLOUD.g * sample.cloudWeight,
+                COLOR_SURFACE.b * sample.surfaceWeight
+                    + COLOR_AIR.b * sample.airWeight
+                    + COLOR_CLOUD.b * sample.cloudWeight,
+            );
+            return this._applyStrengthBrightness(this._semanticColor, sample.strength01);
+        }
+        if (mode === "strength") {
+            return this._semanticColor
+                .copy(COLOR_STRENGTH_LOW)
+                .lerp(COLOR_STRENGTH_HIGH, this._clamp01(sample.strength01));
+        }
+        if (mode === "density") {
+            this._semanticColor
+                .copy(COLOR_DENSITY_LOW)
+                .lerp(COLOR_DENSITY_HIGH, this._clamp01(sample.density01));
+            return this._applyStrengthBrightness(this._semanticColor, sample.strength01);
+        }
+        if (!regionLayout) {
+            this._semanticColor.copy(COLOR_RESOLVED);
+            return this._applyStrengthBrightness(this._semanticColor, sample.strength01);
+        }
+
+        let cellX = explicitCellX;
+        let cellY = explicitCellY;
+        let cellZ = explicitCellZ;
+        if (cellX == null || cellY == null || cellZ == null) {
+            regionLayout.grid.worldToCell(this._samplePosition, this._sampleCell);
+            cellX = this._sampleCell.x;
+            cellY = this._sampleCell.y;
+            cellZ = this._sampleCell.z;
+        }
+        if (mode === "residency") {
+            const tier = classifyWorldVolumeResidencyTier(
+                cellX,
+                cellY,
+                cellZ,
+                regionLayout.focusCell,
+                regionLayout.residency,
+            );
+            if (tier === "outside") return false;
+            this._semanticColor.copy(tier === "near"
+                ? COLOR_RESIDENCY_NEAR
+                : tier === "mid"
+                    ? COLOR_RESIDENCY_MID
+                    : tier === "far"
+                        ? COLOR_RESIDENCY_FAR
+                        : COLOR_RESIDENCY_PRELOAD);
+            return this._applyStrengthBrightness(this._semanticColor, sample.strength01);
+        }
+
+        const regionId = explicitRegionId ?? this._findRegionId(
+            regionLayout,
+            cellX,
+            cellY,
+            cellZ,
+        );
+        this._semanticColor.copy(regionId === "ground"
+            ? COLOR_REGION_GROUND
+            : regionId === "sky"
+                ? COLOR_REGION_SKY
+                : regionId === "mid"
+                    ? COLOR_REGION_MID
+                    : COLOR_RESOLVED);
+        return this._applyStrengthBrightness(this._semanticColor, sample.strength01);
+    }
+
+    private _findRegionId(
+        regionLayout: WorldWindRegionSetLayout,
+        cellX: number,
+        cellY: number,
+        cellZ: number,
+    ): WorldWindRegionId | undefined {
+        let owner: WorldWindResolvedRegionLayout | null = null;
+        let ownerIndex = Number.POSITIVE_INFINITY;
+        for (let index = 0; index < regionLayout.regions.length; index += 1) {
+            const region = regionLayout.regions[index];
+            const bounds = region.planned.cellBounds;
+            if (!region.enabled
+                || cellX < bounds.minX || cellX > bounds.maxX
+                || cellY < bounds.minY || cellY > bounds.maxY
+                || cellZ < bounds.minZ || cellZ > bounds.maxZ) continue;
+            if (!owner
+                || region.priority > owner.priority
+                || (region.priority === owner.priority && index < ownerIndex)) {
+                owner = region;
+                ownerIndex = index;
+            }
+        }
+        return owner?.id;
+    }
+
+    private _applyStrengthBrightness(color: Color, value: number) {
+        return color.multiplyScalar(0.3 + this._clamp01(value) * 0.7);
+    }
+
+    private _clamp01(value: number) {
+        return Math.max(0, Math.min(1, value));
+    }
+
+    private _sampleCellIndex(min: number, max: number, index: number, count: number) {
+        if (count <= 1) return Math.round((min + max) * 0.5);
+        return Math.round(min + (max - min) * (index / (count - 1)));
+    }
+
+    private _ensureLayout(
+        gridXZ: number,
+        gridY: number,
+        componentsPerSample: number,
+        scopeMultiplier = 1,
+    ) {
+        const nextKey = `${gridXZ}|${gridY}|${componentsPerSample}|${scopeMultiplier}`;
         if (nextKey === this._layoutKey && this._positionAttribute && this._colorAttribute) return;
 
-        const sampleCount = gridXZ * gridXZ * gridY;
+        const sampleCount = gridXZ * gridXZ * gridY * Math.max(1, scopeMultiplier);
         const vertexCapacity = sampleCount * componentsPerSample * VERTICES_PER_ARROW;
         this._positions = new Float32Array(vertexCapacity * 3);
         this._colors = new Float32Array(vertexCapacity * 3);

@@ -25,6 +25,7 @@ import {
     addCustomBezierControl,
     syncConfigDebugToggles,
 } from "./tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "./tweakpane/TweakpaneSectionTools";
 import {
     BASE_ASSET_PRELOAD_FIELDS,
     BASE_ASSET_PRELOAD_INFO,
@@ -87,6 +88,10 @@ import {
     createSoulmineLoaderConfig,
 } from "./loader/SoulmineLoaderConfig";
 import {
+    getLauncherRuntimePort,
+    type LauncherRuntimePort,
+} from "./launcher";
+import {
     normalizeProjectPresetTransitionConfigInPlace,
     ProjectPresetTransition,
     RuntimeConfigRegistry,
@@ -115,6 +120,18 @@ export type AppParam = {
 
     render?: THREE.Renderer | null
 }
+
+export type RenderPauseRelease = () => void;
+
+export type RenderFrameCapture<T> = {
+    value: T;
+    release: RenderPauseRelease;
+};
+
+type AfterRenderFrameRequest = {
+    callback: (canvas: HTMLCanvasElement) => void;
+    onDispose?: () => void;
+};
 
 export class BaseApp {
 
@@ -153,6 +170,11 @@ export class BaseApp {
     private _hasStartedDraw = false
     private _usesRendererAnimationLoop = false
     private _renderLoopPausedForInactivity = false
+    private _disposed = false
+    private _nextRenderPauseLeaseId = 1
+    private readonly _renderPauseLeases = new Map<number, string>()
+    private _nextAfterRenderFrameRequestId = 1
+    private readonly _afterRenderFrameRequests = new Map<number, AfterRenderFrameRequest>()
     private _windowFocused = true
     private _documentVisible = true
     private _lastAnimationLoopElapsed: number | null = null
@@ -188,6 +210,7 @@ export class BaseApp {
         renderHeight: 0,
     }
     private _runtimeTools: ProjectRuntimeTools | null = null
+    private readonly _launcherRuntime: LauncherRuntimePort | null = getLauncherRuntimePort()
     protected readonly runtimeConfigRegistry = new RuntimeConfigRegistry()
     private readonly _presetTransition: ProjectPresetTransition
     private _presetGuiChangeBound = false
@@ -271,6 +294,9 @@ export class BaseApp {
         this.div_click = param.div_click;
         //@ts-ignore
         this.options = param.options;
+        if (this._launcherRuntime) {
+            applySoulmineLoaderConfigToDocument(this._launcherRuntime.getSnapshot().config.loader);
+        }
         // Framework loader/timing остаётся состоянием текущего инструмента, а не
         // художественной частью варианта сцены. Поэтому live load сохраняет Base.
         this.runtimeConfigRegistry.ignoreStorageKey("base");
@@ -391,7 +417,13 @@ export class BaseApp {
     }
 
     dispose() {
+        if (this._disposed) return;
+        this._disposed = true;
         this.enableRender = false;
+        this._renderPauseLeases.clear();
+        const pendingFrameRequests = Array.from(this._afterRenderFrameRequests.values());
+        this._afterRenderFrameRequests.clear();
+        pendingFrameRequests.forEach((request) => request.onDispose?.());
         this._presetTransition.dispose();
         if (this._presetGuiChangeBound) {
             (this.options.gui as any)?.off?.("change", this._onPresetGuiChange);
@@ -594,8 +626,12 @@ export class BaseApp {
         this.timer.getDelta();
     }
 
+    private shouldPauseRenderLoop() {
+        return this._renderPauseLeases.size > 0 || this.shouldPauseForPageInactivity();
+    }
+
     private startRenderLoop() {
-        if (this.hasEditor || !this.enableRender) return;
+        if (this._disposed || this.hasEditor || !this.enableRender || this.shouldPauseRenderLoop()) return;
 
         const rendererAny = this.renderer as any;
         if (rendererAny?.setAnimationLoop) {
@@ -633,9 +669,9 @@ export class BaseApp {
     }
 
     private syncRenderLoopActivity() {
-        if (!this._hasStartedDraw || !this.enableRender) return;
+        if (this._disposed || !this._hasStartedDraw || !this.enableRender) return;
 
-        if (this.shouldPauseForPageInactivity()) {
+        if (this.shouldPauseRenderLoop()) {
             this.stopRenderLoopForInactivity();
             return;
         }
@@ -646,6 +682,111 @@ export class BaseApp {
 
         this._renderLoopPausedForInactivity = false;
         this.startRenderLoop();
+    }
+
+    /**
+     * Останавливает simulation/render до освобождения всех выданных lease.
+     * Повторный вызов release безопасен; после dispose release ничего не делает.
+     */
+    acquireRenderPause(reason = "manual"): RenderPauseRelease {
+        if (this._disposed) return () => undefined;
+
+        const leaseId = this._nextRenderPauseLeaseId++;
+        this._renderPauseLeases.set(leaseId, reason);
+        this.stopRenderLoopForInactivity();
+
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            if (this._disposed) return;
+
+            this._renderPauseLeases.delete(leaseId);
+            if (
+                this._renderPauseLeases.size === 0
+                && this._documentVisible
+                && this._windowFocused
+            ) {
+                this.syncRenderLoopActivity();
+            }
+        };
+    }
+
+    private queueAfterNextRenderFrame(
+        callback: (canvas: HTMLCanvasElement) => void,
+        onDispose?: () => void,
+    ) {
+        if (this._disposed) {
+            onDispose?.();
+            return () => undefined;
+        }
+
+        const requestId = this._nextAfterRenderFrameRequestId++;
+        this._afterRenderFrameRequests.set(requestId, { callback, onDispose });
+        let cancelled = false;
+        return () => {
+            if (cancelled) return;
+            cancelled = true;
+            this._afterRenderFrameRequests.delete(requestId);
+        };
+    }
+
+    /**
+     * Выполняет callback синхронно сразу после следующего WebGL render. Это окно,
+     * в котором canvas можно надёжно скопировать без preserveDrawingBuffer.
+     */
+    afterNextRenderFrame(callback: (canvas: HTMLCanvasElement) => void): () => void {
+        return this.queueAfterNextRenderFrame(callback);
+    }
+
+    /**
+     * Копирует результат следующего законченного render-кадра и только затем
+     * останавливает сцену. Полученный release возобновляет её после всех lease.
+     */
+    captureNextRenderFrameAndPause<T>(
+        reason: string,
+        capture: (canvas: HTMLCanvasElement) => T,
+    ): Promise<RenderFrameCapture<T>> {
+        if (this._disposed) {
+            return Promise.reject(new Error("BaseApp disposed before render-frame capture"));
+        }
+
+        return new Promise<RenderFrameCapture<T>>((resolve, reject) => {
+            let settled = false;
+            this.queueAfterNextRenderFrame(
+                (canvas) => {
+                    if (settled) return;
+                    settled = true;
+                    try {
+                        const value = capture(canvas);
+                        const release = this.acquireRenderPause(reason);
+                        resolve({ value, release });
+                    } catch (error) {
+                        reject(error);
+                    }
+                },
+                () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(new Error("BaseApp disposed before render-frame capture"));
+                },
+            );
+        });
+    }
+
+    private flushAfterRenderFrameRequests() {
+        if (this._disposed || this._afterRenderFrameRequests.size === 0) return;
+
+        const requests = Array.from(this._afterRenderFrameRequests.values());
+        this._afterRenderFrameRequests.clear();
+        const canvas = this.canvas as HTMLCanvasElement;
+        requests.forEach((request) => {
+            try {
+                request.callback(canvas);
+            } catch (error) {
+                console.error("[BaseApp] after-render callback failed", error);
+            }
+        });
     }
 
     onWindowResize() {
@@ -1088,17 +1229,21 @@ export class BaseApp {
             tooltip: "Reset Asset preload",
         });
 
-        const loaderFolder = this.baseGroup.addFolder({
-            title: "Loader & transitions",
-            expanded: false,
-        });
         const loader = this.options.base.loader = createSoulmineLoaderConfig(this.options.base.loader);
+        const loaderFolder = this._launcherRuntime
+            ? null
+            : this.baseGroup.addFolder({
+                title: "Loader & transitions",
+                expanded: false,
+            });
         const saveLoader = () => {
             this.options.base.loader = loader;
-            applySoulmineLoaderConfigToDocument(loader);
+            if (!this._launcherRuntime) applySoulmineLoaderConfigToDocument(loader);
             this.options.saveBase();
-            (loaderFolder as any).refresh?.();
+            (loaderFolder as any)?.refresh?.();
         };
+        let localTransitionMode: any = null;
+        if (loaderFolder) {
         const loaderProfile = loaderFolder.addInput(loader, "profile", {
             label: "profile",
             options: {
@@ -1107,20 +1252,14 @@ export class BaseApp {
                 Release: "release",
             },
         }).on("change", saveLoader);
+        addConfigSectionBlade({
+            folder: loaderFolder,
+            title: "DEVELOPMENT",
+            accent: "#3ddc97",
+            tooltip: "Development loader profile",
+        });
         const loaderCriticalBackdrop = loaderFolder.addInput(loader, "criticalBackdropOpacity", {
             label: "criticalBackdropOpacity",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", saveLoader);
-        const loaderReleaseCriticalBackdrop = loaderFolder.addInput(loader, "releaseCriticalBackdropOpacity", {
-            label: "releaseCriticalBackdropOpacity",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", saveLoader);
-        const loaderBackgroundBackdrop = loaderFolder.addInput(loader, "backgroundBackdropOpacity", {
-            label: "backgroundBackdropOpacity",
             min: 0,
             max: 1,
             step: 0.01,
@@ -1131,11 +1270,35 @@ export class BaseApp {
             max: 10000,
             step: 10,
         }).on("change", saveLoader);
+        addConfigSectionBlade({
+            folder: loaderFolder,
+            title: "RELEASE",
+            accent: "#f6ad55",
+            tooltip: "Release loader profile",
+        });
+        const loaderReleaseCriticalBackdrop = loaderFolder.addInput(loader, "releaseCriticalBackdropOpacity", {
+            label: "releaseCriticalBackdropOpacity",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveLoader);
         const loaderReleaseCriticalMinimum = loaderFolder.addInput(loader, "releaseCriticalMinimumVisibleMs", {
             label: "releaseCriticalMinimumVisibleMs",
             min: 0,
             max: 10000,
             step: 10,
+        }).on("change", saveLoader);
+        addConfigSectionBlade({
+            folder: loaderFolder,
+            title: "BACKGROUND",
+            accent: "#55d6ff",
+            tooltip: "Non-blocking background phase",
+        });
+        const loaderBackgroundBackdrop = loaderFolder.addInput(loader, "backgroundBackdropOpacity", {
+            label: "backgroundBackdropOpacity",
+            min: 0,
+            max: 1,
+            step: 0.01,
         }).on("change", saveLoader);
         addConfigDescriptionList({
             folder: loaderFolder,
@@ -1158,13 +1321,19 @@ export class BaseApp {
             title: "Project transition",
             expanded: false,
         });
-        const transitionMode = transitionFolder.addInput(loader.transition, "mode", {
+        const transitionMode = localTransitionMode = transitionFolder.addBlade({
+            view: "list",
             label: "mode",
-            options: {
-                Fade: "fade",
-                "Wind dissolve (adapter)": "wind-dissolve",
-            },
-        }).on("change", saveLoader);
+            value: loader.transition.mode,
+            options: [
+                { text: "Fade", value: "fade" },
+                { text: "Wind dissolve", value: "wind-dissolve" },
+            ],
+        } as any) as any;
+        transitionMode.on("change", (event: { value: "fade" | "wind-dissolve" }) => {
+            loader.transition.mode = event.value;
+            saveLoader();
+        });
         const transitionDuration = transitionFolder.addInput(loader.transition, "fadeDurationMs", {
             label: "fadeDurationMs",
             min: 0,
@@ -1191,12 +1360,15 @@ export class BaseApp {
             folder: transitionFolder,
             target: loader.transition as unknown as Record<string, any>,
             getDefaults: () => createSoulmineLoaderConfig().transition,
-            onReset: saveLoader,
+            onReset: () => {
+                transitionMode.value = loader.transition.mode;
+                saveLoader();
+            },
             tooltip: "Reset Project transition",
         });
 
         const windFolder = transitionFolder.addFolder({
-            title: "Wind dissolve · scaffold",
+            title: "Wind dissolve",
             expanded: false,
         });
         const windDissolveEnabled = windFolder.addInput(loader.transition.windDissolve, "enabled", {
@@ -1207,6 +1379,21 @@ export class BaseApp {
             min: 0.01,
             max: 20,
             step: 0.01,
+        }).on("change", saveLoader);
+        const windDissolveDirection = windFolder.addInput(loader.transition.windDissolve, "directionDeg", {
+            label: "directionDeg", min: -180, max: 180, step: 1,
+        }).on("change", saveLoader);
+        const windDissolveNoiseScale = windFolder.addInput(loader.transition.windDissolve, "noiseScale", {
+            label: "noiseScale", min: 0.25, max: 30, step: 0.05,
+        }).on("change", saveLoader);
+        const windDissolveTurbulence = windFolder.addInput(loader.transition.windDissolve, "turbulence", {
+            label: "turbulence", min: 0, max: 1, step: 0.01,
+        }).on("change", saveLoader);
+        const windDissolveSmear = windFolder.addInput(loader.transition.windDissolve, "smear", {
+            label: "smear", min: 0, max: 0.45, step: 0.005,
+        }).on("change", saveLoader);
+        const windDissolveEdgeSoftness = windFolder.addInput(loader.transition.windDissolve, "edgeSoftness", {
+            label: "edgeSoftness", min: 0.001, max: 0.25, step: 0.001,
         }).on("change", saveLoader);
         const windDissolveColor = windFolder.addInput(loader.transition.windDissolve, "color", {
             label: "color",
@@ -1222,7 +1409,7 @@ export class BaseApp {
             model: loader.transition.windDissolve as unknown as Record<string, any>,
             key: "enabled",
             onChange: saveLoader,
-            tooltip: "Wind dissolve adapter",
+            tooltip: "Wind dissolve shader",
         });
         addConfigDescriptionList({
             folder: windFolder,
@@ -1230,10 +1417,15 @@ export class BaseApp {
         });
         addConfigFieldHelpOverlay({
             folder: windFolder,
-            title: "Параметры Wind dissolve adapter",
+            title: "Параметры Wind dissolve shader",
             fields: [
                 { api: windDissolveEnabled, ...BASE_WIND_DISSOLVE_FIELDS.enabled },
                 { api: windDissolveSpeed, ...BASE_WIND_DISSOLVE_FIELDS.speed },
+                { api: windDissolveDirection, ...BASE_WIND_DISSOLVE_FIELDS.directionDeg },
+                { api: windDissolveNoiseScale, ...BASE_WIND_DISSOLVE_FIELDS.noiseScale },
+                { api: windDissolveTurbulence, ...BASE_WIND_DISSOLVE_FIELDS.turbulence },
+                { api: windDissolveSmear, ...BASE_WIND_DISSOLVE_FIELDS.smear },
+                { api: windDissolveEdgeSoftness, ...BASE_WIND_DISSOLVE_FIELDS.edgeSoftness },
                 { api: windDissolveColor, ...BASE_WIND_DISSOLVE_FIELDS.color },
                 { api: windDissolveLifetime, ...BASE_WIND_DISSOLVE_FIELDS.lifetimeMs },
             ],
@@ -1243,12 +1435,13 @@ export class BaseApp {
             target: loader.transition.windDissolve as unknown as Record<string, any>,
             getDefaults: () => createSoulmineLoaderConfig().transition.windDissolve,
             onReset: saveLoader,
-            tooltip: "Reset Wind dissolve adapter",
+            tooltip: "Reset Wind dissolve shader",
         });
+        }
 
         const presetTransition = loader.presetTransition;
-        const presetTransitionFolder = loaderFolder.addFolder({
-            title: "Preset transition",
+        const presetTransitionFolder = (loaderFolder ?? this.baseGroup).addFolder({
+            title: this._launcherRuntime ? "Preset transition · PROJECT" : "Preset transition",
             expanded: false,
         });
         this._presetTransitionGuiElement = presetTransitionFolder.element;
@@ -1337,13 +1530,18 @@ export class BaseApp {
             onReset: savePresetTransition,
             tooltip: "Reset Preset transition",
         });
-        addConfigResetButton({
-            folder: loaderFolder,
-            target: loader as unknown as Record<string, any>,
-            getDefaults: () => createSoulmineLoaderConfig(),
-            onReset: saveLoader,
-            tooltip: "Reset Loader & transitions",
-        });
+        if (loaderFolder) {
+            addConfigResetButton({
+                folder: loaderFolder,
+                target: loader as unknown as Record<string, any>,
+                getDefaults: () => createSoulmineLoaderConfig(),
+                onReset: () => {
+                    if (localTransitionMode) localTransitionMode.value = loader.transition.mode;
+                    saveLoader();
+                },
+                tooltip: "Reset Loader & transitions",
+            });
+        }
 
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
         // 	this.options.saveBase();
@@ -1809,6 +2007,7 @@ export class BaseApp {
             expanded: false,
             fullscreenTarget: this.div_click,
             renderer: this.webGLRenderer,
+            launcherRuntime: this._launcherRuntime,
             presetTransition: {
                 request: (saveId) => this._presetTransition.request(saveId),
                 runtime: this._presetTransition.runtime,
@@ -2157,14 +2356,16 @@ export class BaseApp {
 
         if (skipAnimation) return;
         if (this._usesRendererAnimationLoop) return;
+        if (this.shouldPauseRenderLoop()) return;
         this._rafId = requestAnimationFrame(() => this._draw());
 
     }
 
     _draw(skipAnimation = false, animationElapsed?: number) {
         this._rafId = null;
+        if (this._disposed) return;
         if (this.keyboard?.reload) return;
-        if (this.shouldPauseForPageInactivity()) {
+        if (this.shouldPauseRenderLoop()) {
             this.stopRenderLoopForInactivity();
             return;
         }
@@ -2187,6 +2388,9 @@ export class BaseApp {
             this._presetTransition.update(this.delta);
             this._handTracking?.update(this.delta);
             this.draw(hasAnimationElapsed ? animationElapsed : this.timer.elapsedTime, skipAnimation)
+            // Subclass draw может дорисовывать дополнительные viewport после
+            // super.draw(), поэтому snapshot снимается только по возврате owner-а.
+            this.flushAfterRenderFrameRequests();
             this._runtimeTools?.endFrame();
         }
     }

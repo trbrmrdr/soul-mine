@@ -153,37 +153,6 @@
     }
 }
 
-.corn-flight-variant-switcher {
-    position: fixed;
-    top: 14px;
-    left: 14px;
-    z-index: 100100;
-    display: flex;
-    gap: 6px;
-    padding: 5px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--corn-flight-ui-soft, #f4ce93) 62%, transparent);
-    box-shadow: 0 8px 28px rgba(35, 25, 15, 0.16);
-    backdrop-filter: blur(10px);
-    font: 700 10px/1 Arial, Helvetica, sans-serif;
-    letter-spacing: 0.08em;
-    pointer-events: auto;
-}
-
-.corn-flight-variant-switcher a {
-    padding: 9px 11px;
-    border-radius: 5px;
-    color: var(--corn-flight-ui-main, #59332e);
-    text-decoration: none;
-    opacity: 0.52;
-}
-
-.corn-flight-variant-switcher a:hover,
-.corn-flight-variant-switcher a[aria-current="page"] {
-    background: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 12%, transparent);
-    opacity: 1;
-}
-
 .corn-flight-dashboard {
     position: absolute;
     top: clamp(20px, 6vh, 64px);

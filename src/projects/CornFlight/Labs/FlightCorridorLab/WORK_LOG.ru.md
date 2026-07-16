@@ -1,4 +1,4 @@
-# CornFlight Corridor Lab — рабочий контекст v0.5
+# CornFlight Corridor Lab — рабочий контекст v0.6
 
 Канонические правила gameplay, маршрута и камеры находятся в
 `FLIGHT_CORRIDOR_GAME_RULES.ru.md`. Этот файл хранит текущий прогресс, причины
@@ -217,6 +217,37 @@
   live camera input и возврат тестового distance к исходному `430`.
 - Runtime ошибок нет; остаётся известное webpack-предупреждение динамического
   MediaPipe import и предупреждение размера production bundle.
+
+## Реализовано в v0.6 — bounded camera и защищённый C2 route join
+
+### Камера
+
+- Каждый camera profile получил live `maxHeroRadius` с локальным reset и Info.
+- Overview, focus/operator dynamics, planet safety, mode transition и возврат из
+  Development Camera завершаются одним hero-relative hard guard.
+- Переход большого радиуса в малый использует монотонную quintic envelope без
+  clamp-jump первого кадра; debug рисует фактическую границу текущего кадра.
+
+### Маршрут
+
+- `ProtectedRouteContinuationSegment` сохраняет точные стартовые P/V/A и не
+  создаёт внутренних узлов.
+- `ProtectedRouteCorridorSampler` объединяет этот C2-префикс и suffix semantic
+  route в один sampler; motion, тоннель, live debug и Timeline больше не
+  переключаются в точке join.
+- `joinGuardDistance` работает live и не допускает новый join рядом с героем.
+- Route Edit и capture используют явное отображение composite distance в
+  semantic distance; длина composite обновляется вместе с редактируемым route.
+- Кривизна join берётся по исходящей ветке и очищается от продольной компоненты.
+
+### Проверка v0.6
+
+- `FlightCorridorMath.test.js`: 19/19.
+- `ProtectedRouteContinuation.test.js`: 7/7.
+- Production webpack target `corn-flight-corridor-lab`: сборка проходит.
+- Browser runtime не проверен: пользовательский target
+  `http://localhost:3337/labs/corn-flight-corridor/` в момент проверки был
+  остановлен; второй dev-сервер не запускался.
 
 ## Ручная проверка пользователем после v0.5
 

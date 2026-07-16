@@ -1,10 +1,14 @@
 import {
+    BufferGeometry,
     ClampToEdgeWrapping,
     DataTexture,
     DoubleSide,
     FloatType,
+    Float32BufferAttribute,
     Group,
     LinearFilter,
+    LineBasicMaterial,
+    LineSegments,
     Mesh,
     MeshBasicMaterial,
     PlaneGeometry,
@@ -18,7 +22,11 @@ import {
 } from "three";
 import type { GrassInteractionState } from "../Hero/Hero";
 import type { WorldField } from "../WorldField/WorldField";
-import type { GrassTrailConfig, GrassTrailPreviewMode } from "./GrassTrailConfig";
+import type {
+    GrassTrailAtlasUpdateMode,
+    GrassTrailConfig,
+    GrassTrailPreviewMode,
+} from "./GrassTrailConfig";
 import {
     GrassExtractionEventBuffer,
     shouldEmitGrassExtraction,
@@ -91,6 +99,16 @@ type TrailDebugState = {
     grass_window: number;
     trail_window: number;
     window_ratio: number;
+    atlas_mode: number;
+    atlas_requested_resolution: number;
+    atlas_resolution: number;
+    atlas_chunk_resolution: number;
+    atlas_retained_chunks: number;
+    atlas_visible_chunks: number;
+    atlas_dirty_chunks: number;
+    atlas_pixels_written: number;
+    atlas_upload_kb: number;
+    atlas_compose_ms: number;
 };
 
 export type GrassPulseSeedBuffer = readonly number[];
@@ -100,6 +118,13 @@ export type GrassInteractionDebugSnapshot = {
     centerFieldZ: number;
     worldSize: number;
     resolution: number;
+    chunkSize: number;
+    windowChunks: number;
+    contactActive: boolean;
+    contactFieldX: number;
+    contactFieldZ: number;
+    contactRadius: number;
+    atlasMode: GrassTrailAtlasUpdateMode;
 };
 
 type ResolvedInteractionContact = {
@@ -279,6 +304,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         side: DoubleSide,
     });
     private readonly _previewMesh = new Mesh(new PlaneGeometry(1, 1, 1, 1), this._previewMaterial);
+    private readonly _previewGrid = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({
+            color: 0x6de8ff,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+            depthTest: false,
+        }),
+    );
     private readonly _heightMeterRoot = new Group();
     private readonly _heightMeterBack = new Mesh(
         new PlaneGeometry(0.065, 1, 1, 1),
@@ -335,15 +370,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _windowCenterField: Vector2 | null = null;
     private _windowCenterChunkX: number | null = null;
     private _windowCenterChunkZ: number | null = null;
+    private _atlasSlotKeys: Array<string | null> = [];
+    private _atlasSlotOccupied = new Uint8Array(0);
+    private _lastAtlasUpdateMode: GrassTrailAtlasUpdateMode = "full_atlas";
     private _lastContactDir = new Vector2(0, 1);
     private readonly _trailChunks = new Map<string, TrailChunkState>();
     private _showHeightMeter = false;
     private _collectPulseMetrics = false;
+    private _collectAtlasMetrics = false;
     private _debugMapEnabled = false;
     private _lastPulseEnabled = false;
     private _lastPulseThreshold = 0.08;
     private _lastPulseTravelTime = 0.55;
     private _lastPulseFadeTime = 0.85;
+    private _lastPulseSoftness = 0.1;
     private _lastCloseTime = 3.5;
     private readonly _pulseSeeds: number[] = [];
     private readonly _extractionEvents = new GrassExtractionEventBuffer();
@@ -401,6 +441,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         grass_window: 0,
         trail_window: 0,
         window_ratio: 1,
+        atlas_mode: 0,
+        atlas_requested_resolution: 0,
+        atlas_resolution: 0,
+        atlas_chunk_resolution: 0,
+        atlas_retained_chunks: 0,
+        atlas_visible_chunks: 0,
+        atlas_dirty_chunks: 0,
+        atlas_pixels_written: 0,
+        atlas_upload_kb: 0,
+        atlas_compose_ms: 0,
     };
 
     constructor(private readonly _host: Group) {
@@ -408,6 +458,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMesh.frustumCulled = false;
         this._previewMesh.rotation.x = Math.PI * 0.5;
         this._host.add(this._previewMesh);
+        this._previewGrid.visible = false;
+        this._previewGrid.frustumCulled = false;
+        this._previewGrid.renderOrder = 11;
+        this._host.add(this._previewGrid);
 
         this._heightMeterRoot.visible = false;
         this._heightMeterRoot.frustumCulled = false;
@@ -465,6 +519,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             centerFieldZ: this._windowCenterField.y,
             worldSize: this._windowSize,
             resolution: this._textureResolution,
+            chunkSize: this._chunkSize,
+            windowChunks: this._windowChunks,
+            contactActive: this.debugState.stamp_force > EPS,
+            contactFieldX: this.debugState.contact_field_x,
+            contactFieldZ: this.debugState.contact_field_z,
+            contactRadius: this.debugState.resolved_radius,
+            atlasMode: this._lastAtlasUpdateMode,
         };
     }
 
@@ -497,11 +558,26 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     this._lastPulseTravelTime + this._lastPulseFadeTime,
                     age,
                 );
-            pulseOutput = activation * fade;
+            const contactFill = smoothstep01(this._lastPulseThreshold, 1, peak);
+            const travelK = clamp01(contactFill + age / this._lastPulseTravelTime);
+            pulseOutput = activation * fade * this._averageVerticalFill(
+                1 - travelK,
+                this._lastPulseSoftness,
+            );
         }
         const outputByte = Math.round(clamp01(pulseOutput) * 255);
         const flags = (trail ? 1 : 0) | (fresh ? 2 : 0);
         return (flags | (pressureByte << 8) | (outputByte << 16) | (appliedByte << 24)) >>> 0;
+    }
+
+    private _averageVerticalFill(front: number, softness: number) {
+        const safeSoftness = Math.max(0.001, softness);
+        let sum = 0;
+        for (let index = 0; index <= 4; index++) {
+            const frc = index * 0.25;
+            sum += smoothstep01(front - safeSoftness, front, frc);
+        }
+        return sum / 5;
     }
 
     setDebugUiState(state: { showHeightMeter?: boolean }) {
@@ -518,6 +594,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_pixels = 0;
     }
 
+    setAtlasMetricsEnabled(enabled: boolean) {
+        this._collectAtlasMetrics = enabled === true;
+        if (this._collectAtlasMetrics) return;
+        this.debugState.atlas_compose_ms = 0;
+    }
+
     reset() {
         this._prevHeroField = null;
         this._windowCenterField = null;
@@ -525,8 +607,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._windowCenterChunkZ = null;
         this._lastContactDir.set(0, 1);
         this._previewMesh.visible = false;
+        this._previewGrid.visible = false;
         this._heightMeterRoot.visible = false;
         this._trailChunks.clear();
+        this._atlasSlotKeys.length = 0;
+        this._atlasSlotOccupied = new Uint8Array(0);
         this._pulseSeeds.length = 0;
         this._extractionEvents.beginFrame(
             this._extractionEvents.colorR,
@@ -541,6 +626,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._windowSize = 1;
         this._windowChunks = 1;
         this._chunkResolution = 0;
+        this.debugState.atlas_retained_chunks = 0;
+        this.debugState.atlas_visible_chunks = 0;
+        this.debugState.atlas_dirty_chunks = 0;
+        this.debugState.atlas_pixels_written = 0;
+        this.debugState.atlas_upload_kb = 0;
+        this.debugState.atlas_compose_ms = 0;
         this.debugState.pulse_enabled = 0;
         this.debugState.pulse_peak = 0;
         this.debugState.pulse_age = 0;
@@ -556,6 +647,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMesh.geometry.dispose();
         this._previewMaterial.dispose();
         this._previewMesh.removeFromParent();
+        this._previewGrid.geometry.dispose();
+        (this._previewGrid.material as LineBasicMaterial).dispose();
+        this._previewGrid.removeFromParent();
         this._heightMeterBack.geometry.dispose();
         (this._heightMeterBack.material as MeshBasicMaterial).dispose();
         this._heightMeterFill.geometry.dispose();
@@ -582,6 +676,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const chunkSize = Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1);
         const windowChunks = Math.max(1, Math.round(safeWindow / chunkSize));
         const chunkResolution = Math.max(8, Math.round(safeResolution / windowChunks));
+        const atlasUpdateMode = interactionConfig.atlas_update_mode === "dirty_chunks"
+            ? "dirty_chunks"
+            : "full_atlas";
 
         if (!interactionConfig?.enabled) {
             this.reset();
@@ -603,10 +700,22 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._windowCenterChunkX = null;
             this._windowCenterChunkZ = null;
             this._rebuildAtlasTexture(chunkResolution * windowChunks);
+            this._rebuildPreviewGrid(windowChunks);
             this._trailChunks.clear();
         } else {
             this._ensureAtlasTexture(chunkResolution * windowChunks);
         }
+
+        if (atlasUpdateMode !== this._lastAtlasUpdateMode) {
+            this._lastAtlasUpdateMode = atlasUpdateMode;
+            this._resetAtlasSlots();
+        }
+
+        this._pulseSeeds.length = 0;
+        this.debugState.atlas_mode = atlasUpdateMode === "dirty_chunks" ? 1 : 0;
+        this.debugState.atlas_requested_resolution = safeResolution;
+        this.debugState.atlas_resolution = this._textureResolution;
+        this.debugState.atlas_chunk_resolution = this._chunkResolution;
 
         this.debugState.speed = 0;
         this.debugState.speed_blend = 0;
@@ -699,16 +808,29 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 worldField,
             );
 
+            if (
+                interactionConfig.pulse.island.enabled === true
+                && this.debugState.stamp_force > clamp01(interactionConfig.pulse.threshold)
+            ) {
+                this._pulseSeeds.push(
+                    this._tmpCurrent.x,
+                    this._tmpCurrent.y,
+                    this.debugState.stamp_force,
+                    0,
+                );
+            }
+
             this._prevHeroField.copy(this._tmpCurrent);
         } else {
             this._prevHeroField = null;
         }
 
-        this._composeAtlas(elapsed, interactionConfig);
+        this._composeAtlas(elapsed, interactionConfig, atlasUpdateMode);
         const pulseLifetime = interactionConfig.pulse.enabled
             ? Math.max(0.0, interactionConfig.pulse.travel_time) + Math.max(0.0, interactionConfig.pulse.fade_time)
             : interactionConfig.pulse.island.enabled ? PULSE_SEED_FRESH_TIME : 0.0;
         this._pruneExpiredChunks(elapsed, interactionConfig.close, pulseLifetime);
+        this.debugState.atlas_retained_chunks = this._trailChunks.size;
         this._syncPreview(worldField, interactionState, interactionConfig, this._windowSize);
     }
 
@@ -734,6 +856,28 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
     }
 
+    private _clearAtlasTile(tileX: number, tileZ: number) {
+        if (!this._trailTextureData) return;
+        const startX = tileX * this._chunkResolution;
+        const startZ = tileZ * this._chunkResolution;
+        for (let z = 0; z < this._chunkResolution; z++) {
+            let index = ((startZ + z) * this._textureResolution + startX) * 4;
+            const end = index + this._chunkResolution * 4;
+            for (; index < end; index += 4) {
+                this._trailTextureData[index] = 0.5;
+                this._trailTextureData[index + 1] = 0.5;
+                this._trailTextureData[index + 2] = 0;
+                this._trailTextureData[index + 3] = 0;
+            }
+        }
+    }
+
+    private _resetAtlasSlots() {
+        const count = Math.max(1, this._windowChunks * this._windowChunks);
+        this._atlasSlotKeys = new Array<string | null>(count).fill(null);
+        this._atlasSlotOccupied = new Uint8Array(count);
+    }
+
     private _rebuildAtlasTexture(resolution: number) {
         if (this._trailTexture instanceof DataTexture && this._trailTexture !== this._emptyTexture) {
             this._trailTexture.dispose();
@@ -742,6 +886,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._textureResolution = Math.max(1, resolution);
         this._trailTextureData = new Float32Array(this._textureResolution * this._textureResolution * 4);
         this._clearAtlasTextureData();
+        this._resetAtlasSlots();
         const texture = new DataTexture(
             this._trailTextureData,
             this._textureResolution,
@@ -757,6 +902,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         texture.generateMipmaps = false;
         texture.needsUpdate = true;
         this._trailTexture = texture;
+    }
+
+    private _rebuildPreviewGrid(windowChunks: number) {
+        const safeChunks = Math.max(1, Math.round(windowChunks));
+        const positions: number[] = [];
+        for (let i = 0; i <= safeChunks; i++) {
+            const offset = i / safeChunks - 0.5;
+            positions.push(offset, 0, -0.5, offset, 0, 0.5);
+            positions.push(-0.5, 0, offset, 0.5, 0, offset);
+        }
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        this._previewGrid.geometry.dispose();
+        this._previewGrid.geometry = geometry;
     }
 
     private _updateWindowCenter(worldField: WorldField, currentField: Vector2) {
@@ -817,12 +976,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             return runtime;
         }
 
-        const legacyRadius = Math.max(0.001, Number(interactionConfig.radius) || 0.001);
-        const legacySoftness = Math.max(0.001, Number(interactionConfig.softness) || 0.001);
-        const legacyReactHeight = Math.max(0.001, Number(interactionConfig.react_height) || 0.001);
-        const legacyPressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
-        const actorRadius = Math.max(0.001, Number(interactionState.radius) || legacyRadius);
-        const actorSoftness = Math.max(0.0001, Number(interactionState.softness) || legacySoftness);
+        const sharedPressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
+        const actorRadius = Math.max(0.001, Number(interactionState.radius) || 0.001);
+        const actorSoftness = Math.max(0.0001, Number(interactionState.softness) || actorRadius * 0.35);
         const actorPressureRaw = Number(interactionState.pressure);
         const actorPressure = Number.isFinite(actorPressureRaw) ? Math.max(0.0, actorPressureRaw) : 1.0;
         const radiusScaleRaw = Number(interactionConfig.actor_radius_scale);
@@ -841,16 +997,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         );
         const grassReactHeight = Math.max(
             0.001,
-            Math.max(Number(grassHeight) || 0.0, legacyReactHeight) * heightScale,
+            Math.max(Number(grassHeight) || 0.0, actorHeight),
         );
         const heightOverlap = grassReactHeight - actorBottomHeight;
         const heightFactor = heightReactFactor(actorBottomHeight, grassReactHeight);
         const runtime = {
-            radius: Math.max(0.001, Math.max(legacyRadius, actorRadius) * radiusScale),
-            softness: Math.max(0.0001, Math.max(legacySoftness, actorSoftness) * softnessScale),
+            radius: Math.max(0.001, actorRadius * radiusScale),
+            softness: Math.max(0.0001, actorSoftness * softnessScale),
             pressure: Math.max(
                 0.0,
-                legacyPressure * pressureGain * actorPressure,
+                sharedPressure * pressureGain * actorPressure,
             ),
             heightFactor,
             actorRadius,
@@ -1195,9 +1351,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         data[index + 3] = elapsed;
     }
 
-    private _composeAtlas(elapsed: number, interactionConfig: GrassTrailConfig) {
+    private _composeAtlas(
+        elapsed: number,
+        interactionConfig: GrassTrailConfig,
+        atlasUpdateMode: GrassTrailAtlasUpdateMode,
+    ) {
+        const startedAt = this._collectAtlasMetrics && typeof performance !== "undefined"
+            ? performance.now()
+            : 0;
         const pulseEnabled = interactionConfig.pulse.enabled === true;
-        const islandEnabled = interactionConfig.pulse.island.enabled === true;
         const pulseThreshold = clamp01(interactionConfig.pulse.threshold);
         const pulseTravelTime = Math.max(0.01, interactionConfig.pulse.travel_time);
         const pulseFadeTime = Math.max(0.0, interactionConfig.pulse.fade_time);
@@ -1207,6 +1369,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._lastPulseThreshold = pulseThreshold;
         this._lastPulseTravelTime = pulseTravelTime;
         this._lastPulseFadeTime = pulseFadeTime;
+        this._lastPulseSoftness = Math.max(0.001, interactionConfig.pulse.softness);
         this._lastCloseTime = interactionConfig.close;
         const closeTime = interactionConfig.close;
         const cleanupAge = Math.max(
@@ -1220,121 +1383,198 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
-        this._pulseSeeds.length = 0;
+        this.debugState.atlas_visible_chunks = 0;
+        this.debugState.atlas_dirty_chunks = 0;
+        this.debugState.atlas_pixels_written = 0;
+        this.debugState.atlas_upload_kb = 0;
 
         if (
-            !this._trailTextureData ||
-            this._windowCenterChunkX == null ||
-            this._windowCenterChunkZ == null
+            !this._trailTextureData
+            || this._windowCenterChunkX == null
+            || this._windowCenterChunkZ == null
         ) {
+            this.debugState.atlas_compose_ms = 0;
             return;
         }
 
-        const data = this._trailTextureData;
-        this._clearAtlasTextureData();
+        const fullAtlas = atlasUpdateMode === "full_atlas";
+        let atlasChanged = false;
+        let dirtyChunks = 0;
+        let pixelsWritten = 0;
+        if (fullAtlas) {
+            this._clearAtlasTextureData();
+            atlasChanged = true;
+            dirtyChunks = this._windowChunks * this._windowChunks;
+            pixelsWritten = this._textureResolution * this._textureResolution;
+        }
 
         const radius = Math.floor(this._windowChunks * 0.5);
-        const width = this._textureResolution;
-
+        const tilePixels = this._chunkResolution * this._chunkResolution;
         for (let gz = 0; gz < this._windowChunks; gz++) {
             for (let gx = 0; gx < this._windowChunks; gx++) {
                 const chunkX = this._windowCenterChunkX - radius + gx;
                 const chunkZ = this._windowCenterChunkZ - radius + gz;
-                const chunk = this._trailChunks.get(`${chunkX}:${chunkZ}`);
-                if (!chunk) continue;
+                const key = `${chunkX}:${chunkZ}`;
+                const slotIndex = gz * this._windowChunks + gx;
+                const chunk = this._trailChunks.get(key);
+                let tileCleared = fullAtlas;
 
-                const dstStartX = gx * this._chunkResolution;
-                const dstStartZ = gz * this._chunkResolution;
-                const chunkMinX = chunk.centerX - chunk.size * 0.5;
-                const chunkMinZ = chunk.centerZ - chunk.size * 0.5;
-                let hasAlivePixel = false;
-
-                for (let iz = 0; iz < chunk.resolution; iz++) {
-                    for (let ix = 0; ix < chunk.resolution; ix++) {
-                        const srcIndex = (iz * chunk.resolution + ix) * 4;
-                        const peak = Math.max(0.0, chunk.data[srcIndex + 2]);
-                        if (peak <= EPS) continue;
-
-                        const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
-                        const pulseSource = peak > pulseThreshold;
-                        const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
-                        const islandSeedAlive = islandEnabled && pulseSource && age <= PULSE_SEED_FRESH_TIME;
-
-                        if (islandSeedAlive) {
-                            this._pulseSeeds.push(
-                                chunkMinX + (ix + 0.5) * chunk.px,
-                                chunkMinZ + (iz + 0.5) * chunk.px,
-                                peak,
-                                age,
-                            );
-                        }
-
-                        if (this._collectPulseMetrics) {
-                            this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);
-                            if (pulseSource) {
-                                this.debugState.pulse_pixels += 1;
-                                if (this.debugState.pulse_pixels === 1 || age < this.debugState.pulse_age) {
-                                    this.debugState.pulse_age = age;
-                                }
-                            }
-
-                            if (pulseAlive) {
-                                const pulseActivation = smoothstep01(
-                                    pulseThreshold,
-                                    Math.min(1.0, pulseThreshold + 0.12),
-                                    peak,
-                                );
-                                const pulseContactFill = smoothstep01(pulseThreshold, 1.0, peak);
-                                const pulseFill = clamp01(pulseContactFill + age / pulseTravelTime);
-                                const pulseFade = pulseFadeTime <= EPS
-                                    ? (age < pulseTravelTime ? 1.0 : 0.0)
-                                    : 1.0 - smoothstep01(pulseTravelTime, pulseTravelTime + pulseFadeTime, age);
-                                const pulseOutput = pulseActivation * pulseFade;
-                                this.debugState.pulse_fill = Math.max(this.debugState.pulse_fill, pulseFill);
-                                this.debugState.pulse_output = Math.max(this.debugState.pulse_output, pulseOutput);
-                            }
-                        }
-
-                        const strength = strengthFromPeakAge(peak, age, closeTime);
-                        if (strength <= EPS && !pulseAlive && !islandSeedAlive) {
-                            if (age > cleanupAge) {
-                                chunk.data[srcIndex] = 0;
-                                chunk.data[srcIndex + 1] = 0;
-                                chunk.data[srcIndex + 2] = 0;
-                                chunk.data[srcIndex + 3] = 0;
-                            }
-                            continue;
-                        }
-
-                        const dstIndex = ((dstStartZ + iz) * width + (dstStartX + ix)) * 4;
-                        const dirX = chunk.data[srcIndex];
-                        const dirY = chunk.data[srcIndex + 1];
-                        const dirLen = Math.hypot(dirX, dirY);
-                        const normDirX = dirLen > EPS ? dirX / dirLen : 0.0;
-                        const normDirY = dirLen > EPS ? dirY / dirLen : 0.0;
-
-                        // RG храним как мягкий вектор направления, уже взвешенный текущей живой силой.
-                        // Это даёт дешёвую bilinear-плавность на границе, но сама сила всё равно
-                        // читается из peak/age, так что timing close остаётся корректным.
-                        data[dstIndex] = encodeVecX(normDirX * strength);
-                        data[dstIndex + 1] = encodeVecY(normDirY * strength);
-                        data[dstIndex + 2] = peak;
-                        data[dstIndex + 3] = age;
-                        hasAlivePixel = true;
-                    }
+                if (!fullAtlas && this._atlasSlotKeys[slotIndex] !== key) {
+                    this._clearAtlasTile(gx, gz);
+                    this._atlasSlotKeys[slotIndex] = key;
+                    this._atlasSlotOccupied[slotIndex] = 0;
+                    tileCleared = true;
+                    atlasChanged = true;
+                    dirtyChunks++;
+                    pixelsWritten += tilePixels;
                 }
 
-                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - cleanupAge - 1.0) {
-                    this._trailChunks.delete(chunk.key);
+                if (fullAtlas) {
+                    this._atlasSlotKeys[slotIndex] = key;
+                    this._atlasSlotOccupied[slotIndex] = 0;
+                }
+
+                if (chunk) {
+                    this.debugState.atlas_visible_chunks += 1;
+                    if (!tileCleared) {
+                        this._clearAtlasTile(gx, gz);
+                        tileCleared = true;
+                        atlasChanged = true;
+                        dirtyChunks++;
+                        pixelsWritten += tilePixels;
+                    }
+                    const alivePixels = this._composeChunkIntoAtlas(
+                        chunk,
+                        gx * this._chunkResolution,
+                        gz * this._chunkResolution,
+                        elapsed,
+                        closeTime,
+                        cleanupAge,
+                        pulseEnabled,
+                        pulseThreshold,
+                        pulseTravelTime,
+                        pulseFadeTime,
+                        pulseLifetime,
+                    );
+                    pixelsWritten += alivePixels;
+                    this._atlasSlotOccupied[slotIndex] = alivePixels > 0 ? 1 : 0;
+                    if (alivePixels > 0) atlasChanged = true;
+                    continue;
+                }
+
+                if (!fullAtlas && !tileCleared && this._atlasSlotOccupied[slotIndex] > 0) {
+                    this._clearAtlasTile(gx, gz);
+                    this._atlasSlotOccupied[slotIndex] = 0;
+                    atlasChanged = true;
+                    dirtyChunks++;
+                    pixelsWritten += tilePixels;
                 }
             }
         }
 
-        if (this._trailTexture instanceof DataTexture) {
+        if (atlasChanged && this._trailTexture instanceof DataTexture) {
+            // Three r169 uploads a DataTexture as one image. Dirty Chunks saves CPU
+            // compose/clear work; the GPU upload remains full until a sub-image path exists.
             this._trailTexture.needsUpdate = true;
+            this.debugState.atlas_upload_kb = this._textureResolution
+                * this._textureResolution
+                * 4
+                * Float32Array.BYTES_PER_ELEMENT
+                / 1024;
+        }
+        this.debugState.atlas_dirty_chunks = dirtyChunks;
+        this.debugState.atlas_pixels_written = pixelsWritten;
+        this.debugState.atlas_compose_ms = startedAt > 0 && typeof performance !== "undefined"
+            ? Math.max(0, performance.now() - startedAt)
+            : 0;
+    }
+
+    private _composeChunkIntoAtlas(
+        chunk: TrailChunkState,
+        dstStartX: number,
+        dstStartZ: number,
+        elapsed: number,
+        closeTime: number,
+        cleanupAge: number,
+        pulseEnabled: boolean,
+        pulseThreshold: number,
+        pulseTravelTime: number,
+        pulseFadeTime: number,
+        pulseLifetime: number,
+    ) {
+        if (!this._trailTextureData) return 0;
+        let alivePixels = 0;
+        for (let iz = 0; iz < chunk.resolution; iz++) {
+            for (let ix = 0; ix < chunk.resolution; ix++) {
+                const srcIndex = (iz * chunk.resolution + ix) * 4;
+                const peak = Math.max(0.0, chunk.data[srcIndex + 2]);
+                if (peak <= EPS) continue;
+
+                const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
+                const pulseSource = peak > pulseThreshold;
+                const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
+
+                if (this._collectPulseMetrics) {
+                    this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);
+                    if (pulseSource) {
+                        this.debugState.pulse_pixels += 1;
+                        if (this.debugState.pulse_pixels === 1 || age < this.debugState.pulse_age) {
+                            this.debugState.pulse_age = age;
+                        }
+                    }
+                    if (pulseAlive) {
+                        const pulseActivation = smoothstep01(
+                            pulseThreshold,
+                            Math.min(1.0, pulseThreshold + 0.12),
+                            peak,
+                        );
+                        const pulseContactFill = smoothstep01(pulseThreshold, 1.0, peak);
+                        const pulseFill = clamp01(pulseContactFill + age / pulseTravelTime);
+                        const pulseFade = pulseFadeTime <= EPS
+                            ? (age < pulseTravelTime ? 1.0 : 0.0)
+                            : 1.0 - smoothstep01(pulseTravelTime, pulseTravelTime + pulseFadeTime, age);
+                        const pulseOutput = pulseActivation
+                            * pulseFade
+                            * this._averageVerticalFill(1 - pulseFill, this._lastPulseSoftness);
+                        this.debugState.pulse_fill = Math.max(this.debugState.pulse_fill, pulseFill);
+                        this.debugState.pulse_output = Math.max(this.debugState.pulse_output, pulseOutput);
+                    }
+                }
+
+                const strength = strengthFromPeakAge(peak, age, closeTime);
+                if (strength <= EPS && !pulseAlive) {
+                    if (age > cleanupAge) {
+                        chunk.data[srcIndex] = 0;
+                        chunk.data[srcIndex + 1] = 0;
+                        chunk.data[srcIndex + 2] = 0;
+                        chunk.data[srcIndex + 3] = 0;
+                    }
+                    continue;
+                }
+
+                const dstIndex = (
+                    (dstStartZ + iz) * this._textureResolution
+                    + dstStartX
+                    + ix
+                ) * 4;
+                const dirX = chunk.data[srcIndex];
+                const dirY = chunk.data[srcIndex + 1];
+                const dirLen = Math.hypot(dirX, dirY);
+                const normDirX = dirLen > EPS ? dirX / dirLen : 0.0;
+                const normDirY = dirLen > EPS ? dirY / dirLen : 0.0;
+
+                this._trailTextureData[dstIndex] = encodeVecX(normDirX * strength);
+                this._trailTextureData[dstIndex + 1] = encodeVecY(normDirY * strength);
+                this._trailTextureData[dstIndex + 2] = peak;
+                this._trailTextureData[dstIndex + 3] = age;
+                alivePixels++;
+            }
         }
 
-        // Полная float RGBA перезаливка атласа каждый кадр — главный perf smell травы
+        if (alivePixels === 0 && chunk.lastTouchedTime < elapsed - cleanupAge - 1.0) {
+            this._trailChunks.delete(chunk.key);
+        }
+        return alivePixels;
     }
 
     private _pruneExpiredChunks(elapsed: number, closeTime: number, pulseLifetime: number) {
@@ -1353,6 +1593,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
             this._previewMesh.visible = false;
+            this._previewGrid.visible = false;
             this._heightMeterRoot.visible = false;
             return;
         }
@@ -1380,6 +1621,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._tmpPreviewWorld.x - this._host.position.x,
             this._tmpPreviewWorld.y - this._host.position.y,
             this._tmpPreviewWorld.z - this._host.position.z,
+        );
+        this._previewGrid.visible = true;
+        this._previewGrid.scale.set(windowSize, 1, windowSize);
+        this._previewGrid.position.set(
+            this._previewMesh.position.x,
+            this._previewMesh.position.y + 0.006,
+            this._previewMesh.position.z,
         );
 
         this._syncHeightMeter(worldField, interactionState, interactionConfig);

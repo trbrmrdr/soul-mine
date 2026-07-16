@@ -12,6 +12,7 @@ const MAX_SURFACE_ARC = Math.PI * 0.9;
 const ROUTE_KNOT_COUNT = 6;
 const ROUTE_CONTROL_POINT_COUNT = 1 + (ROUTE_KNOT_COUNT - 1) * 3;
 const HANDLE_FRACTION = 0.22;
+const JOIN_GUARD_EPSILON = 0.001;
 
 export type RoutePlanet = {
     center: THREE.Vector3;
@@ -43,6 +44,8 @@ export type InterplanetRouteSettings = CorridorRadii & {
     boostDistance: number;
     /** Неизменяемое окно активного маршрута перед героем. */
     protectedDistance: number;
+    /** Минимальная дуговая дистанция до первого нового semantic join маршрута. */
+    joinGuardDistance: number;
 };
 
 export type InterplanetRouteBuildInput = {
@@ -83,6 +86,8 @@ export class InterplanetRoutePlan implements CorridorSampler {
     readonly landingOrientation = new THREE.Quaternion();
     captureStartDistance = Number.POSITIVE_INFINITY;
     protectedDistance = 0;
+    joinGuardDistance = 0;
+    firstJoinDistance = 0;
     hasLanding = false;
 
     private readonly _routePoints = Array.from({ length: ROUTE_CONTROL_POINT_COUNT }, (_, index) => (
@@ -139,6 +144,7 @@ export class InterplanetRoutePlan implements CorridorSampler {
         aimVertical: 0,
         boostDistance: 0,
         protectedDistance: 0,
+        joinGuardDistance: 0,
     };
     private readonly _fallback = new THREE.Vector3();
     private readonly _matrix = new THREE.Matrix4();
@@ -203,6 +209,7 @@ export class InterplanetRoutePlan implements CorridorSampler {
         if (semanticSource && semanticSource !== this) {
             this._copySemanticMetadata(semanticSource);
         }
+        this._refreshJoinMetadata();
         this.captureStartDistance = this.hasLanding
             ? this._centerline.distanceAtParameter(4 / 5)
             : Number.POSITIVE_INFINITY;
@@ -220,6 +227,7 @@ export class InterplanetRoutePlan implements CorridorSampler {
         const boost = Math.max(0, finite(input.boost, 0));
         const aimX = THREE.MathUtils.clamp(finite(input.aimX, 0), -1, 1);
         const aimY = THREE.MathUtils.clamp(finite(input.aimY, 0), -1, 1);
+        const joinGuardDistance = Math.max(0, finite(settings.joinGuardDistance, 0));
 
         this._sourceNormal.copy(input.startPosition).sub(input.source.center);
         normalizeOr(this._sourceNormal, this._startUp.copy(input.startUp));
@@ -228,9 +236,13 @@ export class InterplanetRoutePlan implements CorridorSampler {
         this._startRight.crossVectors(this._startUp, this._startTangent).normalize();
 
         const boostDistance = Math.max(0, finite(settings.boostDistance, 0));
-        const departureDistance = Math.max(1, startOnSurface
-            ? finite(settings.surfaceContinuationDistance, 1) + boost * boostDistance
-            : finite(settings.protectedDistance, 1));
+        const departureDistance = Math.max(
+            1,
+            joinGuardDistance,
+            startOnSurface
+                ? finite(settings.surfaceContinuationDistance, 1) + boost * boostDistance
+                : finite(settings.protectedDistance, 1),
+        );
         const departureAngle = startOnSurface
             ? THREE.MathUtils.clamp(departureDistance / sourceRadius, 0.001, MAX_SURFACE_ARC)
             : 0;
@@ -256,6 +268,13 @@ export class InterplanetRoutePlan implements CorridorSampler {
         } else {
             knots[1].copy(knots[0]).addScaledVector(this._startTangent, departureDistance);
         }
+        ensureForwardGuard(
+            knots[1],
+            knots[0],
+            this._startTangent,
+            joinGuardDistance,
+            this._fallback,
+        );
 
         // Landing-frame использует конец surface continuation как устойчивую near-side опору.
         this._routePoints[3].copy(knots[1]);
@@ -310,6 +329,7 @@ export class InterplanetRoutePlan implements CorridorSampler {
         const points = this._routePoints;
         this._activePoints = points;
         this._apply(points, this._startUp, settings);
+        this._refreshJoinMetadata(joinGuardDistance);
         this.captureStartDistance = this._centerline.distanceAtParameter(4 / 5);
         this.protectedDistance = THREE.MathUtils.clamp(
             Math.max(0, finite(settings.protectedDistance, 0)),
@@ -322,7 +342,8 @@ export class InterplanetRoutePlan implements CorridorSampler {
 
     buildMissContinuation(input: MissContinuationBuildInput) {
         const settings = input.settings;
-        const distance = Math.max(1, finite(input.distance, 1));
+        const joinGuardDistance = Math.max(0, finite(settings.joinGuardDistance, 0));
+        const distance = Math.max(1, finite(input.distance, 1), joinGuardDistance * 2 + JOIN_GUARD_EPSILON);
         const aimX = THREE.MathUtils.clamp(finite(input.aimX, 0), -1, 1);
         const aimY = THREE.MathUtils.clamp(finite(input.aimY, 0), -1, 1);
         normalizeOr(this._startTangent.copy(input.startTangent), this._fallback.set(0, 0, 1));
@@ -356,6 +377,7 @@ export class InterplanetRoutePlan implements CorridorSampler {
 
         this._activePoints = points;
         this._apply(points, this._startUp, settings);
+        this._refreshJoinMetadata(joinGuardDistance);
         this.captureStartDistance = Number.POSITIVE_INFINITY;
         this.protectedDistance = THREE.MathUtils.clamp(
             Math.max(0, finite(settings.protectedDistance, 0)),
@@ -397,6 +419,8 @@ export class InterplanetRoutePlan implements CorridorSampler {
         this._apply(destination, source._frameInitialUp, source._appliedSettings);
         this.captureStartDistance = source.captureStartDistance;
         this.protectedDistance = source.protectedDistance;
+        this.joinGuardDistance = source.joinGuardDistance;
+        this.firstJoinDistance = source.firstJoinDistance;
         this.hasLanding = source.hasLanding;
         this.landingPosition.copy(source.landingPosition);
         this.landingNormal.copy(source.landingNormal);
@@ -510,8 +534,15 @@ export class InterplanetRoutePlan implements CorridorSampler {
         this._geometryRevision += 1;
     }
 
+    private _refreshJoinMetadata(joinGuardDistance = this.joinGuardDistance) {
+        const segmentCount = Math.max(1, (this._activePoints.length - 1) / 3);
+        this.joinGuardDistance = Math.max(0, finite(joinGuardDistance, 0));
+        this.firstJoinDistance = this._centerline.distanceAtParameter(1 / segmentCount);
+    }
+
     private _copySemanticMetadata(source: InterplanetRoutePlan) {
         this.protectedDistance = source.protectedDistance;
+        this.joinGuardDistance = source.joinGuardDistance;
         this.hasLanding = source.hasLanding;
         this.landingPosition.copy(source.landingPosition);
         this.landingNormal.copy(source.landingNormal);
@@ -520,6 +551,21 @@ export class InterplanetRoutePlan implements CorridorSampler {
         this.landingRight.copy(source.landingRight);
         this.landingOrientation.copy(source.landingOrientation);
     }
+}
+
+function ensureForwardGuard(
+    join: THREE.Vector3,
+    start: THREE.Vector3,
+    forward: THREE.Vector3,
+    guardDistance: number,
+    scratch: THREE.Vector3,
+) {
+    if (guardDistance <= 0) return join;
+    const projectedDistance = scratch.copy(join).sub(start).dot(forward);
+    if (projectedDistance < guardDistance) {
+        join.addScaledVector(forward, guardDistance - projectedDistance + JOIN_GUARD_EPSILON);
+    }
+    return join;
 }
 
 function finite(value: number, fallback: number) {

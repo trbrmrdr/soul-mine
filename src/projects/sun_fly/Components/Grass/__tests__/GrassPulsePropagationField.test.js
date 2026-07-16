@@ -47,6 +47,7 @@ test("Island Influence распространяется только по свя
         maskKey: "two-islands",
         pulseThreshold: 0.08,
         pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
         config: islandConfig,
         sampleEffectiveDensity: (x) => Math.abs(x) < 0.55 ? 0 : 1,
     };
@@ -92,6 +93,7 @@ test("Island D не удерживает debug arrays после выключе�
         maskKey: "debug-on",
         pulseThreshold: 0.08,
         pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
         seeds: [0.5, 0.5, 1, 0],
         config: islandConfig,
         sampleEffectiveDensity: () => 1,
@@ -115,5 +117,35 @@ test("Island D не удерживает debug arrays после выключе�
 
     assert.equal(field.ready, true, "production field stays alive while Island is enabled");
     assert.equal(field.getDebugSnapshot(), null, "debug view is released independently");
+    field.dispose();
+});
+
+test("Island Influence распространяется симметрично по восьми соседям", () => {
+    const field = new GrassPulsePropagationField();
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 4,
+        chunkSize: 2,
+        samplesPerChunk: 2,
+        maskKey: "eight-neighbors",
+        pulseThreshold: 0.08,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config: islandConfig,
+        sampleEffectiveDensity: () => 1,
+    };
+
+    field.update({ ...common, elapsed: 0, seeds: [-0.5, -0.5, 1, 0] });
+    field.update({ ...common, elapsed: 0.08, seeds: [] });
+
+    const neighbors = [
+        [-1.5, -0.5], [0.5, -0.5], [-0.5, -1.5], [-0.5, 0.5],
+        [-1.5, -1.5], [0.5, -1.5], [-1.5, 0.5], [0.5, 0.5],
+    ];
+    neighbors.forEach(([x, z]) => {
+        const packed = field.sampleDebugPacked(x, z);
+        assert.ok(((packed >>> 8) & 255) > 0, `neighbor ${x},${z} receives production output`);
+    });
     field.dispose();
 });

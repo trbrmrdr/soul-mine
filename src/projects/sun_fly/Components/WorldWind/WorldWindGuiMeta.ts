@@ -85,6 +85,21 @@ export const WORLD_WIND_REGION_COLOR_BY_OPTIONS = {
     Residency: "residency",
 } as const;
 
+export const WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS = {
+    Appearance: "appearance",
+    Region: "region",
+    "Physical Domain": "physical_domain",
+    Residency: "residency",
+    Strength: "strength",
+    Density: "density",
+} as const;
+
+export const WORLD_WIND_REGION_DEPTH_MODE_OPTIONS = {
+    Scene: "scene",
+    "X-Ray": "xray",
+    "Depth Aware": "depth_aware",
+} as const;
+
 export const WORLD_WIND_CONSUMER_MODE_OPTIONS = {
     Off: "off",
     Local: "local",
@@ -148,9 +163,15 @@ export const WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS = {
     "X-Ray": "xray",
 } as const;
 
+export const WORLD_WIND_SCENE_SCOPE_OPTIONS = {
+    Slice: "slice",
+    "All Regions": "all_regions",
+    "Resident Cells": "resident_cells",
+} as const;
+
 export const WORLD_WIND_DEBUG_SOURCE_OPTIONS = {
     Base: "base",
-    Volume: "volume",
+    "Components · Gust / Noise / Density": "volume",
     Resolved: "resolved",
     Difference: "difference",
 } as const;
@@ -188,14 +209,26 @@ export const WORLD_WIND_HEIGHT_LAYER_COLORS = {
 
 /** Shared Region Grid palette for the world trace, legends and owner GUI. */
 export const WORLD_WIND_REGION_COLORS = {
-    ground: "#70e39a",
-    mid: "#63c9ff",
-    sky: "#c792ff",
+    ground: "#ff5c7a",
+    mid: "#4f6fff",
+    sky: "#ff6fd8",
     near: "#70e39a",
     midResidency: "#ffd166",
     far: "#ff9b73",
     preload: "#9aa7b8",
+    focus: "#ffffff",
     origin: "#ffffff",
+} as const;
+
+/** Отдельные scalar-палитры: цвет не выдаётся за идентификатор Region или Domain. */
+export const WORLD_WIND_SAMPLE_STRENGTH_COLORS = {
+    low: WORLD_WIND_DEBUG_COLORS.base,
+    high: WORLD_WIND_DEBUG_COLORS.resolved,
+} as const;
+
+export const WORLD_WIND_SAMPLE_DENSITY_COLORS = {
+    sparse: WORLD_WIND_REGION_COLORS.preload,
+    dense: WORLD_WIND_DEBUG_COLORS.density,
 } as const;
 
 export type WorldWindBranchTabMeta = {
@@ -285,11 +318,13 @@ const WORLD_WIND_DEBUG_LEGEND_BASE: readonly DebugLegendItem[] = [
 
 /** Scene legend follows the source selector instead of advertising inactive colors. */
 export function createWorldWindSceneDebugLegend(
-    debug: WorldWindConfig["debug"],
+    config: WorldWindConfig,
 ): readonly DebugLegendItem[] {
-    return WORLD_WIND_DEBUG_LEGEND_BASE.map((item) => ({
+    const debug = config.debug;
+    const sourceLegend = WORLD_WIND_DEBUG_LEGEND_BASE.map((item) => ({
         ...item,
         visible: () => {
+            if (config.region_grid.debug.sample_color_by !== "appearance") return false;
             if (debug.source === "volume") {
                 return item.id === "wind_gust"
                     || item.id === "wind_noise"
@@ -300,6 +335,14 @@ export function createWorldWindSceneDebugLegend(
             return item.id === "wind_resolved";
         },
     }));
+    const semanticLegend = createWorldWindSampleColorLegend(config)
+        .filter((item) => !item.id.startsWith("wind_sample_appearance_"))
+        .map((item) => ({
+            ...item,
+            id: `scene_${item.id}`,
+            shape: "line" as const,
+        }));
+    return [...sourceLegend, ...semanticLegend];
 }
 
 export const WORLD_WIND_MAP_DENSITY_LEGEND: readonly DebugLegendItem[] = [{
@@ -339,6 +382,149 @@ export const WORLD_WIND_BRANCH_LEGEND: readonly DebugLegendItem[] = WORLD_WIND_B
 }));
 
 /**
+ * Цвета samples отделены от planned bounds и residency boxes.
+ * Легенда одновременно показывает только палитру, выбранную sample_color_by.
+ */
+export function createWorldWindSampleColorLegend(
+    config: WorldWindConfig,
+): readonly DebugLegendItem[] {
+    const debug = config.region_grid.debug;
+    const visible = (mode: WorldWindConfig["region_grid"]["debug"]["sample_color_by"]) => (
+        () => debug.sample_color_by === mode
+    );
+    return [
+        {
+            id: "wind_sample_appearance_low",
+            label: "Appearance low",
+            description: "Нижний художественный цвет Wind Particles; не обозначает слой или residency.",
+            color: () => config.visualization.color_low,
+            shape: "point",
+            visible: visible("appearance"),
+        },
+        {
+            id: "wind_sample_appearance_high",
+            label: "Appearance high",
+            description: "Верхний художественный цвет Wind Particles; не обозначает слой или residency.",
+            color: () => config.visualization.color_high,
+            shape: "point",
+            visible: visible("appearance"),
+        },
+        {
+            id: "wind_sample_region_ground",
+            label: "Sample Ground",
+            description: "Sample принадлежит Ground Region по stable region owner.",
+            color: WORLD_WIND_REGION_COLORS.ground,
+            shape: "point",
+            visible: visible("region"),
+        },
+        {
+            id: "wind_sample_region_mid",
+            label: "Sample Mid",
+            description: "Sample принадлежит Mid Region по stable region owner.",
+            color: WORLD_WIND_REGION_COLORS.mid,
+            shape: "point",
+            visible: visible("region"),
+        },
+        {
+            id: "wind_sample_region_sky",
+            label: "Sample Sky",
+            description: "Sample принадлежит Sky Region по stable region owner.",
+            color: WORLD_WIND_REGION_COLORS.sky,
+            shape: "point",
+            visible: visible("region"),
+        },
+        {
+            id: "wind_sample_domain_surface",
+            label: "Physical Surface",
+            description: "Фактический Surface weight из terrain-relative height sampling.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
+            shape: "point",
+            visible: visible("physical_domain"),
+        },
+        {
+            id: "wind_sample_domain_air",
+            label: "Physical Air",
+            description: "Фактический свободный Air weight в точке sample.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
+            shape: "point",
+            visible: visible("physical_domain"),
+        },
+        {
+            id: "wind_sample_domain_cloud",
+            label: "Physical Cloud",
+            description: "Фактический Cloud weight относительно реальных границ CloudField.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
+            shape: "point",
+            visible: visible("physical_domain"),
+        },
+        {
+            id: "wind_sample_residency_near",
+            label: "Sample Near",
+            description: "Sample находится в ближайшей XYZ residency-зоне.",
+            color: WORLD_WIND_REGION_COLORS.near,
+            shape: "point",
+            visible: visible("residency"),
+        },
+        {
+            id: "wind_sample_residency_mid",
+            label: "Sample Mid LOD",
+            description: "Sample находится в средней XYZ residency-зоне.",
+            color: WORLD_WIND_REGION_COLORS.midResidency,
+            shape: "point",
+            visible: visible("residency"),
+        },
+        {
+            id: "wind_sample_residency_far",
+            label: "Sample Far",
+            description: "Sample находится в дальней XYZ residency-зоне.",
+            color: WORLD_WIND_REGION_COLORS.far,
+            shape: "point",
+            visible: visible("residency"),
+        },
+        {
+            id: "wind_sample_residency_preload",
+            label: "Sample Preload",
+            description: "Плановая Preload-клетка; particle instance здесь может отсутствовать.",
+            color: WORLD_WIND_REGION_COLORS.preload,
+            shape: "point",
+            visible: visible("residency"),
+        },
+        {
+            id: "wind_sample_strength_low",
+            label: "Strength low",
+            description: "Низкий strength01 выбранного wind sample.",
+            color: WORLD_WIND_SAMPLE_STRENGTH_COLORS.low,
+            shape: "point",
+            visible: visible("strength"),
+        },
+        {
+            id: "wind_sample_strength_high",
+            label: "Strength high",
+            description: "Высокий strength01 выбранного wind sample.",
+            color: WORLD_WIND_SAMPLE_STRENGTH_COLORS.high,
+            shape: "point",
+            visible: visible("strength"),
+        },
+        {
+            id: "wind_sample_density_sparse",
+            label: "Density sparse",
+            description: "Низкий density01; размер точки при этом не кодирует плотность.",
+            color: WORLD_WIND_SAMPLE_DENSITY_COLORS.sparse,
+            shape: "point",
+            visible: visible("density"),
+        },
+        {
+            id: "wind_sample_density_dense",
+            label: "Density dense",
+            description: "Высокий density01; в Density presentation он дополнительно читается по числу точек.",
+            color: WORLD_WIND_SAMPLE_DENSITY_COLORS.dense,
+            shape: "point",
+            visible: visible("density"),
+        },
+    ];
+}
+
+/**
  * Region trace legend reads the same saved channel flags as the renderer.
  * Color modes are mutually exclusive views of one trace, not independent physics.
  */
@@ -356,10 +542,19 @@ export function createWorldWindRegionGridLegend(
         },
     };
     const residencyChannel = {
-        isEnabled: () => debug.show_residency,
+        isEnabled: () => debug.show_residency_cells,
         setEnabled: (enabled: boolean) => {
-            if (debug.show_residency === enabled) return;
+            if (debug.show_residency_cells === enabled && debug.show_residency === enabled) return;
+            debug.show_residency_cells = enabled;
             debug.show_residency = enabled;
+            onChannelChange?.();
+        },
+    };
+    const focusChannel = {
+        isEnabled: () => debug.show_focus_cell,
+        setEnabled: (enabled: boolean) => {
+            if (debug.show_focus_cell === enabled) return;
+            debug.show_focus_cell = enabled;
             onChannelChange?.();
         },
     };
@@ -371,7 +566,7 @@ export function createWorldWindRegionGridLegend(
             onChannelChange?.();
         },
     };
-    return [
+    const traceLegend: DebugLegendItem[] = [
         {
             id: "wind_region_ground",
             label: "Ground",
@@ -463,6 +658,14 @@ export function createWorldWindRegionGridLegend(
             channel: residencyChannel,
         },
         {
+            id: "wind_region_focus_cell",
+            label: "Focus cell",
+            description: "Текущая global XYZ-клетка Hero/Camera, относительно которой считаются residency-окна.",
+            color: WORLD_WIND_REGION_COLORS.focus,
+            shape: "volume",
+            channel: focusChannel,
+        },
+        {
             id: "wind_region_origin",
             label: "World origin",
             description: "Неподвижный origin общей WorldVolumeGrid; он не следует за Hero или Camera.",
@@ -471,6 +674,7 @@ export function createWorldWindRegionGridLegend(
             channel: originChannel,
         },
     ];
+    return [...traceLegend, ...createWorldWindSampleColorLegend(config)];
 }
 
 export const WORLD_WIND_ROOT_INFO: readonly ConfigDescriptionItem[] = [
@@ -740,14 +944,22 @@ export const WORLD_WIND_REGION_RESIDENCY_INFO: readonly ConfigDescriptionItem[] 
 export const WORLD_WIND_REGION_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "all-region world trace",
-        "Показывает в сцене fixed bounds всех регионов, мировой origin и residency отдельно от 2D Slice и Scene Vectors. Selected Region только подчёркивает область и не переносит её к Hero.",
+        "Показывает в сцене fixed bounds всех регионов, focus cell, мировой origin и samples плановых residency-shells отдельно от 2D Slice и Scene Vectors. Selected Region только подчёркивает область и не переносит её к Hero.",
+        [
+            "Color by относится только к линиям planned/residency trace.",
+            "Sample color by относится только к точкам/частицам выборки и использует отдельную легенду.",
+            "Profile Domain у trace является назначением Region; Physical Domain у samples читается из реального height sampling.",
+        ],
     ),
     field("selected_region", "Выбранный регион", "Выбирает регион для усиленной линии и локальной проверки; при Show All Regions остальные области остаются видимыми."),
     field("show_all_regions", "Показывать все регионы", "Оставляет одновременно Ground/Mid/Sky; выключение изолирует выбранный record только для debug."),
     field("show_planned", "Planned bounds", "Показывает фиксированные запланированные границы region records независимо от particle density и frustum."),
-    field("show_residency", "Residency cells", "Показывает пересечение регионов с Near/Mid/Far/Preload вокруг текущего focus cell."),
+    field("show_focus_cell", "Focus cell", "Показывает одну текущую global XYZ-клетку Hero/Camera, вокруг которой строятся Near/Mid/Far/Preload."),
+    field("show_residency_cells", "Residency shell samples", "Показывает XYZ-samples математического пересечения регионов с Near/Mid/Far/Preload. Это eligibility/debug shell; Preload ещё не означает particle allocation."),
     field("show_origin", "World origin", "Показывает неподвижный origin и базовую мировую cell-метрику."),
     field("color_by", "Раскраска trace", "Переключает независимые легенды Region, назначенного Profile Domain и Residency. Profile Domain не выдаётся за terrain/CloudField sampling."),
+    field("sample_color_by", "Раскраска samples", "Выбирает отдельную семантику цвета точек: художественный вид, Region owner, реальный Physical Domain, Residency, Strength или Density."),
+    field("depth_mode", "Глубина Region Debug", "Scene учитывает непрозрачную геометрию; X-Ray показывает debug сквозь мир; Depth Aware включает специальный debug depth-path без постоянного загрязнения scene depth."),
 ];
 
 export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescriptionItem[] = [
@@ -800,18 +1012,32 @@ export const WORLD_WIND_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
 export const WORLD_WIND_SAMPLE_DOMAIN_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "sample domain",
-        "Общий source/slice используется всеми тремя debug views. Map grid задаёт только разрешение двух 2D-карт и не меняет Scene Vectors.",
+        "Source используется debug views как компонент поля. Slice всегда задаёт Y для 2D-карт и используется Scene Vectors только при Scene Scope = Slice; он не означает «показать весь объём».",
     ),
     field("source", "Источник debug", "Выбирает Base, Volume, Resolved или Difference channel."),
-    field("slice", "Уровень среза", "Выбирает Ground, Hero, Cloud или ручную Custom высоту."),
+    field("slice", "Уровень среза", "Выбирает Ground, Hero, Cloud или ручную Custom высоту для 2D-карт и Scene Scope = Slice."),
     field("slice_height", "Высота Custom", "World-space Y для Custom slice."),
     field("map_grid_xz", "Сетка карты XZ", "Нечётное число Canvas2D-ячеек по X и Z для Wind Density и Wind Vectors."),
 ];
 
 export const WORLD_WIND_SCENE_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
-    group("scene vectors", "Переиспользуемая 3D LineSegments-сетка имеет собственное XZ/Y окно и не зависит от Wind Particles или Debug Map."),
-    field("scene_grid_xz", "Сетка сцены XZ", "Нечётное число sample-точек по X и Z на каждом вертикальном слое."),
-    field("scene_grid_y", "Слои сцены Y", "Число вертикальных sample-слоёв; 1 рисует только выбранный slice."),
+    group(
+        "scene vectors",
+        "Переиспользуемая 3D LineSegments-сетка выбирает пространственный источник через Scene Scope и не зависит от Wind Particles или Debug Map.",
+        [
+            "Source выбирает компонент вектора: Base, Volume, Resolved или Difference.",
+            "Scene Scope выбирает пространственный охват и не меняет выбранный Source.",
+            "Slice влияет на Scene Vectors только при Scene Scope = Slice; 2D-карты продолжают читать Slice всегда.",
+            "Slice — существующее локальное XZ/Y sample-окно вокруг выбранного среза.",
+            "All Regions — canonical Ground/Mid/Sky cells независимо от положения камеры.",
+            "Resident Cells — только пересечение регионов с текущими XYZ residency-окнами.",
+            "В Legacy Slab Region registry отсутствует: effective scope остаётся Slice, а selector блокируется с пояснением.",
+            "При sample color Residency клетки outside текущего Preload не рисуются и не маскируются под Preload.",
+        ],
+    ),
+    field("scene_scope", "Охват Scene Vectors", "Выбирает локальный Slice, все fixed Regions или только текущие Resident Cells; это не меняет физическое поле."),
+    field("scene_grid_xz", "Сетка сцены XZ", "Нечётный верхний предел sample-точек по X и Z: для Region scope применяется отдельно к каждому региону."),
+    field("scene_grid_y", "Слои сцены Y", "Верхний предел вертикальных sample-слоёв; при Slice значение 1 рисует только выбранную высоту."),
     field("scene_depth_mode", "Режим глубины", "Scene учитывает глубину геометрии; X-Ray намеренно показывает вектора сквозь объекты."),
     field("scene_window_chunks", "Окно сцены", "Нечётная ширина scene debug volume в логических WorldField cells."),
     field("scene_min_height", "Нижняя высота сцены", "Нижняя Y-граница объёмного scene sampling относительно выбранного slice/anchor."),

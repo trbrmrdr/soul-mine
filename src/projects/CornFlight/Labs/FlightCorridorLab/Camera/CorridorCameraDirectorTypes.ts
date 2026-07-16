@@ -26,6 +26,11 @@ export type CorridorCameraLiveProfile = {
     height: number;
     lateral: number;
     lookAhead: number;
+    /**
+     * Жёсткий радиус virtual camera относительно героя. Если старый профиль
+     * ещё не содержит поле, evaluator выводит конечный радиус из chase-offset.
+     */
+    maxHeroRadius?: number;
     fov: number;
     damping: number;
     framingPadding?: number;
@@ -114,6 +119,9 @@ export class CorridorCameraShotSnapshot {
     modeTransitionTo: CorridorCameraExperience = "surface";
     handoffActive = false;
     handoffWeight = 1;
+    /** Фактическая граница текущего кадра, включая плавный radius-envelope перехода. */
+    maxHeroRadius = 1;
+    maxFocusRadius = 1;
     revision = 0;
 }
 

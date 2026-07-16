@@ -26,9 +26,18 @@ export type WorldWindLayoutMode = "legacy_slab" | "world_regions_v1";
 export type WorldWindRegionId = typeof WORLD_WIND_REGION_IDS[number];
 export type WorldWindRegionCoverage = "bounded" | "world_stratum";
 export type WorldWindRegionDebugColorBy = "region" | "domain" | "residency";
+export type WorldWindRegionSampleColorBy =
+    | "appearance"
+    | "region"
+    | "physical_domain"
+    | "residency"
+    | "strength"
+    | "density";
+export type WorldWindRegionDepthMode = "scene" | "xray" | "depth_aware";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
 export type WorldWindSceneDepthMode = "scene" | "xray";
+export type WorldWindDebugSceneScope = "slice" | "all_regions" | "resident_cells";
 
 export type WorldWindRegionConfig = {
     enabled: boolean;
@@ -55,9 +64,14 @@ export type WorldWindRegionGridConfig = {
         selected_region: WorldWindRegionId;
         show_all_regions: boolean;
         show_planned: boolean;
+        show_focus_cell: boolean;
+        show_residency_cells: boolean;
+        /** Legacy-alias синхронизируется с show_residency_cells. */
         show_residency: boolean;
         show_origin: boolean;
         color_by: WorldWindRegionDebugColorBy;
+        sample_color_by: WorldWindRegionSampleColorBy;
+        depth_mode: WorldWindRegionDepthMode;
     };
 };
 
@@ -213,6 +227,7 @@ export type WorldWindConfig = {
         /** Scene-only sampling grid; independent from particle population and Debug Map. */
         scene_grid_xz: number;
         scene_grid_y: number;
+        scene_scope: WorldWindDebugSceneScope;
         scene_depth_mode: WorldWindSceneDepthMode;
         scene_window_chunks: number;
         scene_min_height: number;
@@ -317,10 +332,38 @@ const regionDebugColorBy = (
     ? value
     : fallback;
 
+const regionSampleColorBy = (
+    value: unknown,
+    fallback: WorldWindRegionSampleColorBy,
+): WorldWindRegionSampleColorBy => value === "appearance"
+    || value === "region"
+    || value === "physical_domain"
+    || value === "residency"
+    || value === "strength"
+    || value === "density"
+    ? value
+    : fallback;
+
+const regionDepthMode = (
+    value: unknown,
+    fallback: WorldWindRegionDepthMode,
+): WorldWindRegionDepthMode => value === "scene" || value === "xray" || value === "depth_aware"
+    ? value
+    : fallback;
+
 const sceneDepthMode = (
     value: unknown,
     fallback: WorldWindSceneDepthMode,
 ): WorldWindSceneDepthMode => value === "scene" || value === "xray" ? value : fallback;
+
+const debugSceneScope = (
+    value: unknown,
+    fallback: WorldWindDebugSceneScope,
+): WorldWindDebugSceneScope => value === "slice"
+    || value === "all_regions"
+    || value === "resident_cells"
+    ? value
+    : fallback;
 
 const color = (value: unknown, fallback: string) => {
     return typeof value === "string" && value.trim().length > 0 ? value : fallback;
@@ -583,9 +626,13 @@ function createRawDefaults(): WorldWindConfig {
                 selected_region: "ground",
                 show_all_regions: true,
                 show_planned: true,
+                show_focus_cell: true,
+                show_residency_cells: true,
                 show_residency: true,
                 show_origin: true,
                 color_by: "region",
+                sample_color_by: "region",
+                depth_mode: "scene",
             },
         },
         debug: {
@@ -601,6 +648,7 @@ function createRawDefaults(): WorldWindConfig {
             slice_height: 0,
             scene_grid_xz: 9,
             scene_grid_y: 3,
+            scene_scope: "slice",
             scene_depth_mode: "scene",
             scene_window_chunks: 5,
             scene_min_height: -0.2,
@@ -880,6 +928,18 @@ export function normalizeWorldWindConfig(
             31,
         ),
     );
+    const showResidencyCells = bool(
+        regionGridDebug.show_residency_cells ?? regionGridDebug.show_residency,
+        defaults.region_grid.debug.show_residency_cells,
+    );
+    const hasStoredSampleColorBy = Object.prototype.hasOwnProperty.call(
+        regionGridDebug,
+        "sample_color_by",
+    );
+    const sampleColorFallback: WorldWindRegionSampleColorBy = hasStoredVisualization
+        && !hasStoredSampleColorBy
+        ? "appearance"
+        : defaults.region_grid.debug.sample_color_by;
     const hasValidStoredLayoutMode = visualization.layout_mode === "legacy_slab"
         || visualization.layout_mode === "world_regions_v1";
     const normalizedLayoutMode = layoutMode(
@@ -1157,10 +1217,12 @@ export function normalizeWorldWindConfig(
                     regionGridDebug.show_planned,
                     defaults.region_grid.debug.show_planned,
                 ),
-                show_residency: bool(
-                    regionGridDebug.show_residency,
-                    defaults.region_grid.debug.show_residency,
+                show_focus_cell: bool(
+                    regionGridDebug.show_focus_cell,
+                    defaults.region_grid.debug.show_focus_cell,
                 ),
+                show_residency_cells: showResidencyCells,
+                show_residency: showResidencyCells,
                 show_origin: bool(
                     regionGridDebug.show_origin,
                     defaults.region_grid.debug.show_origin,
@@ -1168,6 +1230,14 @@ export function normalizeWorldWindConfig(
                 color_by: regionDebugColorBy(
                     regionGridDebug.color_by,
                     defaults.region_grid.debug.color_by,
+                ),
+                sample_color_by: regionSampleColorBy(
+                    regionGridDebug.sample_color_by,
+                    sampleColorFallback,
+                ),
+                depth_mode: regionDepthMode(
+                    regionGridDebug.depth_mode,
+                    defaults.region_grid.debug.depth_mode,
                 ),
             },
         },
@@ -1193,6 +1263,10 @@ export function normalizeWorldWindConfig(
                 defaults.debug.scene_grid_y,
                 1,
                 7,
+            ),
+            scene_scope: debugSceneScope(
+                debug.scene_scope,
+                defaults.debug.scene_scope,
             ),
             scene_depth_mode: sceneDepthMode(
                 debug.scene_depth_mode,

@@ -3,10 +3,12 @@ import type { FolderApi } from "tweakpane";
 import "./ChunkWindowGui.scss";
 
 export type ChunkWindowBand = "active" | "near" | "mid" | "far" | "preload";
+export type ChunkWindowDimensions = 2 | 3;
 
 export type ChunkWindowBandDefinition = {
     band: ChunkWindowBand;
     title: string;
+    dimensions?: ChunkWindowDimensions;
     getOuterWindow: () => number;
     setOuterWindow: (outerWindow: number) => void;
     min: number;
@@ -30,7 +32,10 @@ const normalizeOuterWindow = (value: unknown, min: number, max: number) => {
     return Math.max(min, Math.min(max, odd));
 };
 
-const windowLabel = (value: number) => `${value}×${value}`;
+export const formatChunkWindow = (
+    value: number,
+    dimensions: ChunkWindowDimensions = 2,
+) => Array.from({ length: dimensions }, () => Math.round(value)).join("×");
 
 /**
  * Единая проекция LOD-границ: редактируется только правая граница, а левая
@@ -60,7 +65,8 @@ export function addChunkWindowBandGui(
             model[key] = outerWindow;
             const binding = bindings[index];
             if (!binding) return;
-            binding.label = `${definition.title} · ${innerWindow === 0 ? "0" : windowLabel(innerWindow)}→${windowLabel(outerWindow)}`;
+            const dimensions = definition.dimensions ?? 2;
+            binding.label = `${definition.title} · ${innerWindow === 0 ? "0" : formatChunkWindow(innerWindow, dimensions)}→${formatChunkWindow(outerWindow, dimensions)}`;
             binding.disabled = definition.disabled?.() === true;
             binding.refresh?.();
         });

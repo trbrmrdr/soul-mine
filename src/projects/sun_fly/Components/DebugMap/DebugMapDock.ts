@@ -31,6 +31,10 @@ import {
 } from "./DebugMapCatalog";
 import { DEBUG_MAP_DOCK_INFO } from "./DebugMapDockGuiMeta";
 import {
+    DebugMapInteractionController,
+    type DebugMapInteractionTool,
+} from "./DebugMapInteractionController";
+import {
     advanceDebugMapCenter,
     clampDebugMapZoom,
     DEBUG_MAP_CACHE_OVERSCAN,
@@ -56,6 +60,7 @@ const GRASS_LOD_MAP_RGB = {
 } as const;
 
 export type DebugMapDockMode = "stack" | "tabs" | "overlay";
+export type DebugMapTravelMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type { DebugMapDockActive, DebugMapWorldOverlayChannel } from "./DebugMapCatalog";
 
 export type DebugMapDockConfig = {
@@ -69,6 +74,9 @@ export type DebugMapDockConfig = {
     size: number;
     world_zoom: number;
     follow_target: DebugMapFollowTarget;
+    interaction_tool: DebugMapInteractionTool;
+    manual_center_x: number;
+    manual_center_z: number;
     overlay_opacity: number;
     layer_opacity: Partial<Record<DebugMapDockActive, number>>;
     update_hz: number;
@@ -124,6 +132,13 @@ export type DebugMapRuntimeState = {
     compositeKey?: string | null;
 };
 
+export type DebugMapTravelFrame = {
+    delta: Vector2;
+    active: boolean;
+    resetRequested: boolean;
+    modeRequested: DebugMapTravelMode | null;
+};
+
 type DebugMapPanelRecord = {
     definition: DebugMapDefinition;
     panel: HTMLDivElement;
@@ -155,6 +170,9 @@ function defaults(): DebugMapDockConfig {
         size: 184,
         world_zoom: 1,
         follow_target: "hero",
+        interaction_tool: "map",
+        manual_center_x: 0,
+        manual_center_z: 0,
         overlay_opacity: 0.58,
         layer_opacity: {},
         update_hz: 5,
@@ -176,9 +194,12 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
         grass_lod_enabled: raw?.grass_lod_enabled === true,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
         world_zoom: clampDebugMapZoom(raw?.world_zoom ?? base.world_zoom),
-        follow_target: raw?.follow_target === "camera" || raw?.follow_target === "world"
+        follow_target: raw?.follow_target === "camera" || raw?.follow_target === "world" || raw?.follow_target === "free"
             ? raw.follow_target
             : "hero",
+        interaction_tool: raw?.interaction_tool === "travel" ? "travel" : "map",
+        manual_center_x: Number.isFinite(Number(raw?.manual_center_x)) ? Number(raw?.manual_center_x) : 0,
+        manual_center_z: Number.isFinite(Number(raw?.manual_center_z)) ? Number(raw?.manual_center_z) : 0,
         overlay_opacity: Math.max(0.05, Math.min(1, Number(raw?.overlay_opacity) || base.overlay_opacity)),
         layer_opacity: Object.fromEntries(
             Object.entries(raw?.layer_opacity ?? {})
@@ -222,6 +243,9 @@ function ensureStyle() {
 .sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel { position:absolute; inset:0 auto auto 0; }
 .sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-header { display:none; }
 .sun-fly-debug-map-panel { pointer-events:none; }
+.sun-fly-debug-map-panel[data-coordinate-space="world-xz"] .sun-fly-debug-map-body { pointer-events:auto; touch-action:none; cursor:grab; }
+.sun-fly-debug-map-dock.is-travel-tool .sun-fly-debug-map-panel[data-coordinate-space="world-xz"] .sun-fly-debug-map-body { cursor:crosshair; }
+.sun-fly-debug-map-panel[data-coordinate-space="world-xz"] .sun-fly-debug-map-body:active { cursor:grabbing; }
 .sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-body { border-style:dashed; background:rgba(25,10,12,.74); }
 .sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-header { opacity:.62; }
 .sun-fly-debug-map-header { display:flex; justify-content:space-between; align-items:center; min-height:18px; padding:0 5px; border:1px solid rgba(180,205,235,.34); border-bottom:0; background:rgba(5,10,18,.8); pointer-events:auto; cursor:pointer; }
@@ -230,12 +254,14 @@ function ensureStyle() {
 .sun-fly-debug-map-body .sun-fly-debug-map-decoration { position:absolute; inset:0; z-index:2; pointer-events:none; image-rendering:auto; }
 .sun-fly-debug-map-status { position:absolute; inset:0; display:none; align-items:center; justify-content:center; box-sizing:border-box; padding:12px; background:rgba(4,8,13,.82); color:#ffb5aa; text-align:center; white-space:normal; }
 .sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-status { display:flex; }
-.sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:20px minmax(44px,1fr) 20px 52px 28px; align-items:center; gap:3px; box-sizing:border-box; min-height:38px; padding:2px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
+.sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:28px minmax(56px,1fr) 28px 58px 34px; align-items:center; gap:3px; box-sizing:border-box; min-height:70px; padding:3px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
 .sun-fly-debug-map-viewport-controls button,
-.sun-fly-debug-map-viewport-controls select { width:100%; height:18px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; }
+.sun-fly-debug-map-viewport-controls select { width:100%; height:28px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; touch-action:manipulation; }
 .sun-fly-debug-map-viewport-controls button:hover,
 .sun-fly-debug-map-viewport-controls select:hover { border-color:#7fd8ff; }
+.sun-fly-debug-map-viewport-controls button.is-active { border-color:#7fd8ff; background:rgba(13,52,74,.96); color:#fff; }
 .sun-fly-debug-map-viewport-controls input[type="range"] { width:100%; min-width:0; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
+.sun-fly-debug-map-viewport-actions { grid-column:1 / -1; display:grid; grid-template-columns:1fr 1fr 64px 28px 28px; gap:3px; min-width:0; }
 .sun-fly-debug-map-viewport-label { grid-column:1 / -1; min-width:0; color:rgba(230,242,255,.78); text-align:center; white-space:nowrap; }
 `;
     document.head.appendChild(style);
@@ -252,6 +278,10 @@ export class DebugMapDock {
     private _zoomInput: HTMLInputElement | null = null;
     private _followSelect: HTMLSelectElement | null = null;
     private _viewportLabel: HTMLSpanElement | null = null;
+    private _mapToolButton: HTMLButtonElement | null = null;
+    private _travelToolButton: HTMLButtonElement | null = null;
+    private _travelModeSelect: HTMLSelectElement | null = null;
+    private _interactionController: DebugMapInteractionController | null = null;
     private readonly _panels = new Map<DebugMapDockActive, DebugMapPanelRecord>();
     private readonly _mapStates = new Map<DebugMapDockActive, DebugMapRuntimeState>();
     private _folder: FolderApi | null = null;
@@ -275,13 +305,29 @@ export class DebugMapDock {
     private readonly _viewportTargetField = new Vector2();
     private _viewportWorldSize = 1;
     private _viewportChunkSize = 1;
+    private _minimumWorldSize = 0;
     private _viewportInitialized = false;
+    private _runtimeFollowTarget: DebugMapFollowTarget = "hero";
+    private _followBeforeFree: Exclude<DebugMapFollowTarget, "free"> = "hero";
+    private _travelMode: DebugMapTravelMode = "WORLD_SCROLL";
+    private readonly _pendingTravelDelta = new Vector2();
+    private _travelPointerActive = false;
+    private _travelResetRequested = false;
+    private _travelModeRequested: DebugMapTravelMode | null = null;
+    private readonly _travelFrame: DebugMapTravelFrame = {
+        delta: new Vector2(),
+        active: false,
+        resetRequested: false,
+        modeRequested: null,
+    };
     private readonly _cameraWorld = new Vector3();
     private readonly _cameraForward = new Vector3();
     private readonly _sunDirection = new Vector3();
 
     constructor() {
         this.config = normalize(options.Read(CONFIG_KEY, defaults(), true));
+        this._runtimeFollowTarget = this.config.follow_target;
+        if (this.config.follow_target !== "free") this._followBeforeFree = this.config.follow_target;
         DEBUG_MAP_DEFINITIONS.forEach(definition => {
             this._mapStates.set(definition.id, {
                 enabled: this._legacyConfigEnabled(definition.id),
@@ -336,6 +382,20 @@ export class DebugMapDock {
             .slice()
             .sort((a, b) => a.order - b.order)
             .forEach(definition => this._createPanel(definition));
+        this._interactionController = new DebugMapInteractionController({
+            element: stack,
+            getTool: () => this.config.interaction_tool,
+            getWorldSize: () => this._viewportWorldSize,
+            getZoom: () => this.config.world_zoom,
+            setZoom: (zoom, commit) => this._setWorldZoom(zoom, commit),
+            panMap: (fieldX, fieldZ) => this._panViewport(fieldX, fieldZ),
+            queueTravel: (fieldX, fieldZ) => {
+                this._pendingTravelDelta.x += fieldX;
+                this._pendingTravelDelta.y += fieldZ;
+            },
+            setTravelActive: (active) => { this._travelPointerActive = active; },
+            commitView: () => this._commitViewport(),
+        });
         this._syncLayout();
     }
 
@@ -366,10 +426,16 @@ export class DebugMapDock {
         const followSelect = document.createElement("select");
         followSelect.title = "Follow target (Центр карты)";
         followSelect.setAttribute("aria-label", followSelect.title);
-        (["hero", "camera", "world"] as DebugMapFollowTarget[]).forEach((value) => {
+        (["hero", "camera", "world", "free"] as DebugMapFollowTarget[]).forEach((value) => {
             const option = document.createElement("option");
             option.value = value;
-            option.textContent = value === "hero" ? "Hero" : value === "camera" ? "Camera" : "World";
+            option.textContent = value === "hero"
+                ? "Hero"
+                : value === "camera"
+                    ? "Camera"
+                    : value === "world"
+                        ? "World"
+                        : "Free";
             followSelect.appendChild(option);
         });
         followSelect.value = this.config.follow_target;
@@ -383,34 +449,67 @@ export class DebugMapDock {
         const label = document.createElement("span");
         label.className = "sun-fly-debug-map-viewport-label";
 
-        const commitZoom = (value: number, commit: boolean) => {
-            this.config.world_zoom = clampDebugMapZoom(value);
-            zoomInput.value = String(this.config.world_zoom);
-            this._drawCooldown = 0;
-            this._syncViewportControls();
-            if (!commit) return;
-            this._save();
-            (this._folder as any)?.refresh?.();
-            this._emit();
-        };
-        zoomOut.addEventListener("click", () => commitZoom(this.config.world_zoom / 1.25, true));
-        zoomIn.addEventListener("click", () => commitZoom(this.config.world_zoom * 1.25, true));
-        auto.addEventListener("click", () => commitZoom(1, true));
-        zoomInput.addEventListener("input", () => commitZoom(Number(zoomInput.value), false));
-        zoomInput.addEventListener("change", () => commitZoom(Number(zoomInput.value), true));
-        followSelect.addEventListener("change", () => {
-            this.config.follow_target = followSelect.value as DebugMapFollowTarget;
-            this._viewportInitialized = false;
-            this._drawCooldown = 0;
-            this._save();
-            (this._folder as any)?.refresh?.();
-            this._emit();
-        });
+        const actions = document.createElement("div");
+        actions.className = "sun-fly-debug-map-viewport-actions";
 
-        controls.append(zoomOut, zoomInput, zoomIn, followSelect, auto, label);
+        const mapTool = document.createElement("button");
+        mapTool.type = "button";
+        mapTool.textContent = "Map";
+        mapTool.title = "Pan map (Двигать карту)";
+
+        const travelTool = document.createElement("button");
+        travelTool.type = "button";
+        travelTool.textContent = "Move";
+        travelTool.title = "Move through world (Перемещать героя или мир)";
+
+        const travelMode = document.createElement("select");
+        travelMode.title = "Travel Mode (Режим перемещения)";
+        travelMode.setAttribute("aria-label", travelMode.title);
+        travelMode.append(
+            new Option("Hero", "HERO_MOVE"),
+            new Option("World", "WORLD_SCROLL"),
+        );
+        travelMode.value = this._travelMode;
+
+        const recenter = document.createElement("button");
+        recenter.type = "button";
+        recenter.textContent = "◎";
+        recenter.title = "Return to follow target (Вернуть слежение)";
+        recenter.setAttribute("aria-label", recenter.title);
+
+        const resetTravel = document.createElement("button");
+        resetTravel.type = "button";
+        resetTravel.textContent = "↺";
+        resetTravel.title = "Reset hero and world travel (Сбросить перемещение)";
+        resetTravel.setAttribute("aria-label", resetTravel.title);
+
+        zoomOut.addEventListener("click", () => this._setWorldZoom(this.config.world_zoom / 1.25, true));
+        zoomIn.addEventListener("click", () => this._setWorldZoom(this.config.world_zoom * 1.25, true));
+        auto.addEventListener("click", () => this._setWorldZoom(1, true));
+        zoomInput.addEventListener("input", () => this._setWorldZoom(Number(zoomInput.value), false));
+        zoomInput.addEventListener("change", () => this._setWorldZoom(Number(zoomInput.value), true));
+        followSelect.addEventListener("change", () => {
+            this._setFollowTarget(followSelect.value as DebugMapFollowTarget, true);
+        });
+        mapTool.addEventListener("click", () => this._setInteractionTool("map"));
+        travelTool.addEventListener("click", () => this._setInteractionTool("travel"));
+        travelMode.addEventListener("change", () => {
+            const next = travelMode.value === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
+            this._travelMode = next;
+            this._travelModeRequested = next;
+            this._syncViewportControls();
+        });
+        recenter.addEventListener("click", () => this._setFollowTarget(this._followBeforeFree, true));
+        resetTravel.addEventListener("click", () => { this._travelResetRequested = true; });
+
+        actions.append(mapTool, travelTool, travelMode, recenter, resetTravel);
+        controls.append(zoomOut, zoomInput, zoomIn, followSelect, auto, actions, label);
         this._zoomInput = zoomInput;
         this._followSelect = followSelect;
         this._viewportLabel = label;
+        this._mapToolButton = mapTool;
+        this._travelToolButton = travelTool;
+        this._travelModeSelect = travelMode;
         return controls;
     }
 
@@ -419,6 +518,7 @@ export class DebugMapDock {
         panel.className = "sun-fly-debug-map-panel";
         panel.dataset.mapId = definition.id;
         panel.dataset.mapKind = definition.kind;
+        panel.dataset.coordinateSpace = definition.coordinateSpace;
         panel.style.zIndex = String(definition.kind === "gpu" ? 1 : 10 + definition.order);
         const header = document.createElement("div");
         header.className = "sun-fly-debug-map-header";
@@ -536,11 +636,15 @@ export class DebugMapDock {
         }).on("change", onChange);
         const followBinding = folder.addInput(this.config, "follow_target", {
             label: "follow",
-            options: { Hero: "hero", Camera: "camera", World: "world" },
+            options: { Hero: "hero", Camera: "camera", World: "world", Free: "free" },
         }).on("change", () => {
-            this._viewportInitialized = false;
+            this._setFollowTarget(this.config.follow_target, false);
             onChange();
         });
+        folder.addInput(this.config, "interaction_tool", {
+            label: "touch tool",
+            options: { Map: "map", Move: "travel" },
+        }).on("change", onChange);
         const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "default opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
         const ownerLinksFolder = folder.addFolder({ title: "Owner Links (Источники)", expanded: false });
@@ -573,9 +677,88 @@ export class DebugMapDock {
         return folder;
     }
 
+    private _setWorldZoom(value: number, commit: boolean) {
+        this.config.world_zoom = clampDebugMapZoom(value);
+        this._drawCooldown = 0;
+        this._syncViewportControls();
+        if (commit) this._commitViewport();
+    }
+
+    private _setFollowTarget(target: DebugMapFollowTarget, commit: boolean) {
+        const previous = this._runtimeFollowTarget;
+        if (target === "free") {
+            if (previous !== "free") {
+                this._followBeforeFree = previous;
+                this.config.manual_center_x = this._viewportCenterField.x;
+                this.config.manual_center_z = this._viewportCenterField.y;
+            }
+            this._viewportCenterField.set(this.config.manual_center_x, this.config.manual_center_z);
+            this._viewportTargetField.copy(this._viewportCenterField);
+            this._viewportInitialized = true;
+        } else {
+            this._followBeforeFree = target;
+            this._viewportInitialized = false;
+        }
+        this.config.follow_target = target;
+        this._runtimeFollowTarget = target;
+        this._drawCooldown = 0;
+        this._syncViewportControls();
+        if (commit) this._commitViewport();
+    }
+
+    private _setInteractionTool(tool: DebugMapInteractionTool) {
+        if (this.config.interaction_tool === tool) return;
+        this._interactionController?.cancel();
+        this.config.interaction_tool = tool;
+        this._syncLayout();
+        this._commitViewport();
+    }
+
+    private _panViewport(fieldX: number, fieldZ: number) {
+        if (this.config.follow_target !== "free") {
+            this._setFollowTarget("free", false);
+        }
+        this._viewportCenterField.x += fieldX;
+        this._viewportCenterField.y += fieldZ;
+        this._viewportTargetField.copy(this._viewportCenterField);
+        this.config.manual_center_x = this._viewportCenterField.x;
+        this.config.manual_center_z = this._viewportCenterField.y;
+        this._viewportInitialized = true;
+        this._drawCooldown = 0;
+        this._syncViewportControls();
+    }
+
+    private _commitViewport() {
+        if (this.config.follow_target === "free") {
+            this.config.manual_center_x = this._viewportCenterField.x;
+            this.config.manual_center_z = this._viewportCenterField.y;
+        }
+        this._save();
+        (this._folder as any)?.refresh?.();
+        this._emit();
+    }
+
+    syncTravelMode(mode: DebugMapTravelMode) {
+        const next = mode === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
+        if (next === this._travelMode) return;
+        this._travelMode = next;
+        this._syncViewportControls();
+    }
+
+    consumeTravelFrame(): DebugMapTravelFrame {
+        this._travelFrame.delta.copy(this._pendingTravelDelta);
+        this._travelFrame.active = this._travelPointerActive;
+        this._travelFrame.resetRequested = this._travelResetRequested;
+        this._travelFrame.modeRequested = this._travelModeRequested;
+        this._pendingTravelDelta.set(0, 0);
+        this._travelResetRequested = false;
+        this._travelModeRequested = null;
+        return this._travelFrame;
+    }
+
     applyConfig(patch: Partial<DebugMapDockConfig>, commit = true) {
         const previousSize = this.config.size;
-        const previousFollowTarget = this.config.follow_target;
+        const previousFollowTarget = this._runtimeFollowTarget;
         Object.assign(this.config, normalize({ ...this.config, ...patch }));
         if (this.config.size !== previousSize) {
             this._panels.forEach(panel => {
@@ -583,7 +766,18 @@ export class DebugMapDock {
                 panel.cacheViewport = null;
             });
         }
-        if (this.config.follow_target !== previousFollowTarget) this._viewportInitialized = false;
+        if (this.config.follow_target !== previousFollowTarget) {
+            if (this.config.follow_target === "free") {
+                if (previousFollowTarget !== "free") this._followBeforeFree = previousFollowTarget;
+                this._viewportCenterField.set(this.config.manual_center_x, this.config.manual_center_z);
+                this._viewportTargetField.copy(this._viewportCenterField);
+                this._viewportInitialized = true;
+            } else {
+                this._followBeforeFree = this.config.follow_target;
+                this._viewportInitialized = false;
+            }
+        }
+        this._runtimeFollowTarget = this.config.follow_target;
         this._drawCooldown = 0;
         this._syncLayout();
         if (commit) {
@@ -911,6 +1105,7 @@ export class DebugMapDock {
         this._root.style.display = this.config.enabled && (tabsMode || overlayMode || hasStackPanel) ? "flex" : "none";
         this._root.classList.toggle("is-overlay", overlayMode);
         this._root.classList.toggle("is-tabs", tabsMode);
+        this._root.classList.toggle("is-travel-tool", this.config.interaction_tool === "travel");
         if (this._tabs) this._tabs.style.display = tabsMode || overlayMode ? "flex" : "none";
         if (this._stack) {
             this._stack.classList.toggle("is-overlay", overlayMode);
@@ -968,8 +1163,9 @@ export class DebugMapDock {
                 record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";
             }
         });
+        let hasVisibleWorldMap = false;
         if (this._viewportControls) {
-            const hasVisibleWorldMap = DEBUG_MAP_DEFINITIONS.some((definition) => {
+            hasVisibleWorldMap = DEBUG_MAP_DEFINITIONS.some((definition) => {
                 if (definition.coordinateSpace !== "world-xz") return false;
                 const record = this._panels.get(definition.id);
                 return record?.panel.style.display !== "none";
@@ -977,6 +1173,7 @@ export class DebugMapDock {
             this._viewportControls.style.width = `${this.config.size}px`;
             this._viewportControls.style.display = this.config.enabled && hasVisibleWorldMap ? "grid" : "none";
         }
+        this._interactionController?.setEnabled(this.config.enabled && hasVisibleWorldMap);
         this._syncViewportControls();
     }
 
@@ -987,32 +1184,44 @@ export class DebugMapDock {
             textureWorldSize,
             this.config.world_zoom,
             worldField.chunkConfig.chunkSize,
+            this._minimumWorldSize > 0 ? this._minimumWorldSize : undefined,
         );
         const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
         camera.getWorldPosition(this._cameraWorld);
         worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
-        if (this.config.follow_target === "world") {
+        if (this.config.follow_target === "free") {
+            if (!this._viewportInitialized) {
+                this._viewportCenterField.set(this.config.manual_center_x, this.config.manual_center_z);
+                this._viewportInitialized = true;
+            }
+            this._viewportTargetField.copy(this._viewportCenterField);
+        } else if (this.config.follow_target === "world") {
             this._viewportTargetField.copy(mapCenter);
         } else if (this.config.follow_target === "camera" || !heroWorld) {
             this._viewportTargetField.copy(this._cameraField);
         } else {
             worldField.worldToFieldPosition(heroWorld, this._viewportTargetField);
         }
-        const center = advanceDebugMapCenter({
-            current: { x: this._viewportCenterField.x, z: this._viewportCenterField.y },
-            target: { x: this._viewportTargetField.x, z: this._viewportTargetField.y },
-            worldSize: this._viewportWorldSize,
-            delta,
-            initialized: this._viewportInitialized,
-        });
-        this._viewportCenterField.set(center.x, center.z);
-        this._viewportInitialized = true;
+        if (this.config.follow_target !== "free") {
+            const center = advanceDebugMapCenter({
+                current: { x: this._viewportCenterField.x, z: this._viewportCenterField.y },
+                target: { x: this._viewportTargetField.x, z: this._viewportTargetField.y },
+                worldSize: this._viewportWorldSize,
+                delta,
+                initialized: this._viewportInitialized,
+            });
+            this._viewportCenterField.set(center.x, center.z);
+            this._viewportInitialized = true;
+        }
         this._syncViewportControls();
     }
 
     private _syncViewportControls() {
         if (this._zoomInput) this._zoomInput.value = String(this.config.world_zoom);
         if (this._followSelect) this._followSelect.value = this.config.follow_target;
+        this._mapToolButton?.classList.toggle("is-active", this.config.interaction_tool === "map");
+        this._travelToolButton?.classList.toggle("is-active", this.config.interaction_tool === "travel");
+        if (this._travelModeSelect) this._travelModeSelect.value = this._travelMode;
         if (!this._viewportLabel) return;
         const safeChunkSize = this._viewportChunkSize;
         const chunks = this._viewportWorldSize / safeChunkSize;
@@ -1020,8 +1229,9 @@ export class DebugMapDock {
         this._viewportLabel.title = `World span: ${this._viewportWorldSize.toFixed(2)} units / ${chunks.toFixed(2)} chunks`;
     }
 
-    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraEnabled = false, heroCameraAvailable = false) {
+    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraEnabled = false, heroCameraAvailable = false, minimumWorldSize = 0) {
         if (!this.config.enabled) return;
+        this._minimumWorldSize = Math.max(0, Number(minimumWorldSize) || 0);
         this._updateViewport(delta, worldField, heroWorld, camera);
         this._drawCooldown -= Math.max(0, delta);
         const redraw = this._drawCooldown <= 0;
@@ -1352,6 +1562,69 @@ export class DebugMapDock {
             });
         }
 
+        const interactionGrid = definition.id === "grass-contact"
+            ? grassContactSnapshot
+            : definition.id === "grass-pulse"
+                ? grassPulseSnapshot
+                : null;
+        if (interactionGrid && interactionGrid.chunkSize > 0) {
+            const chunkSize = interactionGrid.chunkSize;
+            const left = interactionGrid.centerFieldX - interactionGrid.worldSize * 0.5;
+            const right = interactionGrid.centerFieldX + interactionGrid.worldSize * 0.5;
+            const bottom = interactionGrid.centerFieldZ - interactionGrid.worldSize * 0.5;
+            const top = interactionGrid.centerFieldZ + interactionGrid.worldSize * 0.5;
+            ctx.save();
+            ctx.strokeStyle = definition.id === "grass-contact"
+                ? "rgba(109,232,255,.42)"
+                : "rgba(202,72,255,.34)";
+            ctx.lineWidth = 1;
+            for (let fieldX = left; fieldX <= right + chunkSize * 0.25; fieldX += chunkSize) {
+                const start = toMap(fieldX, bottom);
+                const end = toMap(fieldX, top);
+                ctx.beginPath();
+                ctx.moveTo(start.x, start.y);
+                ctx.lineTo(end.x, end.y);
+                ctx.stroke();
+            }
+            for (let fieldZ = bottom; fieldZ <= top + chunkSize * 0.25; fieldZ += chunkSize) {
+                const start = toMap(left, fieldZ);
+                const end = toMap(right, fieldZ);
+                ctx.beginPath();
+                ctx.moveTo(start.x, start.y);
+                ctx.lineTo(end.x, end.y);
+                ctx.stroke();
+            }
+            const windowMin = toMap(left, top);
+            const windowMax = toMap(right, bottom);
+            ctx.strokeStyle = definition.id === "grass-contact"
+                ? "rgba(109,232,255,.9)"
+                : "rgba(202,72,255,.78)";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(
+                windowMin.x,
+                windowMin.y,
+                windowMax.x - windowMin.x,
+                windowMax.y - windowMin.y,
+            );
+            ctx.restore();
+        }
+
+        if (definition.id === "grass-contact" && grassContactSnapshot?.contactActive) {
+            const contact = toMap(grassContactSnapshot.contactFieldX, grassContactSnapshot.contactFieldZ);
+            const radiusPx = grassContactSnapshot.contactRadius / Math.max(0.0001, worldSize) * size;
+            ctx.save();
+            ctx.strokeStyle = "rgba(255,255,255,.92)";
+            ctx.fillStyle = "rgba(255,255,255,.94)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(contact.x, contact.y, radiusPx, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(contact.x, contact.y, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
         if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed && grass?.getPulseSpreadDebugChannels().seed !== false) {
             const source = toMap(grassPulseSnapshot.seedFieldX, grassPulseSnapshot.seedFieldZ);
             const radiusPx = grassPulseSnapshot.radius / Math.max(0.0001, worldSize) * size;
@@ -1627,6 +1900,8 @@ export class DebugMapDock {
 
     dispose() {
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+        this._interactionController?.dispose();
+        this._interactionController = null;
         this._root?.remove();
         this._root = null;
         this._tabs = null;
@@ -1636,6 +1911,9 @@ export class DebugMapDock {
         this._zoomInput = null;
         this._followSelect = null;
         this._viewportLabel = null;
+        this._mapToolButton = null;
+        this._travelToolButton = null;
+        this._travelModeSelect = null;
         this._panels.clear();
         this._folder = null;
         this._worldOverlayProviders.clear();

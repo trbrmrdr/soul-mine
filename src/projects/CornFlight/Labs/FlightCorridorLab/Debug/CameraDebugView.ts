@@ -8,6 +8,7 @@ export type CameraDebugViewLayers = {
     safetyRail: boolean;
     finalRail: boolean;
     focusRail: boolean;
+    radiusBoundary: boolean;
     frustum: boolean;
     currentPose: boolean;
     visibilityRay: boolean;
@@ -17,6 +18,8 @@ export type CameraDebugViewFrame = {
     path?: CorridorCameraPathBuffer | null;
     snapshot?: CorridorCameraShotSnapshot | null;
     preview?: CorridorCameraPreview | null;
+    radiusCenter?: THREE.Vector3 | null;
+    maxHeroRadius?: number;
 };
 
 export type CameraDebugViewOptions = {
@@ -43,6 +46,7 @@ const DEFAULT_LAYERS: CameraDebugViewLayers = {
     safetyRail: true,
     finalRail: true,
     focusRail: true,
+    radiusBoundary: true,
     frustum: true,
     currentPose: true,
     visibilityRay: true,
@@ -62,6 +66,7 @@ export class CameraDebugView extends THREE.Group {
     private readonly _safetyRail: DynamicLine;
     private readonly _finalRail: DynamicLine;
     private readonly _focusRail: DynamicLine;
+    private readonly _radiusBoundary: DynamicLine;
     private readonly _frustum: DynamicLine;
     private readonly _rawMarker: DynamicLine;
     private readonly _safetyMarker: DynamicLine;
@@ -84,6 +89,7 @@ export class CameraDebugView extends THREE.Group {
         this._safetyRail = this._createLine(this._maxPathPoints, FLIGHT_CORRIDOR_DEBUG_COLORS.occlusionClear, false, opacity * 0.58);
         this._finalRail = this._createLine(this._maxPathPoints, FLIGHT_CORRIDOR_DEBUG_COLORS.cameraFrustum, false, opacity);
         this._focusRail = this._createLine(this._maxPathPoints, FLIGHT_CORRIDOR_DEBUG_COLORS.heroPath, false, opacity * 0.72);
+        this._radiusBoundary = this._createLine(64 * 6, FLIGHT_CORRIDOR_DEBUG_COLORS.cameraRadius, true, opacity * 0.5);
         this._frustum = this._createLine(FRUSTUM_EDGES.length, FLIGHT_CORRIDOR_DEBUG_COLORS.cameraFrustum, true, opacity);
         this._rawMarker = this._createLine(6, FLIGHT_CORRIDOR_DEBUG_COLORS.cameraPath, true, opacity * 0.55);
         this._safetyMarker = this._createLine(6, FLIGHT_CORRIDOR_DEBUG_COLORS.occlusionClear, true, opacity * 0.72);
@@ -95,6 +101,7 @@ export class CameraDebugView extends THREE.Group {
             this._safetyRail.object,
             this._finalRail.object,
             this._focusRail.object,
+            this._radiusBoundary.object,
             this._frustum.object,
             this._rawMarker.object,
             this._safetyMarker.object,
@@ -121,6 +128,9 @@ export class CameraDebugView extends THREE.Group {
         if (frame.path !== undefined) this._updatePath(frame.path ?? null);
         if (frame.snapshot !== undefined) this._updateSnapshot(frame.snapshot ?? null);
         if (frame.preview !== undefined) this._updateFrustum(frame.preview ?? null);
+        if (frame.radiusCenter !== undefined || frame.maxHeroRadius !== undefined) {
+            this._updateRadiusBoundary(frame.radiusCenter ?? null, frame.maxHeroRadius ?? 0);
+        }
         return true;
     }
 
@@ -182,6 +192,43 @@ export class CameraDebugView extends THREE.Group {
         }
         this._frustum.geometry.setDrawRange(0, FRUSTUM_EDGES.length);
         this._markDirty(this._frustum);
+    }
+
+    private _updateRadiusBoundary(center: THREE.Vector3 | null, radiusValue: number) {
+        const radius = Number.isFinite(radiusValue) ? Math.max(0, radiusValue) : 0;
+        if (!center || radius <= 0) {
+            this._radiusBoundary.geometry.setDrawRange(0, 0);
+            return;
+        }
+        const segments = 64;
+        let vertex = 0;
+        for (let plane = 0; plane < 3; plane += 1) {
+            for (let index = 0; index < segments; index += 1) {
+                const angleA = index / segments * Math.PI * 2;
+                const angleB = (index + 1) / segments * Math.PI * 2;
+                this._writeRadiusPoint(this._radiusBoundary.positions, vertex, center, radius, plane, angleA);
+                this._writeRadiusPoint(this._radiusBoundary.positions, vertex + 1, center, radius, plane, angleB);
+                vertex += 2;
+            }
+        }
+        this._radiusBoundary.geometry.setDrawRange(0, vertex);
+        this._markDirty(this._radiusBoundary);
+    }
+
+    private _writeRadiusPoint(
+        target: Float32Array,
+        vertex: number,
+        center: THREE.Vector3,
+        radius: number,
+        plane: number,
+        angle: number,
+    ) {
+        const cosine = Math.cos(angle) * radius;
+        const sine = Math.sin(angle) * radius;
+        const offset = vertex * 3;
+        target[offset] = center.x + (plane === 2 ? 0 : cosine);
+        target[offset + 1] = center.y + (plane === 0 ? 0 : plane === 1 ? sine : cosine);
+        target[offset + 2] = center.z + (plane === 1 ? 0 : sine);
     }
 
     private _copyTypedPath(target: DynamicLine, source: Float32Array, count: number) {
@@ -278,6 +325,7 @@ export class CameraDebugView extends THREE.Group {
         this._safetyRail.object.visible = enabled && this.layersState.safetyRail;
         this._finalRail.object.visible = enabled && this.layersState.finalRail;
         this._focusRail.object.visible = enabled && this.layersState.focusRail;
+        this._radiusBoundary.object.visible = enabled && this.layersState.radiusBoundary;
         this._frustum.object.visible = enabled && this.layersState.frustum;
         this._rawMarker.object.visible = enabled && this.layersState.currentPose;
         this._safetyMarker.object.visible = enabled && this.layersState.currentPose;
@@ -291,6 +339,7 @@ export class CameraDebugView extends THREE.Group {
         callback(this._safetyRail);
         callback(this._finalRail);
         callback(this._focusRail);
+        callback(this._radiusBoundary);
         callback(this._frustum);
         callback(this._rawMarker);
         callback(this._safetyMarker);

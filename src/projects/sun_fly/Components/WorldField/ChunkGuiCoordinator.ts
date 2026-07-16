@@ -6,6 +6,8 @@ import {
 } from "../../../../base/tweakpane/TweakpaneTools";
 import type Grass from "../Grass/Grass";
 import { GRASS_GUI } from "../Grass/GrassGuiMeta";
+import type { IslandField } from "../IslandField/IslandField";
+import { ISLAND_FIELD_GUI } from "../IslandField/IslandFieldGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
@@ -22,6 +24,7 @@ export const CHUNK_GUI_COLORS = {
     objects: "#b892ff",
     trees: "#79d78d",
     wind: "#63c9ff",
+    islands: ISLAND_FIELD_GUI.accent,
 } as const;
 
 type ChunkGuiInput = {
@@ -40,6 +43,9 @@ type ChunkGuiInput = {
     worldWind?: WorldWind | null;
     windParticlesFolder?: FolderApi | null;
     windParticlesAncestors?: FolderApi[];
+    islandField?: IslandField | null;
+    islandFolder?: FolderApi | null;
+    islandAncestors?: FolderApi[];
 };
 
 function linkObjectToChunkPage({
@@ -93,8 +99,16 @@ export function initChunkControlPanel({
     worldWind = null,
     windParticlesFolder = null,
     windParticlesAncestors = [],
+    islandField = null,
+    islandFolder = null,
+    islandAncestors = [],
 }: ChunkGuiInput) {
     decorateTweakpaneFolder(folder, CHUNK_GUI_COLORS.world);
+
+    const targetDisposers: Array<() => void> = [];
+    const registerTarget = (...args: Parameters<typeof registerSunFlyQuickControlTarget>) => {
+        targetDisposers.push(registerSunFlyQuickControlTarget(...args));
+    };
 
     const tabs = folder.addTab({
         pages: [
@@ -103,10 +117,11 @@ export function initChunkControlPanel({
             { title: "Objects" },
             { title: "Trees" },
             { title: "Wind" },
+            { title: "Islands" },
         ],
     });
-    const [morphPage, grassPage, objectsPage, treesPage, windPage] = tabs.pages;
-    registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
+    const [morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage] = tabs.pages;
+    registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
         root: folder,
         ancestors: [folder],
         target: folder,
@@ -115,7 +130,7 @@ export function initChunkControlPanel({
     if (morphMesh) {
         const layout = morphPage.addFolder({ title: "Surface Layout", expanded: true });
         morphMesh.addChunkLayoutGui(layout);
-        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph, {
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph, {
             root: folder,
             ancestors: [folder, layout],
             pages: [morphPage],
@@ -135,7 +150,7 @@ export function initChunkControlPanel({
     if (grass) {
         const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
         grass.addChunkLayoutGui(layout);
-        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass, {
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass, {
             root: folder,
             ancestors: [folder, layout],
             pages: [grassPage],
@@ -155,7 +170,7 @@ export function initChunkControlPanel({
     if (morphMesh) {
         const layout = objectsPage.addFolder({ title: "Surface Object Layout", expanded: true });
         morphMesh.addSurfaceObjectChunkLayoutGui(layout);
-        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects, {
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects, {
             root: folder,
             ancestors: [folder, layout],
             pages: [objectsPage],
@@ -175,7 +190,7 @@ export function initChunkControlPanel({
     if (worldVisualLab) {
         const layout = treesPage.addFolder({ title: "Tree Layout", expanded: true });
         worldVisualLab.addTreeChunkLayoutGui(layout, [folder, layout], [treesPage]);
-        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees, {
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees, {
             root: folder,
             ancestors: [folder, layout],
             pages: [treesPage],
@@ -195,7 +210,7 @@ export function initChunkControlPanel({
     if (worldWind) {
         const layout = windPage.addFolder({ title: "Wind Particle Layout", expanded: true });
         worldWind.getParticleChunkLayerControl().mount(layout);
-        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksWind, {
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksWind, {
             root: folder,
             ancestors: [folder, layout],
             pages: [windPage],
@@ -212,5 +227,37 @@ export function initChunkControlPanel({
         });
     }
 
-    return folder;
+    if (islandField) {
+        const layout = islandsPage.addFolder({ title: "Island Layout", expanded: true });
+        islandField.addChunkLayoutGui(layout);
+        const chunkTargetIds = [
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksIslands,
+            SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow,
+            SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow,
+            SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow,
+            SUNFLY_QUICK_CONTROL_TARGETS.islandDebug,
+        ] as const;
+        chunkTargetIds.forEach((id) => registerTarget(id, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [islandsPage],
+            target: layout,
+        }));
+        linkObjectToChunkPage({
+            chunksRoot: folder,
+            page: islandsPage,
+            layout,
+            objectFolder: islandFolder ?? islandField.guiFolder,
+            objectAncestors: islandAncestors,
+            accent: CHUNK_GUI_COLORS.islands,
+            objectTitle: "IslandField",
+        });
+    }
+
+    let disposed = false;
+    return () => {
+        if (disposed) return;
+        disposed = true;
+        targetDisposers.splice(0).reverse().forEach((dispose) => dispose());
+    };
 }

@@ -21,9 +21,14 @@ import type {
     WorldWindParticlePresentation,
     WorldWindParticleRenderStyle,
     WorldWindParticleShape,
+    WorldWindRegionSampleColorBy,
     WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
-import { WORLD_WIND_HEIGHT_LAYER_COLORS } from "./WorldWindGuiMeta";
+import {
+    WORLD_WIND_DEBUG_COLORS,
+    WORLD_WIND_HEIGHT_LAYER_COLORS,
+    WORLD_WIND_REGION_COLORS,
+} from "./WorldWindGuiMeta";
 import type { WorldWindSystem } from "./WorldWindSystem";
 import {
     selectWorldWindRegionDistributionStride,
@@ -109,6 +114,18 @@ const VERTEX_SHADER = `
     uniform vec3 uLayerColorSurface;
     uniform vec3 uLayerColorAir;
     uniform vec3 uLayerColorCloud;
+    uniform float uSampleColorMode;
+    uniform vec3 uRegionColorGround;
+    uniform vec3 uRegionColorMid;
+    uniform vec3 uRegionColorSky;
+    uniform vec3 uResidencyColorNear;
+    uniform vec3 uResidencyColorMid;
+    uniform vec3 uResidencyColorFar;
+    uniform vec3 uResidencyColorPreload;
+    uniform vec3 uStrengthColorLow;
+    uniform vec3 uStrengthColorHigh;
+    uniform vec3 uDensityColorLow;
+    uniform vec3 uDensityColorHigh;
 
     uniform vec3 uBaseVelocity;
     uniform vec3 uWindDirection;
@@ -213,6 +230,28 @@ const VERTEX_SHADER = `
 
     float particleHash(float value) {
         return fract(sin(value * 91.731 + 17.173) * 43758.5453123);
+    }
+
+    vec3 regionDebugColor(float ordinal) {
+        if (ordinal < 0.5) return uRegionColorGround;
+        if (ordinal < 1.5) return uRegionColorMid;
+        return uRegionColorSky;
+    }
+
+    vec3 residencyDebugColor(
+        float distanceCells,
+        float nearRadius,
+        float midRadius,
+        float farRadius
+    ) {
+        if (distanceCells <= nearRadius) return uResidencyColorNear;
+        if (distanceCells <= midRadius) return uResidencyColorMid;
+        if (distanceCells <= farRadius) return uResidencyColorFar;
+        return uResidencyColorPreload;
+    }
+
+    vec3 strengthBrightness(vec3 color, float strength01) {
+        return color * mix(0.35, 1.15, smoothValue(strength01));
     }
 
     // GPU-представление использует те же масштабы, фазы и seeds, что CPU field.
@@ -995,7 +1034,52 @@ const VERTEX_SHADER = `
         vec3 layerColor = uLayerColorSurface * finalLayerWeights.x
             + uLayerColorAir * finalLayerWeights.y
             + uLayerColorCloud * finalLayerWeights.z;
-        vColor = mix(fieldColor, layerColor, clamp(uLayerColorMix, 0.0, 1.0));
+        vec3 appearanceColor = mix(
+            fieldColor,
+            layerColor,
+            clamp(uLayerColorMix, 0.0, 1.0)
+        );
+        vec3 debugColor = appearanceColor;
+        if (uSampleColorMode > 0.5 && uSampleColorMode < 1.5) {
+            // У legacy slab нет канонического владельца Region. Полезный fallback —
+            // реальный физический высотный домен, а не фиктивный Ground id.
+            vec3 semanticColor = mix(
+                layerColor,
+                regionDebugColor(regionOrdinal),
+                regionMode
+            );
+            debugColor = strengthBrightness(semanticColor, visibleStrength);
+        } else if (uSampleColorMode > 1.5 && uSampleColorMode < 2.5) {
+            debugColor = strengthBrightness(layerColor, visibleStrength);
+        } else if (uSampleColorMode > 2.5 && uSampleColorMode < 3.5) {
+            // Residency существует только в Region Grid. Для legacy slab сохраняем
+            // художественный цвет и не изображаем несуществующий Near/Mid/Far tier.
+            vec3 semanticColor = residencyDebugColor(
+                regionChebyshevDistance,
+                nearRadius,
+                midRadius,
+                farRadius
+            );
+            debugColor = mix(
+                appearanceColor,
+                strengthBrightness(semanticColor, visibleStrength),
+                regionMode
+            );
+        } else if (uSampleColorMode > 3.5 && uSampleColorMode < 4.5) {
+            debugColor = mix(
+                uStrengthColorLow,
+                uStrengthColorHigh,
+                smoothValue(visibleStrength)
+            );
+        } else if (uSampleColorMode > 4.5) {
+            vec3 densityColor = mix(
+                uDensityColorLow,
+                uDensityColorHigh,
+                smoothValue(density01)
+            );
+            debugColor = strengthBrightness(densityColor, visibleStrength);
+        }
+        vColor = debugColor;
         vAlpha = uOpacity
             * keep
             * lifeFade
@@ -1126,6 +1210,15 @@ function renderStyleMode(style: WorldWindParticleRenderStyle) {
     return style === "lit_orbs" ? 1 : 0;
 }
 
+function sampleColorMode(mode: WorldWindRegionSampleColorBy) {
+    if (mode === "region") return 1;
+    if (mode === "physical_domain") return 2;
+    if (mode === "residency") return 3;
+    if (mode === "strength") return 4;
+    if (mode === "density") return 5;
+    return 0;
+}
+
 function qualityOctaves(quality: string, configuredOctaves: number) {
     if (quality === "low") return 1;
     if (quality === "balanced") return Math.min(2, configuredOctaves);
@@ -1204,6 +1297,18 @@ export class WorldWindParticleRenderer extends Group {
             uLayerColorSurface: { value: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.surface) },
             uLayerColorAir: { value: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.air) },
             uLayerColorCloud: { value: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.cloud) },
+            uSampleColorMode: { value: 0 },
+            uRegionColorGround: { value: new Color(WORLD_WIND_REGION_COLORS.ground) },
+            uRegionColorMid: { value: new Color(WORLD_WIND_REGION_COLORS.mid) },
+            uRegionColorSky: { value: new Color(WORLD_WIND_REGION_COLORS.sky) },
+            uResidencyColorNear: { value: new Color(WORLD_WIND_REGION_COLORS.near) },
+            uResidencyColorMid: { value: new Color(WORLD_WIND_REGION_COLORS.midResidency) },
+            uResidencyColorFar: { value: new Color(WORLD_WIND_REGION_COLORS.far) },
+            uResidencyColorPreload: { value: new Color(WORLD_WIND_REGION_COLORS.preload) },
+            uStrengthColorLow: { value: new Color(WORLD_WIND_DEBUG_COLORS.base) },
+            uStrengthColorHigh: { value: new Color(WORLD_WIND_DEBUG_COLORS.resolved) },
+            uDensityColorLow: { value: new Color(WORLD_WIND_REGION_COLORS.preload) },
+            uDensityColorHigh: { value: new Color(WORLD_WIND_DEBUG_COLORS.density) },
 
             uBaseVelocity: { value: new Vector3() },
             uWindDirection: { value: new Vector3(1, 0, 0) },
@@ -1600,6 +1705,9 @@ export class WorldWindParticleRenderer extends Group {
         uniforms.uColorLow.value.set(config.visualization.color_low);
         uniforms.uColorHigh.value.set(config.visualization.color_high);
         uniforms.uLayerColorMix.value = visualization.layer_color_mix;
+        uniforms.uSampleColorMode.value = sampleColorMode(
+            config.region_grid.debug.sample_color_by,
+        );
 
         uniforms.uBaseVelocity.value.copy(runtime.base);
         uniforms.uWindDirection.value.copy(runtime.direction);

@@ -79,6 +79,7 @@ export class WorldField {
      * their phase, so it must never be used as the chunk-coordinate source.
      */
     private readonly _layoutScrollOffset = new Vector2();
+    private readonly _travelResetStep = new Vector3();
     heightTexture: Texture | null = null;
     heightTextureSize = 0;
     heightTexturePx = 0;
@@ -727,6 +728,16 @@ export class WorldField {
         this.fieldOffset.y -= move.z;
         this.wrapFieldOffset();
         return this.fieldOffset;
+    }
+
+    resetTravelOffset() {
+        if (this._layoutScrollOffset.lengthSq() <= 0.0000000001) return this.fieldOffset;
+        this._travelResetStep.set(
+            this._layoutScrollOffset.x,
+            0,
+            this._layoutScrollOffset.y,
+        );
+        return this.applyScroll(this._travelResetStep);
     }
 
     getFieldShiftWorld(mult = 1, out: Vector3 = new Vector3()): Vector3 {

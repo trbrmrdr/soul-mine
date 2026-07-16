@@ -26,7 +26,10 @@ require.extensions[".ts"] = (module, filename) => {
     module._compile(output, filename);
 };
 
-const { createHeroMotionDefaultConfig } = require("../HeroMotionConfig.ts");
+const {
+    createHeroMotionDefaultConfig,
+    normalizeHeroMotionConfigInPlace,
+} = require("../HeroMotionConfig.ts");
 const { HeroProceduralPose } = require("../HeroProceduralPose.ts");
 
 const CAPABILITIES = ["JUMP_ONLY", "GLIDE", "POWERED_FLIGHT"];
@@ -139,4 +142,53 @@ test("bank activation gate не зависит от air capability", () => {
         assert.equal(frame.yzMotionK, 0, `${capability}: итоговый bank gate`);
         assert.ok(frame.yaw > 0, `${capability}: bank gate не блокирует yaw`);
     }
+});
+
+test("heading_mode сохраняет INTENT по умолчанию и нормализует MOTION_SYNC", () => {
+    const conf = createHeroMotionDefaultConfig();
+    assert.equal(conf.animation.horizontal_pose.heading_mode, "INTENT");
+
+    conf.animation.horizontal_pose.heading_mode = "MOTION_SYNC";
+    normalizeHeroMotionConfigInPlace(conf);
+    assert.equal(conf.animation.horizontal_pose.heading_mode, "MOTION_SYNC");
+
+    conf.animation.horizontal_pose.heading_mode = "invalid";
+    normalizeHeroMotionConfigInPlace(conf);
+    assert.equal(conf.animation.horizontal_pose.heading_mode, "INTENT");
+});
+
+test("Motion Sync отделяет плавный Yaw от быстрого turn intent для Z-bank", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.surface.align_h = 0.2;
+    conf.animation.yz_pose.in_t = 0.001;
+    conf.animation.z_turn_t = 0.001;
+
+    const legacyPose = new HeroProceduralPose();
+    const legacy = legacyPose.update(createArgs(conf, {
+        delta: 0.1,
+        effectiveMoveVelocity: new Vector3(1, 0, 0),
+        verticalSignal: 0.4,
+        phi: 1,
+        flightAirTime: 1,
+    }));
+
+    const syncedPose = new HeroProceduralPose();
+    const synced = syncedPose.update(createArgs(conf, {
+        delta: 0.1,
+        effectiveMoveVelocity: new Vector3(1, 0, 0),
+        headingVelocity: new Vector3(0, 0, 1),
+        turnIntentVelocity: new Vector3(1, 0, 0),
+        verticalSignal: 0.4,
+        phi: 1,
+        flightAirTime: 1,
+    }));
+
+    assert.ok(legacy.yaw > 0, "INTENT сразу разворачивает Yaw к новому направлению");
+    assert.ok(Math.abs(synced.yaw) < 1e-12, "Motion Sync удерживает Yaw на фактическом направлении движения");
+    assert.ok(Math.abs(synced.bankAngle) > 1, "Z-bank продолжает видеть быстрый turn intent");
+    assert.ok(Math.abs(synced.bank) > 0.1, "визуальный крен включается без ожидания Yaw");
+    assert.ok(
+        Math.abs(synced.verticalPitch - legacy.verticalPitch) < 1e-12,
+        "вертикальный Pitch не зависит от heading mode",
+    );
 });

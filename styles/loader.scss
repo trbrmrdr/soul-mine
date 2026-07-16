@@ -18,6 +18,11 @@
     transition: background-color 320ms ease;
 }
 
+#loader[data-initial="true"] {
+    --soulmine-loader-active-backdrop-alpha: 1;
+    background: #02070f;
+}
+
 #loader[data-phase="background"] {
     --soulmine-loader-active-backdrop-alpha: var(--soulmine-loader-background-backdrop-alpha, 0.01);
 }
@@ -93,8 +98,8 @@
 
 #loader-progress {
     opacity: 0.82;
-    animation: loader-progress-travel 1.65s linear infinite;
-    transition: stroke-dasharray 260ms ease, opacity 220ms ease, filter 220ms ease;
+    animation: none;
+    transition: stroke-dasharray 300ms cubic-bezier(0.22, 0.82, 0.24, 1), opacity 220ms ease, filter 220ms ease;
 }
 
 #loader.loader-complete #loader-progress {
@@ -125,12 +130,6 @@
         position: absolute;
         left: 50vw;
         transform: translate(-50%, 0%);
-    }
-}
-
-@keyframes loader-progress-travel {
-    to {
-        stroke-dashoffset: -100;
     }
 }
 

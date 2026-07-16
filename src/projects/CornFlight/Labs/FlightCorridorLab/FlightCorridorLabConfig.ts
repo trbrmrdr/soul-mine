@@ -17,6 +17,7 @@ export type FlightCorridorLabState =
 
 export type FlightCorridorCameraProfileConfig = {
     distance: number;
+    maxHeroRadius: number;
     height: number;
     lateral: number;
     lookAhead: number;
@@ -84,6 +85,7 @@ export type FlightCorridorLabConfig = {
         arrivalBlendDistance: number;
         landingContinuationDistance: number;
         protectedDistance: number;
+        joinGuardDistance: number;
         routeEditResponse: number;
         routeEditMaxPointSpeed: number;
     };
@@ -181,6 +183,7 @@ const cameraProfile = (
     overrides: Partial<FlightCorridorCameraProfileConfig> = {},
 ): FlightCorridorCameraProfileConfig => ({
     distance,
+    maxHeroRadius: Math.ceil(Math.hypot(distance, height, lateral) * 1.2 / 10) * 10,
     height,
     lateral,
     lookAhead,
@@ -250,6 +253,7 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             arrivalBlendDistance: 620,
             landingContinuationDistance: 320,
             protectedDistance: 460,
+            joinGuardDistance: 360,
             routeEditResponse: 7.5,
             routeEditMaxPointSpeed: 180,
         },
@@ -384,6 +388,7 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     aim.arrivalBlendDistance = finite(aim.arrivalBlendDistance, defaults.aim.arrivalBlendDistance, 20, 5000);
     aim.landingContinuationDistance = finite(aim.landingContinuationDistance, defaults.aim.landingContinuationDistance, 20, 3000);
     aim.protectedDistance = finite(aim.protectedDistance, defaults.aim.protectedDistance, 0, 3000);
+    aim.joinGuardDistance = finite(aim.joinGuardDistance, defaults.aim.joinGuardDistance, 0, 3000);
     aim.routeEditResponse = finite(aim.routeEditResponse, defaults.aim.routeEditResponse, 0.1, 30);
     aim.routeEditMaxPointSpeed = finite(aim.routeEditMaxPointSpeed, defaults.aim.routeEditMaxPointSpeed, 0, 2000);
     const space = group("space");
@@ -418,6 +423,7 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
         const profile = camera[key];
         const profileDefaults = defaults.camera[key];
         profile.distance = finite(profile.distance, profileDefaults.distance, 20, 6000);
+        profile.maxHeroRadius = finite(profile.maxHeroRadius, profileDefaults.maxHeroRadius, 20, 8000);
         profile.height = finite(profile.height, profileDefaults.height, -1000, 3000);
         profile.lateral = finite(profile.lateral, profileDefaults.lateral, -3000, 3000);
         profile.lookAhead = finite(profile.lookAhead, profileDefaults.lookAhead, -1000, 2000);

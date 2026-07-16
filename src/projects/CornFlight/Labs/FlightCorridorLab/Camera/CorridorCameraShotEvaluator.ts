@@ -4,6 +4,7 @@ import {
     CorridorCameraDirectorInput,
     CorridorCameraSafetyResult,
 } from "./CorridorCameraDirectorTypes";
+import type { CorridorCameraPoseKinematics } from "./CorridorCameraPoseTransition";
 
 const EPSILON = 1e-8;
 const DEFAULT_ANGULAR_STEP = THREE.MathUtils.degToRad(12);
@@ -27,6 +28,7 @@ export class CorridorCameraShotEvaluator {
     private readonly _overviewUp = new THREE.Vector3();
     private readonly _overviewRadial = new THREE.Vector3();
     private readonly _sphereDelta = new THREE.Vector3();
+    private readonly _heroDelta = new THREE.Vector3();
     private readonly _beforeSafety = new THREE.Vector3();
     private readonly _rotationCenter = new THREE.Vector3();
     private readonly _baseOffset = new THREE.Vector3();
@@ -52,8 +54,38 @@ export class CorridorCameraShotEvaluator {
         this._readFrame(input);
         this._buildInterestSphere(input);
         this._buildRawPose(input, rawTarget);
+        this.enforceHeroBounds(input, rawTarget);
         this.enforceSafety(input, rawTarget, safetyTarget, result);
         return safetyTarget;
+    }
+
+    /**
+     * Последний жёсткий guard одной virtual camera. Он ограничивает и корпус,
+     * и focus относительно героя, а на границе удаляет только направленные
+     * наружу производные. Метод не создаёт временных объектов.
+     */
+    enforceHeroBounds(
+        input: CorridorCameraDirectorInput,
+        target: CorridorCameraPose,
+        kinematics?: CorridorCameraPoseKinematics,
+        maxHeroRadiusOverride?: number,
+        maxFocusRadiusOverride?: number,
+    ) {
+        this._constrainHeroPoint(
+            target.position,
+            input.frame.position,
+            this.resolveMaxHeroRadius(input, maxHeroRadiusOverride),
+            kinematics?.positionVelocity,
+            kinematics?.positionAcceleration,
+        );
+        this._constrainHeroPoint(
+            target.lookAt,
+            input.frame.position,
+            this.resolveMaxFocusRadius(input, maxFocusRadiusOverride),
+            kinematics?.lookAtVelocity,
+            kinematics?.lookAtAcceleration,
+        );
+        return target;
     }
 
     /**
@@ -65,6 +97,8 @@ export class CorridorCameraShotEvaluator {
         source: CorridorCameraPose,
         target: CorridorCameraPose,
         result: CorridorCameraSafetyResult = this._scratchResult,
+        maxHeroRadiusOverride?: number,
+        maxFocusRadiusOverride?: number,
     ) {
         this._copyPose(source, target);
         result.blocked = false;
@@ -73,12 +107,26 @@ export class CorridorCameraShotEvaluator {
         result.selectedAngle = 0;
         result.selectedRadialScale = 1;
 
-        const settings = input.safety;
-        if (!settings || settings.enabled === false) return target;
-
+        const maxHeroRadius = this.resolveMaxHeroRadius(input, maxHeroRadiusOverride);
         this._beforeSafety.copy(target.position);
-        this._pushOutsidePlanets(target.position, input, settings.spherePadding);
+        this._constrainHeroPoint(target.position, input.frame.position, maxHeroRadius);
+        const settings = input.safety;
         result.corrected = target.position.distanceToSquared(this._beforeSafety) > EPSILON;
+        if (!settings || settings.enabled === false) {
+            this.enforceHeroBounds(
+                input,
+                target,
+                undefined,
+                maxHeroRadius,
+                maxFocusRadiusOverride,
+            );
+            return target;
+        }
+
+        this._pushOutsidePlanets(target.position, input, settings.spherePadding);
+        this._constrainHeroPoint(target.position, input.frame.position, maxHeroRadius);
+        result.corrected = result.corrected
+            || target.position.distanceToSquared(this._beforeSafety) > EPSILON;
         result.blocked = this._isViewBlocked(
             target.position,
             input.frame.position,
@@ -86,7 +134,16 @@ export class CorridorCameraShotEvaluator {
             settings.spherePadding,
             settings.heroEndpointAllowance,
         );
-        if (!result.blocked) return target;
+        if (!result.blocked) {
+            this.enforceHeroBounds(
+                input,
+                target,
+                undefined,
+                maxHeroRadius,
+                maxFocusRadiusOverride,
+            );
+            return target;
+        }
 
         this._resolvePlanetAxis(input);
         this._resolveRotationCenter(input);
@@ -116,6 +173,11 @@ export class CorridorCameraShotEvaluator {
                         .multiplyScalar(radialScale);
                     this._candidatePosition.copy(this._rotationCenter).add(this._candidateOffset);
                     this._pushOutsidePlanets(this._candidatePosition, input, settings.spherePadding);
+                    this._constrainHeroPoint(
+                        this._candidatePosition,
+                        input.frame.position,
+                        maxHeroRadius,
+                    );
                     if (this._isViewBlocked(
                         this._candidatePosition,
                         input.frame.position,
@@ -150,6 +212,13 @@ export class CorridorCameraShotEvaluator {
             result.selectedAngle = bestAngle;
             result.selectedRadialScale = bestRadialScale;
         }
+        this.enforceHeroBounds(
+            input,
+            target,
+            undefined,
+            maxHeroRadius,
+            maxFocusRadiusOverride,
+        );
         return target;
     }
 
@@ -210,8 +279,10 @@ export class CorridorCameraShotEvaluator {
             .addScaledVector(this._overviewRadial, overviewDistance)
             .addScaledVector(this._up, finite(profile.height, 0) * 0.35)
             .addScaledVector(this._planetAxis, finite(profile.lateral, 0));
-        this._overviewLookAt.copy(this._interestCenter)
-            .addScaledVector(this._planetAxis, finite(profile.lookAhead, 0));
+        // Overview меняет положение/угол/FOV, но focus остаётся привязан к
+        // герою, а не к удалённой середине между планетами.
+        this._overviewLookAt.copy(input.frame.position)
+            .addScaledVector(this._tangent, finite(profile.lookAhead, 0));
         this._overviewUp.copy(this._up);
 
         target.position.lerp(this._overviewPosition, framingWeight);
@@ -342,6 +413,71 @@ export class CorridorCameraShotEvaluator {
 
     private _sphereEnabled(sphere?: CorridorCameraSphere) {
         return !!sphere && sphere.enabled !== false && finite(sphere.radius, 0) > 0;
+    }
+
+    resolveMaxHeroRadius(input: CorridorCameraDirectorInput, override?: number) {
+        const overridden = Number(override);
+        if (Number.isFinite(overridden) && overridden > 0.001) return overridden;
+        const requested = Number(input.profile.maxHeroRadius);
+        if (Number.isFinite(requested) && requested > 0.001) return requested;
+        const distance = finite(input.profile.distance, 1);
+        const height = finite(input.profile.height, 0);
+        const lateral = finite(input.profile.lateral, 0);
+        return Math.max(1, Math.hypot(distance, height, lateral) * 1.25);
+    }
+
+    resolveMaxFocusRadius(input: CorridorCameraDirectorInput, override?: number) {
+        const overridden = Number(override);
+        if (Number.isFinite(overridden) && overridden > 0.001) return overridden;
+        return Math.max(
+            1,
+            Math.abs(finite(input.profile.lookAhead, 0))
+                + Math.max(1, finite(input.profile.heroFramingRadius, 18)),
+        );
+    }
+
+    private _constrainHeroPoint(
+        point: THREE.Vector3,
+        heroPosition: THREE.Vector3,
+        radiusValue: number,
+        velocity?: THREE.Vector3,
+        acceleration?: THREE.Vector3,
+    ) {
+        const radius = Math.max(0.001, finite(radiusValue, 1));
+        this._heroDelta.copy(point).sub(heroPosition);
+        const distanceSq = this._heroDelta.lengthSq();
+        if (!Number.isFinite(distanceSq)) {
+            point.copy(heroPosition);
+            if (velocity) velocity.set(0, 0, 0);
+            if (acceleration) acceleration.set(0, 0, 0);
+            return true;
+        }
+        if (distanceSq < EPSILON) return false;
+
+        const distance = Math.sqrt(distanceSq);
+        const outside = distance > radius;
+        if (outside) {
+            this._heroDelta.multiplyScalar(1 / distance);
+            point.copy(heroPosition).addScaledVector(this._heroDelta, radius);
+        } else if (distance < radius - 1e-6) {
+            return false;
+        } else {
+            this._heroDelta.multiplyScalar(1 / distance);
+        }
+
+        if (velocity) {
+            const outwardVelocity = velocity.dot(this._heroDelta);
+            if (outwardVelocity > 0) {
+                velocity.addScaledVector(this._heroDelta, -outwardVelocity);
+            }
+        }
+        if (acceleration) {
+            const outwardAcceleration = acceleration.dot(this._heroDelta);
+            if (outwardAcceleration > 0) {
+                acceleration.addScaledVector(this._heroDelta, -outwardAcceleration);
+            }
+        }
+        return outside;
     }
 
     private _copyPose(source: CorridorCameraPose, target: CorridorCameraPose) {

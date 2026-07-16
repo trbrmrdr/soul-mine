@@ -1460,7 +1460,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             return;
         }
 
-        const interaction = hero.getGrassInteractionState();
+        const interaction = hero.getGrassInteractionState(morphMesh?.worldField);
         const desiredScale = Math.max(0.00001, (interaction.boundsHeight ?? interaction.height ?? 0.35) / 35 * this.config.emitter.scale);
         if (Math.abs(desiredScale - this._worldScale) / Math.max(this._worldScale, 0.00001) > 0.04) {
             this._worldScale = desiredScale;

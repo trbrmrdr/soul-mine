@@ -4,6 +4,8 @@ const state = {
     selectedTargetId: null,
     targets: [],
     release: { bundles: [], actions: [], activeActionId: null },
+    watchBuild: { candidates: [], activeActionId: null, status: "stopped", logs: [] },
+    selectedWatchActionId: null,
     showHistory: true,
     hiddenLogBefore: new Map(),
     portOwners: new Map(),
@@ -22,6 +24,7 @@ const networkNote = document.getElementById("network-note");
 const controlLinks = document.getElementById("control-links");
 const releaseSummary = document.getElementById("release-summary");
 const releaseBundles = document.getElementById("release-bundles");
+const watchBuildControl = document.getElementById("watch-build-control");
 const buildActions = document.getElementById("build-actions");
 
 const STATUS_NAMES = {
@@ -46,6 +49,16 @@ const BUILD_STATUS_NAMES = {
     running: "собирается",
     success: "успешно",
     error: "ошибка",
+};
+
+const WATCH_BUILD_STATUS_NAMES = {
+    stopped: "выключен",
+    starting: "запускается",
+    watching: "следит за исходниками",
+    building: "собирает изменения",
+    error: "ошибка сборки; watcher активен",
+    stopping: "останавливается",
+    exited: "неожиданно завершился",
 };
 
 async function request(url, options = {}) {
@@ -147,8 +160,10 @@ function renderRelease() {
         releaseBundles.appendChild(card);
     }
 
+    renderWatchBuild();
+
     buildActions.textContent = "";
-    const hasActiveJob = Boolean(state.release?.activeActionId);
+    const hasActiveJob = Boolean(state.release?.activeActionId || state.watchBuild?.pid || state.watchBuild?.busy);
     for (const action of actions) {
         const row = document.createElement("article");
         row.className = `build-action job-${action.status}`;
@@ -184,7 +199,95 @@ function renderRelease() {
     }
 }
 
+function renderWatchBuild() {
+    const watch = state.watchBuild || { candidates: [], status: "stopped", logs: [] };
+    const candidates = watch.candidates || [];
+    if (!candidates.some((candidate) => candidate.actionId === state.selectedWatchActionId)) {
+        state.selectedWatchActionId = watch.activeActionId || candidates[0]?.actionId || null;
+    }
+    watchBuildControl.textContent = "";
+
+    const card = document.createElement("article");
+    card.className = `watch-build-card watch-${watch.status || "stopped"}`;
+
+    const copy = document.createElement("div");
+    copy.className = "watch-build-copy";
+    const title = document.createElement("strong");
+    title.className = "watch-build-title";
+    title.textContent = "WATCH BUILD · ручная автосборка";
+    const description = document.createElement("span");
+    description.className = "watch-build-description";
+    const active = candidates.find((candidate) => candidate.actionId === watch.activeActionId);
+    const lastBuild = watch.lastBuildFinishedAt
+        ? ` · последняя: ${watch.lastBuildStatus === "success" ? "успешно" : "ошибка"} ${formatTime(watch.lastBuildFinishedAt)}`
+        : "";
+    description.textContent = `${WATCH_BUILD_STATUS_NAMES[watch.status] || watch.status} · один project watcher · debounce ${watch.debounceMs || 0} ms${active ? ` · ${active.name}` : ""}${lastBuild}`;
+    copy.append(title, description);
+
+    const controls = document.createElement("div");
+    controls.className = "watch-build-actions";
+    const select = document.createElement("select");
+    select.className = "watch-build-select";
+    select.setAttribute("aria-label", "Проект для WATCH BUILD");
+    for (const candidate of candidates) {
+        const option = document.createElement("option");
+        option.value = candidate.actionId;
+        option.textContent = candidate.name;
+        option.selected = candidate.actionId === state.selectedWatchActionId;
+        select.appendChild(option);
+    }
+    select.disabled = !candidates.length || Boolean(watch.busy);
+    select.addEventListener("change", () => {
+        state.selectedWatchActionId = select.value;
+        renderWatchBuild();
+    });
+
+    const activate = document.createElement("button");
+    activate.className = "button small";
+    activate.type = "button";
+    const selectedIsActive = Boolean(watch.pid && watch.activeActionId === state.selectedWatchActionId);
+    activate.textContent = selectedIsActive
+        ? "Watcher активен"
+        : watch.pid
+            ? "Переключить"
+            : watch.status === "exited"
+                ? "Запустить снова"
+                : "Запустить watcher";
+    activate.disabled = !state.selectedWatchActionId || selectedIsActive || Boolean(watch.busy) || Boolean(state.release?.activeActionId);
+    activate.addEventListener("click", activateWatchBuild);
+
+    const stop = document.createElement("button");
+    stop.className = "button warning small";
+    stop.type = "button";
+    stop.textContent = watch.status === "stopping" ? "Останавливается…" : "Остановить";
+    stop.disabled = !watch.pid || Boolean(watch.busy);
+    stop.addEventListener("click", stopWatchBuild);
+
+    const logs = document.createElement("button");
+    logs.className = "button secondary small";
+    logs.type = "button";
+    logs.textContent = `Логи${watch.logs?.length ? ` · ${watch.logs.length}` : ""}`;
+    logs.addEventListener("click", () => {
+        state.selectedTargetId = "watch-build";
+        render();
+        requestAnimationFrame(() => consolePanel.scrollIntoView({ behavior: "smooth", block: "start" }));
+    });
+    controls.append(select, activate, stop, logs);
+    card.append(copy, controls);
+    watchBuildControl.appendChild(card);
+}
+
 function findSelectedLogSource() {
+    if (state.selectedTargetId === "watch-build") {
+        return {
+            source: {
+                name: "WATCH BUILD",
+                command: state.watchBuild?.command || "ручной project watcher",
+                logs: state.watchBuild?.logs || [],
+            },
+            logKey: "watch-build",
+        };
+    }
     if (state.selectedTargetId?.startsWith("build:")) {
         const actionId = state.selectedTargetId.slice("build:".length);
         const action = state.release?.actions.find((item) => item.id === actionId);
@@ -322,12 +425,45 @@ async function runBuild(action) {
     }
 }
 
+async function activateWatchBuild() {
+    const actionId = state.selectedWatchActionId;
+    const candidate = state.watchBuild?.candidates?.find((item) => item.actionId === actionId);
+    if (!candidate) return;
+    const switching = state.watchBuild?.activeActionId && state.watchBuild.activeActionId !== actionId;
+    const prompt = switching
+        ? `Переключить WATCH BUILD на ${candidate.name}?\n\nТекущий watcher будет чисто остановлен. Одноразовые release-сборки во время watcher недоступны.`
+        : `Запустить WATCH BUILD для ${candidate.name}?\n\nОн не стартует автоматически вместе с Dev Control. Одновременно будет работать только этот project watcher.`;
+    if (!window.confirm(prompt)) return;
+    state.selectedTargetId = "watch-build";
+    try {
+        await request(`/api/watch-build/${encodeURIComponent(actionId)}/activate`, { method: "POST", body: "{}" });
+        await loadState();
+        requestAnimationFrame(() => consolePanel.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } catch (error) {
+        window.alert(error.message);
+        await loadState();
+    }
+}
+
+async function stopWatchBuild() {
+    if (!window.confirm("Остановить активный WATCH BUILD?\n\nУже собранный bundle останется на диске.")) return;
+    state.selectedTargetId = "watch-build";
+    try {
+        await request("/api/watch-build/stop", { method: "POST", body: "{}" });
+        await loadState();
+    } catch (error) {
+        window.alert(error.message);
+        await loadState();
+    }
+}
+
 async function loadState() {
     const payload = await request("/api/state");
     state.csrfToken = payload.csrfToken;
     state.control = payload.control;
     state.targets = payload.targets;
     state.release = payload.release || { bundles: [], actions: [], activeActionId: null };
+    state.watchBuild = payload.watchBuild || { candidates: [], activeActionId: null, status: "stopped", logs: [] };
     if (!state.selectedTargetId && state.targets.length) state.selectedTargetId = state.targets[0].id;
     render();
 }
@@ -362,7 +498,7 @@ async function freePort(target) {
 
 document.getElementById("refresh-ports").addEventListener("click", refreshPorts);
 document.getElementById("stop-all").addEventListener("click", async () => {
-    if (!window.confirm("Остановить все процессы, запущенные Soulmine Dev Control?")) return;
+    if (!window.confirm("Остановить все dev-target и активный WATCH BUILD?\n\nУже запущенная одноразовая release-сборка не прерывается.")) return;
     await request("/api/managed/stop-all", { method: "POST", body: "{}" });
     await loadState();
     await refreshPorts();
@@ -373,7 +509,7 @@ document.getElementById("free-all").addEventListener("click", async () => {
     const details = occupied.length
         ? `\n\nБудут завершены listeners:\n${occupied.flatMap((row) => row.owners.map((owner) => `${row.targetId}:${row.port} — ${owner.description}`)).join("\n")}`
         : "\n\nЗарегистрированные порты уже свободны.";
-    if (!window.confirm(`Остановить управляемые процессы и освободить все порты Soulmine?${details}`)) return;
+    if (!window.confirm(`Остановить dev-target/WATCH BUILD и освободить все порты Soulmine?${details}`)) return;
     await request("/api/ports/free-all", { method: "POST", body: "{}" });
     await loadState();
     await refreshPorts();
@@ -396,6 +532,7 @@ events.onmessage = (event) => {
         state.control = payload.state.control;
         state.targets = payload.state.targets;
         state.release = payload.state.release || { bundles: [], actions: [], activeActionId: null };
+        state.watchBuild = payload.state.watchBuild || { candidates: [], activeActionId: null, status: "stopped", logs: [] };
         if (!state.selectedTargetId && state.targets.length) state.selectedTargetId = state.targets[0].id;
         render();
     } else if (payload.type === "log") {
@@ -410,6 +547,12 @@ events.onmessage = (event) => {
             action.logs.push(payload.entry);
         }
         if (`build:${payload.actionId}` === state.selectedTargetId) renderConsole();
+    } else if (payload.type === "watch-build-log") {
+        const logs = state.watchBuild?.logs;
+        if (logs && !logs.some((entry) => entry.at === payload.entry.at && entry.sessionId === payload.entry.sessionId && entry.line === payload.entry.line)) {
+            logs.push(payload.entry);
+        }
+        if (state.selectedTargetId === "watch-build") renderConsole();
     }
 };
 events.onerror = () => { summary.textContent = "Связь с Dev Control потеряна; выполняется переподключение…"; };

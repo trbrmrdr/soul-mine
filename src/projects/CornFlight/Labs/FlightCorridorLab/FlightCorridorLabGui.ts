@@ -91,6 +91,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         });
         reset(folder, profile as any, () => profileDefaults as any, "camera");
         live(folder.addInput(profile, "distance", { label: "Дистанция", min: 20, max: 4000, step: 10 }), "camera");
+        live(folder.addInput(profile, "maxHeroRadius", { label: "Макс. радиус от героя", min: 20, max: 6000, step: 10 }), "camera");
         live(folder.addInput(profile, "height", { label: "Высота", min: -500, max: 1800, step: 10 }), "camera");
         live(folder.addInput(profile, "lateral", { label: "Боковое смещение", min: -1800, max: 1800, step: 10 }), "camera");
         live(folder.addInput(profile, "lookAhead", { label: "Упреждение", min: -300, max: 1200, step: 5 }), "camera");
@@ -340,6 +341,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(aim.addInput(extension.config.aim, "arrivalBlendDistance", { label: "Длина захода", min: 20, max: 3000, step: 10 }), "route");
     live(aim.addInput(extension.config.aim, "landingContinuationDistance", { label: "Продолжение посадки", min: 20, max: 1800, step: 10 }), "route");
     live(aim.addInput(extension.config.aim, "protectedDistance", { label: "Защищённый путь", min: 0, max: 2000, step: 10 }), "route");
+    live(aim.addInput(extension.config.aim, "joinGuardDistance", { label: "Защита стыка", min: 0, max: 3000, step: 10 }), "route");
     live(aim.addInput(extension.config.aim, "routeEditResponse", { label: "Плавность morph", min: 0.1, max: 20, step: 0.1 }), "route");
     live(aim.addInput(extension.config.aim, "routeEditMaxPointSpeed", { label: "Лимит morph", min: 0, max: 1200, step: 10 }), "route");
     aim.addButton({ title: "Q · Прицеливание" }).on("click", () => gameplayAction(() => extension.toggleAim()));

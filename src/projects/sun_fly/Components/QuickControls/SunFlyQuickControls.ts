@@ -1,5 +1,6 @@
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
+import { HERO_POSE_HEADING_MODE_CONTROL } from "../Hero/HeroMotionGuiMeta";
 import type {
     CloudFieldColorResponse,
     CloudFieldVolumePalette,
@@ -17,6 +18,8 @@ import type {
     HeroSpiritTrailSolverMode,
 } from "../HeroSpirit/HeroSpiritConfig";
 import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
+import type { IslandFieldIslandType } from "../IslandField/IslandFieldConfig";
+import { ISLAND_FIELD_ISLAND_TYPE_OPTIONS } from "../IslandField/IslandFieldGuiMeta";
 import { GRASS_TRAIL_LIMITS } from "../Grass/GrassTrailConfig";
 import type {
     MorphMeshQuickDisplayMode,
@@ -28,7 +31,11 @@ import {
     type MorphMeshTerrainTheme,
 } from "../MorphMesh/MorphMeshTerrainCatalog";
 import type { DebugMapDockActive, DebugMapDockMode } from "../DebugMap/DebugMapDock";
-import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
+import {
+    DEBUG_MAP_ZOOM_MAX,
+    DEBUG_MAP_ZOOM_MIN,
+    type DebugMapFollowTarget,
+} from "../DebugMap/DebugMapViewport";
 import type {
     SkyBoxColorMode,
     SkyBoxInterval,
@@ -38,6 +45,7 @@ import type {
     SkyBoxTrailPathMode,
 } from "../SkyBoxConfig";
 import type { ChunkLayerId } from "../WorldField/ChunkLayerControl";
+import { formatChunkWindow } from "../WorldField/ChunkWindowGui";
 import type {
     WorldWindHeightReference,
     WorldWindLayoutMode,
@@ -64,7 +72,7 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "grass" | "trees" | "chunks" | "effects" | "debug";
+type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
 type QuickMasterState = "off" | "mixed" | "on";
 
 const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
@@ -150,6 +158,7 @@ export class SunFlyQuickControls {
             { id: "cloud", label: "CLD", title: "CloudField (Облачное поле)", active: state.cloudMode !== "off", panel: true },
             { id: "wind", label: "WND", title: "World Wind (Объёмный ветер)", active: state.wind.enabled, panel: true },
             { id: "morph", label: "GEO", title: "MorphMesh (Поверхность мира)", active: state.morphMesh, panel: true },
+            { id: "islands", label: "ISL", title: "IslandField (Летающие острова)", active: state.islands.enabled, panel: true },
             { id: "grass", label: "GRS", title: "Grass (Трава)", active: state.grass, panel: true },
             { id: "trees", label: "TRE", title: "Trees (Деревья)", active: state.trees.enabled, panel: true },
             { id: "chunks", label: "CHK", title: "Chunk Layers (Чанковые слои)", active: state.chunks[this._activeChunkLayer].enabled, panel: true },
@@ -200,6 +209,7 @@ export class SunFlyQuickControls {
         if (id === "cloud") this._registry.setCloudMode(state.cloudMode === "off" ? this._lastCloudMode : "off");
         if (id === "wind") this._registry.setWindEnabled(!state.wind.enabled);
         if (id === "morph") this._registry.setMorphEnabled(!state.morphMesh);
+        if (id === "islands") this._registry.setIslandEnabled(!state.islands.enabled);
         if (id === "grass") this._registry.setGrass(!state.grass);
         if (id === "trees") this._registry.setTrees({ enabled: !state.trees.enabled });
         if (id === "chunks") {
@@ -227,6 +237,7 @@ export class SunFlyQuickControls {
             cloud: "CloudField (Облачное поле)",
             wind: "World Wind (Объёмный ветер)",
             morph: "MorphMesh (Поверхность мира)",
+            islands: "IslandField (Летающие острова)",
             grass: "Grass (Трава)",
             trees: "Trees (Деревья)",
             chunks: "Chunk Layers (Чанковые слои)",
@@ -270,6 +281,15 @@ export class SunFlyQuickControls {
             this._addSegments<HeroFlightControlMode>("Управление", state.flightControlMode, [
                 ["CAMERA_LEVEL", "Level"], ["CAMERA_3D", "3D"], ["FREE_ORBIT", "Free"],
             ], (value) => this._registry.setFlightControlMode(value), SUNFLY_QUICK_CONTROL_TARGETS.flightControlMode);
+            this._addToggle(
+                HERO_POSE_HEADING_MODE_CONTROL.quickLabel,
+                state.poseHeadingMode === "MOTION_SYNC",
+                (enabled) => this._registry.setPoseHeadingMode(enabled ? "MOTION_SYNC" : "INTENT"),
+                {
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.poseHeadingMode,
+                    title: HERO_POSE_HEADING_MODE_CONTROL.title,
+                },
+            );
             this._addSectionLabel("Auto Motion");
             this._addToggleGrid([
                 { label: "Автодвижение", value: state.autoMotion.enabled, onChange: (value) => this._registry.setAutoMotion({ enabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionEnabled },
@@ -1030,6 +1050,45 @@ export class SunFlyQuickControls {
             this._addRange("Object scale", state.morphEnvironment.objectScale, 0.05, 20, 0.05,
                 (value) => this._registry.setMorphEnvironment({ objectScale: value }), (value) => this._registry.setMorphEnvironment({ objectScale: value }, false, false), (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale);
         }
+        if (panelId === "islands") {
+            this._addToggle(
+                "Island Layer",
+                state.islands.enabled,
+                (value) => this._registry.setIslandEnabled(value),
+                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled },
+            );
+            const islandTypeOptions = Object.entries(ISLAND_FIELD_ISLAND_TYPE_OPTIONS)
+                .map(([label, value]) => [value, label] as [IslandFieldIslandType, string]);
+            this._addSegments<IslandFieldIslandType>(
+                "Island Type",
+                state.islands.islandType,
+                islandTypeOptions,
+                (value) => this._registry.setIslandType(value),
+                SUNFLY_QUICK_CONTROL_TARGETS.islandType,
+            );
+            this._addRange(
+                "Density",
+                state.islands.density,
+                0,
+                1,
+                0.01,
+                (value) => this._registry.setIslandGeneration({ density: value }),
+                undefined,
+                (value) => `${Math.round(value * 100)}%`,
+                SUNFLY_QUICK_CONTROL_TARGETS.islandRoot,
+            );
+            this._addRange(
+                "Spacing, cells",
+                state.islands.spacingCells,
+                1,
+                12,
+                1,
+                (value) => this._registry.setIslandGeneration({ spacingCells: Math.round(value) }),
+                undefined,
+                (value) => Math.round(value).toString(),
+                SUNFLY_QUICK_CONTROL_TARGETS.islandRoot,
+            );
+        }
         if (panelId === "grass") {
             this._addSegments<boolean>("Distribution", state.grassDensityMap, [
                 [false, "All"], [true, "Density"],
@@ -1098,7 +1157,7 @@ export class SunFlyQuickControls {
         }
         if (panelId === "chunks") {
             this._addSegments<ChunkLayerId>("Layer (Слой)", this._activeChunkLayer, [
-                ["morph", "Morph"], ["grass", "Grass"], ["objects", "Objects"], ["trees", "Trees"], ["wind", "Wind"],
+                ["morph", "Morph"], ["grass", "Grass"], ["objects", "Objects"], ["trees", "Trees"], ["wind", "Wind"], ["islands", "Islands"],
             ], (value) => {
                 this._activeChunkLayer = value;
                 this._render();
@@ -1128,24 +1187,25 @@ export class SunFlyQuickControls {
                 this._addSectionLabel("Window Bands (Зоны окна)");
                 visibleBands.forEach((band) => {
                     const value = layer.windows[band];
-                    const max = this._activeChunkLayer === "morph" || this._activeChunkLayer === "grass" ? 31
+                    const fallbackMax = this._activeChunkLayer === "morph" || this._activeChunkLayer === "grass" ? 31
                         : this._activeChunkLayer === "objects" ? 63
                             : this._activeChunkLayer === "wind" ? 31 : 81;
+                    const bandMeta = layer.windowBands?.[band];
                     const label = band === "active"
                         ? "Active Window (Активное окно)"
                         : `${band[0].toUpperCase()}${band.slice(1)} Window (${band === "near" ? "Ближняя" : band === "mid" ? "Средняя" : "Дальняя"})`;
                     this._addRange(
                         label,
                         value,
-                        1,
-                        max,
-                        2,
+                        bandMeta?.min ?? 1,
+                        bandMeta?.max ?? fallbackMax,
+                        bandMeta?.step ?? 2,
                         (next) => this._registry.setChunkLayerWindow(this._activeChunkLayer, band, next),
                         (next) => this._registry.setChunkLayerWindow(this._activeChunkLayer, band, next, false),
-                        (next) => this._activeChunkLayer === "wind"
-                            && state.wind.visualLayoutMode === "world_regions_v1"
-                            ? `${Math.round(next)}³`
-                            : `${Math.round(next)}×${Math.round(next)}`,
+                        (next) => formatChunkWindow(
+                            next,
+                            bandMeta?.dimensions ?? layer.dimensions?.[band] ?? 2,
+                        ),
                         this._getChunkWindowSettingsTarget(this._activeChunkLayer, band),
                     );
                 });
@@ -1336,13 +1396,13 @@ export class SunFlyQuickControls {
                     (value) => this._registry.setDebugMapOverlayOpacity(value), (value) => this._registry.setDebugMapOverlayOpacity(value, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity);
             }
             this._addSegments<DebugMapFollowTarget>("Центр карты", state.debugMaps.followTarget, [
-                ["hero", "Hero"], ["camera", "Camera"], ["world", "World"],
+                ["hero", "Hero"], ["camera", "Camera"], ["world", "World"], ["free", "Free"],
             ], (value) => this._registry.setDebugMapFollowTarget(value), SUNFLY_QUICK_CONTROL_TARGETS.debugFollowTarget);
             this._addRange(
                 "Масштаб мира",
                 state.debugMaps.worldZoom,
-                0.25,
-                8,
+                DEBUG_MAP_ZOOM_MIN,
+                DEBUG_MAP_ZOOM_MAX,
                 0.05,
                 (value) => this._registry.setDebugMapWorldZoom(value),
                 (value) => this._registry.setDebugMapWorldZoom(value, false),
@@ -1391,6 +1451,7 @@ export class SunFlyQuickControls {
             cloud: state.cloudMode !== "off",
             wind: state.wind.enabled,
             morph: state.morphMesh,
+            islands: state.islands.enabled,
             grass: state.grass,
             trees: state.trees.enabled,
             chunks: state.chunks[this._activeChunkLayer].enabled,
@@ -1408,6 +1469,7 @@ export class SunFlyQuickControls {
             cloud: SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer,
             wind: SUNFLY_QUICK_CONTROL_TARGETS.windRoot,
             morph: SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled,
+            islands: SUNFLY_QUICK_CONTROL_TARGETS.islandRoot,
             grass: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
             trees: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,
             chunks: this._getChunkSettingsTarget(this._activeChunkLayer),
@@ -1423,6 +1485,7 @@ export class SunFlyQuickControls {
             objects: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects,
             trees: SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees,
             wind: SUNFLY_QUICK_CONTROL_TARGETS.chunksWind,
+            islands: SUNFLY_QUICK_CONTROL_TARGETS.chunksIslands,
         }[id];
     }
 
@@ -1444,6 +1507,15 @@ export class SunFlyQuickControls {
         }
         if (id === "wind" && band === "preload") {
             return SUNFLY_QUICK_CONTROL_TARGETS.windRegionPreloadWindow;
+        }
+        if (id === "islands" && band === "near") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow;
+        }
+        if (id === "islands" && band === "mid") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow;
+        }
+        if (id === "islands" && band === "far") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow;
         }
         return this._getChunkSettingsTarget(id);
     }

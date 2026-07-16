@@ -19,6 +19,7 @@ require.extensions[".ts"] = (module, filename) => {
 const {
     advanceDebugMapCenter,
     clampDebugMapZoom,
+    debugMapScreenDeltaToField,
     isDebugMapViewportInsideCache,
     resolveDebugMapViewportCrop,
     resolveDebugMapWorldSize,
@@ -26,20 +27,41 @@ const {
 const { DEBUG_MAP_DEFINITIONS } = require("../DebugMapCatalog.ts");
 
 test("catalog хранит один screen-preview и общую world-xz систему для остальных карт", () => {
-    assert.equal(DEBUG_MAP_DEFINITIONS.length, 16);
-    assert.equal(new Set(DEBUG_MAP_DEFINITIONS.map((definition) => definition.id)).size, 16);
-    assert.equal(new Set(DEBUG_MAP_DEFINITIONS.map((definition) => definition.settingsTarget)).size, 16);
+    assert.equal(
+        new Set(DEBUG_MAP_DEFINITIONS.map((definition) => definition.id)).size,
+        DEBUG_MAP_DEFINITIONS.length,
+    );
+    assert.equal(
+        new Set(DEBUG_MAP_DEFINITIONS.map((definition) => definition.settingsTarget)).size,
+        DEBUG_MAP_DEFINITIONS.length,
+    );
     const screenPreviews = DEBUG_MAP_DEFINITIONS.filter((definition) => definition.coordinateSpace === "screen-preview");
     assert.deepEqual(screenPreviews.map((definition) => definition.id), ["camera"]);
-    assert.equal(DEBUG_MAP_DEFINITIONS.filter((definition) => definition.coordinateSpace === "world-xz").length, 15);
+    assert.equal(
+        DEBUG_MAP_DEFINITIONS.filter((definition) => definition.coordinateSpace === "world-xz").length,
+        DEBUG_MAP_DEFINITIONS.length - 1,
+    );
 });
 
 test("zoom ограничен и меняет единый world span", () => {
     assert.equal(clampDebugMapZoom(0), 0.25);
-    assert.equal(clampDebugMapZoom(20), 8);
+    assert.equal(clampDebugMapZoom(80), 64);
     assert.equal(clampDebugMapZoom(Number.NaN), 1);
     assert.equal(resolveDebugMapWorldSize(100, 2, 5), 50);
     assert.equal(resolveDebugMapWorldSize(100, 0.5, 5), 200);
+    assert.equal(resolveDebugMapWorldSize(100, 64, 5, 0.4), 1.5625);
+    assert.equal(resolveDebugMapWorldSize(10, 64, 5, 0.4), 0.4);
+});
+
+test("screen drag переводится в XZ мира с инверсией экранной Y", () => {
+    assert.deepEqual(debugMapScreenDeltaToField(25, -10, 100, 20), {
+        x: 5,
+        z: 2,
+    });
+    assert.deepEqual(debugMapScreenDeltaToField(-25, 10, 100, 20), {
+        x: -5,
+        z: -2,
+    });
 });
 
 test("центр сразу инициализируется на target, затем сохраняется внутри dead zone", () => {

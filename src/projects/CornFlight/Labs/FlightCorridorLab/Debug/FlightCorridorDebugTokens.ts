@@ -6,6 +6,7 @@ export const FLIGHT_CORRIDOR_DEBUG_COLORS = {
     centerline: "#70ffb1",
     heroPath: "#ffe066",
     cameraPath: "#c58cff",
+    cameraRadius: "#7ad7ff",
     cameraFrustum: "#f5f7ff",
     occlusionClear: "#62ff8f",
     occlusionBlocked: "#ff5370",
@@ -75,6 +76,13 @@ export const FLIGHT_CORRIDOR_DEBUG_LEGEND: readonly FlightCorridorDebugLegendIte
         description: "Путь камеры, построенный после маршрута героя.",
         color: FLIGHT_CORRIDOR_DEBUG_COLORS.cameraPath,
         shape: "line",
+    },
+    {
+        id: "corridor_camera_radius",
+        label: "Camera radius",
+        description: "Жёсткая hero-relative граница, за которую игровая камера не может выйти.",
+        color: FLIGHT_CORRIDOR_DEBUG_COLORS.cameraRadius,
+        shape: "volume",
     },
     {
         id: "corridor_camera_frustum",

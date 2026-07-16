@@ -221,6 +221,7 @@ class ReleaseBuildController {
         broadcast = () => {},
         broadcastState = () => {},
         spawnProcess = spawn,
+        getBlockingJob = () => null,
     }) {
         this.root = root;
         this.manifest = manifest;
@@ -229,6 +230,7 @@ class ReleaseBuildController {
         this.broadcast = broadcast;
         this.broadcastState = broadcastState;
         this.spawnProcess = spawnProcess;
+        this.getBlockingJob = getBlockingJob;
         this.activeActionId = null;
         this.bundleStatusCache = null;
         this.runtimes = new Map();
@@ -323,9 +325,17 @@ class ReleaseBuildController {
         return { bundles, actions, activeActionId: this.activeActionId, checkedAt };
     }
 
+    invalidateBundleStatusCache() {
+        this.bundleStatusCache = null;
+    }
+
     run(actionId) {
         const runtime = this.runtimes.get(actionId);
         if (!runtime) throw Object.assign(new Error(`Неизвестный build action: ${actionId}`), { statusCode: 404 });
+        const blockingJob = this.getBlockingJob();
+        if (blockingJob) {
+            throw Object.assign(new Error(`Сборка занята процессом: ${blockingJob}`), { statusCode: 409 });
+        }
         if (runtime.child || this.activeActionId) {
             const active = this.activeActionId || actionId;
             throw Object.assign(new Error(`Уже выполняется build action: ${active}`), { statusCode: 409 });

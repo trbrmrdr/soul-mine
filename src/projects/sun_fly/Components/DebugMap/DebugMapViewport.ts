@@ -1,7 +1,7 @@
-export type DebugMapFollowTarget = "hero" | "camera" | "world";
+export type DebugMapFollowTarget = "hero" | "camera" | "world" | "free";
 
 export const DEBUG_MAP_ZOOM_MIN = 0.25;
-export const DEBUG_MAP_ZOOM_MAX = 8;
+export const DEBUG_MAP_ZOOM_MAX = 64;
 export const DEBUG_MAP_CACHE_OVERSCAN = 1.4;
 
 export type DebugMapPoint = {
@@ -27,10 +27,32 @@ export function clampDebugMapZoom(value: number) {
     return Math.max(DEBUG_MAP_ZOOM_MIN, Math.min(DEBUG_MAP_ZOOM_MAX, zoom));
 }
 
-export function resolveDebugMapWorldSize(baseWorldSize: number, zoom: number, chunkSize: number) {
+export function resolveDebugMapWorldSize(
+    baseWorldSize: number,
+    zoom: number,
+    chunkSize: number,
+    minimumWorldSize?: number,
+) {
     const safeChunkSize = Math.max(0.0001, Number(chunkSize) || 1);
     const safeBase = Math.max(safeChunkSize, Number(baseWorldSize) || safeChunkSize);
-    return Math.max(safeChunkSize * 0.5, safeBase / clampDebugMapZoom(zoom));
+    const safeMinimum = minimumWorldSize == null
+        ? safeChunkSize * 0.5
+        : Math.max(safeChunkSize * 0.05, Number(minimumWorldSize) || 0);
+    return Math.max(safeMinimum, safeBase / clampDebugMapZoom(zoom));
+}
+
+export function debugMapScreenDeltaToField(
+    deltaX: number,
+    deltaY: number,
+    pixelSize: number,
+    worldSize: number,
+) {
+    const safePixels = Math.max(1, Number(pixelSize) || 1);
+    const worldPerPixel = Math.max(0.000001, Number(worldSize) || 1) / safePixels;
+    return {
+        x: (Number(deltaX) || 0) * worldPerPixel,
+        z: -(Number(deltaY) || 0) * worldPerPixel,
+    };
 }
 
 export function advanceDebugMapCenter(input: {

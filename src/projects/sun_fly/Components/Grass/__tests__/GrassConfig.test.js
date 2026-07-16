@@ -83,6 +83,16 @@ test("Grass normalize сохраняет ссылки вложенных Interac
     assert.equal(island.debug_map_enabled, true);
     assert.equal(island.radius, 12.5);
     assert.equal(islandChannels.passable, false);
+    assert.equal(interaction.atlas_update_mode, "full_atlas");
+});
+
+test("Grass normalize сохраняет A/B режим Dirty Chunks", () => {
+    const config = createGrassConfigDefaults();
+    config.tree.interaction.atlas_update_mode = "dirty_chunks";
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.equal(normalized.tree.interaction.atlas_update_mode, "dirty_chunks");
 });
 
 test("legacy Grass save получает независимые Contact и Island debug defaults", () => {

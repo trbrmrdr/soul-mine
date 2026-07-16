@@ -20,6 +20,7 @@
 - `Components/Hero` - герой, движение, камера, анимации и профили персонажей.
 - `Components/WorldField` - единый слой земли и chunk-data.
 - `Components/MorphMesh` - визуальная поверхность мира.
+- `Components/IslandField` - opt-in sparse XYZ owner закрытых летающих островов.
 - `Components/Grass`, `Particle.ts`, `Components/Three` - локальные визуальные слои поверх общего поля.
 - `Components/WorldVisualLab` - экспериментальные визуальные слои мира.
 - `Physics` - полевой контракт, near-field response и debug поля.
@@ -31,6 +32,7 @@
   контракт мировой XYZ-residency для объёмных владельцев.
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
 - `Components/CloudField/CLOUD_FIELD_RULES.md` - stable/experimental CloudField, общая палитра, SkyTime, solar debug и Island underside по WorldField mask.
+- `Components/IslandField/ISLAND_FIELD_RULES.md` - отдельный experimental IslandField: stable XYZ identity, Near/Mid/Far/Preload, camera-frustum allocation и zero-cost Off.
 - `DEBUG_MAP_DOCK.md` - единый стек/вкладки карт в левом нижнем углу; новые карты не создают собственные перекрывающиеся overlay.
 - `MOVEMENT_RULES.md` - главный контракт движения пространства, героя и слоёв среды.
 - `../../base/input/INPUT_CONTROLS_RULES.ru.md` - общий контракт Keyboard/Touch/XR router, единого игрового HUD и переиспользуемого touch-интерфейса.
@@ -74,8 +76,8 @@
 
 - SunFly перечисляет два активных top-level варианта из `saves`: `last.json` является default, `variant.json` — второй вариант; legacy `new.json` сохранён, но явно не входит в активный каталог. `hero_spirit_config_v5` удаляется единым prepare при Load и Export.
 
-- Общие `Loader & transitions`, `Dev Reload` и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. Собственные или корневые копии запрещены.
-- Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — `AUTO/LOCKED`, `FPS` и `↺`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
+- Общие `Loader & transitions`, source/reload control и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. В multisite loader/scene transition использует глобальный `SITE` config launcher, а `presetTransition` остаётся project config. Собственные или корневые копии запрещены.
+- Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — source-state, `FPS` и `↺`. Standalone показывает `AUTO/LOCKED`, multisite отдельно показывает `SITE LIVE` и `JS BUNDLE` с `APPLY/HOLD`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
 - Debug-легенда лаборатории переключает отдельный слой только через `DebugLegendItem.channel` владельца; master `D` не стирает channel mask, а renderer читает тот же config независимо от наличия GUI.
 - Если объект разрастается, выносить его defaults/normalize в `ObjectConfig.ts`, а подписи/info/monitors в `ObjectGuiMeta.ts`.
 - Runtime-класс не должен превращаться в склад defaults, labels и описаний.

@@ -25,6 +25,8 @@ import type {
     ProjectPresetTransitionRequestResult,
     ProjectPresetTransitionRuntime,
 } from "../settings/transitions/ProjectPresetTransition";
+import type { LauncherRuntimePort } from "../launcher";
+import LauncherRuntimeGui from "./LauncherRuntimeGui";
 
 type ProjectRuntimeOptions = {
     gui: any;
@@ -71,6 +73,7 @@ export type ProjectRuntimeToolsParams = {
         request: (saveId: string) => ProjectPresetTransitionRequestResult;
         runtime: ProjectPresetTransitionRuntime;
     } | null;
+    launcherRuntime?: LauncherRuntimePort | null;
 };
 
 export type ProjectRuntimeFrameStats = {
@@ -125,6 +128,7 @@ export class ProjectRuntimeTools {
     private _frameMsSmoothed = 16.67;
     private _framePeakHoldMs = 0;
     private _devReloadGate: DevReloadGate | null = null;
+    private _launcherRuntimeGui: LauncherRuntimeGui | null = null;
     private _performanceBinding: any = null;
     private _performanceHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
     private _copyHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
@@ -175,7 +179,12 @@ export class ProjectRuntimeTools {
         this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
-        if (DevReloadGate.isEnabled()) {
+        this._launcherRuntimeGui?.dispose();
+        this._launcherRuntimeGui = null;
+        if (params.launcherRuntime) {
+            this._launcherRuntimeGui = new LauncherRuntimeGui(params.launcherRuntime);
+            this._launcherRuntimeGui.attach(parent, this._options.gui);
+        } else if (DevReloadGate.isEnabled()) {
             this._devReloadGate = new DevReloadGate();
             this._devReloadGate.attach(parent, this._options.gui);
         }
@@ -411,6 +420,8 @@ export class ProjectRuntimeTools {
         this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
+        this._launcherRuntimeGui?.dispose();
+        this._launcherRuntimeGui = null;
         this._performanceOverlay?.dispose();
         this._performanceOverlay = null;
         this._fpsGraph = null;

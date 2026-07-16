@@ -54,6 +54,7 @@ import {
     HERO_POSE_FORWARD_INFO,
     HERO_POSE_FORWARD_MONITORS,
     HERO_POSE_HEADING_BANK_INFO,
+    HERO_POSE_HEADING_MODE_CONTROL,
     HERO_POSE_HEADING_BANK_MONITORS,
     HERO_POSE_REVERSE_BRAKE_INFO,
     HERO_POSE_REVERSE_BRAKE_MONITORS,
@@ -112,6 +113,9 @@ export type HeroMotionGuiHandles = {
     cameraControlModeBinding: { element: HTMLElement };
     cameraControlVerticalBindings: Array<{ disabled: boolean }>;
     reverseBrakeFolder: FolderApi;
+    proceduralPoseFolder: FolderApi;
+    headingBankFolder: FolderApi;
+    poseHeadingModeBinding: { element: HTMLElement };
     fieldRootFolder: FolderApi;
     interactionFolder: FolderApi;
     interactionOffsetBinding: { disabled: boolean };
@@ -1034,6 +1038,9 @@ export function initHeroMotionGui({
             cameraControlVerticalTimeBinding,
         ],
         reverseBrakeFolder: proceduralPoseGui.reverseBrakeFolder,
+        proceduralPoseFolder: proceduralPoseGui.poseFolder,
+        headingBankFolder: proceduralPoseGui.headingBankFolder,
+        poseHeadingModeBinding: proceduralPoseGui.headingModeBinding,
         fieldRootFolder,
         interactionFolder,
         interactionOffsetBinding,
@@ -1174,6 +1181,10 @@ function initProceduralPoseGUI(
         onChange,
         tooltip: "Heading and bank visual pose",
     });
+    const headingModeBinding = horizontalFolder.addInput(horizontalPose, "heading_mode", {
+        label: HERO_POSE_HEADING_MODE_CONTROL.label,
+        options: HERO_POSE_HEADING_MODE_CONTROL.options,
+    }).on("change", onChange);
     addSection(horizontalFolder, "Yaw response");
     horizontalFolder.addInput(conf.animation, "y_speed_range", {
         label: "y_speed",
@@ -1491,6 +1502,9 @@ function initProceduralPoseGUI(
     return {
         controls,
         reverseBrakeFolder: reverseFolder,
+        poseFolder,
+        headingBankFolder: horizontalFolder,
+        headingModeBinding,
     };
 }
 

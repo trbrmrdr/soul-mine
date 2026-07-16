@@ -25,9 +25,9 @@
 
 Корневые быстрые действия также принадлежат общей инфраструктуре:
 - общий action bar создаётся только `TweakpanePaneHeaderActions` и независимо резервирует ширину слева и справа от названия Pane;
-- слева находятся физические Project Save shortcuts `01/02…` и Copy Project JSON; справа — `AUTO/LOCKED`, `FPS` и `↺`. Все они являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
-- `LOCKED` красный, `AUTO` активный; pending build показывается индикатором на той же кнопке;
-- `LOCKED` скрывает webpack error-overlay только в текущей вкладке, но не фильтрует browser console и журнал Dev Control; возврат в `AUTO` восстанавливает штатный overlay;
+- слева находятся физические Project Save shortcuts `01/02…` и Copy Project JSON; справа — source-state, `FPS` и `↺`. Standalone watcher показывает `AUTO/LOCKED`; multisite показывает `SITE LIVE` и отдельный `JS BUNDLE`, для которого доступны `APPLY/HOLD`. Все действия являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
+- в standalone `LOCKED` красный, `AUTO` активный; pending dev-build показывается индикатором на той же кнопке. В multisite `JS BUNDLE · NEW` означает новую одноразово собранную ревизию, `HOLD` удерживает текущую сцену, `APPLY` разрешает её контролируемый relaunch;
+- standalone `LOCKED` скрывает webpack error-overlay только в текущей вкладке, но не фильтрует browser console и журнал Dev Control; возврат в `AUTO` восстанавливает штатный overlay. `HOLD` статического bundle не управляет webpack overlay и не останавливает `dev:site`;
 - `FPS` включает и выключает существующий `ProjectPerformanceOverlay` через тот же `ProjectRuntimeTools`, что переключатель `Base → Tools → enabled`; второй overlay, performance-state или update-loop запрещён;
 - быстрый Copy пишет текущий Project JSON в системный буфер обмена, использует сериализацию `ProjectRuntimeTools` и всегда показывает полный путь нового save-файла;
 - save-shortcut показывает активный реально применённый вариант и вызывает тот же Load/live-transition action, что `Base → Tools → Saves`; virtual default отдельную кнопку не получает;
@@ -35,15 +35,15 @@
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 
 Общий порядок GUI фиксирован framework и не переопределяется проектом:
-- `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, `Dev Reload` и `Tools`;
+- `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, source/reload control и `Tools`;
 - затем проект добавляет только собственные смысловые группы;
-- `Base → Tools` содержит FPS/frame time, Copy/Save JSON, fullscreen и site-wide cleanup; `Base → Dev Reload` управляет применением успешной dev-сборки только в текущей вкладке;
+- `Base → Tools` содержит FPS/frame time, Copy/Save JSON, fullscreen и site-wide cleanup; standalone `Base → Dev Reload` управляет применением успешной dev-сборки только в текущей вкладке, а multisite launcher projection управляет проверкой и применением статического project bundle;
 - если standalone-лаборатория не передала `parent`, `ProjectRuntimeTools` автоматически создаёт и переиспользует единственный `Base`; отдельный корневой `Lab Runtime` запрещён;
 - отдельные корневые `Tools`, `Dev Reload` и `Loader & transitions` запрещены;
 - проектный `initGUI()` не вызывает общие дочерние группы `Base` вручную и не создаёт их копии;
 - папка `Project Settings` запрещена: весь Pane уже принадлежит активному проекту.
 
-`Base → Loader & transitions`, вложенные `Project transition` и `Wind dissolve`, а также `Dev Reload` и `Tools` используют `BaseGuiMeta.ts`. У каждой сложной группы обязателен локальный `ⓘ`, у каждой неочевидной переменной — field help. Сохраняемые loader/transition-группы имеют локальный `↺`; session-only reload и action-only tools отдельного Reset не получают.
+`Base → Loader & transitions`, вложенные `Project transition` и `Wind dissolve`, а также source/reload control и `Tools` используют `BaseGuiMeta.ts`. В multisite loader/scene transition помечен `SITE`, имеет отдельный цветовой акцент и читает глобальный launcher config; `presetTransition` остаётся настройкой SunFly. У каждой сложной группы обязателен локальный `ⓘ`, у каждой неочевидной переменной — field help. Сохраняемые loader/transition-группы имеют локальный `↺`; session-only source control и action-only tools отдельного Reset не получают.
 
 `Base → DebugDraw` использует общий Debug Contract:
 - `D` является master для мировой разметки;

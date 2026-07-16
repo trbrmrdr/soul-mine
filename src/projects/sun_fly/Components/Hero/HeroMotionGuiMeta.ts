@@ -692,6 +692,7 @@ export const HERO_POSE_BANK_ACTIVATION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_POSE_HEADING_BANK_MONITORS: MonitorListItem[] = [
+    { key: "heading_mode", label: "heading_mode" },
     { key: "yaw_k", label: "yaw_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "y_src", label: "heading_src" },
@@ -699,6 +700,7 @@ export const HERO_POSE_HEADING_BANK_MONITORS: MonitorListItem[] = [
     { key: "pose_yaw_lock", label: "pose_lock", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "y_speed", label: "pose_speed", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "y_angle", label: "yaw_error", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "z_turn_angle_now", label: "bank_error", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "y_turn_speed", label: "yaw_rate_now", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_turn_now", label: "turn_bank", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_roll_hold_now", label: "z_hold_now", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -709,10 +711,24 @@ export const HERO_POSE_HEADING_BANK_MONITORS: MonitorListItem[] = [
     { key: "z_roll_now", label: "bank graph", view: "graph", min: -0.6, max: 0.6 },
 ];
 
+export const HERO_POSE_HEADING_MODE_CONTROL = {
+    label: "heading_mode",
+    quickLabel: "Motion Sync",
+    title: "Синхронизировать Yaw с фактическим сглаженным движением; Z-bank продолжает быстро читать направление управления.",
+    options: {
+        Intent: "INTENT",
+        "Motion Sync": "MOTION_SYNC",
+    },
+} as const;
+
 export const HERO_POSE_HEADING_BANK_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
         desc: "Включает визуальный Heading & Bank: Yaw разворачивает модель к desired/effective velocity, Z-bank наклоняет крылья на повороте. Это не камера и не физика скорости.",
+    },
+    {
+        name: "heading_mode",
+        desc: "INTENT сохраняет прежний быстрый Yaw по направлению управления. MOTION_SYNC ведёт Yaw по собственной сглаженной скорости персонажа, а Z-bank отдельно продолжает читать быстрый turn intent. Режим меняет только визуальную позу, не физику и не камеру.",
     },
     {
         name: "pose_k",
@@ -724,7 +740,7 @@ export const HERO_POSE_HEADING_BANK_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "pose_src / pose_lock",
-        desc: "Источник velocity для Yaw: desired — input/camera ещё до набора скорости, self — собственная скорость, effective — self + carrier/flow, locked — удержание последнего направления при brake/near-ground. Это защищает птицу от разворота потоком.",
+        desc: "Быстрый turn-intent: desired — input/camera ещё до набора скорости, self — собственная скорость, effective — self + carrier/flow, locked — удержание последнего направления при brake/near-ground. В INTENT он ведёт Yaw и Bank; в MOTION_SYNC — только Bank, пока Yaw следует сглаженному собственному движению.",
     },
     {
         name: "y_speed",

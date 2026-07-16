@@ -442,17 +442,22 @@ export const BASE_PROJECT_TRANSITION_INFO: ConfigDescriptionItem[] = [
         desc: "Launcher удерживает snapshot последнего кадра старого проекта, создаёт новую сцену под ним и затем раскрывает новый кадр выбранным переходом.",
         bullets: [
             "Fade является рабочим и обязательным fallback.",
-            "Wind dissolve используется только при включённом adapter и зарегистрированной функции window.SoulmineProjectTransitionEffects.windDissolve.",
-            "Если adapter отсутствует, возвращает ошибку или отказывается обрабатывать переход, launcher автоматически применяет Fade.",
+            "Встроенный Wind dissolve одним shader-pass превращает стабильный кадр A в стабильный кадр B.",
+            "При потере WebGL context или ошибке shader launcher автоматически применяет Fade.",
         ],
     },
 ];
 
 export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    enabled: {
+        name: "enabled",
+        label: "Переход между проектами",
+        desc: "Глобально включает заставку при смене или перезапуске проекта launcher. Настройка относится ко всему сайту, а не к активной сцене.",
+    },
     mode: {
         name: "mode",
         label: "Эффект перехода",
-        desc: "Выбирает обычный Fade или запрос к внешнему Wind dissolve adapter с безопасным возвратом к Fade.",
+        desc: "Выбирает обычный Fade или встроенный Wind dissolve с безопасным возвратом к Fade.",
     },
     fadeDurationMs: {
         name: "fadeDurationMs",
@@ -464,7 +469,85 @@ export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta>
         label: "CSS-кривая Fade",
         desc: "Валидная CSS timing-function для Fade, например cubic-bezier(...), ease или linear.",
     },
+    minimumCoverMs: {
+        name: "minimumCoverMs",
+        label: "Минимальное перекрытие",
+        desc: "Минимальное время удержания snapshot поверх новой сцены. Помогает избежать короткой вспышки, но не задерживает её подготовку.",
+    },
+    snapshotScale: {
+        name: "snapshotScale",
+        label: "Масштаб snapshot",
+        desc: "Уменьшает внутреннее разрешение снимка старой сцены. Низкое значение снижает GPU readback и вероятность фриза при переходе.",
+    },
+    maxDpr: {
+        name: "maxDpr",
+        label: "Предел DPR snapshot",
+        desc: "Ограничивает плотность пикселей переходного снимка независимо от DPR игрового renderer.",
+    },
 };
+
+export const LAUNCHER_RUNTIME_SITE_ACCENT = "#55d6ff";
+
+export const BASE_LAUNCHER_RUNTIME_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Launcher Runtime · SITE",
+        label: "Общий runtime сайта",
+        fieldHelp: false,
+        desc: "Глобальный владелец загрузки, переходов и перезапуска активного project bundle. Голубой SITE-акцент означает, что изменения действуют для всего launcher и не сохраняются в JSON текущего проекта.",
+        bullets: [
+            "SITE LIVE относится к оболочке, которую наблюдает dev:site.",
+            "JS BUNDLE означает готовый файл сцены: его исходники не входят в watcher оболочки и собираются отдельно через Dev Control.",
+            "Apply automatically применяет уже собранную новую ревизию; это не автоматическая сборка исходников.",
+        ],
+    },
+];
+
+export const BASE_LAUNCHER_RUNTIME_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    shellSource: {
+        name: "shellSource",
+        label: "Источник оболочки",
+        desc: "SITE LIVE означает, что оболочка launcher подключена к dev:site и наблюдается его webpack watcher.",
+    },
+    projectSource: {
+        name: "projectSource",
+        label: "Источник сцены",
+        desc: "JS BUNDLE — заранее собранный файл; JS NEW — обнаружена новая ревизия; JS ERROR — последняя проверка или применение завершились ошибкой.",
+    },
+    activeProject: {
+        name: "activeProject",
+        label: "Активный проект",
+        desc: "Проект, bundle которого сейчас выполняется внутри общей оболочки launcher.",
+    },
+    revision: {
+        name: "revision",
+        label: "Ревизия bundle",
+        desc: "Короткая сигнатура загруженного JS-файла. После ручной сборки Check bundle сравнивает её с новой ревизией.",
+    },
+    applyMode: {
+        name: "applyMode",
+        label: "Применение новой сборки",
+        desc: "Apply automatically перезапускает активную сцену после обнаружения готовой ревизии; Hold new build оставляет её ожидающей ручного действия. Ни один режим не запускает webpack-сборку.",
+    },
+    runtimeState: {
+        name: "runtimeState",
+        label: "Состояние relauncher",
+        desc: "Текущий этап проверки bundle, подготовки перехода или перезапуска активной сцены.",
+    },
+};
+
+export const BASE_LAUNCHER_RELAUNCHER_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Scene relauncher",
+        label: "Перезапуск активной сцены",
+        fieldHelp: false,
+        desc: "Проверяет ревизию заранее собранного JS bundle и пересоздаёт только активный проект под общей заставкой, не перезапуская dev:site.",
+        bullets: [
+            "Check bundle только проверяет файл и не запускает webpack.",
+            "Relaunch active принудительно перечитывает активный bundle и пересоздаёт сцену.",
+            "Preview transition проверяет внешний вид заставки без смены проекта и без сборки.",
+        ],
+    },
+];
 
 export const BASE_PRESET_TRANSITION_INFO: ConfigDescriptionItem[] = [
     {
@@ -521,33 +604,129 @@ export const BASE_PRESET_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> 
 
 export const BASE_WIND_DISSOLVE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Wind dissolve adapter",
-        label: "Адаптер ветрового растворения",
+        name: "Wind dissolve",
+        label: "Ветровое растекание кадра",
         fieldHelp: false,
-        desc: "Это контракт будущего shader-эффекта, а не встроенный готовый shader. Параметры передаются внешнему adapter; без него переход всегда остаётся Fade.",
+        desc: "Встроенный SITE-owned WebGL shader растекает старый snapshot и проявляет новый тем же полем шума. Активные игровые renderer-ы на это время стоят на паузе.",
+        bullets: [
+            "Один fullscreen quad используется и для Preview Studio, и для реальной смены проекта.",
+            "Финальный shader-кадр точно совпадает с snapshot B, затем короткий Fade возвращает live canvas.",
+        ],
     },
 ];
 
 export const BASE_WIND_DISSOLVE_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     enabled: {
         name: "enabled",
-        label: "Разрешить адаптер",
-        desc: "Разрешает launcher вызвать зарегистрированный Wind dissolve adapter. Само включение не создаёт shader и не отменяет Fade fallback.",
+        label: "Включить shader",
+        desc: "Включает встроенный Wind dissolve. При невозможности создать WebGL overlay автоматически используется Fade.",
     },
     speed: {
         name: "speed",
         label: "Скорость растворения",
-        desc: "Безразмерный множитель скорости, смысл которого определяет внешний adapter эффекта.",
+        desc: "Множитель скорости движения шумового поля внутри общей длительности эффекта.",
+    },
+    directionDeg: {
+        name: "directionDeg",
+        label: "Направление ветра",
+        desc: "Направление растекания пикселей в градусах от горизонтали.",
+    },
+    noiseScale: {
+        name: "noiseScale",
+        label: "Масштаб пятен",
+        desc: "Частота шумового поля: меньше — крупные пятна краски, больше — более мелкая структура.",
+    },
+    turbulence: {
+        name: "turbulence",
+        label: "Турбулентность",
+        desc: "Смешивает прямой фронт ветра с органическим многомасштабным шумом.",
+    },
+    smear: {
+        name: "smear",
+        label: "Растягивание",
+        desc: "Сдвиг пикселей вдоль ветра во время растворения и обратного проявления.",
+    },
+    edgeSoftness: {
+        name: "edgeSoftness",
+        label: "Мягкость края",
+        desc: "Ширина мягкой световой границы между старой и новой краской.",
     },
     color: {
         name: "color",
         label: "Световой цвет",
-        desc: "Цвет светового или ветрового края, передаваемый adapter-у как художественный параметр.",
+        desc: "Цвет светового края фронта растекания.",
     },
     lifetimeMs: {
         name: "lifetimeMs",
         label: "Время жизни",
-        desc: "Базовое время существования dissolve-overlay в миллисекундах. Adapter может вернуть собственную фактическую длительность.",
+        desc: "Длительность shader-фазы A→B в миллисекундах; финальный Fade настраивается отдельно.",
+    },
+};
+
+export const BASE_TRANSITION_PREVIEW_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Preview Studio",
+        label: "Сессионный стенд перехода",
+        fieldHelp: false,
+        desc: "Позволяет настраивать переход без сборки: растворить текущий кадр либо сохранить кадры двух проектов как A/B и многократно проигрывать их переход.",
+        bullets: [
+            "Snapshot A/B живут только в памяти текущей вкладки и не записываются в localStorage или проект.",
+            "Fast, Normal и Slow имитируют 1, 3 и 5 секунд подготовки следующей сцены.",
+            "Stop preview всегда снимает pause-lease и возвращает live render.",
+        ],
+    },
+];
+
+export const BASE_TRANSITION_PREVIEW_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    loadPreset: {
+        name: "loadPreset",
+        label: "Имитация загрузки",
+        desc: "Задержка удержания кадра A перед shader-фазой: Fast 1 s, Normal 3 s, Slow 5 s или Custom.",
+    },
+    simulatedLoadMs: {
+        name: "simulatedLoadMs",
+        label: "Custom load",
+        desc: "Собственная длительность имитации подготовки нового движка в миллисекундах.",
+    },
+    pauseScene: {
+        name: "pauseScene",
+        label: "Пауза live-сцены",
+        desc: "Удерживает BaseApp render loop на паузе на всём протяжении preview. Snapshot остаётся стабильным и не расходует GPU на скрытый мир.",
+    },
+    autoReplay: {
+        name: "autoReplay",
+        label: "Автоповтор настройки",
+        desc: "После изменения параметров dissolve повторяет сохранённый preview с небольшой защитной задержкой.",
+    },
+    state: {
+        name: "state",
+        label: "Состояние стенда",
+        desc: "Текущий этап захвата, проигрывания или готовности сохранённой пары.",
+    },
+    adapterStatus: {
+        name: "adapterStatus",
+        label: "Состояние shader",
+        desc: "READY означает встроенный WebGL shader; FALLBACK означает, что текущий запуск безопасно перешёл на Fade.",
+    },
+    source: {
+        name: "source",
+        label: "Кадр A",
+        desc: "Название проекта, стабильный кадр которого сохранён как начало перехода.",
+    },
+    target: {
+        name: "target",
+        label: "Кадр B",
+        desc: "Название проекта, стабильный кадр которого сохранён как конец перехода.",
+    },
+    timeline: {
+        name: "timeline",
+        label: "Расчётный тайминг",
+        desc: "Последовательность simulated load → paint dissolve → final fade.",
+    },
+    lastTiming: {
+        name: "lastTiming",
+        label: "Фактический запуск",
+        desc: "Фактическая длительность последнего preview и использованный эффект.",
     },
 };
 
