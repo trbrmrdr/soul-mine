@@ -17,6 +17,10 @@
   `Upper + Island` использует оба набора одновременно и не хранит третий
   дублирующий профиль. Для Island `altitude` означает положительный отступ вниз
   от production height surface, а `height` — толщину объёма под ней.
+- В Tweakpane оба слоя собраны в одной организационной группе `Cloud layers`:
+  `Upper sky` хранит верхнюю геометрию и общие параметры cloud field, `Islands` —
+  только собственную геометрию, distribution и shape. Перегруппировка не создаёт
+  второй config или shader-path.
 - Island является отдельным opt-in shader interval. Выключение общего volume
   experiment полностью возвращает прежний результат screen-pass.
 
@@ -74,6 +78,10 @@
   используются только для миграции сохранений.
 - Цвета облаков не принадлежат режиму `Upper / Island`: одна палитра применяется
   ко всем типам.
+- GUI цветов разделён на `Day sky` и `Night sky`: дневная группа содержит cloud
+  palette, background/sunset и sun colors, ночная — cloud palette, background и
+  aurora colors. Это две проекции одного канонического color owner, а не копии
+  для Upper и Island.
 - CloudField является владельцем направления, видимого цвета и интенсивности
   солнца. Тот же runtime передаётся MorphMesh; второй ручной азимут/высота/цвет
   в World Shadows не создаётся.

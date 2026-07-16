@@ -32,10 +32,13 @@ export const CLOUD_FIELD_GUI = {
     accent: "#ad8cff",
     renderBudgetFolder: "Render budget",
     stateFieldFolder: "Experimental State Field",
-    appearanceFolder: "Sky & Cloud Appearance",
-    volumeAppearanceFolder: "Cloud volume model (experimental)",
-    volumeDayPalette: "Day cloud palette",
-    volumeNightPalette: "Night cloud palette",
+    appearanceFolder: "Sky & cloud colors",
+    volumeAppearanceFolder: "Cloud layers",
+    upperSkyFolder: "Upper sky",
+    islandsFolder: "Islands (experimental)",
+    daySkyFolder: "Day sky",
+    nightSkyFolder: "Night sky",
+    cloudPaletteSection: "Cloud palette",
     volumeUnderside: "Upper volume underside",
     enabled: "enabled",
     screenPass: "screen pass",
@@ -181,6 +184,9 @@ export const CLOUD_FIELD_SKY_TRANSITION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_SKY_DAY_INFO: ConfigDescriptionItem[] = [
+    { name: "day zenith", label: "Дневной зенит", desc: "Верхний цвет дневного градиента background.", showInInfo: false },
+    { name: "day horizon", label: "Дневной горизонт", desc: "Нижний цвет дневного градиента background.", showInInfo: false },
+    { name: "sunset", label: "Цвет заката", desc: "Цвет полосы восхода и заката у горизонта.", showInInfo: false },
     {
         name: "day zenith / horizon",
         desc: "Задают верхний и нижний цвет дневного градиента. Эффект применяется до cloud composite и не меняет density, coverage, шум или форму туч.",
@@ -192,6 +198,7 @@ export const CLOUD_FIELD_SKY_DAY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_SKY_NIGHT_INFO: ConfigDescriptionItem[] = [
+    { name: "night zenith", label: "Ночной зенит", desc: "Цвет верхней части ночного градиента.", showInInfo: false },
     { name: "night horizon", label: "Ночной горизонт", desc: "Цвет нижней части ночного градиента.", showInInfo: false },
     { name: "Cloud stars (legacy)", label: "Cloud Stars (Legacy)", desc: "Старый fallback звёзд, используемый только без активного SkyBox owner.", showInInfo: false },
     { name: "star intensity", label: "Яркость звёзд", desc: "Энергия legacy Cloud stars.", showInInfo: false },
@@ -219,6 +226,8 @@ export const CLOUD_FIELD_SKY_SUN_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_AURORA_INFO: ConfigDescriptionItem[] = [
+    { name: "color A", label: "Первый цвет сияния", desc: "Первый цвет градиента северного сияния.", showInInfo: false },
+    { name: "color B", label: "Второй цвет сияния", desc: "Второй цвет градиента северного сияния.", showInInfo: false },
     {
         name: "enabled / quality",
         desc: "Сияние построено как один непрерывный macro-sheet на сфере. Low/medium/high добавляют 1/2/3 уровня broad/medium/fine продольных прожилок внутри одного силуэта и не создают параллельные повторяющиеся ленты.",
@@ -377,7 +386,23 @@ export const CLOUD_FIELD_APPEARANCE_ROOT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "single color owner",
-        desc: "Все редактируемые цвета CloudField собраны здесь. Stable и experimental cloud render читают одну Day/Night palette; background, солнце и aurora сохраняют свои runtime-поля без второго GUI.",
+        desc: "Все редактируемые цвета CloudField собраны здесь и разделены на Day sky и Night sky. Upper sky и Islands читают одну общую cloud palette; отдельной копии цветов у слоёв нет.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_DAY_SKY_COLORS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "day sky colors",
+        desc: "Дневная группа объединяет общую палитру облаков, цвет дальнего дневного background и цвета солнца. Эти значения одинаково применяются к Upper sky и Islands.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_NIGHT_SKY_COLORS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "night sky colors",
+        desc: "Ночная группа объединяет общую палитру облаков, цвет дальнего ночного background и цвета aurora. Эти значения одинаково применяются к Upper sky и Islands.",
         fieldHelp: false,
     },
 ];
