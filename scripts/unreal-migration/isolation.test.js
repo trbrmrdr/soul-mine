@@ -1,0 +1,36 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const root = path.resolve(__dirname, "../..");
+const read = (filePath) => fs.readFileSync(path.join(root, filePath), "utf8");
+
+test("обычный SunFly runtime не подключает experimental native sync", () => {
+    const baseApp = read("src/base/BaseApp.ts");
+    const baseOptions = read("src/base/BaseOptions.ts");
+    const sunFlyOptions = read("src/projects/sun_fly/options.ts");
+    const devTargets = JSON.parse(read("dev-targets.json"));
+    const packageJson = JSON.parse(read("package.json"));
+
+    assert.doesNotMatch(baseApp, /ProjectRuntimeBridge|runtime-sync/);
+    assert.doesNotMatch(baseOptions, /runtimeProjectId|runtimeSyncNamespace/);
+    assert.match(sunFlyOptions, /static mainKey = ["']Sun-Flay["']/);
+    assert.doesNotMatch(sunFlyOptions, /runtimeProjectId|runtimeSyncNamespace/);
+    assert.equal(packageJson.scripts["dev:target"], undefined);
+
+    const sunFly = devTargets.find((target) => target.id === "sun-fly");
+    assert.ok(sunFly, "sun-fly target должен существовать");
+    assert.deepEqual(sunFly.openUrls, ["http://localhost:3379/labs/sun-fly/"]);
+    assert.equal(devTargets.some((target) => target.id === "sun-fly-native"), false);
+});
+
+test("обычные Dev Control и webpack не публикуют native runtime state", () => {
+    const server = read("scripts/dev-control/server.js");
+    const reloadGate = read("webpack/dev-reload-gate.js");
+    const controlApp = read("public/dev-control/app.js");
+
+    assert.doesNotMatch(server, /RuntimeBridge|SOULMINE_RUNTIME_BRIDGE/);
+    assert.doesNotMatch(reloadGate, /SOULMINE_RUNTIME_BRIDGE|SOULMINE_RUNTIME_TICKET/);
+    assert.doesNotMatch(controlApp, /soulmine\.project-config|renderRuntime|runtimeProfiles/);
+});

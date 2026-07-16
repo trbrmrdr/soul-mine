@@ -1,6 +1,7 @@
 import type { Pane } from "tweakpane";
 
 export type TweakpanePaneHeaderActionTone = "default" | "active" | "danger" | "success";
+export type TweakpanePaneHeaderActionPlacement = "left" | "right";
 
 type DynamicValue<T> = T | (() => T);
 
@@ -19,6 +20,7 @@ export type TweakpanePaneHeaderActionOptions = {
     tone?: DynamicValue<TweakpanePaneHeaderActionTone>;
     pressed?: () => boolean | null;
     pending?: () => boolean;
+    placement?: TweakpanePaneHeaderActionPlacement;
     order?: number;
     wide?: boolean;
 };
@@ -30,7 +32,7 @@ type HeaderActionRecord = {
 
 type PaneHeaderState = {
     root: HTMLElement;
-    container: HTMLDivElement;
+    containers: Record<TweakpanePaneHeaderActionPlacement, HTMLDivElement>;
     actions: Map<string, HeaderActionRecord>;
     resizeObserver: ResizeObserver | null;
     layoutFrame: number;
@@ -40,6 +42,7 @@ const STYLE_ID = "tp-pane-header-actions-style";
 const ROOT_CLASS = "tp-pane-header-actions-parent";
 const CONTAINER_CLASS = "tp-pane-header-actions";
 const BUTTON_CLASS = "tp-pane-header-action";
+const PLACEMENTS: TweakpanePaneHeaderActionPlacement[] = ["left", "right"];
 const states = new WeakMap<Pane, PaneHeaderState>();
 
 function ensureStyle() {
@@ -49,21 +52,31 @@ function ensureStyle() {
     style.textContent = `
 .${ROOT_CLASS} {
     position: relative;
-    --tp-pane-header-actions-width: 0px;
+    --tp-pane-header-actions-left-width: 0px;
+    --tp-pane-header-actions-right-width: 0px;
 }
 .${ROOT_CLASS} > .tp-rotv_b {
     min-width: 0;
-    padding-right: calc(34px + var(--tp-pane-header-actions-width));
+    padding-left: max(
+        calc(4px + var(--bld-us) + var(--cnt-h-p)),
+        calc(10px + var(--tp-pane-header-actions-left-width))
+    );
+    padding-right: calc(34px + var(--tp-pane-header-actions-right-width));
 }
 .${CONTAINER_CLASS} {
     position: absolute;
     top: 3px;
-    right: 28px;
     z-index: 4;
     display: flex;
     align-items: center;
     gap: 3px;
     height: 18px;
+}
+.${CONTAINER_CLASS}[data-placement="left"] {
+    left: 4px;
+}
+.${CONTAINER_CLASS}[data-placement="right"] {
+    right: 28px;
 }
 .${BUTTON_CLASS} {
     position: relative;
@@ -127,12 +140,21 @@ function readDynamic<T>(value: DynamicValue<T>): T {
     return typeof value === "function" ? (value as () => T)() : value;
 }
 
+function getPlacement(options: TweakpanePaneHeaderActionOptions): TweakpanePaneHeaderActionPlacement {
+    return options.placement === "left" ? "left" : "right";
+}
+
 function scheduleLayout(state: PaneHeaderState) {
     if (state.layoutFrame !== 0) return;
     const apply = () => {
         state.layoutFrame = 0;
-        const width = Math.ceil(state.container.getBoundingClientRect().width);
-        state.root.style.setProperty("--tp-pane-header-actions-width", `${width}px`);
+        PLACEMENTS.forEach((placement) => {
+            const width = Math.ceil(state.containers[placement].getBoundingClientRect().width);
+            state.root.style.setProperty(
+                `--tp-pane-header-actions-${placement}-width`,
+                `${width}px`,
+            );
+        });
     };
     if (typeof requestAnimationFrame === "function") {
         state.layoutFrame = requestAnimationFrame(apply);
@@ -142,9 +164,13 @@ function scheduleLayout(state: PaneHeaderState) {
 }
 
 function sortActions(state: PaneHeaderState) {
-    [...state.actions.values()]
-        .sort((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
-        .forEach((record) => state.container.appendChild(record.button));
+    const records = [...state.actions.values()];
+    PLACEMENTS.forEach((placement) => {
+        records
+            .filter((record) => getPlacement(record.options) === placement)
+            .sort((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
+            .forEach((record) => state.containers[placement].appendChild(record.button));
+    });
     scheduleLayout(state);
 }
 
@@ -157,20 +183,29 @@ function ensureState(pane: Pane): PaneHeaderState | null {
 
     ensureStyle();
     root.classList.add(ROOT_CLASS);
-    const container = document.createElement("div");
-    container.className = CONTAINER_CLASS;
-    root.appendChild(container);
+    const leftContainer = document.createElement("div");
+    leftContainer.className = CONTAINER_CLASS;
+    leftContainer.dataset.placement = "left";
+    root.appendChild(leftContainer);
+    const rightContainer = document.createElement("div");
+    rightContainer.className = CONTAINER_CLASS;
+    rightContainer.dataset.placement = "right";
+    root.appendChild(rightContainer);
 
     const state: PaneHeaderState = {
         root,
-        container,
+        containers: {
+            left: leftContainer,
+            right: rightContainer,
+        },
         actions: new Map(),
         resizeObserver: null,
         layoutFrame: 0,
     };
     if (typeof ResizeObserver !== "undefined") {
         state.resizeObserver = new ResizeObserver(() => scheduleLayout(state));
-        state.resizeObserver.observe(container);
+        state.resizeObserver.observe(leftContainer);
+        state.resizeObserver.observe(rightContainer);
     }
     states.set(pane, state);
     scheduleLayout(state);
@@ -190,6 +225,7 @@ export function addTweakpanePaneHeaderAction(
     button.type = "button";
     button.className = BUTTON_CLASS;
     button.dataset.actionId = options.id;
+    button.dataset.placement = getPlacement(options);
     button.dataset.wide = options.wide === false ? "false" : "true";
 
     const stopHeaderToggle = (event: Event) => {
@@ -242,8 +278,10 @@ export function disposeTweakpanePaneHeaderActions(pane: Pane | null | undefined)
         cancelAnimationFrame(state.layoutFrame);
     }
     state.resizeObserver?.disconnect();
-    state.container.remove();
+    state.containers.left.remove();
+    state.containers.right.remove();
     state.root.classList.remove(ROOT_CLASS);
-    state.root.style.removeProperty("--tp-pane-header-actions-width");
+    state.root.style.removeProperty("--tp-pane-header-actions-left-width");
+    state.root.style.removeProperty("--tp-pane-header-actions-right-width");
     states.delete(pane);
 }

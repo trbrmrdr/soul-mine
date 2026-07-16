@@ -117,6 +117,63 @@ function labelFromFileName(fileName: string) {
         .trim() || fileName;
 }
 
+function shortcutInitialsFromEntry(entry: ProjectSaveEntry) {
+    const source = String(entry.fileName || entry.id || "")
+        .replace(JSON_FILE_PATTERN, "")
+        .replace(/^\d+(?:[\s._-]+|$)/, "")
+        .trim();
+    const words = source.split(/[\s._-]+/).filter(Boolean);
+    if (!words.length) return "SV";
+
+    const initials = words.length > 1
+        ? words.slice(0, 2).map((word) => Array.from(word)[0] || "").join("")
+        : Array.from(words[0]).slice(0, 2).join("");
+    return Array.from(initials.toLocaleUpperCase()).slice(0, 2).join("") || "SV";
+}
+
+/** Компактная подпись физического save в общем header; virtual default кнопки не получает. */
+export function getProjectSaveShortcutLabel(
+    entry: ProjectSaveEntry,
+    catalogIndex: number,
+): string | null {
+    if (entry.isVirtual) return null;
+    if (Number.isInteger(catalogIndex) && catalogIndex >= 0 && catalogIndex < 99) {
+        return String(catalogIndex + 1).padStart(2, "0");
+    }
+    return shortcutInitialsFromEntry(entry);
+}
+
+/** Имя нового файла, которое natural-sort добавляет после существующих вариантов. */
+export function getNextProjectSaveFileName(
+    catalog: ProjectSaveCatalog | null | undefined,
+) {
+    const physicalEntries = catalog?.entries.filter((entry) => !entry.isVirtual) ?? [];
+    if (!physicalEntries.length) return "00-default.json";
+
+    const usedNames = new Set(physicalEntries
+        .map((entry) => String(entry.fileName || "").toLocaleLowerCase())
+        .filter(Boolean));
+    const nonDefaultEntries = physicalEntries.filter((entry) => !entry.isDefault);
+    const lastEntry = nonDefaultEntries[nonDefaultEntries.length - 1];
+    const lastStem = String(lastEntry?.fileName || lastEntry?.id || "variant")
+        .replace(JSON_FILE_PATTERN, "")
+        .trim() || "variant";
+    const versionMatch = /^(.*)\.v(\d+)$/i.exec(lastStem);
+    const baseStem = versionMatch?.[1]?.trim() || (versionMatch ? "variant" : lastStem);
+    let ordinal = Math.max(
+        2,
+        physicalEntries.length + 1,
+        versionMatch ? Number(versionMatch[2]) + 1 : 0,
+    );
+
+    let fileName = "";
+    do {
+        fileName = `${baseStem}.v${String(ordinal).padStart(2, "0")}.json`;
+        ordinal += 1;
+    } while (usedNames.has(fileName.toLocaleLowerCase()));
+    return fileName;
+}
+
 function unwrapModule(value: unknown) {
     if (
         isPlainObject(value)
@@ -378,6 +435,60 @@ export function replaceProjectSaveSnapshotTransaction({
             });
         }
         preservedServices.forEach((value, fullKey) => {
+            storage.setItem(fullKey, value);
+            writtenKeys.push(fullKey);
+        });
+        return { before, writtenKeys };
+    } catch (operationError) {
+        try {
+            restoreOwnedProjectStorage(storage, namespace, knownNamespaces, before);
+        } catch (rollbackError) {
+            throw new ProjectSaveTransactionError(operationError, "failed", rollbackError);
+        }
+        throw new ProjectSaveTransactionError(operationError, "restored");
+    }
+}
+
+/**
+ * Live commit с теми же rollback-гарантиями, но без clear + полной перезаписи.
+ * Неизменившиеся localStorage keys вообще не затрагиваются.
+ */
+export function patchProjectSaveSnapshotTransaction({
+    storage,
+    namespace,
+    knownNamespaces,
+    snapshot,
+    releaseSettingsRevision,
+}: {
+    storage: ProjectSaveStorage;
+    namespace: string;
+    knownNamespaces: readonly string[];
+    snapshot: ProjectSaveSnapshot | null;
+    releaseSettingsRevision?: string | null;
+}): ProjectSaveStorageTransaction {
+    const before = snapshotOwnedProjectStorage(storage, namespace, knownNamespaces);
+    const prefix = `${namespace}-`;
+    const desired = new Map<string, string>();
+    if (snapshot) {
+        Object.keys(snapshot).sort(naturalCompare).forEach((relativeKey) => {
+            desired.set(`${prefix}${relativeKey}`, snapshot[relativeKey]);
+        });
+    }
+    before.forEach((value, fullKey) => {
+        const relativeKey = fullKey.slice(prefix.length);
+        if (isProjectSaveServiceKey(relativeKey)) desired.set(fullKey, value);
+    });
+    if (releaseSettingsRevision) {
+        desired.set(`${prefix}__release_settings_revision__`, releaseSettingsRevision);
+    }
+
+    const writtenKeys: string[] = [];
+    try {
+        before.forEach((_value, fullKey) => {
+            if (!desired.has(fullKey)) storage.removeItem(fullKey);
+        });
+        desired.forEach((value, fullKey) => {
+            if (before.get(fullKey) === value) return;
             storage.setItem(fullKey, value);
             writtenKeys.push(fullKey);
         });

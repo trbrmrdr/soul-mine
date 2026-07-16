@@ -24,12 +24,13 @@
 - во время drag меняется только визуальная ширина; сохранение выполняется после завершения drag или дискретного keyboard resize.
 
 Корневые быстрые действия также принадлежат общей инфраструктуре:
-- общий action bar создаётся только `TweakpanePaneHeaderActions` и автоматически резервирует ширину между названием Pane и штатной fold-кнопкой;
-- `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
+- общий action bar создаётся только `TweakpanePaneHeaderActions` и независимо резервирует ширину слева и справа от названия Pane;
+- слева находятся физические Project Save shortcuts `01/02…` и Copy Project JSON; справа — `AUTO/LOCKED`, `FPS` и `↺`. Все они являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
 - `LOCKED` красный, `AUTO` активный; pending build показывается индикатором на той же кнопке;
 - `LOCKED` скрывает webpack error-overlay только в текущей вкладке, но не фильтрует browser console и журнал Dev Control; возврат в `AUTO` восстанавливает штатный overlay;
 - `FPS` включает и выключает существующий `ProjectPerformanceOverlay` через тот же `ProjectRuntimeTools`, что переключатель `Base → Tools → enabled`; второй overlay, performance-state или update-loop запрещён;
-- быстрый Copy пишет текущий Project JSON в системный буфер обмена и использует сериализацию `ProjectRuntimeTools`;
+- быстрый Copy пишет текущий Project JSON в системный буфер обмена, использует сериализацию `ProjectRuntimeTools` и всегда показывает полный путь нового save-файла;
+- save-shortcut показывает активный реально применённый вариант и вызывает тот же Load/live-transition action, что `Base → Tools → Saves`; virtual default отдельную кнопку не получает;
 - action bar подключается через `BaseApp`, а в специальной standalone-лаборатории — через тот же `ProjectRuntimeTools`; локально копировать DOM, storage, clipboard или reload-логику запрещено;
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 

@@ -16,6 +16,10 @@ import {
     PROJECT_SAVES_FIELDS,
     PROJECT_SAVES_INFO,
 } from "../BaseGuiMeta";
+import {
+    getNextProjectSaveFileName,
+    getProjectSaveShortcutLabel,
+} from "../settings/ProjectSaveCatalog";
 import type { ProjectSaveCatalog } from "../settings/ProjectSaveCatalog";
 import type {
     ProjectPresetTransitionRequestResult,
@@ -72,6 +76,8 @@ export type ProjectRuntimeToolsParams = {
 export type ProjectRuntimeFrameStats = {
     fps: number;
     frameMs: number;
+    rawFrameMs: number;
+    peakFrameMs: number;
 };
 
 const standaloneBaseFolders = new WeakMap<object, any>();
@@ -105,6 +111,8 @@ export class ProjectRuntimeTools {
     readonly stats: ProjectRuntimeFrameStats = {
         fps: 60,
         frameMs: 16.67,
+        rawFrameMs: 16.67,
+        peakFrameMs: 16.67,
     };
 
     private _fpsGraph: FpsGraphBladeApi | null = null;
@@ -115,19 +123,32 @@ export class ProjectRuntimeTools {
     private _toolsParent: any = null;
     private _fpsGraphFrameActive = false;
     private _frameMsSmoothed = 16.67;
+    private _framePeakHoldMs = 0;
     private _devReloadGate: DevReloadGate | null = null;
     private _performanceBinding: any = null;
     private _performanceHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
     private _copyHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
+    private _saveHeaderActions: TweakpanePaneHeaderActionHandle[] = [];
+    private _saveSelectionBinding: any = null;
+    private _appliedProjectSaveId = "";
+    private _pendingProjectSaveId = "";
+    private _failedProjectSaveId = "";
+    private _failedProjectSaveReason = "";
+    private _lastSaveHeaderVisualKey = "";
+    private _transitionSlowBase = "—";
     private _copyHeaderFeedback: "idle" | "success" | "error" = "idle";
     private _copyHeaderFeedbackTimer = 0;
     private readonly _saveUi = {
         selected: "",
         current: "",
         transitionState: "reload only",
+        transitionRoute: "idle",
         transitionCoverage: "Not inspected",
         transitionFallback: "",
         transitionProgress: 0,
+        transitionChanges: "—",
+        transitionTiming: "—",
+        transitionSlow: "—",
     };
     private _saveCatalog: ProjectSaveCatalog | null = null;
     private _presetTransitionController: ProjectRuntimeToolsParams["presetTransition"] = null;
@@ -141,6 +162,16 @@ export class ProjectRuntimeTools {
         this._performanceBinding = null;
         this._copyHeaderAction?.dispose();
         this._copyHeaderAction = null;
+        this.clearProjectSaveHeaderActions();
+        this._saveSelectionBinding = null;
+        this._appliedProjectSaveId = "";
+        this._pendingProjectSaveId = "";
+        this._failedProjectSaveId = "";
+        this._failedProjectSaveReason = "";
+        this._lastSaveHeaderVisualKey = "";
+        this._transitionSlowBase = "—";
+        this._saveCatalog = null;
+        this._presetTransitionController = null;
         this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
@@ -194,6 +225,14 @@ export class ProjectRuntimeTools {
             label: "frameMs",
             format: (value: number) => Number(value || 0).toFixed(2),
         });
+        folder.addMonitor(this.stats, "rawFrameMs", {
+            label: "raw frame",
+            format: (value: number) => Number(value || 0).toFixed(2),
+        });
+        folder.addMonitor(this.stats, "peakFrameMs", {
+            label: "peak frame",
+            format: (value: number) => Number(value || 0).toFixed(2),
+        });
 
         params.monitors?.forEach((monitor) => {
             const options: Record<string, any> = { label: monitor.label ?? monitor.key };
@@ -231,16 +270,17 @@ export class ProjectRuntimeTools {
                     ? "Настройки проекта скопированы в буфер обмена"
                     : this._copyHeaderFeedback === "error"
                         ? "Не удалось скопировать настройки проекта"
-                        : "Скопировать текущий Project JSON в буфер обмена",
+                        : "Скопировать Project JSON и показать путь нового сохранения",
                 tone: () => this._copyHeaderFeedback === "success"
                     ? "success"
                     : this._copyHeaderFeedback === "error"
                         ? "danger"
                         : "default",
+                placement: "left",
                 order: 20,
                 wide: false,
                 onClick: async () => {
-                    const copied = await this.copyProjectJson(false);
+                    const copied = await this.copyProjectJson();
                     this._showCopyHeaderFeedback(copied ? "success" : "error");
                 },
             });
@@ -281,9 +321,19 @@ export class ProjectRuntimeTools {
 
     updateFrameDelta(delta: number) {
         const frameMs = Math.max(0.001, Math.min(delta, 1)) * 1000;
+        this.stats.rawFrameMs = frameMs;
+        if (frameMs >= this.stats.peakFrameMs) {
+            this.stats.peakFrameMs = frameMs;
+            this._framePeakHoldMs = 3000;
+        } else if (this._framePeakHoldMs > 0) {
+            this._framePeakHoldMs = Math.max(0, this._framePeakHoldMs - frameMs);
+        } else {
+            this.stats.peakFrameMs += (frameMs - this.stats.peakFrameMs) * 0.02;
+        }
         this._frameMsSmoothed += (frameMs - this._frameMsSmoothed) * 0.12;
         this.stats.frameMs = this._frameMsSmoothed;
         this.stats.fps = this._frameMsSmoothed > 0 ? 1000 / this._frameMsSmoothed : 0;
+        this._saveUi.transitionSlow = `${this._transitionSlowBase} · render peak ${this.stats.peakFrameMs.toFixed(1)}ms`;
         this._performanceOverlay?.update(this.stats, this._getRendererStats?.() ?? null);
         return this.stats;
     }
@@ -296,16 +346,50 @@ export class ProjectRuntimeTools {
 
     syncPresetTransitionRuntime(runtime: ProjectPresetTransitionRuntime) {
         this._saveUi.transitionState = runtime.state;
+        this._saveUi.transitionRoute = runtime.route;
         this._saveUi.transitionCoverage = runtime.coverage;
         this._saveUi.transitionFallback = runtime.fallbackReason || runtime.error || "—";
         this._saveUi.transitionProgress = runtime.progress;
-        if (runtime.state === "completed" && runtime.activeTarget) {
+        const diagnostics = runtime.diagnostics;
+        this._saveUi.transitionChanges = `${diagnostics.changedKeys} keys · ${diagnostics.changedPaths} paths · `
+            + `${diagnostics.continuous + diagnostics.color} smooth · ${diagnostics.discrete} switch · `
+            + `${diagnostics.rebuild} rebuild / ${diagnostics.rebuildGroups} groups`;
+        this._saveUi.transitionTiming = `plan ${diagnostics.planningMs.toFixed(1)} · `
+            + `prepare ${diagnostics.prepareMs.toFixed(1)} · apply ${diagnostics.applyMs.toFixed(1)} · `
+            + `gui ${diagnostics.guiMs.toFixed(1)} · commit ${diagnostics.commitMs.toFixed(1)} · `
+            + `total ${diagnostics.totalMs.toFixed(1)} ms`;
+        this._transitionSlowBase = `${diagnostics.slowestOwner} ${diagnostics.slowestOwnerMs.toFixed(1)}ms · `
+            + `transition peak ${diagnostics.maxFrameMs.toFixed(1)}ms`;
+        this._saveUi.transitionSlow = `${this._transitionSlowBase} · render peak ${this.stats.peakFrameMs.toFixed(1)}ms`;
+
+        if (
+            (runtime.state === "preparing" || runtime.state === "running" || runtime.state === "committing")
+            && runtime.activeTarget
+        ) {
+            this._pendingProjectSaveId = runtime.activeTarget;
+            this._failedProjectSaveId = "";
+            this._failedProjectSaveReason = "";
+        } else if (runtime.state === "completed" && runtime.activeTarget) {
             const entry = this._saveCatalog?.entries.find((candidate) => (
                 candidate.id === runtime.activeTarget
             ));
-            this._saveUi.current = entry?.label ?? runtime.activeTarget;
-            this._saveUi.selected = runtime.activeTarget;
+            const committedId = this._options.getAppliedProjectSaveId?.() || runtime.activeTarget;
+            const committedEntry = this._saveCatalog?.entries.find((candidate) => (
+                candidate.id === committedId
+            )) ?? entry;
+            this._appliedProjectSaveId = committedEntry?.id ?? committedId;
+            this._saveUi.current = committedEntry?.label ?? committedId;
+            this._saveUi.selected = this._appliedProjectSaveId;
+            this._pendingProjectSaveId = "";
+            this._failedProjectSaveId = "";
+            this._failedProjectSaveReason = "";
+            this._saveSelectionBinding?.refresh?.();
+        } else if (runtime.state === "failed") {
+            this._failedProjectSaveId = this._pendingProjectSaveId || runtime.activeTarget;
+            this._failedProjectSaveReason = runtime.error || runtime.fallbackReason;
+            this._pendingProjectSaveId = "";
         }
+        this.refreshProjectSaveHeaderActions();
     }
 
     dispose() {
@@ -314,6 +398,16 @@ export class ProjectRuntimeTools {
         this._performanceBinding = null;
         this._copyHeaderAction?.dispose();
         this._copyHeaderAction = null;
+        this.clearProjectSaveHeaderActions();
+        this._saveSelectionBinding = null;
+        this._appliedProjectSaveId = "";
+        this._pendingProjectSaveId = "";
+        this._failedProjectSaveId = "";
+        this._failedProjectSaveReason = "";
+        this._lastSaveHeaderVisualKey = "";
+        this._transitionSlowBase = "—";
+        this._saveCatalog = null;
+        this._presetTransitionController = null;
         this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
@@ -333,11 +427,11 @@ export class ProjectRuntimeTools {
         this._performanceHeaderAction?.refresh();
     }
 
-    async copyProjectJson(showPathMessage = true) {
+    async copyProjectJson() {
         return this.copyPayload(
             "project JSON",
             () => this._options.getSaves(),
-            showPathMessage || this.hasOnlyVirtualProjectSaves(),
+            true,
         );
     }
 
@@ -377,12 +471,14 @@ export class ProjectRuntimeTools {
             ?? catalog.entries[0];
         this._saveUi.selected = appliedEntry?.id || catalog.defaultId;
         this._saveUi.current = appliedEntry?.label || "Working state";
+        this._appliedProjectSaveId = appliedEntry?.id || catalog.defaultId;
+        this.initProjectSaveHeaderActions(catalog);
 
         const selectOptions: Record<string, string> = {};
         catalog.entries.forEach((entry) => {
             selectOptions[entry.label] = entry.id;
         });
-        const selected = folder.addInput(this._saveUi, "selected", {
+        const selected = this._saveSelectionBinding = folder.addInput(this._saveUi, "selected", {
             label: "selected",
             options: selectOptions,
             presetKey: "__project_save_selection__",
@@ -391,27 +487,17 @@ export class ProjectRuntimeTools {
             label: "current",
         });
         folder.addButton({ title: "Load selected" }).on("click", () => {
-            if (!this._presetTransitionController) {
-                this._options.loadProjectSave?.(this._saveUi.selected);
-                return;
-            }
-            const result = this._presetTransitionController.request(this._saveUi.selected);
-            if (result.action === "refused" && typeof window !== "undefined") {
-                const details = result.coverage?.items
-                    .filter((item) => item.capability === "unsupported")
-                    .map((item) => `${item.storageKey}:${item.path} — ${item.reason}`)
-                    .join("\n");
-                window.alert(
-                    `Live-загрузка сохранения отклонена.\n\n${result.reason}`
-                    + (details ? `\n\n${details}` : ""),
-                );
-            }
+            this.requestProjectSaveLoad(this._saveUi.selected);
         });
         this.addProjectSaveFileActions(folder, false);
         if (this._presetTransitionController) {
             this.syncPresetTransitionRuntime(this._presetTransitionController.runtime);
             folder.addMonitor(this._saveUi, "transitionState", {
                 label: "transition",
+                interval: 100,
+            });
+            folder.addMonitor(this._saveUi, "transitionRoute", {
+                label: "route",
                 interval: 100,
             });
             folder.addMonitor(this._saveUi, "transitionProgress", {
@@ -425,6 +511,18 @@ export class ProjectRuntimeTools {
             });
             folder.addMonitor(this._saveUi, "transitionFallback", {
                 label: "fallback",
+                interval: 150,
+            });
+            folder.addMonitor(this._saveUi, "transitionChanges", {
+                label: "changes",
+                interval: 150,
+            });
+            folder.addMonitor(this._saveUi, "transitionTiming", {
+                label: "timing",
+                interval: 150,
+            });
+            folder.addMonitor(this._saveUi, "transitionSlow", {
+                label: "slow / peak",
                 interval: 150,
             });
         }
@@ -442,6 +540,80 @@ export class ProjectRuntimeTools {
             ],
         });
         return folder;
+    }
+
+    private initProjectSaveHeaderActions(catalog: ProjectSaveCatalog) {
+        this.clearProjectSaveHeaderActions();
+        const entries = catalog.entries.filter((entry) => !entry.isVirtual);
+        entries.forEach((entry, index) => {
+            const label = getProjectSaveShortcutLabel(entry, index);
+            if (!label) return;
+            const handle = addTweakpanePaneHeaderAction({
+                pane: this._options.gui,
+                id: `project-save:${entry.id}`,
+                label,
+                tooltip: () => entry.id === this._failedProjectSaveId
+                    ? `Сохранение ${label} не применено: ${this._failedProjectSaveReason || "ошибка live-перехода"}`
+                    : entry.id === this._pendingProjectSaveId
+                        ? `Сохранение ${label} применяется: ${entry.fileName || entry.id}`
+                        : entry.id === this._appliedProjectSaveId
+                            ? `Текущее сохранение ${label}: ${entry.fileName || entry.id}`
+                            : `Загрузить сохранение ${label}: ${entry.fileName || entry.id}`,
+                tone: () => entry.id === this._failedProjectSaveId
+                    ? "danger"
+                    : entry.id === this._appliedProjectSaveId
+                        ? "active"
+                        : "default",
+                pressed: () => entry.id === this._appliedProjectSaveId,
+                pending: () => entry.id === this._pendingProjectSaveId,
+                placement: "left",
+                order: 16 + index / Math.max(entries.length, 1),
+                wide: false,
+                onClick: () => this.requestProjectSaveLoad(entry.id),
+            });
+            if (handle) this._saveHeaderActions.push(handle);
+        });
+    }
+
+    private requestProjectSaveLoad(saveId: string) {
+        const targetId = String(saveId || "").trim();
+        if (!targetId) return;
+        this._saveUi.selected = targetId;
+        this._pendingProjectSaveId = targetId;
+        this._failedProjectSaveId = "";
+        this._failedProjectSaveReason = "";
+        this._saveSelectionBinding?.refresh?.();
+        this.refreshProjectSaveHeaderActions();
+
+        if (!this._presetTransitionController) {
+            this._options.loadProjectSave?.(targetId);
+            return;
+        }
+        const result = this._presetTransitionController.request(targetId);
+        if (result.action === "refused" || result.action === "cancelled") {
+            this._pendingProjectSaveId = "";
+            this._failedProjectSaveId = targetId;
+            this._failedProjectSaveReason = result.reason;
+            this._saveUi.transitionFallback = result.reason || "Live-переход не выполнен";
+            this.refreshProjectSaveHeaderActions();
+        }
+    }
+
+    private refreshProjectSaveHeaderActions() {
+        const visualKey = [
+            this._appliedProjectSaveId,
+            this._pendingProjectSaveId,
+            this._failedProjectSaveId,
+            this._failedProjectSaveReason,
+        ].join("\u0000");
+        if (visualKey === this._lastSaveHeaderVisualKey) return;
+        this._lastSaveHeaderVisualKey = visualKey;
+        this._saveHeaderActions.forEach((action) => action.refresh());
+    }
+
+    private clearProjectSaveHeaderActions() {
+        this._saveHeaderActions.forEach((action) => action.dispose());
+        this._saveHeaderActions = [];
     }
 
     private addProjectSaveFileActions(folder: any, includePathRecovery: boolean) {
@@ -465,7 +637,7 @@ export class ProjectRuntimeTools {
     private async saveProjectJson() {
         const text = this.serialize(this._options.getSaves());
         const directoryPath = this.getSettingsDirectoryPath();
-        const fileName = this.getSuggestedSaveFileName();
+        const fileName = this.getSuggestedNewSaveFileName();
         const picker = (window as any).showSaveFilePicker;
 
         try {
@@ -500,15 +672,7 @@ export class ProjectRuntimeTools {
         try {
             await this.writeClipboardText(text);
             if (showPath) {
-                const virtualNotice = this.hasOnlyVirtualProjectSaves()
-                    ? "Физических Project Save пока нет. Создайте JSON по указанному пути; после успешной пересборки он появится в списке."
-                    : "";
-                this.showPathMessage(
-                    "Настройки скопированы.",
-                    this.getSettingsDirectoryPath(),
-                    this.getSuggestedSaveFileName(),
-                    virtualNotice,
-                );
+                this.showNewProjectSavePathMessage();
             }
             return true;
         } catch (error) {
@@ -565,20 +729,14 @@ export class ProjectRuntimeTools {
         return legacyPath.replace(/[\\/][^\\/]+$/, "") || null;
     }
 
-    private getSuggestedSaveFileName() {
+    private getSuggestedNewSaveFileName() {
         try {
             const catalog = this._saveCatalog ?? this._options.getProjectSaveCatalog?.();
-            const selected = catalog?.entries.find((entry) => entry.id === this._saveUi.selected);
-            if (selected?.fileName) return selected.fileName;
+            return getNextProjectSaveFileName(catalog);
         } catch (_) {
-            // Видимая ошибка каталога уже объясняет, почему файл не выбран.
+            // Recovery остаётся на первом обязательном default-файле.
         }
         return "00-default.json";
-    }
-
-    private hasOnlyVirtualProjectSaves() {
-        return !!this._saveCatalog?.entries.length
-            && this._saveCatalog.entries.every((entry) => entry.isVirtual);
     }
 
     private showPathMessage(
@@ -593,6 +751,22 @@ export class ProjectRuntimeTools {
             ? `\n\nПапка сохранений:\n${path}\n\nИмя файла:\n${fileName}`
             : "\n\nПуть папки saves для этого проекта пока не настроен.";
         window.alert(`${title}\n${project}${detailText}${location}`);
+    }
+
+    private showNewProjectSavePathMessage() {
+        const project = this._options.getProjectSettingsLabel?.() || this._options.mainKey || "Project";
+        const directoryPath = this.getSettingsDirectoryPath();
+        const fileName = this.getSuggestedNewSaveFileName();
+        const fullPath = directoryPath
+            ? `${directoryPath.replace(/[\\/]$/, "")}/${fileName}`
+            : null;
+        const location = fullPath
+            ? `\n\nСоздайте новый файл сохранения и вставьте содержимое буфера:\n${fullPath}`
+            : "\n\nПуть папки saves для этого проекта пока не настроен.";
+        const rebuild = fullPath
+            ? "\n\nПосле создания файла дождитесь успешной webpack-пересборки — новая кнопка появится слева."
+            : "";
+        window.alert(`Настройки скопированы.\n${project}${location}${rebuild}`);
     }
 
     private async toggleFullscreen(target: HTMLElement) {

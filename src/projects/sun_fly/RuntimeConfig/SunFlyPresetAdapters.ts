@@ -64,7 +64,8 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
         priority: 30,
         capabilities: SUNFLY_CAMERA_PRESET_CAPABILITIES,
         defaultCapability: UNSUPPORTED_FIELD,
-        apply: () => owners.hero.applyRuntimeCameraConfig(),
+        apply: () => owners.hero.syncRuntimeCameraOrbitConfig(),
+        commit: () => owners.hero.applyRuntimeCameraConfig(),
         rollback: () => owners.hero.applyRuntimeCameraConfig(),
         refreshGui: refreshProjectGui,
     }));
@@ -77,7 +78,8 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
         capabilities: SUNFLY_POST_EFFECTS_PRESET_CAPABILITIES,
         defaultCapability: UNSUPPORTED_FIELD,
         normalize: (value) => normalizePostEffectsConfig(value as any),
-        apply: () => owners.postEffects.saveAndSync(false),
+        apply: (context) => owners.postEffects.syncRuntimePaths(context.changedPaths),
+        commit: () => owners.postEffects.saveAndSync(false),
         rollback: () => owners.postEffects.saveAndSync(false),
         refreshGui: refreshProjectGui,
     }));

@@ -531,6 +531,12 @@ export class HeroCamera {
         }
     }
 
+    /** Лёгкий frame-sync только orbit-полей live preset transition. */
+    syncRuntimeOrbitConfig() {
+        this._applyCameraConfigGuides();
+        this._springArm.syncAnchorFromConfig();
+    }
+
     // GPU preview независим от scene-camera и world-debug. Когда он выключен,
     // приложение не делает дополнительный render-pass.
     getDebugPreviewCamera() {

@@ -1050,6 +1050,10 @@ export class Hero extends BaseHero {
         });
     }
 
+    syncRuntimeCameraOrbitConfig() {
+        this._heroCamera.syncRuntimeOrbitConfig();
+    }
+
     getCameraRuntimeMode(): HeroCameraRuntimeMode {
         return this._heroCamera.getRuntimeMode();
     }

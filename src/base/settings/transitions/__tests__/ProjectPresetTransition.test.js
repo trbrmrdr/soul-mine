@@ -34,6 +34,7 @@ function createHarness({
     registry,
     current,
     targets,
+    applied = null,
     config = {},
     confirm = true,
     commitSnapshot = null,
@@ -54,6 +55,7 @@ function createHarness({
             ...config,
         }),
         getCurrentSnapshot: () => ({ ...current }),
+        getAppliedSnapshot: applied ? () => ({ ...applied }) : undefined,
         loadTargetSnapshot: (id) => targets[id] ? { ...targets[id] } : null,
         commitSnapshot: (id, value) => commitSnapshot
             ? commitSnapshot(id, value)
@@ -184,7 +186,7 @@ test("frame apply имеет две фазы и стабильный priority or
     ]);
 });
 
-test("coverage: auto делает честный reload, live отказывается без partial apply", () => {
+test("coverage: auto и live отказываются без скрытого reload или partial apply", () => {
     const registered = { value: 0 };
     const registry = new RuntimeConfigRegistry();
     registry.register({
@@ -203,8 +205,8 @@ test("coverage: auto делает честный reload, live отказывае
         config: { loadMode: "auto" },
     });
     const autoResult = auto.transition.request("next");
-    assert.equal(autoResult.action, "reload");
-    assert.deepEqual(auto.reloads, ["next"]);
+    assert.equal(autoResult.action, "refused");
+    assert.deepEqual(auto.reloads, []);
     assert.equal(registered.value, 0);
 
     const live = createHarness({
@@ -218,6 +220,69 @@ test("coverage: auto делает честный reload, live отказывае
     assert.equal(live.reloads.length, 0);
     assert.equal(registered.value, 0);
     assert.match(liveResult.reason, /unsupported/i);
+
+    const explicitReload = createHarness({
+        registry,
+        current,
+        targets: { next: desired },
+        config: { loadMode: "reload" },
+    });
+    assert.equal(explicitReload.transition.request("next").action, "reload");
+    assert.deepEqual(explicitReload.reloads, ["next"]);
+});
+
+test("save delta сохраняет runtime drift одинаковых полей и не вызывает auto reload", () => {
+    const target = { value: 3 };
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "known",
+        storageKey: "known",
+        target,
+        capabilities: { value: "continuous" },
+    });
+    const applied = snapshot({ known: { value: 0 }, missing: { normalized: false } });
+    const current = snapshot({ known: { value: 3 }, missing: { normalized: true } });
+    const desired = snapshot({ known: { value: 10 }, missing: { normalized: false } });
+    const harness = createHarness({
+        registry,
+        current,
+        applied,
+        targets: { next: desired },
+        config: { loadMode: "auto" },
+    });
+
+    const result = harness.transition.request("next");
+    assert.equal(result.action, "started");
+    assert.equal(result.coverage.unsupported, 0);
+    assert.deepEqual(harness.reloads, []);
+    harness.transition.update(1);
+    assert.equal(target.value, 10);
+    assert.equal(harness.commits.length, 1);
+    assert.deepEqual(JSON.parse(harness.commits[0].value.missing), { normalized: true });
+});
+
+test("save delta всё ещё отказывает, если target действительно меняет owner без adapter", () => {
+    const target = { value: 0 };
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "known",
+        storageKey: "known",
+        target,
+        capabilities: { value: "continuous" },
+    });
+    const applied = snapshot({ known: target, missing: { enabled: false } });
+    const desired = snapshot({ known: { value: 1 }, missing: { enabled: true } });
+    const harness = createHarness({
+        registry,
+        current: applied,
+        applied,
+        targets: { next: desired },
+        config: { loadMode: "auto" },
+    });
+
+    assert.equal(harness.transition.request("next").action, "refused");
+    assert.deepEqual(harness.reloads, []);
+    assert.equal(target.value, 0);
 });
 
 test("ошибка apply откатывает все owner in-place и ничего не сохраняет", () => {
@@ -312,7 +377,7 @@ test("retarget from-current назад к исходному save читает �
     assert.equal(harness.commits.at(-1).id, "original");
 });
 
-test("retarget rollback строит plan и confirm до отката старого transition", () => {
+test("retarget rollback строит plan без confirm и откатывает старый transition", () => {
     const target = { value: 0 };
     const registry = new RuntimeConfigRegistry();
     registry.register({
@@ -321,7 +386,6 @@ test("retarget rollback строит plan и confirm до отката стар�
         target,
         capabilities: { value: "continuous" },
     });
-    const confirmedValues = [];
     const harness = createHarness({
         registry,
         current: snapshot({ owner: { value: 0 } }),
@@ -330,10 +394,7 @@ test("retarget rollback строит plan и confirm до отката стар�
             second: snapshot({ owner: { value: 20 } }),
         },
         config: { retargetPolicy: "rollback" },
-        confirm: () => {
-            confirmedValues.push(target.value);
-            return true;
-        },
+        confirm: () => { throw new Error("ordinary save load must not prompt"); },
     });
 
     harness.transition.request("first");
@@ -342,13 +403,12 @@ test("retarget rollback строит plan и confirm до отката стар�
 
     const retarget = harness.transition.request("second");
     assert.equal(retarget.action, "started");
-    assert.ok(Math.abs(confirmedValues.at(-1) - 4) < 0.00001);
     assert.equal(target.value, 0);
     harness.transition.update(0.5);
     assert.ok(Math.abs(target.value - 10) < 0.00001);
 });
 
-test("unsupported и cancelled retarget не меняют старый transition или его runtime", () => {
+test("unsupported retarget не меняет старый transition, а valid retarget не запрашивает confirm", () => {
     const target = { value: 0 };
     const registry = new RuntimeConfigRegistry();
     registry.register({
@@ -357,7 +417,7 @@ test("unsupported и cancelled retarget не меняют старый transitio
         target,
         capabilities: { value: "continuous" },
     });
-    let allowConfirmation = true;
+    let confirmationCalls = 0;
     const harness = createHarness({
         registry,
         current: snapshot({ owner: { value: 0 } }),
@@ -369,7 +429,10 @@ test("unsupported и cancelled retarget не меняют старый transitio
                 missing: { enabled: true },
             }),
         },
-        confirm: () => allowConfirmation,
+        confirm: () => {
+            confirmationCalls += 1;
+            return false;
+        },
     });
 
     assert.equal(harness.transition.request("first").action, "started");
@@ -383,15 +446,14 @@ test("unsupported и cancelled retarget не меняют старый transitio
     assert.deepEqual(harness.transition.runtime, before);
     assert.equal(harness.transition.isActive, true);
 
-    allowConfirmation = false;
-    const cancelled = harness.transition.request("candidate");
-    assert.equal(cancelled.action, "cancelled");
+    const valid = harness.transition.request("candidate");
+    assert.equal(valid.action, "started");
     assert.equal(target.value, beforeValue);
-    assert.deepEqual(harness.transition.runtime, before);
     assert.equal(harness.transition.isActive, true);
+    assert.equal(confirmationCalls, 0);
 
     harness.transition.update(0.1);
-    assert.ok(Math.abs(target.value - 5) < 0.00001);
+    assert.ok(target.value > beforeValue);
 });
 
 test("prepare-owner, который мутировал config и бросил, входит в reverse rollback", () => {
@@ -528,4 +590,36 @@ test("timing config фиксируется на start и не переоткры
     harness.transition.update(0.5);
     assert.deepEqual(flags, { discrete: 1, rebuild: 1 });
     assert.equal(harness.commits.length, 1);
+});
+
+test("Runtime Sync snapshot применяется через owner callbacks атомарно без confirm", () => {
+    const target = { value: 1, enabled: false };
+    const callbacks = [];
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { value: "continuous", enabled: "discrete" },
+        prepare: () => callbacks.push("prepare"),
+        apply: (context) => callbacks.push(`apply:${context.final}`),
+        commit: () => callbacks.push("commit"),
+    });
+    const current = snapshot({ owner: target });
+    const remote = snapshot({ owner: { value: 7, enabled: true } });
+    const harness = createHarness({
+        registry,
+        current,
+        targets: {},
+        confirm: () => { throw new Error("external snapshot must not prompt"); },
+    });
+
+    const result = harness.transition.applyExternalSnapshot("last", remote);
+    assert.equal(result.action, "started");
+    assert.equal(harness.transition.runtime.state, "completed");
+    assert.deepEqual(target, { value: 7, enabled: true });
+    assert.deepEqual(callbacks, ["prepare", "apply:true", "commit"]);
+    assert.equal(harness.commits.length, 1);
+    assert.equal(harness.commits[0].id, "last");
+    assert.deepEqual(JSON.parse(harness.commits[0].value.owner), target);
 });

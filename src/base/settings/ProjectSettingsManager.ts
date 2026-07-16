@@ -4,6 +4,7 @@ import SS from "../../helper/SS_localStorage";
 import S from "../../helper/S_Cookies";
 import {
     createPortableProjectSaveSnapshot,
+    patchProjectSaveSnapshotTransaction,
     prepareProjectSaveSnapshot,
     ProjectSaveCatalog,
     ProjectSaveSnapshot,
@@ -245,7 +246,7 @@ export default class ProjectSettingsManager {
             { direction: "load", saveId },
             { requireBase: true },
         );
-        replaceProjectSaveSnapshotTransaction({
+        patchProjectSaveSnapshotTransaction({
             storage: localStorage,
             namespace: host.namespace,
             knownNamespaces: getKnownNamespaces(host),
@@ -299,12 +300,10 @@ export default class ProjectSettingsManager {
             return false;
         }
 
-        const prompt = restoringDefault
-            ? `Сбросить настройки проекта «${label}» к дефолту?\n\n` +
-                `Будет загружено: ${entryLabel}.\nНет — оставить текущие настройки.`
-            : `Загрузить сохранение «${entryLabel}» для проекта «${label}»?\n\n` +
-                "Текущие настройки проекта будут заменены, затем страница перезагрузится.";
-        if (!confirmAction(prompt)) return false;
+        if (restoringDefault && !confirmAction(
+            `Сбросить настройки проекта «${label}» к дефолту?\n\n` +
+            `Будет загружено: ${entryLabel}.\nНет — оставить текущие настройки.`,
+        )) return false;
 
         if (typeof localStorage === "undefined") return false;
         try {

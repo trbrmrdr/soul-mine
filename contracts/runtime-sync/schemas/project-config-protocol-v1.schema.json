@@ -1,0 +1,426 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://soulmine.local/schemas/runtime-sync/project-config-protocol-v1.schema.json",
+  "title": "Soulmine ProjectConfigProtocol v1",
+  "description": "Transport-neutral сообщения синхронизации ProjectConfig. Transport framing, reconnect и authentication находятся вне схемы.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/configSnapshot"
+    },
+    {
+      "$ref": "#/$defs/configPatch"
+    },
+    {
+      "$ref": "#/$defs/configReplace"
+    },
+    {
+      "$ref": "#/$defs/configAck"
+    },
+    {
+      "$ref": "#/$defs/configNack"
+    },
+    {
+      "$ref": "#/$defs/resyncRequired"
+    }
+  ],
+  "$defs": {
+    "protocol": {
+      "const": "soulmine.project-config.v1"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullableIdentifier": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/identifier"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "storageKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "allOf": [
+        {
+          "pattern": "^(?!/)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        {
+          "not": {
+            "enum": [
+              "__proto__",
+              "prototype",
+              "constructor",
+              "__release_settings_revision__",
+              "__tweakpane_ui_state__",
+              "__tweakpane_pane_width__"
+            ]
+          }
+        },
+        {
+          "not": {
+            "pattern": "-(?:__release_settings_revision__|__tweakpane_(?:ui_state|pane_width)__)$"
+          }
+        }
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "profileId",
+        "baseSaveId",
+        "schemaVersion",
+        "revision",
+        "dirty",
+        "snapshotHash"
+      ],
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profileId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "baseSaveId": {
+          "$ref": "#/$defs/nullableIdentifier"
+        },
+        "schemaVersion": {
+          "$ref": "#/$defs/schemaVersion"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "snapshotHash": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "setOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "key",
+        "value"
+      ],
+      "properties": {
+        "op": {
+          "const": "set"
+        },
+        "key": {
+          "$ref": "#/$defs/storageKey"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "removeOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "key"
+      ],
+      "properties": {
+        "op": {
+          "const": "remove"
+        },
+        "key": {
+          "$ref": "#/$defs/storageKey"
+        }
+      }
+    },
+    "configSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "profile",
+        "save"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "config.snapshot"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "save": {
+          "$ref": "project-save-v1.schema.json"
+        }
+      },
+      "x-soulmine-invariant": "profile.snapshotHash == sha256(JCS(save))"
+    },
+    "configPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "mutationId",
+        "projectId",
+        "profileId",
+        "baseRevision",
+        "dirty",
+        "operations",
+        "nextSnapshotHash"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "config.patch"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "mutationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profileId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/setOperation"
+              },
+              {
+                "$ref": "#/$defs/removeOperation"
+              }
+            ]
+          },
+          "x-soulmine-invariant": "key уникален внутри одной patch"
+        },
+        "nextSnapshotHash": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "x-soulmine-invariant": "nextSnapshotHash == sha256(JCS(save after atomic operations))"
+    },
+    "configReplace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "mutationId",
+        "projectId",
+        "profileId",
+        "baseRevision",
+        "baseSaveId",
+        "schemaVersion",
+        "dirty",
+        "save",
+        "nextSnapshotHash"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "config.replace"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "mutationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profileId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "baseRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "baseSaveId": {
+          "$ref": "#/$defs/nullableIdentifier"
+        },
+        "schemaVersion": {
+          "$ref": "#/$defs/schemaVersion"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "save": {
+          "$ref": "project-save-v1.schema.json"
+        },
+        "nextSnapshotHash": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "x-soulmine-invariant": "nextSnapshotHash == sha256(JCS(save))"
+    },
+    "configAck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "mutationId",
+        "profile",
+        "currentProfile",
+        "duplicate"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "config.ack"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "mutationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "currentProfile": {
+          "$ref": "#/$defs/profile"
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      },
+      "x-soulmine-invariant": "profile описывает исходный commit mutationId; currentProfile может быть новее при duplicate"
+    },
+    "configNack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "mutationId",
+        "code",
+        "detail",
+        "requiresResync",
+        "currentProfile"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "config.nack"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "mutationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "code": {
+          "enum": [
+            "profile-mismatch",
+            "stale-revision",
+            "mutation-id-conflict",
+            "snapshot-hash-mismatch"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requiresResync": {
+          "type": "boolean"
+        },
+        "currentProfile": {
+          "$ref": "#/$defs/profile"
+        }
+      }
+    },
+    "resyncRequired": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "type",
+        "messageId",
+        "projectId",
+        "profileId",
+        "knownRevision",
+        "reason"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "type": {
+          "const": "resync.required"
+        },
+        "messageId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "profileId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "knownRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "reason": {
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    }
+  }
+}

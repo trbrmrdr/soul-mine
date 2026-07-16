@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://soulmine.local/schemas/runtime-sync/build-state-v1.schema.json",
+  "title": "Soulmine Build State v1",
+  "description": "Независимая линия ревизий сборки. buildRevision никогда не подменяет ProjectConfig revision.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "projectId",
+    "targetId",
+    "buildRevision",
+    "sourceHash",
+    "status",
+    "artifactId",
+    "error"
+  ],
+  "properties": {
+    "kind": {
+      "const": "soulmine.build-state.v1"
+    },
+    "projectId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "targetId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "buildRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "sourceHash": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "enum": [
+        "idle",
+        "building",
+        "succeeded",
+        "failed"
+      ]
+    },
+    "artifactId": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/identifier"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "succeeded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "artifactId": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

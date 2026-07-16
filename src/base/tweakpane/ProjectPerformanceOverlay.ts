@@ -3,6 +3,8 @@ import "./ProjectPerformanceOverlay.scss";
 export type ProjectPerformanceFrameStats = {
     fps: number;
     frameMs: number;
+    rawFrameMs?: number;
+    peakFrameMs?: number;
 };
 
 export type ProjectRendererStats = {
@@ -92,7 +94,9 @@ export class ProjectPerformanceOverlay {
         const rendererText = renderer
             ? `Draw ${formatCount(renderer.calls)}  Tri ${formatCount(renderer.triangles)}  Tex ${formatCount(renderer.textures)}  Geo ${formatCount(renderer.geometries)}`
             : "Renderer data —";
-        this._details.textContent = `${heapText}  |  ${rendererText}`;
+        const peakText = `Raw ${finite(frame.rawFrameMs, frameMs).toFixed(1)} ms  `
+            + `Peak ${finite(frame.peakFrameMs, frameMs).toFixed(1)} ms`;
+        this._details.textContent = `${peakText}  |  ${heapText}  |  ${rendererText}`;
         this._drawGraph();
     }
 

@@ -19,6 +19,8 @@ require.extensions[".ts"] = (module, filename) => {
 const {
     createPortableProjectSaveSnapshot,
     createProjectSaveCatalog,
+    getNextProjectSaveFileName,
+    getProjectSaveShortcutLabel,
     getStorageNamespaceOwner,
     normalizeProjectSaveSnapshot,
     prepareProjectSaveSnapshot,
@@ -70,6 +72,14 @@ test("catalog natural-sort делает declared default первым и unwrap-
     });
 
     assert.deepEqual(catalog.entries.map((entry) => entry.id), ["last", "variant-2", "variant-10"]);
+    assert.deepEqual(
+        catalog.entries.map((entry, index) => getProjectSaveShortcutLabel(entry, index)),
+        ["01", "02", "03"],
+    );
+    assert.deepEqual(
+        catalog.entries.map((entry) => entry.label),
+        ["00 · last · Default", "02 · variant 2", "03 · variant 10"],
+    );
     assert.equal(catalog.defaultId, "last");
     assert.equal(catalog.entries[1].load().base, "{}");
 });
@@ -82,6 +92,67 @@ test("empty context создаёт виртуальный code default", () => {
     assert.equal(catalog.entries.length, 1);
     assert.equal(catalog.entries[0].isVirtual, true);
     assert.equal(catalog.entries[0].load(), null);
+    assert.equal(getProjectSaveShortcutLabel(catalog.entries[0], 0), null);
+});
+
+test("shortcut после 99 использует не более двух инициалов имени", () => {
+    const entry = (fileName, id = fileName.replace(/\.json$/i, "")) => ({
+        id,
+        fileName,
+        label: fileName,
+        isDefault: false,
+        isVirtual: false,
+        load: () => ({}),
+    });
+
+    assert.equal(getProjectSaveShortcutLabel(entry("100-forest-night.json"), 99), "FN");
+    assert.equal(getProjectSaveShortcutLabel(entry("variant.json"), Number.NaN), "VA");
+    assert.equal(getProjectSaveShortcutLabel(entry("ночное-небо.json"), -1), "НН");
+});
+
+test("новое имя save сохраняет существующий natural-order и не предлагает перезапись", () => {
+    const virtualCatalog = createProjectSaveCatalog({
+        context: createContext({}),
+        directoryPath: "src/empty/saves",
+    });
+    assert.equal(getNextProjectSaveFileName(virtualCatalog), "00-default.json");
+
+    const defaultOnly = createProjectSaveCatalog({
+        context: createContext({ "./00-default.json": { base: "{}" } }),
+        directoryPath: "src/default-only/saves",
+    });
+    assert.equal(getNextProjectSaveFileName(defaultOnly), "variant.v02.json");
+
+    const modules = {
+        "./last.json": { base: "{}" },
+        "./variant.json": { base: "{}" },
+    };
+    const catalog = createProjectSaveCatalog({
+        context: createContext(modules),
+        directoryPath: "src/sun-fly/saves",
+        defaultFile: "last.json",
+    });
+    const nextFileName = getNextProjectSaveFileName(catalog);
+    assert.equal(nextFileName, "variant.v03.json");
+    assert.ok(!catalog.entries.some((entry) => entry.fileName === nextFileName));
+
+    const catalogWithNext = createProjectSaveCatalog({
+        context: createContext({
+            ...modules,
+            [`./${nextFileName}`]: { base: "{}" },
+        }),
+        directoryPath: "src/sun-fly/saves",
+        defaultFile: "last.json",
+    });
+    assert.deepEqual(
+        catalogWithNext.entries.map((entry) => entry.fileName),
+        ["last.json", "variant.json", "variant.v03.json"],
+    );
+    assert.deepEqual(
+        catalogWithNext.entries.map((entry, index) => getProjectSaveShortcutLabel(entry, index)),
+        ["01", "02", "03"],
+    );
+    assert.equal(getNextProjectSaveFileName(catalogWithNext), "variant.v04.json");
 });
 
 test("physical catalog требует однозначный default", () => {

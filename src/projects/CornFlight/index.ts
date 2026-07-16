@@ -13,8 +13,8 @@ declare global {
 }
 
 window.apps = window.apps ?? {};
-window.apps["Полёт туда"] = CornFlightClassicApp;
-window.apps["Полёт туда · Classic"] = CornFlightClassicApp;
+// window.apps["Полёт туда"] = CornFlightClassicApp;
+// window.apps["Полёт туда · Classic"] = CornFlightClassicApp;
 window.apps["Полёт туда · Planetary"] = CornFlightApp;
 window.apps["Corn-Flight"] = CornFlightClassicApp;
 

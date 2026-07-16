@@ -278,13 +278,17 @@ export class BaseApp {
             registry: this.runtimeConfigRegistry,
             getConfig: () => this.options.base.loader?.presetTransition,
             getCurrentSnapshot: () => this.options.getSaves(),
+            getAppliedSnapshot: () => this.options.getProjectSaveSnapshot(
+                this.options.getAppliedProjectSaveId(),
+            ),
             loadTargetSnapshot: (saveId) => this.options.getProjectSaveSnapshot(saveId),
             commitSnapshot: (saveId, snapshot) => this.options.commitLiveProjectSave(saveId, snapshot),
             reloadTarget: (saveId) => this.options.loadProjectSave(saveId),
-            confirmLiveLoad: (saveId, coverage) => window.confirm(
-                `Загрузить сохранение «${saveId}» без перезагрузки страницы?\n\n${coverage.summary}\n\n` +
-                "Текущие live-ready настройки сцены будут заменены.",
-            ),
+            confirmLiveLoad: (saveId, coverage) => true,
+            // window.confirm(
+            //     `Загрузить сохранение «${saveId}» без перезагрузки страницы?\n\n${coverage.summary}\n\n` +
+            //     "Текущие live-ready настройки сцены будут заменены.",
+            // ),
             onRuntimeChange: (runtime) => this._runtimeTools?.syncPresetTransitionRuntime(runtime),
         });
         this.touchControlsSettings = new TouchControlsSettings(

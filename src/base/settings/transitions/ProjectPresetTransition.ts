@@ -28,13 +28,44 @@ export type ProjectPresetTransitionState =
     | "completed"
     | "failed";
 
+export type ProjectPresetTransitionRoute =
+    | "idle"
+    | "live"
+    | "reload"
+    | "refused"
+    | "completed";
+
+export type ProjectPresetTransitionDiagnostics = {
+    changedKeys: number;
+    changedPaths: number;
+    continuous: number;
+    color: number;
+    discrete: number;
+    rebuild: number;
+    rebuildGroups: number;
+    ignored: number;
+    unsupported: number;
+    planningMs: number;
+    prepareMs: number;
+    applyMs: number;
+    guiMs: number;
+    commitMs: number;
+    totalMs: number;
+    lastFrameMs: number;
+    maxFrameMs: number;
+    slowestOwner: string;
+    slowestOwnerMs: number;
+};
+
 export type ProjectPresetTransitionRuntime = {
     state: ProjectPresetTransitionState;
+    route: ProjectPresetTransitionRoute;
     activeTarget: string;
     progress: number;
     coverage: string;
     fallbackReason: string;
     error: string;
+    diagnostics: ProjectPresetTransitionDiagnostics;
 };
 
 export type ProjectPresetTransitionRequestResult = {
@@ -47,6 +78,7 @@ export type ProjectPresetTransitionHost = {
     registry: RuntimeConfigRegistry;
     getConfig: () => Partial<ProjectPresetTransitionConfig> | null | undefined;
     getCurrentSnapshot: () => ProjectSaveSnapshot;
+    getAppliedSnapshot?: () => ProjectSaveSnapshot | null;
     loadTargetSnapshot: (saveId: string) => ProjectSaveSnapshot | null;
     commitSnapshot: (saveId: string | null, snapshot: ProjectSaveSnapshot) => void;
     reloadTarget: (saveId: string) => unknown;
@@ -63,6 +95,36 @@ type OwnerFrameChange = {
 
 function clamp01(value: number) {
     return Math.max(0, Math.min(1, Number(value) || 0));
+}
+
+function nowMs() {
+    return typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : Date.now();
+}
+
+function createEmptyDiagnostics(): ProjectPresetTransitionDiagnostics {
+    return {
+        changedKeys: 0,
+        changedPaths: 0,
+        continuous: 0,
+        color: 0,
+        discrete: 0,
+        rebuild: 0,
+        rebuildGroups: 0,
+        ignored: 0,
+        unsupported: 0,
+        planningMs: 0,
+        prepareMs: 0,
+        applyMs: 0,
+        guiMs: 0,
+        commitMs: 0,
+        totalMs: 0,
+        lastFrameMs: 0,
+        maxFrameMs: 0,
+        slowestOwner: "—",
+        slowestOwnerMs: 0,
+    };
 }
 
 function errorMessage(error: unknown) {
@@ -90,11 +152,13 @@ function emptyCoverage(reason: string): RuntimeConfigCoverageReport {
 export class ProjectPresetTransition {
     readonly runtime: ProjectPresetTransitionRuntime = {
         state: "idle",
+        route: "idle",
         activeTarget: "",
         progress: 0,
         coverage: "Not inspected",
         fallbackReason: "",
         error: "",
+        diagnostics: createEmptyDiagnostics(),
     };
 
     private _plan: RuntimeConfigTransitionPlan | null = null;
@@ -103,6 +167,8 @@ export class ProjectPresetTransition {
     private _refreshingGui = false;
     private _activeTimingConfig: ProjectPresetTransitionConfig | null = null;
     private _lastContext = new Map<string, RuntimeConfigAdapterContext>();
+    private _definitionTargetSnapshot: ProjectSaveSnapshot | null = null;
+    private _startedAtMs = 0;
 
     constructor(private readonly _host: ProjectPresetTransitionHost) { }
 
@@ -113,6 +179,7 @@ export class ProjectPresetTransition {
     }
 
     request(saveId: string): ProjectPresetTransitionRequestResult {
+        const requestStartedAt = nowMs();
         const targetId = String(saveId || "").trim();
         const activePlan = this.isActive ? this._plan : null;
         const isRetarget = activePlan != null;
@@ -121,13 +188,22 @@ export class ProjectPresetTransition {
                 ? { action: "refused", coverage: null, reason: "Не выбран Project Save" }
                 : this._refuse(null, "Не выбран Project Save");
         }
+        if (!isRetarget) {
+            this._startedAtMs = requestStartedAt;
+            this.runtime.activeTarget = targetId;
+            this.runtime.diagnostics = createEmptyDiagnostics();
+        }
 
         const config = createProjectPresetTransitionConfig(this._host.getConfig());
         if (config.loadMode === "reload") {
             if (activePlan) this._handoffActive(config.retargetPolicy);
+            this._startedAtMs = requestStartedAt;
+            this.runtime.diagnostics = createEmptyDiagnostics();
             this.runtime.activeTarget = targetId;
+            this.runtime.route = "reload";
             this.runtime.fallbackReason = "Preset transition mode = reload";
             this.runtime.coverage = "Reload mode";
+            this.runtime.diagnostics.totalMs = nowMs() - requestStartedAt;
             this._emitRuntime();
             this._host.reloadTarget(targetId);
             return {
@@ -139,6 +215,7 @@ export class ProjectPresetTransition {
 
         let targetSnapshot: ProjectSaveSnapshot | null;
         let sourceSnapshot: ProjectSaveSnapshot;
+        let definitionSourceSnapshot: ProjectSaveSnapshot | null | undefined;
         let captureByStorageKey: ReadonlyMap<string, unknown> | undefined;
         try {
             sourceSnapshot = this._host.registry.createWorkingSnapshot(
@@ -156,6 +233,11 @@ export class ProjectPresetTransition {
                 });
                 captureByStorageKey = rollbackCapture;
             }
+            definitionSourceSnapshot = activePlan
+                && config.retargetPolicy === "from-current"
+                && this._definitionTargetSnapshot
+                ? { ...this._definitionTargetSnapshot }
+                : this._host.getAppliedSnapshot?.();
             targetSnapshot = this._host.loadTargetSnapshot(targetId);
         } catch (error) {
             const reason = `Не удалось проверить Project Save: ${errorMessage(error)}`;
@@ -166,7 +248,6 @@ export class ProjectPresetTransition {
 
         if (targetSnapshot == null) {
             const coverage = emptyCoverage("Code defaults не имеют физического snapshot для live apply");
-            if (config.loadMode === "auto") return this._fallbackReload(targetId, coverage, isRetarget);
             return isRetarget
                 ? { action: "refused", coverage, reason: coverage.summary }
                 : this._refuse(coverage, coverage.summary);
@@ -178,44 +259,74 @@ export class ProjectPresetTransition {
                 saveId: targetId,
                 sourceSnapshot,
                 targetSnapshot,
+                definitionSourceSnapshot,
                 captureByStorageKey,
             });
         } catch (error) {
             const coverage = emptyCoverage(errorMessage(error));
-            if (config.loadMode === "auto") return this._fallbackReload(targetId, coverage, isRetarget);
             return isRetarget
                 ? { action: "refused", coverage, reason: coverage.summary }
                 : this._refuse(coverage, coverage.summary);
         }
 
         if (!plan.coverage.liveReady) {
-            if (config.loadMode === "auto") {
-                return this._fallbackReload(targetId, plan.coverage, isRetarget);
-            }
             return isRetarget
                 ? { action: "refused", coverage: plan.coverage, reason: plan.coverage.summary }
                 : this._refuse(plan.coverage, plan.coverage.summary);
         }
 
-        let confirmed = true;
+        if (activePlan) this._handoffActive(config.retargetPolicy);
+        this._startedAtMs = requestStartedAt;
+        this.runtime.diagnostics = createEmptyDiagnostics();
+        this._applyCoverageDiagnostics(plan);
+        this.runtime.diagnostics.planningMs = nowMs() - requestStartedAt;
+        return this._start(
+            plan,
+            plan.coverage.changed === 0 ? { ...config, durationMs: 0 } : config,
+            targetSnapshot,
+        );
+    }
+
+    /**
+     * Runtime Sync проходит через те же owner callbacks и rollback, но
+     * применяет переданный snapshot целиком и атомарно, без диалога каталога.
+     */
+    applyExternalSnapshot(
+        saveId: string,
+        targetSnapshot: ProjectSaveSnapshot,
+    ): ProjectPresetTransitionRequestResult {
+        const requestStartedAt = nowMs();
+        const targetId = String(saveId || "runtime").trim() || "runtime";
+        const config = createProjectPresetTransitionConfig(this._host.getConfig());
+        if (this.isActive) this._handoffActive(config.retargetPolicy);
+        this._startedAtMs = requestStartedAt;
+        this.runtime.activeTarget = targetId;
+        this.runtime.diagnostics = createEmptyDiagnostics();
+
+        let plan: RuntimeConfigTransitionPlan;
         try {
-            confirmed = this._host.confirmLiveLoad?.(targetId, plan.coverage) !== false;
+            const sourceSnapshot = this._host.registry.createWorkingSnapshot(
+                this._host.getCurrentSnapshot(),
+            );
+            plan = this._host.registry.createPlan({
+                saveId: targetId,
+                sourceSnapshot,
+                targetSnapshot,
+            });
         } catch (error) {
-            const reason = `Не удалось подтвердить Project Save: ${errorMessage(error)}`;
-            return isRetarget
-                ? { action: "refused", coverage: plan.coverage, reason }
-                : this._fail(plan.coverage, reason);
-        }
-        if (!confirmed) {
-            return {
-                action: "cancelled",
-                coverage: plan.coverage,
-                reason: "Пользователь отменил загрузку",
-            };
+            return this._fail(null, `Runtime Sync snapshot invalid: ${errorMessage(error)}`);
         }
 
-        if (activePlan) this._handoffActive(config.retargetPolicy);
-        return this._start(plan, config);
+        if (!plan.coverage.liveReady) {
+            return this._refuse(plan.coverage, plan.coverage.summary);
+        }
+        this._applyCoverageDiagnostics(plan);
+        this.runtime.diagnostics.planningMs = nowMs() - requestStartedAt;
+        return this._start(plan, {
+            ...config,
+            loadMode: "live",
+            durationMs: 0,
+        }, targetSnapshot);
     }
 
     update(deltaSeconds: number) {
@@ -234,6 +345,7 @@ export class ProjectPresetTransition {
         const progress = evalCurve(config.easing, linearProgress);
         this.runtime.progress = progress;
 
+        const frameStartedAt = nowMs();
         try {
             const changes = this._writeFrame(
                 this._plan,
@@ -242,10 +354,17 @@ export class ProjectPresetTransition {
                 config,
                 linearProgress >= 1,
             );
-            this._applyFrame(changes, linearProgress, progress, linearProgress >= 1);
-            this._refreshGuiIfDue(config, linearProgress >= 1);
+            const transitionComplete = linearProgress >= 1 && !this._hasPendingRebuilds(this._plan);
+            this._applyFrame(changes, linearProgress, progress, transitionComplete);
+            this._refreshGuiIfDue(config, transitionComplete);
+            const frameMs = nowMs() - frameStartedAt;
+            this.runtime.diagnostics.lastFrameMs = frameMs;
+            this.runtime.diagnostics.maxFrameMs = Math.max(
+                this.runtime.diagnostics.maxFrameMs,
+                frameMs,
+            );
             this._emitRuntime();
-            if (linearProgress >= 1) this._commit();
+            if (transitionComplete) this._commit();
         } catch (error) {
             this._rollback(`Live transition failed: ${errorMessage(error)}`);
         }
@@ -281,8 +400,10 @@ export class ProjectPresetTransition {
             this._refreshAllGui(plan);
             this._plan = null;
             this._activeTimingConfig = null;
+            this._definitionTargetSnapshot = null;
             this._lastContext.clear();
             this.runtime.state = "idle";
+            this.runtime.route = "idle";
             this.runtime.fallbackReason = "Переход отменён; текущее смешанное состояние принято";
             this._emitRuntime();
         }
@@ -292,21 +413,26 @@ export class ProjectPresetTransition {
     dispose() {
         this._plan = null;
         this._activeTimingConfig = null;
+        this._definitionTargetSnapshot = null;
         this._lastContext.clear();
         this.runtime.state = "idle";
+        this.runtime.route = "idle";
     }
 
     private _start(
         plan: RuntimeConfigTransitionPlan,
         config: ProjectPresetTransitionConfig,
+        definitionTargetSnapshot: ProjectSaveSnapshot,
     ): ProjectPresetTransitionRequestResult {
         this.runtime.activeTarget = plan.saveId;
         this.runtime.coverage = plan.coverage.summary;
         this.runtime.fallbackReason = "";
         this.runtime.error = "";
         this.runtime.state = "preparing";
+        this.runtime.route = "live";
         this.runtime.progress = 0;
         this._plan = plan;
+        this._definitionTargetSnapshot = { ...definitionTargetSnapshot };
         this._activeTimingConfig = createProjectPresetTransitionConfig(config);
         this._elapsedMs = 0;
         this._guiRefreshElapsedMs = 0;
@@ -314,13 +440,17 @@ export class ProjectPresetTransition {
         this._emitRuntime();
 
         const prepared: RuntimeConfigOwnerPlan[] = [];
+        const prepareStartedAt = nowMs();
         try {
             plan.owners.forEach((owner) => {
                 if (owner.operations.length === 0) return;
                 const context = this._context(owner, 0, 0, [], false, false, false);
                 prepared.push(owner);
+                const ownerStartedAt = nowMs();
                 owner.adapter.prepare?.(context);
+                this._recordCost(`prepare:${owner.adapter.id}`, nowMs() - ownerStartedAt);
             });
+            this.runtime.diagnostics.prepareMs = nowMs() - prepareStartedAt;
         } catch (error) {
             prepared.forEach((owner) => {
                 try {
@@ -359,6 +489,18 @@ export class ProjectPresetTransition {
         final: boolean,
     ) {
         const changes: OwnerFrameChange[] = [];
+        let rebuildGroupForFrame: string | null = null;
+        if (final || linearProgress >= config.rebuildSwitchAt) {
+            for (const owner of plan.owners) {
+                const pending = owner.operations.find((operation) => (
+                    operation.capability === "rebuild" && !operation.targetApplied
+                ));
+                if (pending) {
+                    rebuildGroupForFrame = pending.rebuildGroup;
+                    break;
+                }
+            }
+        }
         plan.owners.forEach((owner) => {
             const paths: string[] = [];
             let discreteChanged = false;
@@ -381,7 +523,8 @@ export class ProjectPresetTransition {
                         discreteChanged = true;
                     }
                 } else if (operation.capability === "rebuild") {
-                    const targetApplied = final || linearProgress >= config.rebuildSwitchAt;
+                    const targetApplied = operation.targetApplied
+                        || operation.rebuildGroup === rebuildGroupForFrame;
                     if (targetApplied !== operation.targetApplied) {
                         operation.targetApplied = targetApplied;
                         next = targetApplied ? operation.to : operation.from;
@@ -398,6 +541,12 @@ export class ProjectPresetTransition {
             if (paths.length > 0) changes.push({ owner, paths, discreteChanged, rebuildChanged });
         });
         return changes;
+    }
+
+    private _hasPendingRebuilds(plan: RuntimeConfigTransitionPlan) {
+        return plan.owners.some((owner) => owner.operations.some((operation) => (
+            operation.capability === "rebuild" && !operation.targetApplied
+        )));
     }
 
     private _applyFrame(
@@ -419,7 +568,11 @@ export class ProjectPresetTransition {
                 final,
             );
             this._lastContext.set(owner.adapter.id, context);
+            const ownerStartedAt = nowMs();
             owner.adapter.apply?.(context);
+            const elapsed = nowMs() - ownerStartedAt;
+            this.runtime.diagnostics.applyMs += elapsed;
+            this._recordCost(`apply:${owner.adapter.id}`, elapsed);
         });
     }
 
@@ -429,6 +582,7 @@ export class ProjectPresetTransition {
         if (policy === "rollback") this._restoreOwners(plan);
         this._plan = null;
         this._activeTimingConfig = null;
+        this._definitionTargetSnapshot = null;
         this._lastContext.clear();
         this._elapsedMs = 0;
         this._guiRefreshElapsedMs = 0;
@@ -440,20 +594,28 @@ export class ProjectPresetTransition {
         this.runtime.state = "committing";
         this._emitRuntime();
         try {
+            const commitStartedAt = nowMs();
             plan.owners.forEach((owner) => {
                 if (owner.operations.length === 0) return;
                 const context = this._lastContext.get(owner.adapter.id)
                     ?? this._context(owner, 1, 1, [], false, false, true);
+                const ownerStartedAt = nowMs();
                 owner.adapter.commit?.({ ...context, final: true, linearProgress: 1, progress: 1 });
+                this._recordCost(`commit:${owner.adapter.id}`, nowMs() - ownerStartedAt);
             });
             const snapshot = this._host.registry.createSnapshotFromRuntime(plan);
+            const storageStartedAt = nowMs();
             this._host.commitSnapshot(plan.saveId, snapshot);
+            this._recordCost("commit:storage", nowMs() - storageStartedAt);
             this._refreshAllGui(plan);
+            this.runtime.diagnostics.commitMs = nowMs() - commitStartedAt;
             this.runtime.state = "completed";
+            this.runtime.route = "completed";
             this.runtime.progress = 1;
             this.runtime.fallbackReason = "";
             this._plan = null;
             this._activeTimingConfig = null;
+            this._definitionTargetSnapshot = null;
             this._lastContext.clear();
             this._emitRuntime();
         } catch (error) {
@@ -472,11 +634,13 @@ export class ProjectPresetTransition {
         }
         this._plan = null;
         this._activeTimingConfig = null;
+        this._definitionTargetSnapshot = null;
         this._lastContext.clear();
         this.runtime.progress = 0;
         this.runtime.error = failed ? reason : "";
         this.runtime.fallbackReason = reason;
         this.runtime.state = failed ? "failed" : "idle";
+        this.runtime.route = failed ? "refused" : "idle";
         this._emitRuntime();
     }
 
@@ -532,29 +696,20 @@ export class ProjectPresetTransition {
     private _refreshAllGui(plan: RuntimeConfigTransitionPlan) {
         this._refreshingGui = true;
         try {
-            plan.owners.forEach((owner) => owner.adapter.refreshGui?.());
+            const callbacks = new Set<() => void>();
+            plan.owners.forEach((owner) => {
+                if (owner.adapter.refreshGui) callbacks.add(owner.adapter.refreshGui);
+            });
+            callbacks.forEach((refresh) => {
+                const startedAt = nowMs();
+                refresh();
+                const elapsed = nowMs() - startedAt;
+                this.runtime.diagnostics.guiMs += elapsed;
+                this._recordCost("gui:refresh", elapsed);
+            });
         } finally {
             this._refreshingGui = false;
         }
-    }
-
-    private _fallbackReload(
-        saveId: string,
-        coverage: RuntimeConfigCoverageReport,
-        preserveRuntime = false,
-    ): ProjectPresetTransitionRequestResult {
-        const reason = coverage.items
-            .filter((item) => item.capability === "unsupported")
-            .map((item) => `${item.storageKey}:${item.path} — ${item.reason}`)
-            .join("; ") || "Live coverage incomplete";
-        if (!preserveRuntime) {
-            this.runtime.activeTarget = saveId;
-            this.runtime.coverage = coverage.summary;
-            this.runtime.fallbackReason = reason;
-            this._emitRuntime();
-        }
-        this._host.reloadTarget(saveId);
-        return { action: "reload", coverage, reason };
     }
 
     private _refuse(
@@ -562,9 +717,11 @@ export class ProjectPresetTransition {
         reason: string,
     ): ProjectPresetTransitionRequestResult {
         this.runtime.state = "failed";
+        this.runtime.route = "refused";
         this.runtime.coverage = coverage?.summary ?? "Live unavailable";
         this.runtime.fallbackReason = reason;
         this.runtime.error = reason;
+        if (coverage) this._applyCoverageDiagnosticsFromReport(coverage);
         this._emitRuntime();
         return { action: "refused", coverage, reason };
     }
@@ -575,15 +732,66 @@ export class ProjectPresetTransition {
     ): ProjectPresetTransitionRequestResult {
         this._plan = null;
         this._activeTimingConfig = null;
+        this._definitionTargetSnapshot = null;
         this.runtime.state = "failed";
+        this.runtime.route = "refused";
         this.runtime.coverage = coverage?.summary ?? "Validation failed";
         this.runtime.fallbackReason = "";
         this.runtime.error = reason;
+        if (coverage) this._applyCoverageDiagnosticsFromReport(coverage);
         this._emitRuntime();
         return { action: "refused", coverage, reason };
     }
 
     private _emitRuntime() {
+        if (this._startedAtMs > 0) {
+            this.runtime.diagnostics.totalMs = nowMs() - this._startedAtMs;
+        }
         this._host.onRuntimeChange?.(this.runtime);
+    }
+
+    private _applyCoverageDiagnostics(plan: RuntimeConfigTransitionPlan) {
+        this._applyCoverageDiagnosticsFromReport(plan.coverage);
+        const rebuildGroups = new Set<string>();
+        plan.owners.forEach((owner) => owner.operations.forEach((operation) => {
+            if (operation.capability === "rebuild" && operation.rebuildGroup) {
+                rebuildGroups.add(operation.rebuildGroup);
+            }
+        }));
+        this.runtime.diagnostics.rebuildGroups = rebuildGroups.size;
+    }
+
+    private _applyCoverageDiagnosticsFromReport(coverage: RuntimeConfigCoverageReport) {
+        const diagnostics = this.runtime.diagnostics;
+        const changedKeys = new Set<string>();
+        let continuous = 0;
+        let color = 0;
+        let discrete = 0;
+        let rebuild = 0;
+        let ignored = 0;
+        let unsupported = 0;
+        coverage.items.forEach((item) => {
+            changedKeys.add(item.storageKey);
+            if (item.capability === "continuous") continuous += 1;
+            else if (item.capability === "color") color += 1;
+            else if (item.capability === "discrete") discrete += 1;
+            else if (item.capability === "rebuild") rebuild += 1;
+            else if (item.capability === "ignored") ignored += 1;
+            else if (item.capability === "unsupported") unsupported += 1;
+        });
+        diagnostics.changedKeys = changedKeys.size;
+        diagnostics.changedPaths = coverage.changed;
+        diagnostics.continuous = continuous;
+        diagnostics.color = color;
+        diagnostics.discrete = discrete;
+        diagnostics.rebuild = rebuild;
+        diagnostics.ignored = ignored;
+        diagnostics.unsupported = unsupported;
+    }
+
+    private _recordCost(owner: string, elapsedMs: number) {
+        if (elapsedMs <= this.runtime.diagnostics.slowestOwnerMs) return;
+        this.runtime.diagnostics.slowestOwner = owner;
+        this.runtime.diagnostics.slowestOwnerMs = elapsedMs;
     }
 }

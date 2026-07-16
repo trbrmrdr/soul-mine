@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://soulmine.local/schemas/runtime-sync/runtime-state-v1.schema.json",
+  "title": "Soulmine Runtime State v1",
+  "description": "Состояние симуляции для reload/migration. Это не Project Save и не запись build status.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "projectId",
+    "profileId",
+    "schemaVersion",
+    "stateRevision",
+    "configRevision",
+    "build",
+    "payload",
+    "stateHash"
+  ],
+  "properties": {
+    "kind": {
+      "const": "soulmine.runtime-state.v1"
+    },
+    "projectId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "profileId": {
+      "$ref": "#/$defs/identifier"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "stateRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetId",
+        "buildRevision",
+        "artifactId"
+      ],
+      "properties": {
+        "targetId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "buildRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "artifactId": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/identifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "payload": {
+      "type": "object"
+    },
+    "stateHash": {
+      "$ref": "#/$defs/hash"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

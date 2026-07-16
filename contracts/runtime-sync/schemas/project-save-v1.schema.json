@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://soulmine.local/schemas/runtime-sync/project-save-v1.schema.json",
+  "title": "Soulmine portable Project Save v1",
+  "description": "Подготовленный переносимый snapshot: относительный localStorage key -> raw string. Runtime state и framework service records в этот объект не входят.",
+  "type": "object",
+  "propertyNames": {
+    "allOf": [
+      {
+        "minLength": 1,
+        "maxLength": 512,
+        "pattern": "^(?!/)[^\\u0000-\\u001f\\u007f]+$"
+      },
+      {
+        "not": {
+          "enum": [
+            "__proto__",
+            "prototype",
+            "constructor",
+            "__release_settings_revision__",
+            "__tweakpane_ui_state__",
+            "__tweakpane_pane_width__"
+          ]
+        }
+      },
+      {
+        "not": {
+          "pattern": "-(?:__release_settings_revision__|__tweakpane_(?:ui_state|pane_width)__)$"
+        }
+      }
+    ]
+  },
+  "additionalProperties": {
+    "type": "string"
+  }
+}

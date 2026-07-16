@@ -75,7 +75,7 @@
 - SunFly перечисляет два активных top-level варианта из `saves`: `last.json` является default, `variant.json` — второй вариант; legacy `new.json` сохранён, но явно не входит в активный каталог. `hero_spirit_config_v5` удаляется единым prepare при Load и Export.
 
 - Общие `Loader & transitions`, `Dev Reload` и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. Собственные или корневые копии запрещены.
-- Корневые `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` приходят только из общего Base header action bar. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
+- Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — `AUTO/LOCKED`, `FPS` и `↺`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
 - Debug-легенда лаборатории переключает отдельный слой только через `DebugLegendItem.channel` владельца; master `D` не стирает channel mask, а renderer читает тот же config независимо от наличия GUI.
 - Если объект разрастается, выносить его defaults/normalize в `ObjectConfig.ts`, а подписи/info/monitors в `ObjectGuiMeta.ts`.
 - Runtime-класс не должен превращаться в склад defaults, labels и описаний.

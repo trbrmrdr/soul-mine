@@ -16,6 +16,15 @@
 - Пустой каталог получает виртуальный `00 · Code defaults` и после Load восстанавливается из code defaults. Copy явно сообщает об отсутствии физических вариантов и показывает точный путь к `00-default.json`.
 - Браузер не перечисляет и не записывает source directory. При ошибке каталога действия Copy/Save и показ пути остаются доступны; новый файл появляется после успешной webpack-пересборки.
 
+## Быстрые сохранения в заголовке Pane
+
+- Каждый физический вариант автоматически получает компактную кнопку в отдельной левой группе общего action bar: `01`, `02` и далее по итоговому default-first порядку каталога.
+- После `99` либо при невозможности получить корректный ordinal используются максимум две первые буквы имени. Длинная подпись каталога и имя файла остаются в tooltip.
+- Активное состояние сравнивается с реально применённым save id. Простое изменение `selected` внутри `Base → Tools → Saves` не переключает подсветку.
+- Shortcut и `Load selected` вызывают один owner action `ProjectRuntimeTools`: при полном capability coverage он запускает live-переход, иначе следует настроенному безопасному reload/refuse пути.
+- Виртуальный code default и ошибка каталога не создают фиктивную кнопку. Слева остаётся только общий Copy: он всегда показывает полный путь нового JSON; для первого файла предлагает `00-default.json`, затем append-safe имя `.vNN`, не меняющее порядок существующих shortcut.
+- Правая группа остаётся служебной: `AUTO/LOCKED`, `FPS` и общий `↺`. Save-shortcuts и Copy там не дублируются.
+
 ## Portable snapshot
 
 - Формат: plain object `relative localStorage key → raw string value`.
@@ -34,11 +43,11 @@
 - Ошибка записи до reload пытается восстановить прежние records. Ошибка транзакции различает `restored` и `failed`: при неудаче самого rollback интерфейс не обещает, что данные остались неизменными. Load не трогает CacheStorage, Service Worker, asset revision, другие projects/labs или dev-server.
 - Выбранный save id хранится в `sessionStorage` текущей вкладки и не попадает в Project JSON. Любая reset-ветка отмечает default каталога текущим, а site-wide cleanup удаляет все ключи выбора.
 
-## Текущий режим и будущее расширение
+## Режим загрузки и live-переход
 
-- Рабочий режим Load сейчас — полная перезагрузка страницы.
-- Live apply, callbacks владельцев и плавные переходы конфигураций являются отдельной системой. Их нельзя добавлять скрыто в storage manager.
-- Полный JSON нельзя интерполировать как единый объект: live/rebuild/discrete поля должны получить отдельный контракт прежде, чем появится режим без reload.
+- `ProjectSettingsManager` остаётся владельцем транзакционного reload-пути. UI не добавляет скрытый live apply в storage manager.
+- Если runtime передал `ProjectPresetTransition`, общий owner сначала проверяет capability coverage и только затем выбирает live-переход, reload fallback или отказ по настройке `Base`.
+- Полный JSON не интерполируется как единый объект: live/rebuild/discrete поля проходят отдельные owner-контракты из `transitions/PRESET_TRANSITION_RULES.ru.md`.
 
 ## Проверка
 
@@ -49,3 +58,5 @@
 5. Искусственная ошибка записи выполняет rollback.
 6. Production namespace не затрагивает child/legacy lab namespace.
 7. Общий `↺` загружает default каталога, а не последний выбранный вариант.
+8. SunFly показывает слева `01 = last`, `02 = variant`, `⧉`; справа остаются framework-actions. Active меняется только после применения, а пустой каталог не показывает save-shortcut.
+9. Copy SunFly показывает новый путь `src/projects/sun_fly/saves/variant.v03.json`, не предлагая перезаписать `last.json` или `variant.json`.

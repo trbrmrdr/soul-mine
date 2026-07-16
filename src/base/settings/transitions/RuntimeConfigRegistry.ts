@@ -6,6 +6,7 @@ import {
     configPathToString,
     configValuesEqual,
     getConfigValueAtPath,
+    setConfigValueAtPath,
     type RuntimeConfigPath,
 } from "./ConfigValueInterpolator";
 
@@ -20,6 +21,8 @@ export type RuntimeFieldCapabilityKind =
 export type RuntimeFieldCapability = {
     kind: RuntimeFieldCapabilityKind;
     reason?: string;
+    /** Независимые тяжёлые rebuild-группы распределяются по разным кадрам. */
+    rebuildGroup?: string;
 };
 
 export type RuntimeFieldCapabilityDeclaration = RuntimeFieldCapabilityKind | RuntimeFieldCapability;
@@ -79,6 +82,7 @@ export type RuntimeConfigOperation = {
     from: unknown;
     to: unknown;
     targetApplied: boolean;
+    rebuildGroup: string | null;
 };
 
 export type RuntimeConfigOwnerPlan = {
@@ -222,24 +226,37 @@ export class RuntimeConfigRegistry {
         saveId,
         sourceSnapshot,
         targetSnapshot,
+        definitionSourceSnapshot,
         captureByStorageKey,
     }: {
         saveId: string;
         sourceSnapshot: ProjectSaveSnapshot;
         targetSnapshot: ProjectSaveSnapshot;
+        /**
+         * Файл реально применённого варианта. Если он передан, scope перехода
+         * вычисляется как его delta к target, а значения from берутся из live
+         * runtime. Нормализация остальных ключей не вызывает ложный fallback.
+         */
+        definitionSourceSnapshot?: ProjectSaveSnapshot | null;
         captureByStorageKey?: ReadonlyMap<string, unknown>;
     }): RuntimeConfigTransitionPlan {
         const items: RuntimeConfigCoverageItem[] = [];
         const owners: RuntimeConfigOwnerPlan[] = [];
+        const effectiveTargetSnapshot: ProjectSaveSnapshot = definitionSourceSnapshot
+            ? { ...sourceSnapshot }
+            : { ...targetSnapshot };
         const storageKeys = Array.from(new Set([
-            ...Object.keys(sourceSnapshot),
+            ...Object.keys(definitionSourceSnapshot ?? sourceSnapshot),
             ...Object.keys(targetSnapshot),
         ])).sort();
 
         storageKeys.forEach((storageKey) => {
             const sourceRaw = sourceSnapshot[storageKey];
             const targetRaw = targetSnapshot[storageKey];
-            if (sourceRaw === targetRaw) return;
+            const definitionSourceRaw = definitionSourceSnapshot
+                ? definitionSourceSnapshot[storageKey]
+                : sourceRaw;
+            if (definitionSourceRaw === targetRaw) return;
             if (this._ignoredStorageKeys.has(storageKey)) {
                 items.push({
                     ownerId: null,
@@ -281,6 +298,23 @@ export class RuntimeConfigRegistry {
                 return;
             }
             target = cloneConfigValue(adapter.normalize?.(cloneConfigValue(target)) ?? target);
+            if (definitionSourceSnapshot) {
+                let definitionSource = parseSnapshotConfig(definitionSourceSnapshot, storageKey);
+                if (definitionSource !== undefined) {
+                    definitionSource = cloneConfigValue(
+                        adapter.normalize?.(cloneConfigValue(definitionSource)) ?? definitionSource,
+                    );
+                }
+                const scopedTarget = cloneConfigValue(captured);
+                collectChangedConfigPaths(definitionSource, target).forEach((path) => {
+                    setConfigValueAtPath(
+                        scopedTarget,
+                        path,
+                        getConfigValueAtPath(target, path),
+                    );
+                });
+                target = scopedTarget;
+            }
             const paths = collectChangedConfigPaths(captured, target);
             const operations: RuntimeConfigOperation[] = [];
             paths.forEach((path) => {
@@ -304,9 +338,15 @@ export class RuntimeConfigRegistry {
                     from: cloneConfigValue(from),
                     to: cloneConfigValue(to),
                     targetApplied: false,
+                    rebuildGroup: capability.kind === "rebuild"
+                        ? String(capability.rebuildGroup || `${adapter.id}:${pathText}`)
+                        : null,
                 });
             });
-            owners.push({ adapter, source: captured, target, rollback, operations });
+            if (paths.length > 0) {
+                effectiveTargetSnapshot[storageKey] = JSON.stringify(target);
+                owners.push({ adapter, source: captured, target, rollback, operations });
+            }
         });
 
         const covered = items.filter((item) => (
@@ -327,7 +367,7 @@ export class RuntimeConfigRegistry {
         return {
             saveId,
             sourceSnapshot: { ...sourceSnapshot },
-            targetSnapshot: { ...targetSnapshot },
+            targetSnapshot: effectiveTargetSnapshot,
             owners: owners.sort((a, b) => (
                 (a.adapter.priority ?? 0) - (b.adapter.priority ?? 0)
                 || a.adapter.id.localeCompare(b.adapter.id)

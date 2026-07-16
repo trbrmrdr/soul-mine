@@ -153,6 +153,17 @@ export class PostEffectsController {
         }
     }
 
+    /** Обновляет только затронутые live-transition эффекты, без нормализации всего конфига. */
+    syncRuntimePaths(paths: readonly string[]) {
+        const effects = new Set(paths.map((path) => String(path || "").split(".")[0]));
+        if (effects.has("streak")) this.streakPass.setConfig(this.config.streak);
+        if (effects.has("bloom")) this.bloomPass.setConfig(this.config.bloom);
+        if (effects.has("pencil")) this.pencilPass.setConfig(this.config.pencil);
+        if (effects.has("aqua")) this.aquaPass.setConfig(this.config.aqua);
+        if (effects.has("recolor")) this.recolorPass.setConfig(this.config.recolor);
+        if (effects.has("glitch")) this.glitchPass.setConfig(this.config.glitch);
+    }
+
     getEnableState(): ConfigEnableState {
         const configs = this._effectConfigs();
         const enabledCount = configs.reduce((count, config) => count + (config.enabled ? 1 : 0), 0);
