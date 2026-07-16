@@ -3,13 +3,17 @@ import { Vector3 } from "three";
 import BaseOptions from "../../../../base/BaseOptions";
 import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import { HERO_LAB_VISUAL_CONFIG_KEY } from "./HeroLabVisualProfiles";
+import {
+    HERO_LAB_SAVE_DIRECTORY,
+    loadHeroLabProjectSaveCatalog,
+} from "./saves/ProjectSaveCatalog";
 
 export default class HeroLabOptions extends BaseOptions {
     static name_versiones = "hero lab 0.1";
     static display_name_versiones = "Hero Lab";
     static mainKey = "Sun-Flye-HeroLab";
-    static projectDefaultsLoader = () => require('./../../saves/lab_heroy.json');
-    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_heroy.json";
+    static projectSaveCatalogLoader = loadHeroLabProjectSaveCatalog;
+    static projectSaveDirectoryPath = HERO_LAB_SAVE_DIRECTORY;
     static _inited = false;
     static preferCharacterSeedForNewKeys = true;
     static readonly isolatedCharacterScopedStorageKeys = new Set<string>([
@@ -64,7 +68,6 @@ export default class HeroLabOptions extends BaseOptions {
         this._inited = true;
         super.init(false, () => {
             this.clearCache(true);
-            this.seedBundledProjectDefaults();
         });
         this.gui.registerPlugin({ plugins });
         return this;

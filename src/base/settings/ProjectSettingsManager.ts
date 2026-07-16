@@ -2,11 +2,25 @@ import Cookies from "js-cookie";
 
 import SS from "../../helper/SS_localStorage";
 import S from "../../helper/S_Cookies";
+import {
+    createPortableProjectSaveSnapshot,
+    prepareProjectSaveSnapshot,
+    ProjectSaveCatalog,
+    ProjectSaveSnapshot,
+    ProjectSaveSnapshotPrepare,
+    ProjectSaveTransactionError,
+    replaceProjectSaveSnapshotTransaction,
+} from "./ProjectSaveCatalog";
 
 const STORAGE_NAMESPACE_REGISTRY_KEY = "Soulmine-System-storage-namespaces";
+const SELECTED_SAVE_SESSION_PREFIX = "__soulmine_project_save_selection__:";
 const SITE_COOKIE_KEYS = ["name_ruun_proj"];
-const LEGACY_STORAGE_NAMESPACES = [
+
+// Этот список защищает старые дочерние префиксы ещё до того, как цель открылась
+// и зарегистрировала своё пространство имён в текущем сеансе браузера.
+const KNOWN_STORAGE_NAMESPACES = [
     "Sun-Flay",
+    "Sun-Flye",
     "Sun-Flye-HeroLab",
     "Sun-Flye-IntroLab",
     "Sun-Flye-SkyBoxLab",
@@ -14,14 +28,16 @@ const LEGACY_STORAGE_NAMESPACES = [
     "Corn-Flight",
     "Corn-Flight-Lab",
     "CornFlight-Lab",
+    "CornCorridor-Lab",
 ];
-
-export type ProjectSettingsDefaults = Record<string, any> | null;
 
 export type ProjectSettingsHost = {
     label: string;
+    namespace: string;
     namespaces: string[];
-    loadBundledDefaults: () => ProjectSettingsDefaults;
+    getSaveCatalog: () => ProjectSaveCatalog;
+    prepareSnapshot?: ProjectSaveSnapshotPrepare | null;
+    releaseSettingsRevision?: string | null;
 };
 
 function uniqueNamespaces(namespaces: string[]) {
@@ -51,32 +67,19 @@ function writeRegisteredNamespaces(namespaces: string[]) {
             JSON.stringify(uniqueNamespaces(namespaces)),
         );
     } catch (error) {
-        // Namespace registration is useful for site-wide cleanup, but must never
-        // prevent the active project from starting when storage is unavailable.
+        // Регистрация нужна для изоляции и общей очистки сайта, но запрет записи
+        // в хранилище не должен останавливать запуск активного проекта.
         console.warn("[ProjectSettings] Cannot register storage namespace", error);
     }
 }
 
-function getNamespacePrefix(namespace: string) {
-    return `${namespace}-`;
-}
-
-function snapshotLocalStorage(namespaces: string[]) {
-    const snapshot = new Map<string, string>();
-    if (typeof localStorage === "undefined") return snapshot;
-    const prefixes = uniqueNamespaces(namespaces).map(getNamespacePrefix);
-    for (let index = 0; index < localStorage.length; index += 1) {
-        const key = localStorage.key(index);
-        if (!key || !prefixes.some((prefix) => key.startsWith(prefix))) continue;
-        const value = localStorage.getItem(key);
-        if (value != null) snapshot.set(key, value);
-    }
-    return snapshot;
-}
-
-function restoreLocalStorageSnapshot(namespaces: string[], snapshot: Map<string, string>) {
-    uniqueNamespaces(namespaces).forEach((namespace) => SS.clearLocalStorage(namespace));
-    snapshot.forEach((value, key) => localStorage.setItem(key, value));
+function getKnownNamespaces(host?: ProjectSettingsHost) {
+    return uniqueNamespaces([
+        ...KNOWN_STORAGE_NAMESPACES,
+        ...readRegisteredNamespaces(),
+        ...(host?.namespaces ?? []),
+        host?.namespace ?? "",
+    ]);
 }
 
 function confirmAction(message: string) {
@@ -89,11 +92,69 @@ function reloadActiveProject() {
     window.location.reload();
 }
 
-function reportFailure(title: string, error: unknown) {
+type ProjectSettingsFailureState = "unchanged" | "restored" | "uncertain";
+
+function reportFailure(
+    title: string,
+    error: unknown,
+    state: ProjectSettingsFailureState = "unchanged",
+) {
     console.error(`[ProjectSettings] ${title}`, error);
     if (typeof window !== "undefined") {
-        window.alert(`${title}\n\nНастройки не были изменены.`);
+        const detail = state === "restored"
+            ? "Изменение отменено. Предыдущие настройки восстановлены."
+            : state === "uncertain"
+                ? "Операция прервана, но полностью восстановить прежнее состояние не удалось. Часть данных могла измениться."
+                : "Настройки не были изменены.";
+        window.alert(`${title}\n\n${detail}`);
     }
+}
+
+function transactionFailureState(error: unknown): ProjectSettingsFailureState {
+    if (!(error instanceof ProjectSaveTransactionError)) return "unchanged";
+    return error.rollbackStatus === "restored" ? "restored" : "uncertain";
+}
+
+function selectedSaveSessionKey(namespace: string) {
+    return `${SELECTED_SAVE_SESSION_PREFIX}${namespace}`;
+}
+
+function writeSelectedSaveId(namespace: string, saveId: string) {
+    if (typeof sessionStorage === "undefined") return;
+    try {
+        sessionStorage.setItem(selectedSaveSessionKey(namespace), saveId);
+    } catch (_) {
+        // Выбор нужен только интерфейсу: заблокированный sessionStorage не должен
+        // откатывать уже записанный снимок проекта.
+    }
+}
+
+type ProjectSaveSelectionStorage = {
+    readonly length: number;
+    key(index: number): string | null;
+    removeItem(key: string): void;
+};
+
+export function clearProjectSaveSelectionSession(
+    storage: ProjectSaveSelectionStorage | null = typeof sessionStorage === "undefined"
+        ? null
+        : sessionStorage,
+) {
+    if (!storage) return;
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (key?.startsWith(SELECTED_SAVE_SESSION_PREFIX)) keys.push(key);
+    }
+    let firstError: unknown = null;
+    keys.forEach((key) => {
+        try {
+            storage.removeItem(key);
+        } catch (error) {
+            if (firstError == null) firstError = error;
+        }
+    });
+    if (firstError != null) throw firstError;
 }
 
 export default class ProjectSettingsManager {
@@ -105,35 +166,164 @@ export default class ProjectSettingsManager {
         writeRegisteredNamespaces(next);
     }
 
-    static restoreProjectDefaults(host: ProjectSettingsHost) {
-        const label = host.label || "текущего проекта";
-        if (!confirmAction(
-            `Сбросить настройки проекта «${label}» к дефолту?\n\n` +
-            "Да — восстановить штатные настройки.\nНет — оставить текущие настройки.",
-        )) return false;
+    static getCurrentProjectSaveSnapshot(host: ProjectSettingsHost): ProjectSaveSnapshot {
+        if (typeof localStorage === "undefined") return Object.create(null);
+        const current = createPortableProjectSaveSnapshot(
+            localStorage,
+            host.namespace,
+            getKnownNamespaces(host),
+        );
+        return prepareProjectSaveSnapshot(
+            current,
+            host.prepareSnapshot,
+            { direction: "export", saveId: null },
+        );
+    }
 
-        let defaults: ProjectSettingsDefaults;
+    static prepareSnapshotForHost(
+        host: ProjectSettingsHost,
+        value: unknown,
+        saveId: string | null,
+        requireBase = false,
+    ) {
+        return prepareProjectSaveSnapshot(
+            value,
+            host.prepareSnapshot,
+            { direction: "load", saveId },
+            { requireBase },
+        );
+    }
+
+    static getAppliedProjectSaveId(host: ProjectSettingsHost) {
+        const catalog = host.getSaveCatalog();
+        if (typeof sessionStorage === "undefined") return catalog.defaultId;
         try {
-            // JSON/default module must be loaded and validated before current data is cleared.
-            defaults = host.loadBundledDefaults();
+            const selected = sessionStorage.getItem(selectedSaveSessionKey(host.namespace));
+            return catalog.entries.some((entry) => entry.id === selected)
+                ? selected as string
+                : catalog.defaultId;
+        } catch (_) {
+            return catalog.defaultId;
+        }
+    }
+
+    static markProjectSaveApplied(host: ProjectSettingsHost, saveId: string) {
+        writeSelectedSaveId(host.namespace, saveId);
+        return saveId;
+    }
+
+    static getProjectSaveSnapshot(host: ProjectSettingsHost, saveId: string) {
+        const catalog = host.getSaveCatalog();
+        const entry = catalog.entries.find((candidate) => candidate.id === saveId);
+        if (!entry) throw new Error(`Unknown Project Save id: ${saveId}`);
+        const raw = entry.load();
+        return raw == null
+            ? null
+            : prepareProjectSaveSnapshot(
+                raw,
+                host.prepareSnapshot,
+                { direction: "load", saveId: entry.id },
+                { requireBase: true },
+            );
+    }
+
+    /**
+     * Финальный commit уже применённого live-варианта. В отличие от обычного
+     * Load этот путь не показывает confirm и не перезагружает страницу.
+     */
+    static commitLiveProjectSave(
+        host: ProjectSettingsHost,
+        saveId: string | null,
+        value: ProjectSaveSnapshot,
+    ) {
+        if (typeof localStorage === "undefined") {
+            throw new Error("localStorage is unavailable");
+        }
+        const snapshot = prepareProjectSaveSnapshot(
+            value,
+            host.prepareSnapshot,
+            { direction: "load", saveId },
+            { requireBase: true },
+        );
+        replaceProjectSaveSnapshotTransaction({
+            storage: localStorage,
+            namespace: host.namespace,
+            knownNamespaces: getKnownNamespaces(host),
+            snapshot,
+            releaseSettingsRevision: host.releaseSettingsRevision,
+        });
+        if (saveId) writeSelectedSaveId(host.namespace, saveId);
+        return true;
+    }
+
+    static loadProjectSave(host: ProjectSettingsHost, saveId: string) {
+        return this.applyProjectSave(host, saveId, false);
+    }
+
+    static restoreProjectDefaults(host: ProjectSettingsHost) {
+        let catalog: ProjectSaveCatalog;
+        try {
+            catalog = host.getSaveCatalog();
         } catch (error) {
-            reportFailure("Не удалось загрузить штатные настройки проекта.", error);
+            reportFailure("Не удалось открыть каталог сохранений проекта.", error);
+            return false;
+        }
+        return this.applyProjectSave(host, catalog.defaultId, true);
+    }
+
+    private static applyProjectSave(
+        host: ProjectSettingsHost,
+        saveId: string,
+        restoringDefault: boolean,
+    ) {
+        const label = host.label || "текущего проекта";
+        let catalog: ProjectSaveCatalog;
+        let snapshot: ProjectSaveSnapshot | null;
+        let entryLabel: string;
+        try {
+            catalog = host.getSaveCatalog();
+            const entry = catalog.entries.find((candidate) => candidate.id === saveId);
+            if (!entry) throw new Error(`Unknown Project Save id: ${saveId}`);
+            entryLabel = entry.label;
+            const raw = entry.load();
+            snapshot = raw == null
+                ? null
+                : prepareProjectSaveSnapshot(
+                    raw,
+                    host.prepareSnapshot,
+                    { direction: "load", saveId: entry.id },
+                    { requireBase: true },
+                );
+        } catch (error) {
+            reportFailure("Не удалось загрузить выбранное сохранение проекта.", error);
             return false;
         }
 
-        const namespaces = uniqueNamespaces(host.namespaces);
-        const snapshot = snapshotLocalStorage(namespaces);
+        const prompt = restoringDefault
+            ? `Сбросить настройки проекта «${label}» к дефолту?\n\n` +
+                `Будет загружено: ${entryLabel}.\nНет — оставить текущие настройки.`
+            : `Загрузить сохранение «${entryLabel}» для проекта «${label}»?\n\n` +
+                "Текущие настройки проекта будут заменены, затем страница перезагрузится.";
+        if (!confirmAction(prompt)) return false;
+
+        if (typeof localStorage === "undefined") return false;
         try {
-            namespaces.forEach((namespace) => SS.clearLocalStorage(namespace));
-            if (defaults && namespaces[0]) {
-                SS.writeLocalStorage(defaults, namespaces[0]);
-            }
-            namespaces.forEach((namespace) => S.clear(namespace));
+            replaceProjectSaveSnapshotTransaction({
+                storage: localStorage,
+                namespace: host.namespace,
+                knownNamespaces: getKnownNamespaces(host),
+                snapshot,
+                releaseSettingsRevision: host.releaseSettingsRevision,
+            });
+            writeSelectedSaveId(host.namespace, saveId);
             reloadActiveProject();
             return true;
         } catch (error) {
-            restoreLocalStorageSnapshot(namespaces, snapshot);
-            reportFailure("Не удалось сбросить настройки проекта.", error);
+            reportFailure(
+                "Не удалось применить сохранение проекта.",
+                error,
+                transactionFailureState(error),
+            );
             return false;
         }
     }
@@ -146,18 +336,19 @@ export default class ProjectSettingsManager {
 
         try {
             uniqueNamespaces([
-                ...LEGACY_STORAGE_NAMESPACES,
+                ...KNOWN_STORAGE_NAMESPACES,
                 ...readRegisteredNamespaces(),
             ]).forEach((namespace) => {
                 SS.clearLocalStorage(namespace);
                 S.clear(namespace);
             });
             localStorage.removeItem(STORAGE_NAMESPACE_REGISTRY_KEY);
+            clearProjectSaveSelectionSession();
             SITE_COOKIE_KEYS.forEach((key) => Cookies.remove(key));
             reloadActiveProject();
             return true;
         } catch (error) {
-            reportFailure("Не удалось удалить данные сайта.", error);
+            reportFailure("Не удалось удалить данные сайта.", error, "uncertain");
             return false;
         }
     }

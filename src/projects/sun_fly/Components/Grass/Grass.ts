@@ -1,4 +1,4 @@
-import { Box3, Camera, DataTexture, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Mesh, MeshPhongMaterial, RawShaderMaterial, RGBAFormat, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
+import { Box3, Camera, Color, DataTexture, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Mesh, MeshPhongMaterial, RawShaderMaterial, RGBAFormat, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 
 
@@ -23,6 +23,7 @@ import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
 import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./GrassInteractionField";
+import type { GrassExtractionEventBatch } from "./GrassExtractionEvents";
 import { GrassPulsePropagationField, type GrassPulseSpreadDebugSnapshot } from "./GrassPulsePropagationField";
 import type { GrassInteractionState } from "../Hero/Hero";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
@@ -353,6 +354,12 @@ export default class Grass extends Group {
 	private _centerSpawnWidth = 100;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
+	private _extractionEventsEnabled = false;
+	private _extractionThreshold = 0.18;
+	private readonly _extractionBottomColor = new Color();
+	private readonly _extractionTopColor = new Color();
+	private readonly _extractionColor = new Color();
+	private _extractionColorKey = "";
 	private _pulsePropagationField: GrassPulsePropagationField;
 	private _pulseSpreadMaskWorldField: WorldField | null = null;
 	private _pulseSpreadMaskChunkWorld = 1;
@@ -1825,6 +1832,35 @@ export default class Grass extends Group {
 		return this._interactionField.sampleDebugPacked(fieldX, fieldZ);
 	}
 
+	public setExtractionEventState(enabled: boolean, threshold = 0.18) {
+		this._extractionEventsEnabled = enabled === true;
+		this._extractionThreshold = clamp01(Number(threshold) || 0);
+	}
+
+	public getExtractionEventBatch(): GrassExtractionEventBatch {
+		return this._interactionField.getExtractionEvents();
+	}
+
+	private _prepareExtractionEventFrame() {
+		const bottom = String(this.config.tree.color_b ?? "#ffffff");
+		const top = String(this.config.tree.color_t ?? bottom);
+		const colorKey = `${bottom}|${top}`;
+		if (this._extractionColorKey !== colorKey) {
+			this._extractionColorKey = colorKey;
+			this._extractionBottomColor.set(bottom);
+			this._extractionTopColor.set(top);
+			// Смещаем цвет к светящемуся кончику, сохраняя оттенок самой травы.
+			this._extractionColor.copy(this._extractionBottomColor).lerp(this._extractionTopColor, 0.68);
+		}
+		this._interactionField.setExtractionEventState(
+			this._extractionEventsEnabled,
+			this._extractionThreshold,
+			this._extractionColor.r,
+			this._extractionColor.g,
+			this._extractionColor.b,
+		);
+	}
+
 	public getPulseContactDebugChannels() {
 		return this.config.tree.interaction.pulse.debug_channels;
 	}
@@ -1899,6 +1935,7 @@ export default class Grass extends Group {
 		worldWind: WorldWind | null = null,
 	) {
 		this._normalizeConfig();
+		this._prepareExtractionEventFrame();
 		this._syncLodTransitionCurveTexture();
 		const enabled = this._isEnabled();
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;

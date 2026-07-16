@@ -12,6 +12,11 @@ import {
     unregisterTweakpanePane,
 } from "./tweakpane/TweakpaneTools";
 import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
+import type {
+    ProjectSaveCatalog,
+    ProjectSaveSnapshot,
+    ProjectSaveSnapshotPrepare,
+} from "./settings/ProjectSaveCatalog";
 import inputExclusionRegistry from "./input/InputExclusionRegistry";
 import {
     normalizeTouchControlsConfig,
@@ -36,6 +41,9 @@ export default class BaseOptions {
     static mainKey = null;
     static projectDefaultsLoader: (() => Record<string, any>) | null = null;
     static projectSettingsFilePath: string | null = null;
+    static projectSaveCatalogLoader: (() => ProjectSaveCatalog) | null = null;
+    static projectSaveDirectoryPath: string | null = null;
+    static projectSaveSnapshotPrepare: ProjectSaveSnapshotPrepare | null = null;
     static projectStorageNamespaces: string[] = [];
 
     static hasDebug = false
@@ -157,32 +165,132 @@ export default class BaseOptions {
         ].filter(Boolean)));
     }
 
-    static getBundledProjectDefaults(): Record<string, any> | null {
-        if (!this.projectDefaultsLoader) return null;
-        const loaded = this.projectDefaultsLoader();
-        const defaults = (loaded as any)?.default ?? loaded;
-        if (!this.isPlainObject(defaults)) {
-            throw new Error(`Invalid project defaults for ${this.getProjectSettingsLabel()}`);
+    static configureProjectSaveTarget({
+        catalogLoader,
+        directoryPath,
+        prepareSnapshot = null,
+    }: {
+        catalogLoader: () => ProjectSaveCatalog;
+        directoryPath: string;
+        prepareSnapshot?: ProjectSaveSnapshotPrepare | null;
+    }) {
+        this.projectSaveCatalogLoader = catalogLoader;
+        this.projectSaveDirectoryPath = directoryPath;
+        this.projectSaveSnapshotPrepare = prepareSnapshot;
+        // Каталог становится единственным источником исходного варианта настроек.
+        // Это важно для лабораторий SunFly: они настраивают общий производственный
+        // класс Options до вызова init().
+        this.projectDefaultsLoader = null;
+        this.projectSettingsFilePath = null;
+    }
+
+    static getProjectSaveCatalog(): ProjectSaveCatalog {
+        if (this.projectSaveCatalogLoader) return this.projectSaveCatalogLoader();
+
+        const directoryPath = this.getProjectSaveDirectoryPath();
+        if (this.projectDefaultsLoader) {
+            const fileName = String(this.projectSettingsFilePath || "default.json")
+                .split(/[\\/]/)
+                .pop() || "default.json";
+            const id = fileName.replace(/\.json$/i, "") || "default";
+            return {
+                directoryPath,
+                defaultId: id,
+                entries: [{
+                    id,
+                    fileName,
+                    label: `00 · ${id} · Default`,
+                    isDefault: true,
+                    isVirtual: false,
+                    load: () => this.projectDefaultsLoader?.() ?? null,
+                }],
+            };
         }
+
+        return {
+            directoryPath,
+            defaultId: "00-code-defaults",
+            entries: [{
+                id: "00-code-defaults",
+                fileName: null,
+                label: "00 · Code defaults",
+                isDefault: true,
+                isVirtual: true,
+                load: () => null,
+            }],
+        };
+    }
+
+    static getProjectSaveDirectoryPath() {
+        const explicit = String(this.projectSaveDirectoryPath || "").trim();
+        if (explicit) return explicit;
+        const legacyFile = String(this.projectSettingsFilePath || "").trim();
+        if (legacyFile.includes("/") || legacyFile.includes("\\")) {
+            return legacyFile.replace(/[\\/][^\\/]+$/, "");
+        }
+        return legacyFile || "src/projects/<project>/saves";
+    }
+
+    static getBundledProjectDefaults(
+        catalog: ProjectSaveCatalog = this.getProjectSaveCatalog(),
+    ): Record<string, any> | null {
+        const entry = catalog.entries.find((candidate) => candidate.id === catalog.defaultId);
+        if (!entry) throw new Error(`Missing Project Save default for ${this.getProjectSettingsLabel()}`);
+        const loaded = entry.load();
+        if (loaded == null) return null;
+        const defaults = ProjectSettingsManager.prepareSnapshotForHost(
+            this.getProjectSettingsHost(),
+            loaded,
+            entry.id,
+            true,
+        );
         return defaults;
     }
 
     static seedBundledProjectDefaults() {
-        const defaults = this.getBundledProjectDefaults();
+        const catalog = this.getProjectSaveCatalog();
+        const defaults = this.getBundledProjectDefaults(catalog);
         if (defaults) this.writeLocalStorage(defaults);
+        ProjectSettingsManager.markProjectSaveApplied(
+            this.getProjectSettingsHost(),
+            catalog.defaultId,
+        );
         return defaults;
     }
 
     private static getProjectSettingsHost(): ProjectSettingsHost {
         return {
             label: this.getProjectSettingsLabel(),
+            namespace: String(this.mainKey || ""),
             namespaces: this.getProjectStorageNamespaces(),
-            loadBundledDefaults: () => this.getBundledProjectDefaults(),
+            getSaveCatalog: () => this.getProjectSaveCatalog(),
+            prepareSnapshot: this.projectSaveSnapshotPrepare,
+            releaseSettingsRevision: this.getReleaseSettingsRevision(),
         };
     }
 
     static restoreProjectDefaults() {
         return ProjectSettingsManager.restoreProjectDefaults(this.getProjectSettingsHost());
+    }
+
+    static loadProjectSave(saveId: string) {
+        return ProjectSettingsManager.loadProjectSave(this.getProjectSettingsHost(), saveId);
+    }
+
+    static getProjectSaveSnapshot(saveId: string) {
+        return ProjectSettingsManager.getProjectSaveSnapshot(this.getProjectSettingsHost(), saveId);
+    }
+
+    static commitLiveProjectSave(saveId: string | null, snapshot: ProjectSaveSnapshot) {
+        return ProjectSettingsManager.commitLiveProjectSave(
+            this.getProjectSettingsHost(),
+            saveId,
+            snapshot,
+        );
+    }
+
+    static getAppliedProjectSaveId() {
+        return ProjectSettingsManager.getAppliedProjectSaveId(this.getProjectSettingsHost());
     }
 
     static deleteSiteData() {
@@ -195,21 +303,21 @@ export default class BaseOptions {
         const hasProjectStorage = this.Get("base", null) != null;
         const releaseSettingsRevision = this.getReleaseSettingsRevision();
         const shouldResetReleaseSettings = this.shouldResetReleaseSettings(releaseSettingsRevision);
-        if (
+        const shouldResetProject = (
             force_clear ||
             shouldResetReleaseSettings ||
             !hasProjectStorage ||
             this.SGet("versionName", true) == true ||
             this.SGet("versionName", this.name_versiones) !== this.name_versiones
-        ) {
-
+        );
+        if (shouldResetProject) {
             init_data_cb();
             if (shouldResetReleaseSettings) {
-                // Callback сохраняет project-specific подготовку (например bird profile),
-                // затем общий слой гарантированно чистит все aliases/character namespaces.
+                // Проектный обработчик сохраняет подготовку (например профиль птицы),
+                // затем общий слой гарантированно чистит псевдонимы и пространства персонажей.
                 this.getProjectStorageNamespaces().forEach((namespace) => this.clearCache(true, namespace));
-                this.seedBundledProjectDefaults();
             }
+            this.seedBundledProjectDefaults();
         }
 
         this.SSet("versionName", this.name_versiones);
@@ -395,7 +503,7 @@ export default class BaseOptions {
         SS.writeLocalStorage(data, this.mainKey);
     }
     static getSaves() {
-        return SS.getLocalStorage(this.mainKey)
+        return ProjectSettingsManager.getCurrentProjectSaveSnapshot(this.getProjectSettingsHost());
     }
 
     static getCharacterConfigId(defaultId = "bird") {

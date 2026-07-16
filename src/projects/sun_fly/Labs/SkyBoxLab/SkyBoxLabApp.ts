@@ -11,6 +11,10 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, a
 import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState, createSkyBoxLabProbeDefaults } from "./SkyBoxLabProbe";
 import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_DEBUG_LEGEND, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
+import {
+    loadSkyBoxLabProjectSaveCatalog,
+    SKY_BOX_LAB_SAVE_DIRECTORY,
+} from "./saves/ProjectSaveCatalog";
 
 const LAB_STORAGE_KEY = "Sun-Flye-SkyBoxLab";
 const LAB_VERSION = "skybox lab 0.1";
@@ -144,6 +148,10 @@ export class SkyBoxLabApp {
 
     private _configureOptions() {
         options.disposeGui();
+        options.configureProjectSaveTarget({
+            catalogLoader: loadSkyBoxLabProjectSaveCatalog,
+            directoryPath: SKY_BOX_LAB_SAVE_DIRECTORY,
+        });
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.characterConfigId = null;

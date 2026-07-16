@@ -2,12 +2,16 @@ import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
 import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
+import {
+    loadSkyLayersLabProjectSaveCatalog,
+    SKY_LAYERS_LAB_SAVE_DIRECTORY,
+} from "./saves/ProjectSaveCatalog";
 
 export default class SkyLayersLabOptions extends BaseOptions {
     static name_versiones = "cloud field sky lab 0.2";
     static mainKey = "Sun-Flye-SkyLayersLab";
-    static projectDefaultsLoader = () => require('./../../saves/lab_sky.json');
-    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_sky.json";
+    static projectSaveCatalogLoader = loadSkyLayersLabProjectSaveCatalog;
+    static projectSaveDirectoryPath = SKY_LAYERS_LAB_SAVE_DIRECTORY;
     static _inited = false;
 
     static base: any = {
@@ -44,7 +48,6 @@ export default class SkyLayersLabOptions extends BaseOptions {
         this._inited = true;
         super.init(false, () => {
             this.clearCache(true);
-            this.seedBundledProjectDefaults();
         });
         this.gui.registerPlugin({ plugins });
         return this;

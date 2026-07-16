@@ -1,3 +1,8 @@
+import {
+    createProjectPresetTransitionConfig,
+    type ProjectPresetTransitionConfig,
+} from "../settings/transitions/PresetTransitionConfig";
+
 export type SoulmineLoaderProfile = "auto" | "development" | "release";
 export type SoulmineProjectTransitionMode = "fade" | "wind-dissolve";
 
@@ -21,6 +26,7 @@ export type SoulmineLoaderConfig = {
         fadeEasing: string;
         windDissolve: SoulmineWindDissolveConfig;
     };
+    presetTransition: ProjectPresetTransitionConfig;
 };
 
 export type SoulmineResolvedLoaderPresentation = {
@@ -55,6 +61,7 @@ export const SOULMINE_LOADER_CONFIG_DEFAULTS: SoulmineLoaderConfig = {
             lifetimeMs: 1400,
         },
     },
+    presetTransition: createProjectPresetTransitionConfig(),
 };
 
 function finiteInRange(value: unknown, fallback: number, min: number, max: number) {
@@ -140,6 +147,7 @@ export function createSoulmineLoaderConfig(
                 ),
             },
         },
+        presetTransition: createProjectPresetTransitionConfig(source.presetTransition),
     };
 }
 

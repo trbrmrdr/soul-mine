@@ -2,11 +2,16 @@ import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
 import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
+import {
+    INTRO_LAB_SAVE_DIRECTORY,
+    loadIntroLabProjectSaveCatalog,
+} from "./saves/ProjectSaveCatalog";
 
 export default class IntroLabOptions extends BaseOptions {
     static name_versiones = "intro lab 0.1";
     static mainKey = "Sun-Flye-IntroLab";
-    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_intro.json";
+    static projectSaveCatalogLoader = loadIntroLabProjectSaveCatalog;
+    static projectSaveDirectoryPath = INTRO_LAB_SAVE_DIRECTORY;
     static _inited = false;
 
     static base: any = {

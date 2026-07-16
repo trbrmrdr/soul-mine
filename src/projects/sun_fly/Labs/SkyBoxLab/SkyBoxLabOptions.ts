@@ -2,11 +2,16 @@ import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
 import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
+import {
+    loadSkyBoxLabProjectSaveCatalog,
+    SKY_BOX_LAB_SAVE_DIRECTORY,
+} from "./saves/ProjectSaveCatalog";
 
 export default class SkyBoxLabOptions extends BaseOptions {
     static name_versiones = "skybox lab 0.1";
     static mainKey = "Sun-Flye-SkyBoxLab";
-    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_skybox.json";
+    static projectSaveCatalogLoader = loadSkyBoxLabProjectSaveCatalog;
+    static projectSaveDirectoryPath = SKY_BOX_LAB_SAVE_DIRECTORY;
     static _inited = false;
 
     static base: any = {

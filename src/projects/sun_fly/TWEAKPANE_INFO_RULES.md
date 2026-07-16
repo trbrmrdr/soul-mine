@@ -401,19 +401,25 @@ addConfigEnableBinding({
 - `Нет` закрывает диалог без изменения runtime, localStorage и cookies;
 - глобальный reset не заменяет локальные reset-кнопки из раздела 6.1.3.
 
-Штатный JSON не выбирается пользователем в GUI. Путь объявляется статически в Options проекта:
+Штатный default и варианты выбираются общим `Base → Tools → Saves`. Каждый target объявляет локальный build-time каталог:
 ```ts
-static projectDefaultsLoader = () => require("./saves/last.json");
+const context = require.context("./", false, /\.json$/i);
+static projectSaveCatalogLoader = () => createProjectSaveCatalog({
+    context,
+    directoryPath: "src/projects/example/saves",
+    defaultFile: "last.json",
+});
 ```
 
 Правила источника defaults:
-- `projectDefaultsLoader` необязателен; без него после очистки используются defaults из кода;
-- один loader используется и при первом seed, и при глобальном reset;
-- запрещено дублировать путь к одному JSON в init и reset;
+- пустой каталог использует виртуальный code default;
+- один catalog/default используется при первом seed, глобальном reset и Load;
+- `projectDefaultsLoader/projectSettingsFilePath` остаются только compatibility bridge и не дублируются с новым каталогом;
 - JSON сначала загружается и проверяется, и только затем разрешается очищать текущий storage;
 - отсутствующий или некорректный JSON является ошибкой: текущие сохранённые настройки должны остаться нетронутыми;
-- динамический `require(jsonPath)` запрещён; loader должен содержать статический путь, видимый webpack;
+- динамический `require(jsonPath)` запрещён; локальный `require.context` должен содержать буквальную папку, видимую webpack;
 - после успешного reset перезапускается только активная страница/приложение; dev-server и другие project bundles не перезапускаются.
+- подробный контракт portable keys, namespace isolation и rollback находится в `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md`.
 
 Удаление данных находится только в общей группе `Base → Tools`:
 - отдельная команда `Удалить данные проекта` запрещена: её пользовательский сценарий покрывает верхний `↺` с восстановлением штатных defaults;

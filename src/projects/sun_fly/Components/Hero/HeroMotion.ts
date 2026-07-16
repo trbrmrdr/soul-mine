@@ -63,6 +63,10 @@ import {
 import { HeroProceduralPose } from "./HeroProceduralPose";
 import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
 import { planHeroMotionSubsteps } from "./HeroMotionSubsteps";
+import {
+    shouldStartBoostFromExplicitInput,
+    shouldStartBoostFromForwardDoubleTap,
+} from "./HeroBoostInput";
 import { setWorldFieldSamplingVelocity } from "../WorldField/WorldFieldSamplingTime";
 import {
     GrassInteractionState,
@@ -78,6 +82,7 @@ import {
     HeroMotionDebugVector,
     HeroMotionHudState,
     HeroMotionLocomotionState,
+    HeroBoostResourceGate,
     FieldControllerMode,
 } from "./HeroMotionTypes";
 
@@ -486,6 +491,7 @@ export class HeroMotion {
     private _boostElapsed = Infinity;
     private _boostCurveK = 0;
     private _boostCruiseHoldT = Number.NaN;
+    private _boostResourceGate: HeroBoostResourceGate | null = null;
     private _takeoffCruiseActive = false;
     private _verticalVelocity = 0;
     private _stepSurfaceVerticalSpeed = 0;
@@ -765,6 +771,10 @@ export class HeroMotion {
         return out;
     }
 
+    setBoostResourceGate(gate: HeroBoostResourceGate | null) {
+        this._boostResourceGate = gate;
+    }
+
     getCameraMotionState() {
         return this._cameraMotionState;
     }
@@ -810,7 +820,8 @@ export class HeroMotion {
 
         return {
             boostVisible: boostActive || boostReadyK > 0.05,
-            boostReady: boostReadyK >= readyThreshold,
+            boostReady: boostReadyK >= readyThreshold
+                && (this._boostResourceGate?.canStartBoost() ?? true),
             boostLaunchAllowed,
             boostReadyK,
             boostActive,
@@ -1207,21 +1218,27 @@ export class HeroMotion {
     // Двойное нажатие вперёд (KeyW/ArrowUp) включает boost как процедурный импульс:
     // множитель набирается и отдаётся по boost_curve, а не ступенькой.
     private _consumeBoostInput(inputPulse: HeroInputPulseState, releaseForBrake = false) {
-        if (inputPulse.boostPressId !== this._lastBoostPressId) {
+        const explicitInputChanged = inputPulse.boostPressId !== this._lastBoostPressId;
+        if (explicitInputChanged) {
             this._lastBoostPressId = inputPulse.boostPressId;
-            if (this._isBoostReady()) {
-                this._boostElapsed = 0;
-                this._boostCruiseHoldT = this._cruiseT;
-            }
+        }
+        if (shouldStartBoostFromExplicitInput(explicitInputChanged, releaseForBrake)) {
+            this._tryStartBoost();
         }
 
-        if (inputPulse.forwardPressId !== this._lastForwardPressId) {
+        const forwardInputChanged = inputPulse.forwardPressId !== this._lastForwardPressId;
+        if (forwardInputChanged) {
             this._lastForwardPressId = inputPulse.forwardPressId;
             const pressTime = Number(inputPulse.forwardPressTime) || Date.now();
             const doubleTapMs = Math.max(0.01, this.conf.boost.double_tap_t) * 1000;
-            if (pressTime - this._lastForwardPressTime <= doubleTapMs && this._isBoostReady()) {
-                this._boostElapsed = 0;
-                this._boostCruiseHoldT = this._cruiseT;
+            if (shouldStartBoostFromForwardDoubleTap(
+                true,
+                pressTime,
+                this._lastForwardPressTime,
+                doubleTapMs,
+                releaseForBrake,
+            )) {
+                this._tryStartBoost();
             }
             this._lastForwardPressTime = pressTime;
         }
@@ -1341,9 +1358,25 @@ export class HeroMotion {
         return Math.max(0, Math.min(1, Math.min(this._getCruiseK(), speedK)));
     }
 
-    private _isBoostReady() {
+    private _isMotionBoostReady() {
         if (this.conf.boost.requires_cruise_ready !== true) return true;
         return this._getBoostReadyK() >= Math.max(0, Math.min(1, this.conf.boost.ready_k));
+    }
+
+    private _isBoostReady() {
+        return this._isMotionBoostReady()
+            && (this._boostResourceGate?.canStartBoost() ?? true);
+    }
+
+    private _tryStartBoost() {
+        if (!this._isMotionBoostReady()) return false;
+        // Два input pulse могут совпасть в одном проходе. Если запуск уже в t=0,
+        // второй канал считается тем же стартом и не списывает ресурс повторно.
+        if (this._boostElapsed === 0) return true;
+        if (this._boostResourceGate && !this._boostResourceGate.tryStartBoost()) return false;
+        this._boostElapsed = 0;
+        this._boostCruiseHoldT = this._cruiseT;
+        return true;
     }
 
     // Landing Assist больше не гасит горизонтальную скорость: Ctrl/down — это снижение.

@@ -44,7 +44,9 @@
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
+- `Components/WorldTransition/WORLD_TRANSITION_RULES.ru.md` - opt-in owner режимов surface/transition/upper, вертикальный 3D LOD и bounded upper-world proof.
 - `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
+- `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
 - `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.
@@ -69,6 +71,8 @@
 - `SkyBox Speed -> Warp` читает полную XYZ-скорость после `inputScale`: interval задаёт `start..full`, `rise/fall` независимо задают время реакции, а одна effect curve применяется в обоих направлениях. Quick Control показывает runtime/cruise/boost, но не дублирует motion-физику; дорогое изменение `count` фиксируется только после отпускания slider.
 
 ## GUI, config и Tweakpane
+
+- SunFly перечисляет два активных top-level варианта из `saves`: `last.json` является default, `variant.json` — второй вариант; legacy `new.json` сохранён, но явно не входит в активный каталог. `hero_spirit_config_v5` удаляется единым prepare при Load и Export.
 
 - Общие `Loader & transitions`, `Dev Reload` и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. Собственные или корневые копии запрещены.
 - Корневые `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` приходят только из общего Base header action bar. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.

@@ -466,6 +466,59 @@ export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta>
     },
 };
 
+export const BASE_PRESET_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Preset transition",
+        label: "Переход между сохранениями",
+        fieldHelp: false,
+        desc: "Меняет live-ready Project Save внутри уже запущенной сцены. Перед началом строится полный coverage report; при неподдерживаемом поле Auto выполняет обычный reload до любой runtime-мутации.",
+        bullets: [
+            "Continuous числа и цвета смешиваются по общей Bezier-кривой.",
+            "Boolean/enum переключаются один раз на discreteSwitchAt.",
+            "Resolution/count/topology переключаются один раз на rebuildSwitchAt и никогда не интерполируются.",
+            "Storage записывается одной транзакцией только после успешного commit.",
+        ],
+    },
+];
+
+export const BASE_PRESET_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    loadMode: {
+        name: "loadMode",
+        label: "Режим загрузки варианта",
+        desc: "Auto использует live только при полном coverage; Live отказывается вместо частичной сцены; Reload всегда применяет прежний безопасный page reload.",
+    },
+    durationMs: {
+        name: "durationMs",
+        label: "Длительность перехода",
+        desc: "Полное время live-смешивания в миллисекундах. Ноль применяет вариант атомарно в текущем frame.",
+    },
+    discreteSwitchAt: {
+        name: "discreteSwitchAt",
+        label: "Момент on/off и enum",
+        desc: "Нормализованный момент 0..1, когда boolean, string и enum один раз принимают target-значение.",
+    },
+    rebuildSwitchAt: {
+        name: "rebuildSwitchAt",
+        label: "Момент тяжёлого commit",
+        desc: "Нормализованный момент 0..1 для count, resolution, topology и других полей, требующих rebuild.",
+    },
+    guiRefreshHz: {
+        name: "guiRefreshHz",
+        label: "Частота обновления TwinPeek",
+        desc: "Ограничивает refresh GUI во время перехода. Ноль обновляет TwinPeek только после завершения.",
+    },
+    retargetPolicy: {
+        name: "retargetPolicy",
+        label: "Новый вариант во время перехода",
+        desc: "From current начинает новый переход из текущего смешанного состояния; Rollback сначала возвращает исходный вариант.",
+    },
+    manualEditPolicy: {
+        name: "manualEditPolicy",
+        label: "Ручная правка во время перехода",
+        desc: "Accept current отменяет переход и принимает текущую сцену как рабочую; Rollback восстанавливает исходный runtime snapshot.",
+    },
+};
+
 export const BASE_WIND_DISSOLVE_INFO: ConfigDescriptionItem[] = [
     {
         name: "Wind dissolve adapter",
@@ -549,5 +602,32 @@ export const BASE_TOOLS_FIELDS: Record<string, ConfigFieldHelpMeta> = {
         name: "frameMs",
         label: "Время кадра",
         desc: "Сглаженная длительность одного кадра в миллисекундах.",
+    },
+};
+
+export const PROJECT_SAVES_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Project Saves",
+        label: "Варианты настроек",
+        fieldHelp: false,
+        desc: "Показывает JSON-варианты, найденные webpack непосредственно в папке saves активного target. Load заменяет только настройки этого target и перезагружает текущую страницу.",
+        bullets: [
+            "Copy current копирует переносимый snapshot без layout Tweakpane и release-служебных ключей.",
+            "Браузер не может молча создать файл внутри src: вставьте JSON по показанному пути и дождитесь обычной успешной пересборки.",
+            "Если физических файлов нет, 00 · Code defaults очищает только настройки target и возвращает defaults из кода.",
+        ],
+    },
+];
+
+export const PROJECT_SAVES_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    selected: {
+        name: "selected",
+        label: "Выбранный вариант",
+        desc: "Вариант из локальной папки saves, который будет применён кнопкой Load selected.",
+    },
+    current: {
+        name: "current",
+        label: "Загруженный вариант",
+        desc: "Последний вариант, применённый в этой вкладке; ручные изменения после загрузки остаются рабочим состоянием.",
     },
 };

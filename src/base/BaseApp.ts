@@ -22,6 +22,7 @@ import {
     addConfigEnableBinding,
     addConfigFieldHelpOverlay,
     addConfigResetButton,
+    addCustomBezierControl,
     syncConfigDebugToggles,
 } from "./tweakpane/TweakpaneTools";
 import {
@@ -44,6 +45,8 @@ import {
     BASE_LOADER_INFO,
     BASE_PROJECT_TRANSITION_FIELDS,
     BASE_PROJECT_TRANSITION_INFO,
+    BASE_PRESET_TRANSITION_FIELDS,
+    BASE_PRESET_TRANSITION_INFO,
     BASE_RENDER_QUALITY_FIELDS,
     BASE_RENDER_QUALITY_INFO,
     BASE_ROOT_FIELDS,
@@ -83,6 +86,12 @@ import {
     applySoulmineLoaderConfigToDocument,
     createSoulmineLoaderConfig,
 } from "./loader/SoulmineLoaderConfig";
+import {
+    normalizeProjectPresetTransitionConfigInPlace,
+    ProjectPresetTransition,
+    RuntimeConfigRegistry,
+    type RuntimeConfigAdapter,
+} from "./settings/transitions";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
@@ -179,6 +188,17 @@ export class BaseApp {
         renderHeight: 0,
     }
     private _runtimeTools: ProjectRuntimeTools | null = null
+    protected readonly runtimeConfigRegistry = new RuntimeConfigRegistry()
+    private readonly _presetTransition: ProjectPresetTransition
+    private _presetGuiChangeBound = false
+    private _presetTransitionGuiElement: HTMLElement | null = null
+    private readonly _onPresetGuiChange = (event?: { presetKey?: string; target?: { element?: HTMLElement } }) => {
+        const presetKey = String(event?.presetKey || "");
+        if (presetKey.startsWith("__project_save_")) return;
+        const targetElement = event?.target?.element;
+        if (targetElement && this._presetTransitionGuiElement?.contains(targetElement)) return;
+        this._presetTransition.notifyManualEdit();
+    }
     private _releaseVisualViewport: (() => void) | null = null
     private _resizeObserver: ResizeObserver | null = null
     private _resizeFrame = 0
@@ -251,6 +271,22 @@ export class BaseApp {
         this.div_click = param.div_click;
         //@ts-ignore
         this.options = param.options;
+        // Framework loader/timing остаётся состоянием текущего инструмента, а не
+        // художественной частью варианта сцены. Поэтому live load сохраняет Base.
+        this.runtimeConfigRegistry.ignoreStorageKey("base");
+        this._presetTransition = new ProjectPresetTransition({
+            registry: this.runtimeConfigRegistry,
+            getConfig: () => this.options.base.loader?.presetTransition,
+            getCurrentSnapshot: () => this.options.getSaves(),
+            loadTargetSnapshot: (saveId) => this.options.getProjectSaveSnapshot(saveId),
+            commitSnapshot: (saveId, snapshot) => this.options.commitLiveProjectSave(saveId, snapshot),
+            reloadTarget: (saveId) => this.options.loadProjectSave(saveId),
+            confirmLiveLoad: (saveId, coverage) => window.confirm(
+                `Загрузить сохранение «${saveId}» без перезагрузки страницы?\n\n${coverage.summary}\n\n` +
+                "Текущие live-ready настройки сцены будут заменены.",
+            ),
+            onRuntimeChange: (runtime) => this._runtimeTools?.syncPresetTransitionRuntime(runtime),
+        });
         this.touchControlsSettings = new TouchControlsSettings(
             this.options.base.touchControls,
             (config) => {
@@ -352,6 +388,13 @@ export class BaseApp {
 
     dispose() {
         this.enableRender = false;
+        this._presetTransition.dispose();
+        if (this._presetGuiChangeBound) {
+            (this.options.gui as any)?.off?.("change", this._onPresetGuiChange);
+            this._presetGuiChangeBound = false;
+        }
+        this._presetTransitionGuiElement = null;
+        this.runtimeConfigRegistry.clear();
         this._runtimeTools?.dispose();
         this._runtimeTools = null;
         this.flushPendingCameraSave();
@@ -1198,6 +1241,98 @@ export class BaseApp {
             onReset: saveLoader,
             tooltip: "Reset Wind dissolve adapter",
         });
+
+        const presetTransition = loader.presetTransition;
+        const presetTransitionFolder = loaderFolder.addFolder({
+            title: "Preset transition",
+            expanded: false,
+        });
+        this._presetTransitionGuiElement = presetTransitionFolder.element;
+        const savePresetTransition = () => {
+            normalizeProjectPresetTransitionConfigInPlace(presetTransition);
+            saveLoader();
+            (presetTransitionFolder as any).refresh?.();
+        };
+        const presetLoadMode = presetTransitionFolder.addInput(presetTransition, "loadMode", {
+            label: "loadMode",
+            options: {
+                Auto: "auto",
+                Live: "live",
+                Reload: "reload",
+            },
+        }).on("change", savePresetTransition);
+        const presetDuration = presetTransitionFolder.addInput(presetTransition, "durationMs", {
+            label: "durationMs",
+            min: 0,
+            max: 30000,
+            step: 10,
+        }).on("change", savePresetTransition);
+        addCustomBezierControl({
+            folder: presetTransitionFolder,
+            model: presetTransition as unknown as Record<string, any>,
+            curveKey: "easing",
+            presetKey: "easingPreset",
+            labelPreset: "easing preset",
+            labelCurve: "easing curve",
+            onChange: savePresetTransition,
+        });
+        const presetDiscreteAt = presetTransitionFolder.addInput(
+            presetTransition,
+            "discreteSwitchAt",
+            { label: "discreteSwitchAt", min: 0, max: 1, step: 0.01 },
+        ).on("change", savePresetTransition);
+        const presetRebuildAt = presetTransitionFolder.addInput(
+            presetTransition,
+            "rebuildSwitchAt",
+            { label: "rebuildSwitchAt", min: 0, max: 1, step: 0.01 },
+        ).on("change", savePresetTransition);
+        const presetGuiRefresh = presetTransitionFolder.addInput(
+            presetTransition,
+            "guiRefreshHz",
+            { label: "guiRefreshHz", min: 0, max: 30, step: 1 },
+        ).on("change", savePresetTransition);
+        const presetRetarget = presetTransitionFolder.addInput(presetTransition, "retargetPolicy", {
+            label: "retargetPolicy",
+            options: {
+                "From current": "from-current",
+                Rollback: "rollback",
+            },
+        }).on("change", savePresetTransition);
+        const presetManualEdit = presetTransitionFolder.addInput(
+            presetTransition,
+            "manualEditPolicy",
+            {
+                label: "manualEditPolicy",
+                options: {
+                    "Accept current": "accept-current",
+                    Rollback: "rollback",
+                },
+            },
+        ).on("change", savePresetTransition);
+        addConfigDescriptionList({
+            folder: presetTransitionFolder,
+            items: BASE_PRESET_TRANSITION_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: presetTransitionFolder,
+            title: "Переход между Project Save вариантами",
+            fields: [
+                { api: presetLoadMode, ...BASE_PRESET_TRANSITION_FIELDS.loadMode },
+                { api: presetDuration, ...BASE_PRESET_TRANSITION_FIELDS.durationMs },
+                { api: presetDiscreteAt, ...BASE_PRESET_TRANSITION_FIELDS.discreteSwitchAt },
+                { api: presetRebuildAt, ...BASE_PRESET_TRANSITION_FIELDS.rebuildSwitchAt },
+                { api: presetGuiRefresh, ...BASE_PRESET_TRANSITION_FIELDS.guiRefreshHz },
+                { api: presetRetarget, ...BASE_PRESET_TRANSITION_FIELDS.retargetPolicy },
+                { api: presetManualEdit, ...BASE_PRESET_TRANSITION_FIELDS.manualEditPolicy },
+            ],
+        });
+        addConfigResetButton({
+            folder: presetTransitionFolder,
+            target: presetTransition as unknown as Record<string, any>,
+            getDefaults: () => createSoulmineLoaderConfig().presetTransition,
+            onReset: savePresetTransition,
+            tooltip: "Reset Preset transition",
+        });
         addConfigResetButton({
             folder: loaderFolder,
             target: loader as unknown as Record<string, any>,
@@ -1559,6 +1694,10 @@ export class BaseApp {
 
     initGUI() { }
 
+    protected registerRuntimeConfigAdapter(adapter: RuntimeConfigAdapter) {
+        return this.runtimeConfigRegistry.register(adapter);
+    }
+
     outputPass: OutputPass | null = null;
 
     protected syncEffectPassScales() {
@@ -1666,7 +1805,16 @@ export class BaseApp {
             expanded: false,
             fullscreenTarget: this.div_click,
             renderer: this.webGLRenderer,
+            presetTransition: {
+                request: (saveId) => this._presetTransition.request(saveId),
+                runtime: this._presetTransition.runtime,
+            },
         });
+        this._runtimeTools.syncPresetTransitionRuntime(this._presetTransition.runtime);
+        if (!this._presetGuiChangeBound) {
+            (this.options.gui as any)?.on?.("change", this._onPresetGuiChange);
+            this._presetGuiChangeBound = true;
+        }
     }
 
 
@@ -2032,6 +2180,7 @@ export class BaseApp {
                 this.delta = this.timer.getDelta();
             }
             this._runtimeTools?.beginFrame(this.delta);
+            this._presetTransition.update(this.delta);
             this._handTracking?.update(this.delta);
             this.draw(hasAnimationElapsed ? animationElapsed : this.timer.elapsedTime, skipAnimation)
             this._runtimeTools?.endFrame();

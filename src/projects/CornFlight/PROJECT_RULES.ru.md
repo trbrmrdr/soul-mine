@@ -36,7 +36,8 @@
 
 - Не создавать второй runtime специально для лаборатории.
 - Все listeners, DOM-элементы, geometry/material и animation loop должны освобождаться через `dispose()`.
-- Production storage: `Corn-Flight`; lab storage: `Corn-Flight-Lab`.
+- Production storage: `Corn-Flight`; standalone lab storage: `CornFlight-Lab`; `Corn-Flight-Lab` является только legacy alias миграции и не выдаётся за canonical key.
+- Production, standalone Classic/Planetary и Corridor имеют отдельные локальные папки `saves` и общий Project Save Catalog из `src/base/settings`; пустой каталог использует `00 · Code defaults`.
 - Новые GUI-группы оформлять по `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
 - Production и обе лаборатории получают `AUTO/LOCKED`, `FPS`, Copy Project JSON, общий `↺` и иерархический Debug Contract из `BaseApp`; собственные header actions, performance overlay/state, reload/clipboard state и mirror debug mask запрещены.
 - Palette содержит готовые `Default / Neon / Night / Vintage`; ручное изменение цвета переводит палитру в `Custom`.

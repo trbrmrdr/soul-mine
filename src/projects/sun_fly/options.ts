@@ -8,6 +8,11 @@ import SS from '../../helper/SS_localStorage';
 import { PI_HALF } from '../../helper/Math';
 import { conf_many } from './config';
 import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
+import {
+	loadSunFlyProjectSaveCatalog,
+	prepareSunFlyProjectSaveSnapshot,
+	SUN_FLY_SAVE_DIRECTORY,
+} from './saves/ProjectSaveCatalog';
 
 
 
@@ -15,16 +20,9 @@ export default class options extends BaseOptions {
 	static name_versiones = 'sl 3.4'
 	static display_name_versiones = 'SL 3.3'
 	static mainKey = "Sun-Flay";
-	static projectDefaultsLoader = () => {
-		const loaded = require('./saves/last.json');
-		const defaults = { ...(loaded?.default ?? loaded) };
-		// HeroSpirit хранит канонические defaults в HeroSpiritConfig. LastJSON
-		// остаётся проектным snapshot, но больше не подменяет свежий/reset seed
-		// этой системы значениями конкретной пользовательской сессии.
-		delete defaults.hero_spirit_config_v5;
-		return defaults;
-	};
-	static projectSettingsFilePath = "src/projects/sun_fly/saves/last.json";
+	static projectSaveCatalogLoader = loadSunFlyProjectSaveCatalog;
+	static projectSaveDirectoryPath = SUN_FLY_SAVE_DIRECTORY;
+	static projectSaveSnapshotPrepare = prepareSunFlyProjectSaveSnapshot;
 
 
 	static base = {
@@ -161,7 +159,6 @@ export default class options extends BaseOptions {
 			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
 			// this.writeLocalStorage(require('./saves/light.json'));
 			// this.writeLocalStorage(require('./saves/dark.json'));
-			this.seedBundledProjectDefaults();
 		})
 
 		this.useCharacterConfig(characterId);

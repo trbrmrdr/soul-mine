@@ -1,6 +1,14 @@
 import { Vector3 } from "three";
 import BaseOptions from "../../base/BaseOptions";
 import { plugins } from "../../../libs-extend/plugin-essentials-main/src";
+import {
+    CORN_FLIGHT_SAVE_DIRECTORY,
+    loadCornFlightProjectSaveCatalog,
+} from "./saves/ProjectSaveCatalog";
+import {
+    CORN_FLIGHT_LAB_SAVE_DIRECTORY,
+    loadCornFlightLabProjectSaveCatalog,
+} from "./Labs/CornFlightLab/saves/ProjectSaveCatalog";
 
 export const createCornFlightBaseOptions = () => ({
     hasOrthographicCamera: false,
@@ -52,7 +60,8 @@ export default class CornFlightOptions extends BaseOptions {
     static name_versiones = "flight there 0.1";
     static display_name_versiones = "Полёт туда";
     static mainKey = "Corn-Flight";
-    static projectSettingsFilePath = "src/projects/CornFlight/saves/last.json";
+    static projectSaveCatalogLoader = loadCornFlightProjectSaveCatalog;
+    static projectSaveDirectoryPath = CORN_FLIGHT_SAVE_DIRECTORY;
     static _inited = false;
     static base: any = createCornFlightBaseOptions();
 
@@ -70,7 +79,8 @@ export class CornFlightLabOptions extends BaseOptions {
     static display_name_versiones = "Полёт туда · Lab";
     // Lab storage must not be a child prefix of the production namespace.
     static mainKey = "CornFlight-Lab";
-    static projectSettingsFilePath = "src/projects/CornFlight/saves/lab.json";
+    static projectSaveCatalogLoader = loadCornFlightLabProjectSaveCatalog;
+    static projectSaveDirectoryPath = CORN_FLIGHT_LAB_SAVE_DIRECTORY;
     static projectStorageNamespaces = ["Corn-Flight-Lab"];
     static _inited = false;
     static base: any = createCornFlightBaseOptions();

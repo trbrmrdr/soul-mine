@@ -30,6 +30,9 @@
 - Это нормальный lab-инструмент: кнопка применяет patch, GUI refresh и обычный `options.Set(...)`.
 - Выносить presets в отдельный файл нужно только когда набор стабилен и реально переиспользуется несколькими объектами.
 - Для переноса результата использовать общий `Base → Tools`: `Copy project JSON` копирует lab JSON, дополнительные кнопки копируют Object config.
+- Каждая лаборатория хранит физические варианты непосредственно в собственной `Labs/<LabName>/saves`; центральные `sun_fly/saves/lab_*.json` запрещены.
+- Локальный build-time `ProjectSaveCatalog.ts` перечисляет JSON этой папки. Если JSON нет, `Base → Tools → Saves` показывает виртуальный `00 · Code defaults`.
+- Четыре текущие standalone LabApp используют фактический shared production `options`, поэтому до `options.init()` обязаны установить свой catalog descriptor вместе с lab `mainKey`; настройка только неиспользуемого `*LabOptions.ts` не считается подключением runtime.
 
 ## FPS и runtime monitors
 

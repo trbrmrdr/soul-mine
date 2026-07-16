@@ -57,10 +57,13 @@ import {
 } from './Components/QuickControls/SunFlyQuickControlNavigation';
 import WorldWind, { type WorldWindResolvedState } from './Components/WorldWind/WorldWind';
 import GameHudRoot from '../../base/input/GameHudRoot';
+import { ColorEnergySystem } from './Components/ColorEnergy/ColorEnergySystem';
+import { WorldTransitionSystem } from './Components/WorldTransition/WorldTransitionSystem';
 import {
 	DevelopmentCameraController,
 	type DevelopmentCameraActor,
 } from '../../base/camera/DevelopmentCameraController';
+import { registerSunFlyPresetAdapters } from './RuntimeConfig/SunFlyPresetAdapters';
 
 const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
 const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
@@ -109,6 +112,7 @@ export default class SunFlyApp extends BaseApp {
 	private _releaseHudTweakpaneObstacle: (() => void) | null = null;
 	private _releaseHudDebugMapObstacle: (() => void) | null = null;
 	private readonly _quickControlTargetDisposers: Array<() => void> = [];
+	private _disposePresetAdapters: (() => void) | null = null;
 	private _windDebugMapDispose: (() => void) | null = null;
 	private readonly _windDebugSourceDisposers: Array<() => void> = [];
 	private readonly _cloudWorldWindState: WorldWindResolvedState = {
@@ -178,6 +182,8 @@ export default class SunFlyApp extends BaseApp {
 	grass: Grass | null;
 	worldVisualLab: WorldVisualLab | null;
 	worldWind: WorldWind | null;
+	colorEnergy: ColorEnergySystem | null = null;
+	worldTransition: WorldTransitionSystem | null = null;
 
 
 
@@ -264,9 +270,29 @@ export default class SunFlyApp extends BaseApp {
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
+			if (this.worldField && this.grass && this.hero) {
+				this.colorEnergy = new ColorEnergySystem({
+					worldField: this.worldField,
+					grass: this.grass,
+					hero: this.hero,
+					worldWind: this.worldWind,
+					hud: this._gameHudRoot,
+				});
+				this.hero.setBoostResourceGate(this.colorEnergy.boostResourceGate);
+				this.mainGroup.add(this.colorEnergy);
+			}
+			if (this.worldField) {
+				this.worldTransition = new WorldTransitionSystem(this.worldField);
+				this.mainGroup.add(this.worldTransition);
+			}
 
 		} catch (ex) {
-			this.hero?.dispose?.();
+				this.worldTransition?.dispose();
+				this.worldTransition = null;
+				this.hero?.setBoostResourceGate(null);
+				this.colorEnergy?.dispose();
+				this.colorEnergy = null;
+				this.hero?.dispose?.();
 				this._releaseHudTweakpaneObstacle?.();
 				this._releaseHudTweakpaneObstacle = null;
 				this._releaseHudDebugMapObstacle?.();
@@ -367,6 +393,15 @@ export default class SunFlyApp extends BaseApp {
 			effects: () => this._postEffects,
 		});
 		this._quickControls = new SunFlyQuickControls(this._featureRegistry, this._gameHudRoot);
+		if (this.grass && this.cloudField && this.hero && this._postEffects) {
+			this._disposePresetAdapters = registerSunFlyPresetAdapters({
+				grass: this.grass,
+				cloudField: this.cloudField,
+				hero: this.hero,
+				postEffects: this._postEffects,
+				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
+			});
+		}
 
 
 
@@ -778,6 +813,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
+		this._disposePresetAdapters?.();
+		this._disposePresetAdapters = null;
 		this._syncXrHeroCameraMode(false);
 		this._unbindHeroCameraDevelopmentInput();
 		this.hero?.setCameraDevelopmentObserverCompositionHandler(null);
@@ -810,21 +847,26 @@ export default class SunFlyApp extends BaseApp {
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
+		this.hero?.setBoostResourceGate(null);
+		this.colorEnergy?.dispose();
+		this.colorEnergy = null;
+		this.worldTransition?.dispose();
+		this.worldTransition = null;
 		this.hero?.dispose?.();
 			this._releaseHudTweakpaneObstacle?.();
 			this._releaseHudTweakpaneObstacle = null;
-			this._releaseHudDebugMapObstacle?.();
-			this._releaseHudDebugMapObstacle = null;
-			this._gameHudRoot?.dispose();
-		this._gameHudRoot = null;
-		this.heroSpirit?.dispose?.();
-		this.morph_mesh?.dispose?.();
-		this.worldFieldDebug?.dispose?.();
+				this._releaseHudDebugMapObstacle?.();
+				this._releaseHudDebugMapObstacle = null;
+			this.heroSpirit?.dispose?.();
+			this.morph_mesh?.dispose?.();
+			this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
-		this.particle?.dispose?.();
-		this.particle2?.dispose?.();
-		this.grass?.dispose?.();
-		this.skyBox?.dispose?.();
+			this.particle?.dispose?.();
+			this.particle2?.dispose?.();
+			this.grass?.dispose?.();
+			this._gameHudRoot?.dispose();
+			this._gameHudRoot = null;
+			this.skyBox?.dispose?.();
 		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
 		this.worldWind?.dispose?.();
@@ -850,6 +892,12 @@ export default class SunFlyApp extends BaseApp {
 
 	override initGUI() {
 		this._initLabsGUI();
+		const gameplayFolder = this.options.gui.addFolder({
+			title: "Gameplay",
+			expanded: false,
+		});
+		this.colorEnergy?.initGUI(gameplayFolder);
+		this.worldTransition?.initGUI(gameplayFolder);
 
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
@@ -1632,6 +1680,7 @@ export default class SunFlyApp extends BaseApp {
 		// Трава получает ту же фактическую камеру, которой рисуется кадр. Это
 		// важно для hero/debug/XR режимов и не зависит от позиции героя. Если
 		// открыт player preview, culling считается по нему, а не по orbit-observer.
+		this.colorEnergy?.prepareGrassFrame();
 		this.grass?.update(
 			this.webGLRenderer,
 			frameDelta,
@@ -1641,6 +1690,8 @@ export default class SunFlyApp extends BaseApp {
 			optimizationCamera,
 			this.worldWind,
 		);
+		this.colorEnergy?.update(frameDelta, frameElapsed);
+		if (this.hero) this.worldTransition?.update(frameDelta, this.hero.posHero);
 
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);

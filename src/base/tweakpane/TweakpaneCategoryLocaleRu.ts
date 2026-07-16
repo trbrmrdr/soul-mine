@@ -166,6 +166,7 @@ const CATEGORY_PHRASES_RU: Record<string, string> = {
     procedural_pose: "Процедурная поза",
     preview: "Просмотр",
     project_transition: "Переход между проектами",
+    preset_transition: "Переход между сохранениями",
     reference_cells: "Эталонные ячейки",
     reference_look: "Эталонный вид",
     render_budget: "Бюджет рендера",

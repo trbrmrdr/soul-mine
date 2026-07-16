@@ -11,6 +11,10 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding,
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
+    HERO_LAB_SAVE_DIRECTORY,
+    loadHeroLabProjectSaveCatalog,
+} from "./saves/ProjectSaveCatalog";
+import {
     HERO_LAB_ASSETS,
     HeroLabAssetProfile,
     HeroLabConfig,
@@ -323,6 +327,10 @@ export class HeroLabApp {
 
     private _configureOptions() {
         options.disposeGui();
+        options.configureProjectSaveTarget({
+            catalogLoader: loadHeroLabProjectSaveCatalog,
+            directoryPath: HERO_LAB_SAVE_DIRECTORY,
+        });
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.display_name_versiones = "Hero Lab";

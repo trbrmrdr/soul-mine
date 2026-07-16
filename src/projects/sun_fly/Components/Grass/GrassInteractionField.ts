@@ -19,6 +19,11 @@ import {
 import type { GrassInteractionState } from "../Hero/Hero";
 import type { WorldField } from "../WorldField/WorldField";
 import type { GrassTrailConfig, GrassTrailPreviewMode } from "./GrassTrailConfig";
+import {
+    GrassExtractionEventBuffer,
+    shouldEmitGrassExtraction,
+    type GrassExtractionEventBatch,
+} from "./GrassExtractionEvents";
 
 
 type TrailChunkState = {
@@ -341,6 +346,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _lastPulseFadeTime = 0.85;
     private _lastCloseTime = 3.5;
     private readonly _pulseSeeds: number[] = [];
+    private readonly _extractionEvents = new GrassExtractionEventBuffer();
+    private _extractionEventsEnabled = false;
+    private _extractionThreshold = 0.18;
     readonly debugState: TrailDebugState = {
         speed: 0,
         speed_blend: 0,
@@ -434,6 +442,22 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return this._pulseSeeds;
     }
 
+    getExtractionEvents(): GrassExtractionEventBatch {
+        return this._extractionEvents;
+    }
+
+    setExtractionEventState(
+        enabled: boolean,
+        threshold: number,
+        colorR: number,
+        colorG: number,
+        colorB: number,
+    ) {
+        this._extractionEventsEnabled = enabled === true;
+        this._extractionThreshold = clamp01(Number(threshold) || 0);
+        this._extractionEvents.beginFrame(colorR, colorG, colorB);
+    }
+
     getDebugSnapshot(): GrassInteractionDebugSnapshot | null {
         if (!this._debugMapEnabled || !this._trailTextureData || !this._windowCenterField) return null;
         return {
@@ -504,6 +528,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._heightMeterRoot.visible = false;
         this._trailChunks.clear();
         this._pulseSeeds.length = 0;
+        this._extractionEvents.beginFrame(
+            this._extractionEvents.colorR,
+            this._extractionEvents.colorG,
+            this._extractionEvents.colorB,
+        );
         this._debugMapEnabled = false;
         this._lastPulseEnabled = false;
         this._trailTexture = this._emptyTexture;
@@ -949,7 +978,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 if (stamp <= EPS) continue;
                 this.debugState.stamp_force = Math.max(this.debugState.stamp_force, stamp);
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
-                this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, isStaticHold, delta, elapsed, interactionConfig);
+                this._applyStampToPixel(
+                    chunk.data,
+                    dataIndex,
+                    fieldX,
+                    fieldZ,
+                    chunk.px * chunk.px,
+                    stamp,
+                    sample.dirX,
+                    sample.dirY,
+                    isStaticHold,
+                    delta,
+                    elapsed,
+                    interactionConfig,
+                );
                 touched = true;
             }
         }
@@ -1064,6 +1106,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _applyStampToPixel(
         data: Float32Array,
         index: number,
+        fieldX: number,
+        fieldZ: number,
+        cellArea: number,
         stamp: number,
         stampDirX: number,
         stampDirY: number,
@@ -1089,6 +1134,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const additiveTarget = clamp01(holdTarget + stamp * revisitBlend);
         const targetPeak = Math.max(holdTarget, additiveTarget);
         const nextPeak = approachValue(prevStrength, targetPeak, interactionConfig.open, Math.max(0.0, delta));
+
+        if (this._extractionEventsEnabled && shouldEmitGrassExtraction(
+            prevStrength,
+            nextPeak,
+            this._extractionThreshold,
+        )) {
+            // Вес площади сохраняет близкий extracted amount при смене
+            // разрешения interaction texture.
+            this._extractionEvents.push(fieldX, fieldZ, Math.max(0, cellArea) * nextPeak);
+        }
 
         let nextDirX = stampDirX;
         let nextDirY = stampDirY;

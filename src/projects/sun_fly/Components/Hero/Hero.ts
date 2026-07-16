@@ -23,6 +23,7 @@ import {
     HeroMotionAnimationState,
     HeroMotionDebugVector,
     HeroMotionHudState,
+    HeroBoostResourceGate,
 } from "./HeroMotionTypes";
 import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
 import {
@@ -351,6 +352,7 @@ export class Hero extends BaseHero {
         this._touchControls = null;
         this._heroMotionHud?.dispose();
         this._heroMotionHud = null;
+        this._heroMotion.setBoostResourceGate(null);
         this._heroAutoMotion.disposeQuickControlTargets();
         this._heroMotion.disposeQuickControlTargets();
         this._disposeLightQuickControlTarget?.();
@@ -847,6 +849,16 @@ export class Hero extends BaseHero {
         return this._applyActorInteractionState(state);
     }
 
+    getEnergyCollectionAnchor(out: Vector3 = new Vector3()) {
+        const bounds = this._actorProfile.bounds;
+        const centerHeight = Math.max(0.05, bounds.center.y, bounds.height * 0.45);
+        return out.copy(this.posHero).addScaledVector(this._heroMotion.surfaceUp, centerHeight);
+    }
+
+    setBoostResourceGate(gate: HeroBoostResourceGate | null) {
+        this._heroMotion.setBoostResourceGate(gate);
+    }
+
     private _getActorResolvedRadius() {
         return Math.max(0.001, this._actorProfile.bounds.radius * this._actorProfile.interaction.radiusScale);
     }
@@ -1029,6 +1041,13 @@ export class Hero extends BaseHero {
 
     getCameraDebugPreviewCamera() {
         return this._heroCamera.getDebugPreviewCamera();
+    }
+
+    applyRuntimeCameraConfig() {
+        this._heroCamera.refresh({
+            save: false,
+            resetCollision: false,
+        });
     }
 
     getCameraRuntimeMode(): HeroCameraRuntimeMode {

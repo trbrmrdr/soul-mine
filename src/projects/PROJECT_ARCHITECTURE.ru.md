@@ -29,7 +29,7 @@ Multisite launcher не импортирует приложения напрям
 6. Проверить, что `storageKey` совпадает с реальным `BaseOptions.mainKey`; старые ключи объявляются migration aliases владельца, а не основным ключом target.
 7. Добавить `dev:<id>` и `build:<id>` в существующие смысловые блоки `package.json`, production webpack-конфиг и `build:projects`. Fake scripts ради комментариев не использовать.
 8. Для публикуемого bundle добавить output/inputs в `scripts/dev-control/release-builds.json`; browser action отдельно включить в жёсткий whitelist.
-9. Настроить `BaseOptions`, render lifecycle, штатный `projectDefaultsLoader` либо code defaults и классифицировать загрузки как critical/background.
+9. Настроить `BaseOptions`, render lifecycle, локальный Project Save Catalog с физическим либо виртуальным code default и классифицировать загрузки как critical/background.
 10. Выполнить `npm run dev:validate`, standalone production build и browser-проверку уже запущенного target: первый управляемый кадр, loader compact, blur/hidden, reload `AUTO/LOCKED`, launcher snapshot/fade и повторный вход после обновления bundle.
 
 Поля launcher manifest `project-manifest.json`:
@@ -67,7 +67,7 @@ Dev Control отдельно рассчитывает свежесть release o
 6. Использовать `BaseApp`; обоснованное исключение подключает общий `PageRenderLifecycleController`.
 7. До лабораторного bundle подключить в standalone HTML `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`. Для parse/GPU/собственных очередей, не представленных `fetch`/XHR, использовать публичный `SoulmineLoader.backgroundStart/backgroundDone`.
 8. Выполнить `npm run dev:validate`, проверить видимую и доступную сцену под начальным loader, переход бесконечности наверх после первого отображения, число фоновых загрузок, остановку рендера при blur/hidden и запуск через Dev Control.
-9. Если лаборатория имеет штатный JSON, задать `projectDefaultsLoader` на существующий файл и `projectSettingsFilePath` на тот же путь. Если файла ещё нет, оставить code defaults; путь будущего save не считается существующим seed.
+9. Создать локальную `saves/ProjectSaveCatalog.ts`: существующий JSON становится физическим default, а пустая папка получает виртуальный code default. Compatibility-поля `projectDefaultsLoader/projectSettingsFilePath` не являются новым источником каталога.
 10. Если лаборатория публикуется, добавить её release output/inputs и безопасную aggregate/per-lab build action в Dev Control; лабораторный bundle не считается автоматически покрытым `build:projects`.
 11. Для сложной лаборатории создать собственный rules/readme или явно сослаться на `LAB_RUNTIME.md` проекта и перечислить только её отличия.
 

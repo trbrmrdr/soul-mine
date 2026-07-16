@@ -189,6 +189,15 @@ export type HeroMotionHudState = {
     };
 };
 
+/**
+ * Опциональный boost-ресурс принадлежит gameplay. HeroMotion остаётся
+ * единственным launcher, оба input-пути используют атомарный tryStartBoost.
+ */
+export type HeroBoostResourceGate = {
+    canStartBoost(): boolean;
+    tryStartBoost(): boolean;
+};
+
 export type HeroMotionRange = {
     min: number;
     max: number;

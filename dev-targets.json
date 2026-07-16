@@ -23,7 +23,7 @@
     "output": "projects/sun-fly/sun-fly-lab.js",
     "html": "public/labs/sun-fly/index.html",
     "webpackConfig": "webpack/webpack.project-dev.js",
-    "storageKey": "Sun-Flye",
+    "storageKey": "Sun-Flay",
     "port": 3379,
     "openUrls": ["http://localhost:3379/labs/sun-fly/"],
     "command": ["npm", "run", "dev:sun-fly"]
@@ -38,7 +38,7 @@
     "output": "projects/corn-flight/corn-flight-lab.js",
     "html": "public/labs/corn-flight/index.html",
     "webpackConfig": "webpack/webpack.project-dev.js",
-    "storageKey": "Corn-Flight-Lab",
+    "storageKey": "CornFlight-Lab",
     "port": 3336,
     "openUrls": [
       "http://localhost:3336/labs/corn-flight/?variant=classic",

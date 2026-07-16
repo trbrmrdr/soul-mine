@@ -41,6 +41,10 @@ import {
     INTRO_SCENE_INFO,
 } from "./IntroLabGuiMeta";
 import { createIntroCharacterPose } from "./IntroCharacterPose";
+import {
+    INTRO_LAB_SAVE_DIRECTORY,
+    loadIntroLabProjectSaveCatalog,
+} from "./saves/ProjectSaveCatalog";
 import { resolveIntroCharacterMount } from "./IntroCharacterMountResolver";
 import { IntroCharacterTargetSampler, IntroTargetSet } from "./IntroCharacterTargetSampler";
 import { IntroModelReveal } from "./IntroModelReveal";
@@ -214,6 +218,10 @@ export class IntroLabApp {
 
     private _configureOptions() {
         options.disposeGui();
+        options.configureProjectSaveTarget({
+            catalogLoader: loadIntroLabProjectSaveCatalog,
+            directoryPath: INTRO_LAB_SAVE_DIRECTORY,
+        });
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.characterConfigId = null;

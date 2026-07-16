@@ -29,6 +29,10 @@ import {
     SUN_FLYE_BIRD_CLOUD_FIELD_CONFIG,
     SUN_FLYE_BIRD_WORLD_CHUNK_CONFIG,
 } from "./SkyLayersLabSeeds";
+import {
+    loadSkyLayersLabProjectSaveCatalog,
+    SKY_LAYERS_LAB_SAVE_DIRECTORY,
+} from "./saves/ProjectSaveCatalog";
 
 const LAB_STORAGE_KEY = "Sun-Flye-SkyLayersLab";
 const LAB_VERSION = "cloud field sky lab 0.4";
@@ -208,6 +212,10 @@ export class SkyLayersLabApp {
 
     private _configureOptions() {
         options.disposeGui();
+        options.configureProjectSaveTarget({
+            catalogLoader: loadSkyLayersLabProjectSaveCatalog,
+            directoryPath: SKY_LAYERS_LAB_SAVE_DIRECTORY,
+        });
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.characterConfigId = null;
