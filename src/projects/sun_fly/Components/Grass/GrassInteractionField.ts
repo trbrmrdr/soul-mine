@@ -977,6 +977,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
 
         const sharedPressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
+        const footprintRadius = Math.max(0.001, Number(interactionConfig.radius) || 0.001);
+        const footprintSoftness = Math.max(0.001, Number(interactionConfig.softness) || 0.001);
+        const footprintReactHeight = Math.max(0.001, Number(interactionConfig.react_height) || 0.001);
         const actorRadius = Math.max(0.001, Number(interactionState.radius) || 0.001);
         const actorSoftness = Math.max(0.0001, Number(interactionState.softness) || actorRadius * 0.35);
         const actorPressureRaw = Number(interactionState.pressure);
@@ -989,21 +992,21 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const heightScale = Number.isFinite(heightScaleRaw) ? Math.max(0.01, heightScaleRaw) : 1.0;
         const pressureGain = Number.isFinite(pressureGainRaw) ? Math.max(0.0, pressureGainRaw) : 1.0;
         const softnessScale = Number.isFinite(softnessScaleRaw) ? Math.max(0.01, softnessScaleRaw) : 1.0;
-        const actorHeight = Math.max(0.001, Number(interactionState.height) || 0.001)
-            * heightScale;
+        const actorHeightRaw = Math.max(0.001, Number(interactionState.height) || 0.001);
+        const actorHeight = actorHeightRaw * heightScale;
         const actorBottomHeight = Math.max(
             0.0,
             Number(interactionState.bottomHeightAboveSurface ?? interactionState.heightAboveSurface) || 0.0,
         );
         const grassReactHeight = Math.max(
             0.001,
-            Math.max(Number(grassHeight) || 0.0, actorHeight),
+            Math.max(Number(grassHeight) || 0.0, footprintReactHeight, actorHeightRaw) * heightScale,
         );
         const heightOverlap = grassReactHeight - actorBottomHeight;
         const heightFactor = heightReactFactor(actorBottomHeight, grassReactHeight);
         const runtime = {
-            radius: Math.max(0.001, actorRadius * radiusScale),
-            softness: Math.max(0.0001, actorSoftness * softnessScale),
+            radius: Math.max(0.001, Math.max(footprintRadius, actorRadius) * radiusScale),
+            softness: Math.max(0.0001, Math.max(footprintSoftness, actorSoftness) * softnessScale),
             pressure: Math.max(
                 0.0,
                 sharedPressure * pressureGain * actorPressure,

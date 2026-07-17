@@ -305,11 +305,21 @@ class BtnProj {
                 captureFrameAndPause: async (reason: string) => {
                     const application = this.application;
                     if (!application) throw new Error(`Project is not active: ${this.name}`);
-                    const capture = await application.captureNextRenderFrameAndPause(
-                        reason,
-                        (canvas) => launcherRuntime.captureCanvas(canvas),
-                    );
-                    return { snapshot: capture.value, release: capture.release };
+                    if (typeof application.captureNextRenderFrameAndPause === "function") {
+                        const capture = await application.captureNextRenderFrameAndPause(
+                            reason,
+                            (canvas) => launcherRuntime.captureCanvas(canvas),
+                        );
+                        return { snapshot: capture.value, release: capture.release };
+                    }
+                    // Совместимость с ещё не пересобранным project bundle: после
+                    // двух paint берём canvas без pause. Следующая WATCH BUILD
+                    // автоматически заменит этот путь полноценным BaseApp lease.
+                    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+                    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+                    const canvas = this.canvas;
+                    if (!canvas) throw new Error(`Project canvas is unavailable: ${this.name}`);
+                    return { snapshot: launcherRuntime.captureCanvas(canvas), release: () => undefined };
                 },
                 relaunch: (request: LauncherProjectRelaunchRequest) => this.start({
                     relaunch: true,
@@ -318,7 +328,11 @@ class BtnProj {
             });
 
             window.setTimeout(() => {
-                if (localSwitchToken !== switchToken || curr !== this) return;
+                if (localSwitchToken !== switchToken || curr !== this) {
+                    this.proc = false;
+                    resolveReady(false);
+                    return;
+                }
 
                 if (this.proc && !hasLoaderSignal) {
                     this.proc = false;
@@ -426,6 +440,9 @@ function updateProjectLoader(view: ProjectLoaderView) {
         const progress = Math.max(0, Math.min(1, Number(view.progress) || 0));
         const percent = Math.round(progress * 1000) / 10;
         elements.progress.style.strokeDasharray = `${percent} ${Math.max(0.01, 100 - percent)}`;
+        elements.progress.style.strokeDashoffset = progress >= 0.999
+            ? "0"
+            : String(-percent * 0.35);
         elements.progress.ownerSVGElement?.setAttribute("aria-valuenow", String(Math.round(percent)));
         elements.root?.classList.toggle("loader-complete", progress >= 0.999);
     }

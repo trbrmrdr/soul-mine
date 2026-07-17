@@ -1,6 +1,7 @@
 import type { FolderApi } from "tweakpane";
 
 import {
+    addConfigEnableBinding,
     addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigResetButton,
@@ -10,6 +11,7 @@ import {
     type DebugLegendItem,
     type MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import {
     addChunkWindowBandGui,
     type ChunkWindowBandDefinition,
@@ -38,8 +40,25 @@ export type ChunkLayerSection = {
     title: string;
     fields: readonly ChunkLayerField[];
     curves?: readonly ChunkLayerCurveField[];
+    info?: readonly ConfigDescriptionItem[];
+    monitors?: {
+        model: Record<string, any>;
+        items: readonly MonitorListItem[];
+    };
+    reset?: ChunkLayerReset;
+    headerEnableFieldId?: string;
     advanced?: boolean;
     foldable?: boolean;
+};
+
+export type ChunkLayerMountOptions = {
+    includeEnabled?: boolean;
+};
+
+export type ChunkLayerMountedTarget = {
+    binding: any;
+    mount: FolderApi;
+    ancestors: FolderApi[];
 };
 
 export type ChunkLayerCurveField = {
@@ -112,6 +131,7 @@ export type ChunkLayerSnapshot = {
         step?: number;
         options?: Record<string, string | number | boolean>;
         disabled: boolean;
+        description?: string;
     }>;
 };
 
@@ -123,12 +143,14 @@ export type ChunkLayerSnapshot = {
 export class ChunkLayerControl {
     readonly definition: ChunkLayerDefinition;
     private readonly _refreshers = new Set<() => void>();
+    private readonly _mountedFieldBindings = new Map<string, any>();
+    private readonly _mountedTargets = new Map<string, ChunkLayerMountedTarget[]>();
 
     constructor(definition: ChunkLayerDefinition) {
         this.definition = definition;
     }
 
-    mount(folder: FolderApi) {
+    mount(folder: FolderApi, options: ChunkLayerMountOptions = {}) {
         const definition = this.definition;
         addConfigDescriptionList({
             folder,
@@ -136,6 +158,7 @@ export class ChunkLayerControl {
             items: definition.info,
             model: definition.monitors?.model,
             monitors: definition.monitors?.items,
+            lazyMonitors: true,
         });
         addConfigDebugToggle({
             folder,
@@ -161,7 +184,9 @@ export class ChunkLayerControl {
         });
 
         addLabeledSectionBlade({ folder, title: "Layer Status (Статус слоя)", accent: definition.accent });
-        this._addField(folder, definition.enabled);
+        if (options.includeEnabled !== false) {
+            this._addField(folder, definition.enabled, folder, []);
+        }
         folder.addMonitor({ source: definition.distributionSource }, "source", {
             label: "Distribution Source (Источник)",
             readonly: true,
@@ -173,17 +198,22 @@ export class ChunkLayerControl {
                 title: "Debug Display (Отладочное отображение)",
                 accent: definition.accent,
             });
-            this._addField(folder, definition.debug.heightOffset);
+            this._addField(folder, definition.debug.heightOffset, folder, []);
         }
 
         if (definition.bands.length > 0) {
             addLabeledSectionBlade({ folder, title: "Window Bands (Зоны окна)", accent: definition.accent });
-            const bands = addChunkWindowBandGui(folder, this._resolveBandDimensions(definition.bands));
+            const resolvedBands = this._resolveBandDimensions(definition.bands);
+            const bands = addChunkWindowBandGui(folder, resolvedBands);
+            resolvedBands.forEach((band, index) => {
+                const binding = bands.bindings[index];
+                if (binding) this._storeMountedTarget(`window:${band.band}`, binding, folder, []);
+            });
             this._refreshers.add(bands.refresh);
         }
 
         definition.sections?.filter((section) => !section.advanced).forEach((section) => {
-            this._addSection(folder, section, definition.accent);
+            this._addSection(folder, section, definition.accent, folder, []);
         });
 
         const advancedSections = definition.sections?.filter((section) => section.advanced) ?? [];
@@ -191,10 +221,26 @@ export class ChunkLayerControl {
             const advanced = folder.addFolder({ title: "Advanced (Дополнительно)", expanded: false });
             if ((definition.advancedBands?.length ?? 0) > 0) {
                 addLabeledSectionBlade({ folder: advanced, title: "Preload Window (Предзагрузка)", accent: definition.accent });
-                const bands = addChunkWindowBandGui(advanced, this._resolveBandDimensions(definition.advancedBands!));
+                const resolvedBands = this._resolveBandDimensions(definition.advancedBands!);
+                const bands = addChunkWindowBandGui(advanced, resolvedBands);
+                resolvedBands.forEach((band, index) => {
+                    const binding = bands.bindings[index];
+                    if (binding) this._storeMountedTarget(
+                        `window:${band.band}`,
+                        binding,
+                        folder,
+                        [advanced],
+                    );
+                });
                 this._refreshers.add(bands.refresh);
             }
-            advancedSections.forEach((section) => this._addSection(advanced, section, definition.accent));
+            advancedSections.forEach((section) => this._addSection(
+                advanced,
+                section,
+                definition.accent,
+                folder,
+                [advanced],
+            ));
         }
 
         this.refresh();
@@ -223,6 +269,9 @@ export class ChunkLayerControl {
             if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
                 values[field.id] = value;
                 if (field.quick) {
+                    const description = section.info?.find(item => (
+                        item.name === field.id || item.name === field.key
+                    ))?.desc;
                     quickFields.push({
                         id: field.id,
                         label: field.label,
@@ -233,6 +282,7 @@ export class ChunkLayerControl {
                         step: field.step,
                         options: field.options,
                         disabled: field.disabled?.() === true,
+                        description,
                     });
                 }
             }
@@ -289,6 +339,26 @@ export class ChunkLayerControl {
         return true;
     }
 
+    /** Returns the latest real Tweakpane binding for precise Quick navigation. */
+    getMountedFieldBinding(fieldId: string, mount?: FolderApi) {
+        return this.getMountedFieldTarget(fieldId, mount)?.binding
+            ?? this._mountedFieldBindings.get(fieldId)
+            ?? null;
+    }
+
+    getMountedFieldTarget(fieldId: string, mount?: FolderApi): ChunkLayerMountedTarget | null {
+        const targets = this._mountedTargets.get(fieldId) ?? [];
+        for (let index = targets.length - 1; index >= 0; index--) {
+            const target = targets[index];
+            if (!mount || target.mount === mount) return target;
+        }
+        return null;
+    }
+
+    getMountedWindowTarget(band: string, mount?: FolderApi) {
+        return this.getMountedFieldTarget(`window:${band}`, mount);
+    }
+
     refresh() {
         this._refreshers.forEach((refresh) => refresh());
     }
@@ -308,12 +378,93 @@ export class ChunkLayerControl {
             : band);
     }
 
-    private _addSection(folder: FolderApi, section: ChunkLayerSection, accent: string) {
-        const host = section.foldable || section.fields.length + (section.curves?.length ?? 0) >= 4
+    private _addSection(
+        folder: FolderApi,
+        section: ChunkLayerSection,
+        accent: string,
+        mount: FolderApi,
+        parentAncestors: FolderApi[],
+    ) {
+        const hasFolder = section.foldable
+            || section.fields.length + (section.curves?.length ?? 0) >= 4;
+        const host = hasFolder
             ? folder.addFolder({ title: section.title, expanded: false })
             : folder;
-        if (host === folder) addLabeledSectionBlade({ folder, title: section.title, accent });
-        section.fields.forEach((field) => this._addField(host, field));
+        const ancestors = hasFolder ? [...parentAncestors, host] : parentAncestors;
+        if (hasFolder) {
+            if (section.info) {
+                addConfigDescriptionList({
+                    folder: host,
+                    expanded: false,
+                    items: [...section.info],
+                    model: section.monitors?.model,
+                    monitors: section.monitors ? [...section.monitors.items] : undefined,
+                    lazyMonitors: true,
+                });
+            }
+            if (section.reset) {
+                addConfigResetButton({
+                    folder: host,
+                    target: section.reset.target,
+                    getDefaults: section.reset.getDefaults,
+                    onReset: () => {
+                        section.reset?.onReset();
+                        this.refresh();
+                    },
+                    tooltip: section.reset.tooltip,
+                });
+            }
+        } else {
+            if (section.info || section.reset) {
+                addConfigSectionBlade({
+                    folder,
+                    title: section.title,
+                    accent,
+                    info: section.info ? {
+                        items: [...section.info],
+                        expanded: false,
+                        model: section.monitors?.model,
+                        monitors: section.monitors ? [...section.monitors.items] : undefined,
+                    } : undefined,
+                    reset: section.reset ? {
+                        target: section.reset.target,
+                        getDefaults: section.reset.getDefaults,
+                        onReset: () => {
+                            section.reset?.onReset();
+                            this.refresh();
+                        },
+                        tooltip: section.reset.tooltip,
+                    } : undefined,
+                });
+            } else {
+                addLabeledSectionBlade({ folder, title: section.title, accent });
+            }
+        }
+        const headerEnable = hasFolder && section.headerEnableFieldId
+            ? section.fields.find(field => field.id === section.headerEnableFieldId)
+            : null;
+        if (headerEnable) {
+            const headerDescription = section.info?.find(item => (
+                item.name === headerEnable.id || item.name === headerEnable.key
+            ))?.desc;
+            addConfigEnableBinding({
+                folder: host,
+                model: headerEnable.model,
+                key: headerEnable.key,
+                tooltip: headerDescription
+                    ? `${headerEnable.label}: ${headerDescription}`
+                    : headerEnable.label,
+                onChange: () => {
+                    headerEnable.onChange({ last: true });
+                    this.refresh();
+                },
+            });
+            this._storeMountedTarget(headerEnable.id, host, mount, ancestors);
+        }
+        section.fields.forEach((field) => {
+            if (field === headerEnable) return;
+            this._addField(host, field, mount, ancestors);
+        });
         section.curves?.forEach((field) => {
             const control = addCustomBezierControl({
                 folder: host,
@@ -331,7 +482,12 @@ export class ChunkLayerControl {
         });
     }
 
-    private _addField(folder: FolderApi, field: ChunkLayerField) {
+    private _addField(
+        folder: FolderApi,
+        field: ChunkLayerField,
+        mount: FolderApi,
+        ancestors: FolderApi[],
+    ) {
         const params: Record<string, any> = { label: field.label };
         if (field.kind === "select" && field.options) params.options = field.options;
         if (field.min != null) params.min = field.min;
@@ -341,11 +497,24 @@ export class ChunkLayerControl {
             field.onChange(event);
             this.refresh();
         });
+        this._mountedFieldBindings.set(field.id, binding);
+        this._storeMountedTarget(field.id, binding, mount, ancestors);
         const refresh = () => {
             binding.disabled = field.disabled?.() === true;
             binding.refresh?.();
         };
         this._refreshers.add(refresh);
         return binding;
+    }
+
+    private _storeMountedTarget(
+        id: string,
+        binding: any,
+        mount: FolderApi,
+        ancestors: FolderApi[],
+    ) {
+        const targets = this._mountedTargets.get(id) ?? [];
+        targets.push({ binding, mount, ancestors: [...ancestors] });
+        this._mountedTargets.set(id, targets);
     }
 }

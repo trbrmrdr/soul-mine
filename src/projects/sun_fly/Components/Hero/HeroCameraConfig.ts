@@ -242,6 +242,7 @@ export const HERO_CAMERA_DEBUG_CHANNEL_IDS = [
     "collision_desired",
     "collision_resolved",
     "collision_lift",
+    "collision_pull",
     "collision_ray",
     "collision_safe",
     "collision_constrained",

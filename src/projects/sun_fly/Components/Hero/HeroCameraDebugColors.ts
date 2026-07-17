@@ -15,6 +15,7 @@ export const HERO_CAMERA_DEBUG_COLORS = {
         desired: "#ffd047",
         resolved: "#ff9a2f",
         lifted: "#2df7a3",
+        pulled: "#35b8ff",
         rayRaw: "#ffffff",
         safe: "#7dd3fc",
         constrained: "#ff69d4",

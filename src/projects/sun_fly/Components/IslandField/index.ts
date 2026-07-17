@@ -19,21 +19,37 @@ export type {
     IslandFieldConfig,
     IslandFieldDebugConfig,
     IslandFieldGenerationConfig,
+    IslandFieldFadeMode,
     IslandFieldIslandType,
+    IslandFieldPhysicsConfig,
     IslandFieldResidencyConfig,
     IslandFieldShapeConfig,
+    IslandFieldTransitionConfig,
 } from "./IslandFieldConfig";
 export {
     createIslandFieldGeometry,
     createIslandFieldRecordShape,
+    getIslandFieldBoundaryRadiusAtAngle,
+    getIslandFieldHorizontalExtent,
     hashIslandFieldCell,
     islandFieldRecordKey,
+    sampleIslandFieldSurface,
     shouldGenerateIslandFieldRecord,
 } from "./IslandFieldGenerator";
 export type {
     IslandFieldGeometryBuildResult,
     IslandFieldRecordShape,
+    IslandFieldSurfaceSample,
 } from "./IslandFieldGenerator";
+export {
+    createIslandFieldSolidSample,
+    sampleIslandFieldRecordSolid,
+} from "./IslandFieldSolid";
+export type {
+    IslandFieldBoundaryRegion,
+    IslandFieldSolidSample,
+    IslandFieldSolidSource,
+} from "./IslandFieldSolid";
 export { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 export type { IslandFieldTraceBand } from "./IslandFieldVolumeTraceView";
 export {

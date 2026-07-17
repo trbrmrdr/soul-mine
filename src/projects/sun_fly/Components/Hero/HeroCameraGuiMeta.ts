@@ -66,6 +66,7 @@ export const HERO_CAMERA_DEBUG_COLLISION_LEGEND: DebugLegendItem[] = [
     { id: "collision_desired", label: "Desired", description: "Позиция до collision solver.", color: COLORS.camera.desired, shape: "point" },
     { id: "collision_resolved", label: "Resolved", description: "Промежуточная позиция после базовой correction.", color: COLORS.camera.resolved, shape: "point" },
     { id: "collision_lift", label: "Lift", description: "Безопасная позиция, найденная подъёмом плеча.", color: COLORS.camera.lifted, shape: "point" },
+    { id: "collision_pull", label: "Pull", description: "Безопасная позиция, найденная укорочением плеча.", color: COLORS.camera.pulled, shape: "point" },
     { id: "collision_ray", label: "Ray", description: "Сырой луч видимости socket -> camera.", color: COLORS.camera.rayRaw, shape: "line" },
     { id: "collision_safe", label: "Safe", description: "Финальная безопасная позиция solver-а.", color: COLORS.camera.safe, shape: "point" },
     { id: "collision_constrained", label: "Constraint", description: "Разница desired -> constrained orbit.", color: COLORS.camera.constrained, shape: "line" },
@@ -289,8 +290,8 @@ export const HERO_CAMERA_ACTOR_EXCLUSION_INFO: ConfigDescriptionItem[] = [
         desc: "Дополнительный безопасный запас в world units по горизонтали и вертикали. Позволяет не видеть меш изнутри на очень близком zoom.",
     },
     {
-        name: "resolved",
-        desc: "Мониторы показывают фактический центр и радиусы после применения character bounds, scale и padding. constrained=1 только в кадре, где solver вытолкнул камеру.",
+        name: "D",
+        desc: "World debug рисует фактический эллипсоид после character bounds, scale и padding. Объём никогда не изменяет transform или физику персонажа.",
     },
 ];
 
@@ -519,7 +520,6 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
 ];
 
 export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
-    { name: "legacy_strategy", label: "Legacy Strategy", desc: "Стратегия rollback-пути при выключенном Spring Rig.", showInInfo: false },
     { name: "surface", label: "Проверка поверхности", desc: "Проверяет endpoint камеры относительно sampled surface.", showInInfo: false },
     { name: "arm sweep", label: "Проверка плеча", desc: "Проверяет весь отрезок socket → camera на пересечение поверхности.", showInInfo: false },
     { name: "arm samples", label: "Samples плеча", desc: "Количество проб вдоль collision arm sweep.", showInInfo: false },
@@ -530,7 +530,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "strategy",
-        desc: "При активном Spring Rig основной путь всегда использует PULL_IN после Operator Spring. Этот selector выбирает стратегию только для rollback-пути при выключенном Spring Rig.",
+        desc: "Выбирает camera-only solver после Operator Spring. Rider Hybrid сначала сохраняет длину плеча подъёмом, затем сокращает его; Pull In только сокращает; Legacy Lift оставлен для сравнения.",
     },
     {
         name: "surface_enable",
@@ -542,75 +542,18 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug_draw_mode",
-        desc: "PANEL_ONLY не рисует world debug. WORLD_WHEN_CAMERA_OFF рисует только при выключенной hero-camera. WORLD_ALWAYS рисует всегда.",
+        desc: "Off не рисует world debug. Camera off рисует только при выключенной hero-camera. Always рисует всегда. Числовых collision-monitor-ов в GUI нет.",
     },
     {
         name: "margin",
         desc: "Радиус probe относительно локальной нормали heightfield. RIDER_HYBRID применяет его к endpoint и лучу фактический socket→camera.",
     },
     {
-        name: "debug colors",
-        desc: "Сплошная фиолетовая сфера — final camera position. Розовая wireframe-сфера вокруг модели — автоматически измеренный Actor Exclusion. Красная внешняя труба относится к Hard Zone Rider Composition.",
+        name: "pull_out_t",
+        desc: "Время восстановления исходной длины после Pull In. Вход в препятствие остаётся мгновенным; параметр не переписывает пользовательский radius.",
     },
     {
-        name: "ground_gap / base_lift / collision_lift",
-        desc: "Короткие debug-измерения collision: зазор до поверхности и насколько surface/ray подняли камеру.",
+        name: "world debug",
+        desc: "Desired, Lift, Pull, Safe, ground и ray samples отображаются только геометрией сцены через D и переключатели легенды TwinPeak.",
     },
-    {
-        name: "ray_hit_t / ray_depth",
-        desc: "Debug луча focus->camera: где найдено пересечение и насколько ray sample оказался ниже поверхности.",
-    },
-];
-
-export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
-    { key: "ground_gap", label: "ground_gap", view: "graph", min: -0.5, max: 4 },
-    { key: "ray_hit_t", label: "ray_hit_t", view: "graph", min: 0, max: 1 },
-    { key: "ray_safe_t", label: "ray_safe_t", view: "graph", min: 0, max: 1 },
-    { key: "ray_depth", label: "ray_depth", view: "graph", min: 0, max: 1 },
-];
-
-export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
-    { name: "log", label: "Console Log", desc: "Пишет только крупные collision-события выше заданного порога.", showInInfo: false },
-    {
-        name: "diag_enable",
-        desc: "Включает лёгкую числовую диагностику скачков камеры без добавления world-геометрии.",
-    },
-    {
-        name: "diag_log",
-        desc: "Пишет в console только крупные события выше diag_threshold. Графики продолжают обновляться каждый кадр.",
-    },
-    {
-        name: "diag_threshold",
-        desc: "Порог скачка в world-space для console-log. Для защиты FPS console не пишет события ниже 0.02.",
-    },
-    {
-        name: "target / final",
-        desc: "target_step и final_dist показывают свободный spring-arm follow. lift_c/pull_c/actor_c объясняют коррекцию RIDER_HYBRID без догадок по картинке.",
-    },
-    {
-        name: "view_angle",
-        desc: "Угловой рывок кадра относительно финальной позиции камеры. Помогает отличить видимый рывок от обычного движения позиции.",
-    },
-    {
-        name: "final_v / target_step / final_dist",
-        desc: "Диагностика final camera flow: сохранённая velocity, движение target за кадр и расстояние камеры до target.",
-    },
-    {
-        name: "look_target_step / look_step / look_dist",
-        desc: "Диагностика render lookAt: движение сырой точки взгляда, фактический шаг сглаженной точки и остаточная дистанция до target.",
-    },
-];
-
-export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
-    { key: "view_angle", label: "view_angle", view: "graph", min: 0, max: 8 },
-    { key: "final_v", label: "final_v", view: "graph", min: 0, max: 1 },
-    { key: "target_step", label: "target_step", view: "graph", min: 0, max: 0.2 },
-    { key: "final_dist", label: "final_dist", view: "graph", min: 0, max: 0.5 },
-    { key: "look_target_step", label: "look_target", view: "graph", min: 0, max: 0.2 },
-    { key: "constrained", label: "constrained", view: "graph", min: 0, max: 1 },
-    { key: "solver_c", label: "solver_c", view: "graph", min: 0, max: 1 },
-    { key: "ray_c", label: "ray_c", view: "graph", min: 0, max: 1 },
-    { key: "lift_c", label: "lift_c", view: "graph", min: 0, max: 1 },
-    { key: "pull_c", label: "pull_c", view: "graph", min: 0, max: 1 },
-    { key: "actor_c", label: "actor_c", view: "graph", min: 0, max: 1 },
 ];

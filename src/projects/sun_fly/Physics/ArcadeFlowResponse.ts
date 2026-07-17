@@ -374,7 +374,12 @@ export function solveArcadeFlowResponse(
         _normal.normalize();
     }
 
-    const surfaceVerticalSpeed = computeArcadeSurfaceVerticalSpeed(_normal, motionVelocity);
+    const euclideanBoundary = field.distance_mode === "euclidean";
+    const supportsBody = !euclideanBoundary
+        || (field.boundary_kind === "solid_top" && _normal.y > 0.35);
+    const surfaceVerticalSpeed = supportsBody
+        ? computeArcadeSurfaceVerticalSpeed(_normal, motionVelocity)
+        : 0;
     debug.flow_v.y = surfaceVerticalSpeed;
 
     // All vertical response below is expressed relative to the moving
@@ -446,11 +451,21 @@ export function solveArcadeFlowResponse(
         _nextVelocity.z += (field.flow_v.z - _nextVelocity.z) * dragBlend;
     }
 
-    const boundaryRelativeVy = getRelativeSurfaceVy();
-    if (boundaryW > 0.000001 && boundaryK > 0 && field.phi <= dynamicSoftDepth && boundaryRelativeVy < 0) {
-        const cancelDelta = -boundaryRelativeVy * boundaryK * boundaryW;
-        _nextVelocity.y += cancelDelta;
-        out.boundary_acc.set(0, cancelDelta / safeDelta, 0);
+    const boundaryRelativeSpeed = euclideanBoundary
+        // `motionVelocity` is the logical body path relative to the procedural
+        // field. Subtracting it from `_nextVelocity` cancels the same signal and
+        // lets side/bottom contacts enter the solid before correction.
+        ? motionVelocity.dot(_normal)
+        : getRelativeSurfaceVy();
+    if (boundaryW > 0.000001 && boundaryK > 0 && field.phi <= dynamicSoftDepth && boundaryRelativeSpeed < 0) {
+        const cancelDelta = -boundaryRelativeSpeed * boundaryK * boundaryW;
+        if (euclideanBoundary) {
+            _nextVelocity.addScaledVector(_normal, cancelDelta);
+            out.boundary_acc.copy(_normal).multiplyScalar(cancelDelta / safeDelta);
+        } else {
+            _nextVelocity.y += cancelDelta;
+            out.boundary_acc.set(0, cancelDelta / safeDelta, 0);
+        }
     }
 
     if (penetrationDepth > 0 && boundaryK > 0) {
@@ -474,11 +489,19 @@ export function solveArcadeFlowResponse(
                 maxRecoverySpeed * safeDelta,
             );
         }
-        position.y += correction;
+        if (euclideanBoundary) {
+            position.addScaledVector(_normal, correction);
+        } else {
+            position.y += correction;
+        }
         out.resolved_phi += correction;
         out.correction_depth = correction;
         out.emergency_correction = emergency;
-        out.penetration_acc.set(0, correction / safeDelta, 0);
+        if (euclideanBoundary) {
+            out.penetration_acc.copy(_normal).multiplyScalar(correction / safeDelta);
+        } else {
+            out.penetration_acc.set(0, correction / safeDelta, 0);
+        }
     }
 
     velocity.copy(_nextVelocity);
@@ -490,13 +513,21 @@ export function solveArcadeFlowResponse(
     out.slope_acc.copy(debug.slope_acc);
 
     _accel.copy(velocity).sub(_prevVelocity).multiplyScalar(1 / safeDelta);
-    out.contact_normal_acc.set(0, _accel.y, 0);
+    if (euclideanBoundary) {
+        out.contact_normal_acc.copy(_normal).multiplyScalar(_accel.dot(_normal));
+    } else {
+        out.contact_normal_acc.set(0, _accel.y, 0);
+    }
     out.contact_tangent_acc.copy(_accel).sub(out.contact_normal_acc);
 
     const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
-    out.grounded = boundaryK > 0
+    const contactRestSpeed = euclideanBoundary
+        ? Math.abs(velocity.dot(_normal))
+        : Math.abs(velocity.y - surfaceVerticalSpeed);
+    out.grounded = supportsBody
+        && boundaryK > 0
         && out.in_contact
         && Math.abs(out.resolved_phi) <= dynamicSoftDepth + groundedRestBand
-        && Math.abs(velocity.y - surfaceVerticalSpeed) <= Math.max(0.0001, config.surface.rest_speed);
+        && contactRestSpeed <= Math.max(0.0001, config.surface.rest_speed);
     return out;
 }

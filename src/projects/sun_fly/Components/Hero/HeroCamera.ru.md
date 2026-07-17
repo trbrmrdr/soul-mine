@@ -126,7 +126,7 @@ lag > max_lag   -> camera-point ставится на границу, наруж
 - `zoom_t` сглаживает wheel/pinch;
 - `orbit_input` сглаживает ручной yaw/pitch.
 
-### Horizontal control frame
+### Hero control frame
 
 Hero Camera может быть источником горизонтального frame для `CAMERA_LEVEL` и
 `CAMERA_3D`, но не меняет смысл осей по capability:
@@ -140,6 +140,12 @@ D = +right
 
 `forward/right` всегда горизонтальны, нормализованы и ортогональны. Один и тот
 же знак `A/D` используется в `JUMP_ONLY`, `GLIDE` и `POWERED_FLIGHT`.
+
+Дополнительно frame содержит полный `viewForward` и семантические
+`viewPitchMin/viewPitchMax` (вверх положительный). Они нужны только opt-in
+`HeroMotion / Camera control / Directional Camera 3D`: HeroMotion переводит
+безопасный orbit-pitch в независимый flight-pitch. Hero Camera не добавляет
+скорость герою и не выбирает между `LEGACY` и `DIRECTIONAL`.
 
 В `FREE_ORBIT` камера продолжает свободно вращаться, но источником `F` является
 собственный heading `HeroMotion`, а не camera yaw. Сборка intent остаётся той
@@ -245,19 +251,23 @@ pipeline и при bypass синхронизирует их state со вход�
 
 ## Collision
 
-Collision выполняется после Operator Spring. В Spring Rig используется один
-`PULL_IN`-путь:
+Collision выполняется после Operator Spring. `collision.strategy` применяется
+одинаково при включённом Spring Rig и в rollback-пути:
 
-1. Луч начинается в фактическом raw socket этого кадра.
-2. Endpoint берётся из Operator Spring.
-3. Surface/ray solver находит безопасную camera-only позицию.
-4. Вход в препятствие применяется сразу.
-5. Выход восстанавливает длину через `pull_out_t`.
-6. Actor Exclusion выталкивает endpoint из измеренного объёма модели.
+1. `RIDER_HYBRID`: сохраняет длину плеча подъёмом; если это невозможно,
+   сокращает плечо до ближайшей безопасной точки; затем применяет safety.
+2. `PULL_IN`: сохраняет направление focus->camera и только сокращает плечо.
+   Вход в препятствие мгновенный, выход восстанавливается через `pull_out_t`.
+3. `LEGACY_LIFT`: старый pitch/lift pipeline для сравнения и rollback.
 
-Collision не переписывает `yaw`, `pitch`, `radius`, focus spring или operator
-spring. Поле `collision.strategy` относится к rollback-пути; при активном
-Spring Rig основной collision всегда использует `PULL_IN`.
+Луч начинается в фактическом raw socket текущего кадра, endpoint берётся после
+Operator Spring. Пользовательский `radius_min` ограничивает zoom, но не мешает
+collision временно сократить плечо. Actor Exclusion остаётся жёсткой границей
+camera endpoint и не позволяет safety-точке войти в измеренный объём модели.
+
+Collision не переписывает `yaw`, `pitch`, `radius`, focus spring, operator
+spring, transform или физику персонажа. Финальная ground/Actor Exclusion
+проверка исправляет только render camera point текущего кадра.
 
 Текущий world solver работает по heightfield. Для деревьев и произвольной
 геометрии позже нужен scene-query adapter со sphere/capsule sweep, но порядок
@@ -270,7 +280,7 @@ Debug разделён по владельцам:
 - `Focus Spring > D`: target, focus point, lag и сфера max lag;
 - `Operator Spring > D`: target, operator point, lag и сфера max lag;
 - `Spring Arm > D`: пользовательские min/max radius;
-- `Collision > D`: desired/safe/final и ray samples;
+- `Collision > D`: desired/lift/pull/safe/final и ray samples;
 - `Actor Exclusion > D`: объём модели, закрытый только для camera endpoint.
 
 Строки легенды являются рабочими channel-toggle: каждая строка читает и меняет
@@ -281,9 +291,9 @@ Preview` синхронизирует отдельную GPU-camera незави
 Локальный `D` использует общие цветовые токены с легендой TwinPeek. Родительский
 `D` агрегируется общей системой и не дублируется feature-кодом.
 
-Числовые мониторы находятся в локальном `ⓘ`. Для пружин они `lazy`: график не
-обновляет history, пока `ⓘ` закрыт. World mesh/line/sphere берутся из пула и не
-создаются, пока соответствующий `D` выключен.
+Collision не выводит числовые monitor/graph в GUI: его диагностика существует
+только как world geometry с channel-toggle в легенде. Мониторы пружин остаются
+`lazy`; world mesh/line/sphere не создаются, пока соответствующий `D` выключен.
 
 `?cameraTrace=1` добавляет в `[HeroCamera][focus_trace]` отдельный объект
 `spring_rig` и диапазоны/пики обеих пружин. Без URL/debug/diagnostics trace не

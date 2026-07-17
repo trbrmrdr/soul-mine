@@ -33,7 +33,9 @@ export const HERO_START_DEBUG_LEGEND: DebugLegendItem[] = [
 ];
 
 export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
-    line("input_target", "Target", "Целевой input-вектор движения.", HERO_DEBUG_COLORS.motionInputTarget),
+    line("input_target", "Target", "Целевой input-вектор движения; в Directional Camera 3D показывает полный XYZ target до поля.", HERO_DEBUG_COLORS.motionInputTarget),
+    line("camera_view", "Camera view", "Полное направление взгляда Hero Camera до преобразования pitch.", HERO_DEBUG_COLORS.motionCameraView),
+    line("camera_steering", "3D steering", "Направление полёта после neutral pitch, deadzone и pitch curve.", HERO_DEBUG_COLORS.motionCameraSteering),
     line("flow", "Flow", "Скорость carrier/flow.", HERO_DEBUG_COLORS.motionFlow),
     line("input", "Input", "Сглаженный input героя.", HERO_DEBUG_COLORS.motionInput),
     line("inertia", "Inertia", "Сохранённая инерция движения.", HERO_DEBUG_COLORS.motionInertia),
@@ -49,6 +51,15 @@ export const HERO_GLIDE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("glide", "Glide", "Компенсация падения в режиме планирования.", HERO_DEBUG_COLORS.motionGlide),
     line("gravity", "Gravity", "Гравитация героя.", HERO_DEBUG_COLORS.motionGravity),
     line("drag", "Drag", "Вертикальное сопротивление.", HERO_DEBUG_COLORS.motionDrag),
+];
+
+export const HERO_TERRAIN_APPROACH_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("free_path", "Free path", "Прогноз без автопланирования: куда приведут текущая скорость, гравитация и Dive.", HERO_DEBUG_COLORS.terrainApproachFree),
+    line("planned_path", "Planned path", "Траектория после поворота собственного вектора скорости без изменения его длины.", HERO_DEBUG_COLORS.terrainApproachPlanned),
+    line("surface", "Surface", "Профиль поверхности и безопасная линия clearance вдоль прогноза.", HERO_DEBUG_COLORS.terrainApproachSurface),
+    point("conflict", "Conflict", "Первое пересечение свободной траектории с clearance-линией.", HERO_DEBUG_COLORS.terrainApproachConflict),
+    point("pull_start", "Pull start", "Расчётная точка начала автоматического вывода из пике.", HERO_DEBUG_COLORS.terrainApproachPullStart),
+    line("radius", "Turn radius", "Реальный радиус поворота скорости: speed² / curve_strength.", HERO_DEBUG_COLORS.terrainApproachRadius),
 ];
 
 export const HERO_JUMP_DEBUG_LEGEND: DebugLegendItem[] = [

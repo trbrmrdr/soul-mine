@@ -160,14 +160,17 @@ export function solveNearFieldResponse(
         // For phi = y - h(x,z), moving along the unit surface normal changes
         // both Y and XZ. On the local tangent plane d(phi) = correction / n.y,
         // not correction * n.y. Keep the original sample/weights immutable.
+        const euclideanDistance = field.distance_mode === "euclidean";
         const safeNormalY = Math.abs(_safeNormal.y) > 0.05
             ? _safeNormal.y
             : (_safeNormal.y < 0 ? -0.05 : 0.05);
-        // penetrationDepth is measured in vertical phi units, so convert it
-        // to distance along the normal before changing the world position.
-        const correction = penetrationDepth * blockK * safeNormalY;
+        // Height fields store vertical phi; closed solids store distance along
+        // their outward normal. Keep both inside the same canonical solver.
+        const correction = euclideanDistance
+            ? penetrationDepth * blockK
+            : penetrationDepth * blockK * safeNormalY;
         position.addScaledVector(_safeNormal, correction);
-        out.resolved_phi += correction / safeNormalY;
+        out.resolved_phi += euclideanDistance ? correction : correction / safeNormalY;
         out.correction_depth = Math.abs(correction);
         out.emergency_correction = true;
         out.penetration_acc.copy(_safeNormal).multiplyScalar(correction / safeDelta);

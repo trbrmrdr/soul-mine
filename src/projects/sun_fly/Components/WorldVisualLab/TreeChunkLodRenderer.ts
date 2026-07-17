@@ -1,5 +1,6 @@
 import {
     BufferGeometry,
+    Camera,
     Color,
     ConeGeometry,
     CylinderGeometry,
@@ -24,17 +25,21 @@ import {
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
+import {
+    computeSurfaceRepresentationWeight,
+    resolveSurfaceVerticalLod,
+} from "../WorldTransition/WorldTransitionMath";
+import type { SurfaceVerticalLod } from "../WorldTransition/WorldTransitionTypes";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { TreeDensityField } from "./TreeDensityField";
+import type { TreeAssetModel, TreeAssetTier } from "./TreeAssetRegistry";
+import { resolveTreeEffectiveAssetTier } from "./TreeSurfaceLodPolicy";
 import { WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
 import type { TreeFadeCurve, TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
 
 export type TreeLodBand = "near" | "mid" | "far" | "preload";
 
-export type TreeLodModel = {
-    name: string;
-    gltf: GLTF;
-};
+export type TreeLodModel = TreeAssetModel;
 
 export type TreeLodDebugChunk = {
     key: string;
@@ -55,6 +60,7 @@ type TreeEntry = {
     rank: number;
     speciesId: string;
     model: TreeLodModel | null;
+    fullTier: TreeAssetTier | null;
     fieldX: number;
     fieldZ: number;
     localHeight: number;
@@ -63,7 +69,10 @@ type TreeEntry = {
     yaw: number;
     color: Color;
     full: TreeObject | null;
+    fullAsset: GLTF | null;
     assetFade: number;
+    retiringFull: TreeObject | null;
+    retiringFade: number;
 };
 
 type TreeChunkRecord = {
@@ -171,6 +180,12 @@ export class TreeChunkLodRenderer extends Group {
         far_window: "7×7",
         preload_window: "9×9",
         ground_mask_source: "Off",
+        vertical_lod: "Off",
+        altitude_world: 0,
+        altitude_cells: 0,
+        vertical_detail: 1,
+        animated_models: 0,
+        shadow_casters: 0,
     };
 
     private readonly _density = new TreeDensityField();
@@ -189,7 +204,11 @@ export class TreeChunkLodRenderer extends Group {
     private readonly _quaternion = new Quaternion();
     private readonly _matrix = new Matrix4();
     private readonly _fieldShift = new Vector3();
+    private readonly _cameraPosition = new Vector3();
     private _layoutKey = "";
+    private _paletteKey = "";
+    private _speciesIds: string[] = [];
+    private _verticalLod: SurfaceVerticalLod = "near";
     private _debugGeometryKey = "";
 
     constructor() {
@@ -209,6 +228,8 @@ export class TreeChunkLodRenderer extends Group {
         worldField: WorldField,
         config: WorldVisualLabConfig["trees"],
         models: TreeLodModel[],
+        speciesIds: readonly string[],
+        camera: Camera | null = null,
     ) {
         const productionEnabled = config.chunk_lod_enabled && config.enabled && config.count > 0;
         const debugEnabled = config.lod_debug;
@@ -217,9 +238,16 @@ export class TreeChunkLodRenderer extends Group {
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
         if (!enabled) {
-            this.clearRecords();
+            this.clearRecords(true);
+            this._verticalLod = "near";
+            this.runtime.vertical_lod = "Off";
+            this.runtime.altitude_world = 0;
+            this.runtime.altitude_cells = 0;
+            this.runtime.vertical_detail = 1;
             return;
         }
+
+        this._syncVerticalLod(worldField, config, camera);
 
         const layoutKey = this._getLayoutKey(worldField, config);
         if (layoutKey !== this._layoutKey) {
@@ -245,11 +273,21 @@ export class TreeChunkLodRenderer extends Group {
             return;
         }
 
+        this._syncPalette(speciesIds, config);
         this._syncRecords(desired, worldField, config);
+        this._syncPresentation(config);
         this._syncModelAvailability(models, config);
+        this._records.forEach(record => this._syncRecordRepresentation(record, config));
         this._updateRecords(Math.min(0.1, Math.max(0, delta)), config);
+        this._prunePool(Math.max(0, Math.floor(config.count)));
         this._syncRuntime(worldField, config);
         this._syncDebugGeometry(config);
+    }
+
+    getDemandedSpeciesIds() {
+        const demanded = new Set<string>();
+        this._records.forEach(record => record.entries.forEach(entry => demanded.add(entry.speciesId)));
+        return Array.from(demanded);
     }
 
     sampleDensityAtField(
@@ -270,7 +308,7 @@ export class TreeChunkLodRenderer extends Group {
             centerX: record.centerX,
             centerZ: record.centerZ,
             size: record.size,
-            band: record.band,
+            band: this._getDebugBand(record),
             fade: record.fade,
             instances: record.entries.length,
             readyInstances: record.entries.filter(entry => entry.model != null).length,
@@ -285,15 +323,16 @@ export class TreeChunkLodRenderer extends Group {
             record.entries.forEach(entry => visitor(
                 entry.fieldX,
                 entry.fieldZ,
-                record.band,
+                this._getDebugBand(record),
                 record.fade * entry.assetFade,
                 entry.model != null,
             ));
         });
     }
 
-    clearRecords() {
+    clearRecords(releasePool = false) {
         this._clearProductionRecords();
+        if (releasePool) this._clearPool();
         this._chunkTrace.hide();
         this._debugRoot.visible = false;
         this.visible = false;
@@ -307,13 +346,61 @@ export class TreeChunkLodRenderer extends Group {
         this._syncRuntimeEmpty();
     }
 
-    dispose() {
-        this.clearRecords();
-        this._treePool.forEach(pool => pool.forEach(tree => {
-            tree.mixer?.stopAllAction();
-            tree.removeFromParent();
+    private _clearPool(predicate: ((key: string) => boolean) | null = null) {
+        Array.from(this._treePool.entries()).forEach(([key, pool]) => {
+            if (predicate && !predicate(key)) return;
+            pool.forEach(tree => {
+                tree.mixer?.stopAllAction();
+                tree.visible = false;
+                tree.removeFromParent();
+            });
+            this._treePool.delete(key);
+        });
+    }
+
+    private _prunePool(maxTotal: number) {
+        let remaining = Math.max(0, maxTotal);
+        this._treePool.forEach((pool, key) => {
+            if (remaining <= 0) {
+                pool.splice(0).forEach(tree => {
+                    tree.mixer?.stopAllAction();
+                    tree.removeFromParent();
+                });
+                this._treePool.delete(key);
+                return;
+            }
+            if (pool.length > remaining) {
+                pool.splice(0, pool.length - remaining).forEach(tree => {
+                    tree.mixer?.stopAllAction();
+                    tree.removeFromParent();
+                });
+            }
+            remaining -= pool.length;
+            if (pool.length === 0) this._treePool.delete(key);
+        });
+    }
+
+    releaseProvider(provider: "soulmine" | "seedthree") {
+        const isProviderSpecies = (id: string) => provider === "seedthree"
+            ? id.startsWith("seedthree-")
+            : !id.startsWith("seedthree-");
+        this._records.forEach(record => record.entries.forEach(entry => {
+            if (!isProviderSpecies(entry.speciesId)) return;
+            if (entry.full) this._releaseFullTree(entry.full);
+            if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
+            entry.full = null;
+            entry.fullAsset = null;
+            entry.fullTier = null;
+            entry.retiringFull = null;
+            entry.retiringFade = 0;
+            entry.model = null;
+            entry.assetFade = 0;
         }));
-        this._treePool.clear();
+        this._clearPool(key => isProviderSpecies(key.split("@")[0]));
+    }
+
+    dispose() {
+        this.clearRecords(true);
         this._proxyGeometry.dispose();
         this._chunkTrace.dispose();
         this._debugPoints.geometry.dispose();
@@ -322,26 +409,10 @@ export class TreeChunkLodRenderer extends Group {
     }
 
     private _getLayoutKey(worldField: WorldField, config: WorldVisualLabConfig["trees"]) {
-        const speciesKey = Object.entries(config.species)
-            .filter(([, preset]) => preset.enabled !== false)
-            .map(([id, preset]) => [
-                id,
-                preset.target_height_m.toFixed(3),
-                preset.individual_scale.toFixed(3),
-                preset.generation_scale_min.toFixed(3),
-                preset.generation_scale_max.toFixed(3),
-                preset.root_offset_m.toFixed(3),
-            ].join(":"))
-            .join("|");
         return [
             config.enabled ? 1 : 0,
             config.count,
-            config.near_chunks,
-            config.mid_chunks,
-            config.far_chunks,
-            config.preload_chunks,
             config.clear_radius_ch.toFixed(3),
-            config.far_proxy_enabled ? 1 : 0,
             config.density_enabled ? 1 : 0,
             config.ground_mask_mode,
             config.ground_mask_mode === "off" ? "-" : worldField.getGroundHeightMaskKey(),
@@ -349,13 +420,80 @@ export class TreeChunkLodRenderer extends Group {
             config.density_scale_ch.toFixed(3),
             config.density_coverage.toFixed(3),
             config.density_softness.toFixed(3),
-            config.scale.toFixed(4),
-            config.root_offset.toFixed(4),
-            config.use_species_scale ? 1 : 0,
             worldField.chunkConfig.chunkSize,
             worldField.chunkDebug.windowSize,
-            speciesKey,
         ].join("|");
+    }
+
+    private _syncVerticalLod(
+        worldField: WorldField,
+        config: WorldVisualLabConfig["trees"],
+        camera: Camera | null,
+    ) {
+        if (!config.vertical_lod.enabled || !camera) {
+            this._verticalLod = "near";
+            this.runtime.vertical_lod = config.vertical_lod.enabled ? "No camera" : "Off";
+            this.runtime.altitude_world = 0;
+            this.runtime.altitude_cells = 0;
+            this.runtime.vertical_detail = 1;
+            return;
+        }
+        camera.getWorldPosition(this._cameraPosition);
+        const surfaceY = worldField.sampleHeightWorld(this._cameraPosition);
+        const altitudeWorld = Math.max(0, this._cameraPosition.y - surfaceY);
+        const altitudeCells = altitudeWorld / Math.max(0.0001, worldField.chunkConfig.chunkSize);
+        this._verticalLod = resolveSurfaceVerticalLod(
+            altitudeCells,
+            this._verticalLod,
+            config.vertical_lod,
+        );
+        this.runtime.vertical_lod = this._verticalLod;
+        this.runtime.altitude_world = altitudeWorld;
+        this.runtime.altitude_cells = altitudeCells;
+        this.runtime.vertical_detail = computeSurfaceRepresentationWeight(altitudeCells, config.vertical_lod);
+    }
+
+    private _syncPalette(speciesIds: readonly string[], config: WorldVisualLabConfig["trees"]) {
+        const uniqueIds = Array.from(new Set(speciesIds));
+        const key = uniqueIds.join("|");
+        if (key === this._paletteKey) return;
+        this._paletteKey = key;
+        this._speciesIds = uniqueIds;
+        this._emptyRecordIds.clear();
+        if (!uniqueIds.length) {
+            this._clearProductionRecords();
+            return;
+        }
+        this._records.forEach(record => record.entries.forEach(entry => {
+            const nextId = uniqueIds[Math.floor(
+                stableSpawnRank(entry.id, config.density_seed + 3761) * uniqueIds.length,
+            ) % uniqueIds.length];
+            if (nextId === entry.speciesId) return;
+            if (entry.full) this._releaseFullTree(entry.full);
+            if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
+            entry.full = null;
+            entry.fullAsset = null;
+            entry.fullTier = null;
+            entry.retiringFull = null;
+            entry.retiringFade = 0;
+            entry.model = null;
+            entry.assetFade = 0;
+            entry.speciesId = nextId;
+            entry.color = treeColor(nextId);
+        }));
+    }
+
+    private _syncPresentation(config: WorldVisualLabConfig["trees"]) {
+        this._records.forEach(record => record.entries.forEach(entry => {
+            const preset = config.species[entry.speciesId];
+            const catalog = getTreeSpeciesCatalogItem(entry.speciesId);
+            entry.scale = this._getRuntimeScale(entry.id, entry.speciesId, preset, config);
+            entry.rootOffset = config.root_offset + (
+                (config.use_species_scale || catalog.provider === "seedthree") && preset
+                    ? preset.root_offset_m / Math.max(0.001, config.calibration.meters_per_world_unit)
+                    : 0
+            );
+        }));
     }
 
     private _collectDesiredChunks(worldField: WorldField, config: WorldVisualLabConfig["trees"]) {
@@ -488,9 +626,7 @@ export class TreeChunkLodRenderer extends Group {
         config: WorldVisualLabConfig["trees"],
     ) {
         if (config.count <= 0) return [];
-        const speciesIds = Object.entries(config.species)
-            .filter(([, preset]) => preset.enabled !== false)
-            .map(([id]) => id);
+        const speciesIds = this._speciesIds;
         if (speciesIds.length === 0) return [];
         const dataRadius = Math.max(0, Math.floor((worldField.chunkDebug.windowSize - 1) * 0.5));
         const effectiveRadius = Math.max(0, Math.min(config.far_chunks, dataRadius));
@@ -524,6 +660,7 @@ export class TreeChunkLodRenderer extends Group {
                 rank: stableSpawnRank(canonicalId, config.density_seed + 4973),
                 speciesId,
                 model: null,
+                fullTier: null,
                 fieldX,
                 fieldZ,
                 localHeight: chunk.sampleHeightWorld(fieldX, fieldZ),
@@ -532,7 +669,10 @@ export class TreeChunkLodRenderer extends Group {
                 yaw: hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 4) * Math.PI * 2,
                 color: treeColor(speciesId),
                 full: null,
+                fullAsset: null,
                 assetFade: 0,
+                retiringFull: null,
+                retiringFade: 0,
             });
         }
         return entries;
@@ -578,9 +718,16 @@ export class TreeChunkLodRenderer extends Group {
         preset: TreeSpeciesCalibration | undefined,
         config: WorldVisualLabConfig["trees"],
     ) {
-        if (!config.use_species_scale || !preset) return config.scale;
         const catalog = getTreeSpeciesCatalogItem(speciesId);
         const metersPerUnit = Math.max(0.001, config.calibration.meters_per_world_unit);
+        // SeedThree's generator is authored in meters. Even with the optional
+        // per-species calibration disabled, keep it physically proportional to
+        // the 0.1 m hero/world scale instead of treating one meter as one unit.
+        if (!config.use_species_scale || !preset) {
+            return catalog.provider === "seedthree"
+                ? config.scale / metersPerUnit
+                : config.scale;
+        }
         const normalizedScale = preset.target_height_m / metersPerUnit / Math.max(0.0001, catalog.nativeHeight);
         const variationK = stableSpawnRank(id, config.density_seed + 4021);
         const variation = preset.generation_scale_min + (preset.generation_scale_max - preset.generation_scale_min) * variationK;
@@ -593,6 +740,18 @@ export class TreeChunkLodRenderer extends Group {
             || (!config.far_proxy_enabled && (band === "far" || band === "preload"));
     }
 
+    private _getEffectiveTier(band: TreeLodBand): TreeAssetTier {
+        return resolveTreeEffectiveAssetTier(band, this._verticalLod);
+    }
+
+    private _getDebugBand(record: TreeChunkRecord): TreeLodBand {
+        return record.band === "preload" ? "preload" : this._getEffectiveTier(record.band);
+    }
+
+    private _getTierAsset(model: TreeLodModel, tier: TreeAssetTier) {
+        return model.lods?.[tier] ?? model.gltf;
+    }
+
     private _syncModelAvailability(models: TreeLodModel[], config: WorldVisualLabConfig["trees"]) {
         const byName = new Map(models.map(model => [model.name, model]));
         const changed = new Set<TreeChunkRecord>();
@@ -600,10 +759,7 @@ export class TreeChunkLodRenderer extends Group {
             record.entries.forEach(entry => {
                 const model = byName.get(entry.speciesId);
                 if (!model || entry.model === model) return;
-                if (entry.full) this._releaseFullTree(entry.full);
-                entry.full = null;
                 entry.model = model;
-                entry.assetFade = 0;
                 changed.add(record);
             });
         });
@@ -616,19 +772,39 @@ export class TreeChunkLodRenderer extends Group {
         // The real GLTF is acquired from the pool only when the record reaches Far,
         // where record.fade is still zero and can reveal it without a pop.
         const shouldCreateFull = fullVisible && record.band !== "preload";
+        const desiredTier = this._getEffectiveTier(record.band);
         record.targetDetailFade = fullVisible ? 1 : 0;
         if (shouldCreateFull) {
             record.entries.forEach(entry => {
                 if (!entry.model) return;
-                const tree = entry.full ??= this._createFullTree(entry);
+                const desiredAsset = this._getTierAsset(entry.model, desiredTier);
+                if (entry.full && entry.fullAsset !== desiredAsset) {
+                    if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
+                    entry.retiringFull = entry.full;
+                    entry.retiringFade = 1;
+                    entry.full = null;
+                    entry.fullAsset = null;
+                    entry.fullTier = null;
+                }
+                const isNewAsset = !entry.full;
+                const tree = entry.full ??= this._createFullTree(entry, desiredTier, desiredAsset);
                 if (!tree) return;
+                entry.fullAsset = desiredAsset;
+                entry.fullTier = desiredTier;
+                if (isNewAsset) entry.assetFade = entry.retiringFull ? 0 : Math.min(entry.assetFade, 0);
                 if (tree.parent !== record.group) record.group.add(tree);
                 tree.visible = record.detailFade > 0.005;
                 tree.scene.traverse(object => {
                     const mesh = object as any;
                     if (!mesh.isMesh) return;
-                    mesh.castShadow = record.band === "near";
-                    mesh.receiveShadow = record.band === "near";
+                    mesh.castShadow = record.band === "near" && desiredTier === "near";
+                    mesh.receiveShadow = record.band === "near" && desiredTier === "near";
+                });
+                entry.retiringFull?.scene.traverse(object => {
+                    const mesh = object as any;
+                    if (!mesh.isMesh) return;
+                    mesh.castShadow = false;
+                    mesh.receiveShadow = false;
                 });
             });
         }
@@ -654,10 +830,12 @@ export class TreeChunkLodRenderer extends Group {
         this._updateRecordVisuals(record, config);
     }
 
-    private _createFullTree(entry: TreeEntry) {
+    private _createFullTree(entry: TreeEntry, tier: TreeAssetTier, asset: GLTF) {
         if (!entry.model) return null;
-        const pool = this._treePool.get(entry.speciesId);
-        const tree = pool?.pop() ?? new TreeObject(entry.model.gltf, entry.speciesId, entry.id);
+        const poolKey = `${entry.speciesId}@${tier}@${entry.model.revision}`;
+        const pool = this._treePool.get(poolKey);
+        const tree = pool?.pop() ?? new TreeObject(asset, entry.speciesId, entry.id);
+        tree.userData.treePoolKey = poolKey;
         tree.id_in_arr = entry.id;
         tree.name = `tree_${entry.speciesId}_${entry.id}`;
         tree.scene.rotation.y = entry.yaw;
@@ -672,9 +850,10 @@ export class TreeChunkLodRenderer extends Group {
         tree.mixer?.stopAllAction();
         tree.visible = false;
         tree.removeFromParent();
-        const pool = this._treePool.get(tree.speciesId) ?? [];
+        const poolKey = String(tree.userData.treePoolKey || tree.speciesId);
+        const pool = this._treePool.get(poolKey) ?? [];
         pool.push(tree);
-        this._treePool.set(tree.speciesId, pool);
+        this._treePool.set(poolKey, pool);
     }
 
     private _updateRecords(delta: number, config: WorldVisualLabConfig["trees"]) {
@@ -696,10 +875,25 @@ export class TreeChunkLodRenderer extends Group {
             );
             let assetChanged = false;
             record.entries.forEach(entry => {
-                if (!entry.model || entry.assetFade >= 1) return;
-                const next = advanceFade(entry.assetFade, 1, delta, config.fade_in_s);
-                assetChanged = assetChanged || next !== entry.assetFade;
-                entry.assetFade = next;
+                if (entry.model && entry.assetFade < 1) {
+                    const next = advanceFade(
+                        entry.assetFade,
+                        1,
+                        delta,
+                        entry.retiringFull ? config.lod_crossfade_s : config.fade_in_s,
+                    );
+                    assetChanged = assetChanged || next !== entry.assetFade;
+                    entry.assetFade = next;
+                }
+                if (entry.retiringFull) {
+                    const next = advanceFade(entry.retiringFade, 0, delta, config.lod_crossfade_s);
+                    assetChanged = assetChanged || next !== entry.retiringFade;
+                    entry.retiringFade = next;
+                    if (next <= 0.0001) {
+                        this._releaseFullTree(entry.retiringFull);
+                        entry.retiringFull = null;
+                    }
+                }
             });
             if (!record.retained && record.fade <= 0.0001) {
                 remove.push(record.id);
@@ -707,16 +901,24 @@ export class TreeChunkLodRenderer extends Group {
             }
             if (!this._usesFullRepresentation(record.band, config) && record.detailFade <= 0.0001) {
                 record.entries.forEach(entry => {
-                    if (!entry.full) return;
-                    this._releaseFullTree(entry.full);
+                    if (entry.full) this._releaseFullTree(entry.full);
+                    if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
                     entry.full = null;
+                    entry.fullAsset = null;
+                    entry.fullTier = null;
+                    entry.retiringFull = null;
+                    entry.retiringFade = 0;
                 });
             }
             if (record.band === "preload" && record.fade <= 0.0001) {
                 record.entries.forEach(entry => {
-                    if (!entry.full) return;
-                    this._releaseFullTree(entry.full);
+                    if (entry.full) this._releaseFullTree(entry.full);
+                    if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
                     entry.full = null;
+                    entry.fullAsset = null;
+                    entry.fullTier = null;
+                    entry.retiringFull = null;
+                    entry.retiringFade = 0;
                 });
             }
             if (Math.abs(record.fade - previousFade) > 0.0001
@@ -724,7 +926,7 @@ export class TreeChunkLodRenderer extends Group {
                 || assetChanged) {
                 this._updateRecordVisuals(record, config);
             }
-            if (record.band === "near" && delta > 0) {
+            if (record.band === "near" && this._getEffectiveTier(record.band) === "near" && delta > 0) {
                 record.entries.forEach(entry => entry.full?.mixer?.update(Math.min(0.05, delta)));
             }
         });
@@ -739,19 +941,32 @@ export class TreeChunkLodRenderer extends Group {
     private _updateRecordVisuals(record: TreeChunkRecord, config: WorldVisualLabConfig["trees"]) {
         const fadeStrength = applyFadeCurve(record.fade, config.fade_curve);
         const fullStrength = applyFadeCurve(record.detailFade, config.fade_curve);
-        if (fullStrength > 0.005) {
+        {
             record.entries.forEach(entry => {
                 const tree = entry.full;
-                if (!tree) return;
-                const assetStrength = applyFadeCurve(entry.assetFade, config.fade_curve);
-                tree.visible = fadeStrength > 0.005 && fullStrength > 0.005 && assetStrength > 0.005;
-                tree.position.set(
-                    entry.fieldX,
-                    entry.localHeight - tree.oxy_three.y + entry.rootOffset,
-                    entry.fieldZ,
-                );
-                const scale = Math.max(0.0001, entry.scale * fadeStrength * fullStrength * assetStrength);
-                tree.scene.scale.setScalar(scale);
+                if (tree) {
+                    const assetStrength = applyFadeCurve(entry.assetFade, config.fade_curve);
+                    tree.visible = fadeStrength > 0.005 && fullStrength > 0.005 && assetStrength > 0.005;
+                    tree.position.set(
+                        entry.fieldX,
+                        entry.localHeight - tree.oxy_three.y + entry.rootOffset,
+                        entry.fieldZ,
+                    );
+                    const scale = Math.max(0.0001, entry.scale * fadeStrength * fullStrength * assetStrength);
+                    tree.scene.scale.setScalar(scale);
+                }
+                const retiring = entry.retiringFull;
+                if (retiring) {
+                    const retireStrength = applyFadeCurve(entry.retiringFade, config.fade_curve);
+                    retiring.visible = fadeStrength > 0.005 && fullStrength > 0.005 && retireStrength > 0.005;
+                    retiring.position.set(
+                        entry.fieldX,
+                        entry.localHeight - retiring.oxy_three.y + entry.rootOffset,
+                        entry.fieldZ,
+                    );
+                    const scale = Math.max(0.0001, entry.scale * fadeStrength * fullStrength * retireStrength);
+                    retiring.scene.scale.setScalar(scale);
+                }
             });
         }
         const proxy = record.proxy;
@@ -776,7 +991,12 @@ export class TreeChunkLodRenderer extends Group {
     private _disposeRecord(record: TreeChunkRecord) {
         record.entries.forEach(entry => {
             if (entry.full) this._releaseFullTree(entry.full);
+            if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
             entry.full = null;
+            entry.fullAsset = null;
+            entry.fullTier = null;
+            entry.retiringFull = null;
+            entry.retiringFade = 0;
         });
         if (record.proxy) {
             record.proxy.removeFromParent();
@@ -799,7 +1019,7 @@ export class TreeChunkLodRenderer extends Group {
                     ? record.entries.reduce((sum, entry) => sum + entry.assetFade, 0) / record.entries.length
                     : 1;
                 const ready = record.entries.filter(entry => entry.model != null).length;
-                return `${record.id}:${record.band}:${record.entries.length}:${ready}:${Math.round(record.fade * 12)}:${Math.round(record.detailFade * 12)}:${Math.round(assetFade * 12)}`;
+                return `${record.id}:${this._getDebugBand(record)}:${record.entries.length}:${ready}:${Math.round(record.fade * 12)}:${Math.round(record.detailFade * 12)}:${Math.round(assetFade * 12)}`;
             })
             .sort()
             .join("|");
@@ -818,7 +1038,7 @@ export class TreeChunkLodRenderer extends Group {
             record.entries.forEach(entry => {
                 const entryStrength = applyFadeCurve(record.fade * entry.assetFade, config.fade_curve);
                 const entryColor = entry.model
-                    ? TREE_DEBUG_COLORS[record.band].clone().multiplyScalar(0.12 + entryStrength * 0.88)
+                    ? TREE_DEBUG_COLORS[this._getDebugBand(record)].clone().multiplyScalar(0.12 + entryStrength * 0.88)
                     : new Color(WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid);
                 pushPoint(entry.fieldX, entry.localHeight + entry.rootOffset + lift * 2, entry.fieldZ, entryColor);
             });
@@ -856,13 +1076,20 @@ export class TreeChunkLodRenderer extends Group {
             if (record.band === "preload") this.runtime.preload_chunks++;
             const recordTransition = Math.abs(record.fade - record.targetFade) > 0.02
                 || Math.abs(record.detailFade - record.targetDetailFade) > 0.02
-                || record.entries.some(entry => entry.model != null && entry.assetFade < 0.98);
+                || record.entries.some(entry => entry.model != null && (
+                    entry.assetFade < 0.98 || entry.retiringFull != null
+                ));
             if (recordTransition) {
                 this.runtime.transitions++;
                 activeFadeValues.push(record.fade);
             }
             record.entries.forEach(entry => {
                 if (entry.full) this.runtime.full_models++;
+                if (entry.retiringFull) this.runtime.full_models++;
+                if (entry.full && record.band === "near" && entry.fullTier === "near") {
+                    this.runtime.animated_models++;
+                    this.runtime.shadow_casters++;
+                }
                 if (!entry.model) this.runtime.waiting_assets++;
                 else if (entry.assetFade < 0.98) activeFadeValues.push(entry.assetFade);
             });
@@ -888,5 +1115,7 @@ export class TreeChunkLodRenderer extends Group {
         this.runtime.transitions = 0;
         this.runtime.fade_progress = "idle";
         this.runtime.data_window_limited = false;
+        this.runtime.animated_models = 0;
+        this.runtime.shadow_casters = 0;
     }
 }

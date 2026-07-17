@@ -63,9 +63,10 @@ test("migration envelope uses the effective Project Save catalog snapshot", () =
     const envelope = JSON.parse(
         fs.readFileSync(path.join(migrationRoot, "Config/sunfly-config-v1.json"), "utf8"),
     );
-    assert.equal(Object.keys(envelope.storage).length, 59);
+    assert.equal(Object.keys(envelope.storage).length, 60);
     assert.equal(Object.hasOwn(envelope.storage, "hero_spirit_config_v5"), false);
     assert.equal(Object.hasOwn(envelope.storage, "color_energy_config_v1"), true);
+    assert.equal(Object.hasOwn(envelope.storage, "island_field_config_v1"), true);
     assert.equal(Object.hasOwn(envelope.storage, "world_transition_config_v1"), true);
 });
 

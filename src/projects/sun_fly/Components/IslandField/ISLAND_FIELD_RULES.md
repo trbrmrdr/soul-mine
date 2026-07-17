@@ -51,12 +51,31 @@
 - Active camera выполняет manual frustum test: вне margin geometry освобождается,
   внутри margin подготавливается, а draw остаётся только внутри реального frustum.
   Это не удаляет sparse record и не меняет его identity.
-- `max_records` жёстко ограничивает суммарные Near/Mid/Far/Preload records;
-  deterministic сортировка сохраняет сначала Near, затем Mid/Far/Preload.
+- `max_records` жёстко ограничивает целевой набор Near/Mid/Far/Preload;
+  deterministic сортировка сохраняет сначала Near, затем Mid/Far/Preload. Во время
+  fade допускается не более ещё одного `max_records`-набора outgoing records, то
+  есть transient hard ceiling равен `2 × max_records`.
 - `cast_shadows` по умолчанию выключен. Тени включаются только после отдельного
   измерения GPU budget; скрытая Near-only политика без config запрещена.
 - Верх, бок и низ используют три общих `MeshStandardMaterial`, а не три материала
   на каждый остров.
+
+## Появление, frustum и LOD
+
+- Новый record начинает с `renderFade=0` и общего `renderScale=min_scale`.
+  Удаляемый record остаётся владельцем своего mesh/grass до завершения fade-out.
+- `scale` не использует transparency. `dither_scale` добавляет object-space
+  depth-safe discard к тому же scale; отдельный blend/sorting path запрещён.
+- LOD-переход временно держит старый и новый mesh одного record. Dither делит
+  покрытие между ними комплементарно, после чего старый BufferGeometry удаляется.
+- Frustum использует разные prepare/release margins. Вращение камеры может менять
+  только `visible` и geometry residency; оно не меняет seed/shape record и не
+  перезапускает уже начатый appearance. После первого реального попадания record
+  монотонно доходит до полного presence даже за камерой. Fade-out разрешён только
+  при настоящем world-edge unload (`!retained`, `preload` или `outside`).
+- Preload по умолчанию является одной кубической оболочкой за Far: `15 -> 17`.
+- Движение через много cell во время длинного fade не имеет права накапливать
+  неограниченную историю: первыми освобождаются наименее видимые outgoing records.
 
 ## Shape contract
 
@@ -67,8 +86,57 @@
 - `core_depth_cells` и `underside_power` формируют каменный низ.
 - `balanced / plateau / spire` — три параметрических профиля одного генератора,
   а не три независимых runtime-path.
-- Геометрия создаёт только занятые верхние/нижние quads и contour walls. Плотный
-  `resolution³` voxel volume запрещён до отдельного требования пещер или разрушения.
+- Geometry использует закрытую polar/ring topology с общими вершинами верхних и
+  нижних колец и отдельными smooth side normals.
+- `contour_segments` одинаков для Near/Mid/Far и определяет единый силуэт. LOD
+  меняет только количество внутренних радиальных колец; менять внешний контур при
+  смене LOD запрещено.
+- `boundary_smoothness` ослабляет высокочастотный angular detail самой аналитической
+  функции. Это не постэффект и та же функция читается collision/grass.
+- Плотный `resolution³` voxel volume запрещён до отдельного требования пещер или
+  разрушения.
+
+## Каноническая поверхность и solid collision
+
+- `sampleIslandFieldSurface()` — единственная allocation-free функция верхней,
+  нижней и боковой формы. Render geometry, Grass roots и collision обязаны читать
+  её, а не восстанавливать поверхность из `BufferGeometry`.
+- `sampleIslandFieldRecordSolid()` возвращает signed `phi`, boundary point,
+  наружную normal и region `top / side / bottom`.
+- Gameplay math не raycast-ит mesh и не зависит от его LOD. Record становится
+  collision-ready при первом реальном появлении во frustum и начинает с того же
+  scale, что render-shell, поэтому Preload и исключённый render-budget не создают
+  невидимые стены, а возникающий остров уже нельзя пролететь насквозь.
+- После первого появления collision-ready принадлежит stable record, а не камере:
+  поворот камеры, освобождение render geometry и повторный fade не могут убрать
+  опору из-под героя. Collision scale растёт монотонно вместе с первым appearance
+  и фиксируется на полном каноническом размере; при выходе record из residency он
+  живёт только до завершения общего outgoing lifecycle.
+- Ground и Island образуют union через `min(phiGround, phiIsland)`. Победившая
+  граница передаётся в существующий единый Physics Field response.
+- Только `solid_top` с `normal.y > 0.35` может давать support/grounded. Side и
+  bottom работают как `BOUNDARY_ONLY`: гасят входящую normal-компоненту скорости,
+  сохраняют касательную и никогда не включают посадку/align.
+- В `WORLD_SCROLL` XZ position correction переносится через `MorphMesh.applyScroll`,
+  а Hero остаётся в центре. Прямое смещение `heroPos.x/z` запрещено.
+- `physics.enabled=false` сохраняет прежний height-field path и не выполняет solid
+  query. Inverted perch и переворот птицы намеренно не входят в эту итерацию.
+
+## Grass on Islands
+
+- IslandField предоставляет только read-only records, canonical sampler и общие
+  `renderFade/renderScale/lodProgress`. Владельцем GPU Grass buffers остаётся `Grass`.
+- `IslandGrassRenderer` размещает roots только на верхней поверхности, наследует
+  Island Near/Mid/Far, active-camera visibility и тот же transition.
+- При смене tier Grass временно держит старую и новую blade geometry и использует
+  тот же `lodProgress`, что shell. Второй таймер запрещён; старый buffer удаляется
+  сразу после завершения общего crossfade.
+- Верхняя трава скрывается depth закрытой shell. Если камера гарантированно ниже
+  нижней границы, целая island-grass запись отключается до draw.
+- Островная трава имеет отдельные `enabled`, `density_scale`, `edge_inset` и
+  `max_instances`; цвет, размер и World Wind переиспользуются из обычной Grass.
+- Текущий 2D Interaction/Pulse atlas на островной траве выключен: без Y/record key
+  он воздействовал бы на несколько островов с одинаковыми XZ.
 
 ## Lifecycle и стоимость выключения
 
@@ -86,7 +154,8 @@
 
 ## Публичный API интеграции
 
-- `update(activeCamera)` — residency, O(1) world-root transform и frustum.
+- `update(activeCamera, frameDelta)` — residency, O(1) world-root transform,
+  frustum и детерминированные time transitions.
 - `applyConfig(config?)` — normalize/apply существующего config object.
 - `applyQuickPatch(patch, commit)` — единый путь компактных действий.
 - `subscribeConfig(listener)` — owner event для сохранения и внешних UI projection.
@@ -95,14 +164,15 @@
 - `addGui(folder)` — полная локальная проекция того же builder.
 - `forEachRecord(visitor)` — allocation-free чтение production records для будущего
   debug/scatter adapter; внешний код не владеет record lifecycle.
+- `sampleSolidWorld(position, out)` — allocation-free closed-solid gameplay query.
 
 ## Что пока намеренно не входит
 
-- Grass и object scatter adapters.
+- Object/biome scatter adapters.
 - PBR biome/height/density asset maps.
-- Collision/physics и surface sampler птицы.
 - WorldWind response, underside debris и cloud envelope.
-- Worker generation, mesh batching, fade/hysteresis и authored IslandField Lab.
+- Worker generation, multi-island Grass batching и authored IslandField Lab.
+- Swept collision для экстремального телепорта и inverted feet attachment.
 - SDF/voxel caves, destruction, water simulation и planets.
 
 Эти системы подключаются потребителями поверх стабильных IslandField records. Они не

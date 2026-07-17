@@ -4,6 +4,7 @@ const path = require('path');
 const webpack = require('webpack');
 const { getDevTarget } = require('./dev-targets.js');
 const { withDevReloadGate } = require('./dev-reload-gate.js');
+const { getSeedThreeDevStaticEntries } = require('./seedthree-dev-assets.js');
 
 const devTarget = getDevTarget('site');
 const publicRoot = path.join(__dirname, './../public');
@@ -36,7 +37,7 @@ const config = merge(common, {
         host: '0.0.0.0',
         port: devTarget.port,
         // disableHostCheck:true,
-        static: {
+        static: [{
             directory: publicRoot,
             watch: {
                 ignored: [
@@ -48,7 +49,7 @@ const config = merge(common, {
                     path.join(publicRoot, 'labs/corn-flight/**'),
                 ],
             },
-        },
+        }, ...getSeedThreeDevStaticEntries()],
         hot: false,
 
 

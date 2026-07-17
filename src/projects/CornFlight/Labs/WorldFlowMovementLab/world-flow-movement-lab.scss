@@ -1,0 +1,150 @@
+.world-flow-movement-lab {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 52% 42%, rgba(34, 67, 112, 0.34), transparent 38%),
+        linear-gradient(150deg, #050914, #081426 58%, #040811);
+    color: #d8ecff;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+.world-flow-movement-lab > canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    outline: none;
+    touch-action: none;
+}
+
+.world-flow-lab-status {
+    position: absolute;
+    top: clamp(18px, 3vh, 34px);
+    left: clamp(18px, 3vw, 42px);
+    z-index: 3;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(86px, auto));
+    gap: 1px;
+    color: rgba(199, 226, 255, 0.72);
+    font: 600 9px/1.35 Arial, sans-serif;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    pointer-events: none;
+}
+
+.world-flow-lab-actions {
+    position: absolute;
+    top: clamp(86px, 11vh, 116px);
+    left: clamp(18px, 3vw, 42px);
+    z-index: 5;
+    display: flex;
+    gap: 6px;
+}
+
+.world-flow-lab-actions button {
+    border: 0;
+    border-radius: 3px;
+    padding: 8px 11px;
+    background: rgba(8, 21, 40, 0.72);
+    color: rgba(190, 226, 255, 0.88);
+    font: 700 9px/1 Arial, sans-serif;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+}
+
+.world-flow-lab-actions button:hover,
+.world-flow-lab-actions button:focus-visible {
+    background: rgba(20, 54, 86, 0.9);
+    color: #a8efff;
+    outline: none;
+}
+
+.world-flow-lab-status > span {
+    min-height: 32px;
+    padding: 8px 10px;
+    background: rgba(5, 13, 27, 0.58);
+    backdrop-filter: blur(8px);
+}
+
+.world-flow-lab-status b {
+    display: block;
+    margin-top: 2px;
+    color: #8de9ff;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+}
+
+.world-flow-lab-help {
+    position: absolute;
+    left: clamp(18px, 3vw, 42px);
+    bottom: clamp(18px, 3vh, 32px);
+    z-index: 3;
+    max-width: min(620px, calc(100vw - 36px));
+    color: rgba(195, 219, 245, 0.58);
+    font: 600 9px/1.55 Arial, sans-serif;
+    letter-spacing: 0.08em;
+    pointer-events: none;
+}
+
+.world-flow-lab-help strong {
+    color: rgba(141, 233, 255, 0.92);
+}
+
+.world-flow-lab-help--editor {
+    display: none;
+}
+
+.world-flow-movement-lab[data-session-mode="EDITOR"] .world-flow-lab-help--play {
+    display: none;
+}
+
+.world-flow-movement-lab[data-session-mode="EDITOR"] .world-flow-lab-help--editor {
+    display: block;
+}
+
+.world-flow-movement-lab[data-session-mode="EDITOR"] .world-flow-lab-actions button:first-child {
+    background: rgba(119, 72, 148, 0.82);
+    color: #f0d7ff;
+}
+
+.world-flow-movement-lab[data-aiming="true"] .world-flow-lab-status {
+    color: rgba(255, 226, 133, 0.86);
+}
+
+.world-flow-movement-lab[data-aiming="true"] .world-flow-lab-status b {
+    color: #ffd87e;
+}
+
+@media (max-width: 720px) {
+    .world-flow-lab-status {
+        top: 12px;
+        right: 12px;
+        left: 12px;
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .world-flow-lab-actions {
+        top: 86px;
+        right: 12px;
+        left: 12px;
+        justify-content: center;
+        flex-wrap: wrap;
+    }
+
+    .world-flow-lab-status > span {
+        min-width: 0;
+        padding: 7px;
+    }
+
+    .world-flow-lab-help {
+        right: 14px;
+        bottom: 12px;
+        left: 14px;
+        text-align: center;
+    }
+}

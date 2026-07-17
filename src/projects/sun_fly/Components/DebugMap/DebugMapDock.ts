@@ -262,6 +262,12 @@ function ensureStyle() {
 .sun-fly-debug-map-viewport-controls button.is-active { border-color:#7fd8ff; background:rgba(13,52,74,.96); color:#fff; }
 .sun-fly-debug-map-viewport-controls input[type="range"] { width:100%; min-width:0; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
 .sun-fly-debug-map-viewport-actions { grid-column:1 / -1; display:grid; grid-template-columns:1fr 1fr 64px 28px 28px; gap:3px; min-width:0; }
+.sun-fly-debug-map-viewport-controls.is-compact { grid-template-columns:24px minmax(28px,1fr) 24px; min-height:126px; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-follow { grid-column:1 / 3; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-reset-zoom { grid-column:3; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-viewport-actions { grid-template-columns:repeat(6,minmax(0,1fr)); }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-viewport-actions > :nth-child(-n+3) { grid-column:span 2; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-viewport-actions > :nth-child(n+4) { grid-column:span 3; }
 .sun-fly-debug-map-viewport-label { grid-column:1 / -1; min-width:0; color:rgba(230,242,255,.78); text-align:center; white-space:nowrap; }
 `;
     document.head.appendChild(style);
@@ -424,6 +430,7 @@ export class DebugMapDock {
         zoomIn.setAttribute("aria-label", zoomIn.title);
 
         const followSelect = document.createElement("select");
+        followSelect.className = "sun-fly-debug-map-follow";
         followSelect.title = "Follow target (Центр карты)";
         followSelect.setAttribute("aria-label", followSelect.title);
         (["hero", "camera", "world", "free"] as DebugMapFollowTarget[]).forEach((value) => {
@@ -441,6 +448,7 @@ export class DebugMapDock {
         followSelect.value = this.config.follow_target;
 
         const auto = document.createElement("button");
+        auto.className = "sun-fly-debug-map-reset-zoom";
         auto.type = "button";
         auto.textContent = "1:1";
         auto.title = "Reset world zoom (Исходный охват)";
@@ -1171,6 +1179,7 @@ export class DebugMapDock {
                 return record?.panel.style.display !== "none";
             });
             this._viewportControls.style.width = `${this.config.size}px`;
+            this._viewportControls.classList.toggle("is-compact", this.config.size < 216);
             this._viewportControls.style.display = this.config.enabled && hasVisibleWorldMap ? "grid" : "none";
         }
         this._interactionController?.setEnabled(this.config.enabled && hasVisibleWorldMap);

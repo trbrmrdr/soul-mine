@@ -21,6 +21,8 @@ import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldFie
 import type { WorldField } from "../WorldField/WorldField";
 import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
+import { IslandGrassRenderer } from "./IslandGrassRenderer";
+import type { IslandField } from "../IslandField/IslandField";
 import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./GrassInteractionField";
 import type { GrassExtractionEventBatch } from "./GrassExtractionEvents";
@@ -33,6 +35,7 @@ import {
 	GRASS_TOTAL_INSTANCE_MAX,
 	normalizeGrassConfig,
 	type GrassConfigRoot,
+	type GrassIslandSurfaceConfig,
 	type GrassWindConfig,
 } from "./GrassConfig";
 import { normalizeChSize } from "../../config";
@@ -56,6 +59,8 @@ import {
 	GRASS_CAMERA_TILES_DEBUG_COLORS,
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
+	GRASS_ISLAND_SURFACE_INFO,
+	GRASS_ISLAND_SURFACE_MONITORS,
 	GRASS_DENSITY_MAP_INFO,
 	GRASS_GROUND_MASK_INFO,
 	GRASS_ROOT_INFO,
@@ -243,6 +248,7 @@ export default class Grass extends Group {
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
 		const wind = tree.wind ?? { ...nextTree.wind };
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
+		const islandSurface = tree.island_surface ?? { ...nextTree.island_surface };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
 		const streamFade = cameraTiles.stream_fade ?? { ...nextTree.camera_tiles.stream_fade };
 		const lodTransition = cameraTiles.lod_transition ?? { ...nextTree.camera_tiles.lod_transition };
@@ -277,6 +283,8 @@ export default class Grass extends Group {
 		cameraTiles.density_map = densityMap;
 		cameraTiles.ground_mask = groundMask;
 		tree.camera_tiles = cameraTiles;
+		Object.assign(islandSurface, nextTree.island_surface);
+		tree.island_surface = islandSurface;
 		Object.assign(interactionApplication, nextTree.interaction.application);
 		Object.assign(interactionPreview, nextTree.interaction.preview);
 		Object.assign(interactionPulseDebugChannels, nextTree.interaction.pulse.debug_channels);
@@ -298,6 +306,7 @@ export default class Grass extends Group {
 		// this.saveConfig();
 		this.config = normalizeGrassConfig(options.Read('gras_config', createGrassConfigDefaults()));
 		this._normalizeConfig();
+		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		// Persist normalized/back-filled per-chunk settings immediately. Раньше
 		// миграция жила только в памяти до первого ручного GUI change.
 		options.Set('gras_config', this.config);
@@ -351,6 +360,7 @@ export default class Grass extends Group {
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
+	private _islandGrassRenderer: IslandGrassRenderer | null = null;
 	private _spawnWidth = 100;
 	private _centerSpawnWidth = 100;
 	private _layoutKey = "";
@@ -376,6 +386,11 @@ export default class Grass extends Group {
 	private _interactionShapeInfoFolder: FolderApi | null = null;
 	private readonly _renderLayoutGuiSyncers: Array<() => void> = [];
 	private readonly _disposeQuickControlTargets: Array<() => void> = [];
+	private _islandSurfaceQuickTargetRegistered = false;
+	private readonly _islandSurfaceRuntimeConfig: GrassIslandSurfaceConfig = {
+		...createGrassConfigDefaults().tree.island_surface,
+	};
+	private _islandSurfaceApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _renderLayoutEditing = false;
 	private _renderLayoutApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
@@ -450,6 +465,24 @@ export default class Grass extends Group {
 		stream_updates: 0,
 		stream_active: 0,
 		stream_k: 1,
+		island_grass_records: 0,
+		island_grass_visible_records: 0,
+		island_grass_instances: 0,
+		island_grass_resident_instances: 0,
+		island_grass_visible_instances: 0,
+		island_grass_requested_instances: 0,
+		island_grass_rebuilds: 0,
+		island_grass_budget_limited: "no",
+	};
+	private _islandGrassMonitor = {
+		records: 0,
+		visible_records: 0,
+		instances: 0,
+		resident_instances: 0,
+		visible_instances: 0,
+		requested_instances: 0,
+		rebuilds: 0,
+		budget_limited: "no",
 	};
 
 	applyChunkGuiConfig() {
@@ -460,6 +493,7 @@ export default class Grass extends Group {
 		this._renderLayoutEditing = false;
 		this._stableRenderLayout = null;
 		this._normalizeConfig();
+		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		const enabled = this.config.tree.enabled !== false;
 		this.visible = enabled;
 		if (this._grassMesh) {
@@ -487,6 +521,15 @@ export default class Grass extends Group {
 	setGroundMaskMode(mode: "off" | "replace" | "multiply") {
 		this.config.tree.camera_tiles.ground_mask.mode = mode;
 		this.applyChunkGuiConfig();
+	}
+
+	setIslandSurfaceEnabled(enabled: boolean) {
+		this.config.tree.island_surface.enabled = enabled;
+		this._normalizeConfig();
+		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
+		this.saveConfig();
+		this._chunkLayerControl?.refresh();
+		(options.gui as any)?.refresh?.();
 	}
 
 	setWindEnabled(enabled: boolean) {
@@ -612,6 +655,31 @@ export default class Grass extends Group {
 		(options.gui as any)?.refresh?.();
 	}
 
+	private _scheduleIslandSurfaceApply(event?: { last?: boolean }) {
+		if (this._islandSurfaceApplyTimer !== null) {
+			clearTimeout(this._islandSurfaceApplyTimer);
+			this._islandSurfaceApplyTimer = null;
+		}
+		if (event?.last !== false) {
+			this._commitIslandSurfaceConfig();
+			return;
+		}
+		// Number drag/wheel may not deliver a final event after blur. Keep the old
+		// runtime layout during editing and commit only the last value once.
+		this._islandSurfaceApplyTimer = setTimeout(() => {
+			this._islandSurfaceApplyTimer = null;
+			this._commitIslandSurfaceConfig();
+		}, 220);
+	}
+
+	private _commitIslandSurfaceConfig() {
+		this._normalizeConfig();
+		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
+		this.saveConfig();
+		this._chunkLayerControl?.refresh();
+		(options.gui as any)?.refresh?.();
+	}
+
 	private _syncRenderLayoutGuiModes() {
 		this._renderLayoutGuiSyncers.forEach(sync => sync());
 	}
@@ -707,6 +775,15 @@ export default class Grass extends Group {
 		const tree = this.config.tree;
 		const tiles = tree.camera_tiles;
 		const interaction = tree.interaction;
+		const islandSurface = tree.island_surface;
+		const atlasOptimizationUi = {
+			get enabled() {
+				return interaction.atlas_update_mode === "dirty_chunks";
+			},
+			set enabled(enabled: boolean) {
+				interaction.atlas_update_mode = enabled ? "dirty_chunks" : "full_atlas";
+			},
+		};
 		const applyWindow = (band: "near" | "mid" | "far") => (event?: { last?: boolean }) => {
 			this._applyHeavyRenderLayoutChange(event, () => this._applyRenderLayoutWindowChange(band));
 		};
@@ -717,6 +794,9 @@ export default class Grass extends Group {
 			this.saveConfig();
 			this._chunkLayerControl?.refresh();
 			(options.gui as any)?.refresh?.();
+		};
+		const islandSurfaceStorage = (event?: { last?: boolean }) => {
+			this._scheduleIslandSurfaceApply(event);
 		};
 		this._chunkLayerControl = new ChunkLayerControl({
 			id: "grass",
@@ -729,8 +809,11 @@ export default class Grass extends Group {
 				model: tree as unknown as Record<string, any>, key: "enabled", kind: "boolean",
 				onChange: () => this.applyChunkGuiConfig(), quick: true,
 			},
-			info: GRASS_CAMERA_TILES_INFO,
-			monitors: { model: this._cameraTileMonitor, items: GRASS_CAMERA_TILES_MONITORS },
+			info: [...GRASS_CAMERA_TILES_INFO],
+			monitors: {
+				model: this._cameraTileMonitor,
+				items: [...GRASS_CAMERA_TILES_MONITORS],
+			},
 			debug: {
 				model: tiles.debug as unknown as Record<string, any>, key: "enabled",
 				tooltip: "Grass chunk traces; production grass may remain disabled",
@@ -767,6 +850,7 @@ export default class Grass extends Group {
 							lod_transition: defaults.camera_tiles.lod_transition,
 							debug: defaults.camera_tiles.debug,
 						},
+						island_surface: { ...defaults.island_surface },
 						border_blend: defaults.border_blend,
 					};
 				},
@@ -783,7 +867,7 @@ export default class Grass extends Group {
 					id: "interaction_storage",
 					title: "Interaction Atlas (Карта следа)",
 					fields: [
-						{ id: "interaction_atlas_mode", label: "Atlas Update (Обновление)", model: interaction as unknown as Record<string, any>, key: "atlas_update_mode", kind: "select", options: { "Full Atlas": "full_atlas", "Dirty Chunks": "dirty_chunks" }, onChange: interactionStorage },
+						{ id: "interaction_atlas_mode", label: "Dirty Chunks (Оптимизация)", model: atlasOptimizationUi as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: interactionStorage },
 						{ id: "interaction_window", label: "Trail Window, ch (Окно)", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
 						{ id: "interaction_resolution", label: "Atlas Resolution (Разрешение)", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
 					],
@@ -795,13 +879,37 @@ export default class Grass extends Group {
 						{ id: "organic_roots", label: "Organic Roots (Органические корни)", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
 					],
 				},
-				{
-					id: "population", title: "Population (Количество)", fields: [
+					{
+						id: "population", title: "Population (Количество)", fields: [
 						{ id: "near_per_chunk", label: "Near / Chunk (Ближняя)", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
 						{ id: "mid_per_chunk", label: "Mid / Chunk (Средняя)", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
 						{ id: "far_per_chunk", label: "Far / Chunk (Дальняя)", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
-					],
-				},
+						],
+					},
+					{
+						id: "island_surface",
+						title: "Grass on Islands (Трава на островах)",
+						info: GRASS_ISLAND_SURFACE_INFO,
+						monitors: {
+							model: this._cameraTileMonitor,
+							items: GRASS_ISLAND_SURFACE_MONITORS,
+						},
+						headerEnableFieldId: "island_grass_enabled",
+						reset: {
+							target: islandSurface as unknown as Record<string, any>,
+							getDefaults: () => ({
+								...normalizeGrassConfig(createGrassConfigDefaults()).tree.island_surface,
+							}),
+							onReset: () => this._commitIslandSurfaceConfig(),
+							tooltip: "Reset Grass on Islands",
+						},
+						fields: [
+							{ id: "island_grass_enabled", label: "Enabled (Включено)", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_density_scale", label: "Density Scale (Плотность)", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_edge_inset", label: "Edge Inset (Отступ от края)", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
+							{ id: "island_max_instances", label: "Max Instances (Лимит)", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
+						],
+					},
 				{
 					id: "stream_transition", title: "Streaming Edge (Внешний край)", fields: [
 						{ id: "stream_mode", label: "Driver (Источник)", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { "Time (Время)": "time", "Depth (Глубина)": "depth", "Hybrid (Вместе)": "hybrid" }, onChange: material, quick: true },
@@ -828,10 +936,22 @@ export default class Grass extends Group {
 		return this._chunkLayerControl;
 	}
 
-	addChunkLayoutGui(folder: FolderApi) {
+	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false) {
 		this._surfaceLayoutGuiFolder = folder;
 		decorateGrassRenderLayoutFolder(folder);
-		this.getChunkLayerControl().mount(folder);
+		const control = this.getChunkLayerControl();
+		control.mount(folder);
+		if (registerLocalQuickTarget && !this._islandSurfaceQuickTargetRegistered && this._guiFolder) {
+			const target = control.getMountedFieldTarget("island_grass_enabled", folder);
+			if (target) {
+				this._registerQuickControlTarget(
+					SUNFLY_QUICK_CONTROL_TARGETS.grassIslandSurfaceEnabled,
+					[this._guiFolder, folder, ...target.ancestors],
+					target.binding,
+				);
+				this._islandSurfaceQuickTargetRegistered = true;
+			}
+		}
 		return folder;
 	}
 
@@ -839,6 +959,7 @@ export default class Grass extends Group {
 		if (this._guiFolder) return this._guiFolder;
 		this._guiAncestors = [...ancestors];
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+		this._islandSurfaceQuickTargetRegistered = false;
 		var gui = this._guiFolder = Grass.guiFolder = parentFolder.addFolder({
 			title: GRASS_GUI.folder,
 			expanded: false
@@ -864,7 +985,7 @@ export default class Grass extends Group {
 		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
 		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout (Чанковая раскладка)", expanded: false });
-		this.addChunkLayoutGui(chunkLayoutFolder);
+		this.addChunkLayoutGui(chunkLayoutFolder, true);
 		const distributionFolder = gui.addFolder({
 			title: "Distribution",
 			expanded: false,
@@ -1013,7 +1134,7 @@ export default class Grass extends Group {
 			expanded: false
 		});
 		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
-		const interactionShapeFolder = interactionFolder.addFolder({ title: "Manual Legacy", expanded: false });
+		const interactionShapeFolder = interactionFolder.addFolder({ title: "Contact Footprint", expanded: false });
 		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Auto", expanded: false });
 		this._interactionActorGuiFolder = interactionActorFolder;
 		this._interactionActorGuiAncestors = [gui, interactionFolder];
@@ -1050,12 +1171,16 @@ export default class Grass extends Group {
 			},
 		}).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
-		interactionSpaceFolder.addInput(trail, 'atlas_update_mode', {
-			label: 'atlas mode',
-			options: {
-				'Full Atlas': "full_atlas",
-				'Dirty Chunks': "dirty_chunks",
+		const atlasOptimizationUi = {
+			get enabled() {
+				return trail.atlas_update_mode === "dirty_chunks";
 			},
+			set enabled(enabled: boolean) {
+				trail.atlas_update_mode = enabled ? "dirty_chunks" : "full_atlas";
+			},
+		};
+		interactionSpaceFolder.addInput(atlasOptimizationUi, 'enabled', {
+			label: 'dirty chunks',
 		}).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
@@ -1073,13 +1198,13 @@ export default class Grass extends Group {
 		};
 		interactionSpaceInfo.on('fold', syncAtlasMetrics);
 		syncAtlasMetrics();
-		interactionShapeFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
-		interactionShapeFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'radius', { label: 'min_radius', min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'softness', { label: 'min_edge', min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'spread', { label: 'spread', min: GRASS_TRAIL_LIMITS.spread.min, max: GRASS_TRAIL_LIMITS.spread.max, step: GRASS_TRAIL_LIMITS.spread.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'thinness', { label: 'thin', min: GRASS_TRAIL_LIMITS.thinness.min, max: GRASS_TRAIL_LIMITS.thinness.max, step: GRASS_TRAIL_LIMITS.thinness.step }).on('change', saveTrail);
-		interactionShapeFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'react_height', { label: 'min_reach_h', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
 		this._interactionShapeInfoFolder = addConfigDescriptionList({
 			folder: interactionShapeFolder,
 			expanded: false,
@@ -1266,7 +1391,6 @@ export default class Grass extends Group {
 		});
 		syncInteractionModeFolders = () => {
 			const isActorMode = trail.mode === "actor";
-			interactionShapeFolder.disabled = isActorMode;
 			interactionActorFolder.disabled = !isActorMode;
 		};
 		syncInteractionModeFolders();
@@ -1345,6 +1469,9 @@ export default class Grass extends Group {
 		// пересоздания renderer обязан пересобраться от нового map.
 		this._cameraTileRenderer?.dispose();
 		this._cameraTileRenderer = null;
+		this._islandGrassRenderer?.dispose();
+		this._islandGrassRenderer = null;
+		this._clearIslandGrassMonitors();
 		this._grassMesh = null;
 		this.base_geometry = null;
 		this.instanced_geometry = null;
@@ -1970,6 +2097,7 @@ export default class Grass extends Group {
 		heroInteraction: GrassInteractionState | null,
 		camera: Camera | null = null,
 		worldWind: WorldWind | null = null,
+		islandField: IslandField | null = null,
 	) {
 		this._normalizeConfig();
 		this._prepareExtractionEventFrame();
@@ -2224,6 +2352,7 @@ export default class Grass extends Group {
 		// this.updateWeed(morphMesh);
 
 		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
+		this._updateIslandGrass(islandField, camera, zoneBudget);
 	}
 
 	private _updateWindUniforms(
@@ -2346,6 +2475,70 @@ export default class Grass extends Group {
 		this._windMonitor.physical_speed = this._smoothedWindSpeed;
 		this._windMonitor.bend_strength = this._smoothedWindStrength;
 		this._windMonitor.phase = this._windPhase;
+	}
+
+	private _updateIslandGrass(
+		islandField: IslandField | null,
+		camera: Camera | null,
+		zoneBudget: GrassZoneBudget,
+	) {
+		const config = this._islandSurfaceRuntimeConfig;
+		const active = config.enabled === true
+			&& islandField?.config.enabled === true
+			&& this.green_mat != null;
+		if (!active) {
+			this._islandGrassRenderer?.dispose();
+			this._islandGrassRenderer = null;
+			this._clearIslandGrassMonitors();
+			return;
+		}
+		if (!this._islandGrassRenderer) {
+			this._islandGrassRenderer = new IslandGrassRenderer({
+				uniforms: this.green_mat!.uniforms,
+				vertexShader: GRASS_VERTEX_SRC,
+				fragmentShader: GRASS_FRAGMENT_SRC,
+			});
+			this.add(this._islandGrassRenderer);
+		}
+		this._islandGrassRenderer.update({
+			islandField,
+			camera,
+			config,
+			nearPerChunk: this.config.tree.camera_tiles.near_per_chunk,
+			midPerChunk: this.config.tree.camera_tiles.mid_per_chunk,
+			farPerChunk: zoneBudget.experimental
+				? this.config.tree.camera_tiles.far_per_chunk
+				: this.config.tree.camera_tiles.mid_per_chunk,
+			bladeW: this.config.tree.w,
+			bladeH: this.config.tree.h,
+		});
+		Object.assign(this._islandGrassMonitor, this._islandGrassRenderer.monitors);
+		this._copyIslandGrassMonitors();
+	}
+
+	private _clearIslandGrassMonitors() {
+		Object.assign(this._islandGrassMonitor, {
+			records: 0,
+			visible_records: 0,
+			instances: 0,
+			resident_instances: 0,
+			visible_instances: 0,
+			requested_instances: 0,
+			rebuilds: 0,
+			budget_limited: "no",
+		});
+		this._copyIslandGrassMonitors();
+	}
+
+	private _copyIslandGrassMonitors() {
+		this._cameraTileMonitor.island_grass_records = this._islandGrassMonitor.records;
+		this._cameraTileMonitor.island_grass_visible_records = this._islandGrassMonitor.visible_records;
+		this._cameraTileMonitor.island_grass_instances = this._islandGrassMonitor.instances;
+		this._cameraTileMonitor.island_grass_resident_instances = this._islandGrassMonitor.resident_instances;
+		this._cameraTileMonitor.island_grass_visible_instances = this._islandGrassMonitor.visible_instances;
+		this._cameraTileMonitor.island_grass_requested_instances = this._islandGrassMonitor.requested_instances;
+		this._cameraTileMonitor.island_grass_rebuilds = this._islandGrassMonitor.rebuilds;
+		this._cameraTileMonitor.island_grass_budget_limited = this._islandGrassMonitor.budget_limited;
 	}
 
 	// Постоянная решётка render-tiles. Она не читает WorldField.activeChunks и
@@ -2473,6 +2666,10 @@ export default class Grass extends Group {
 	}
 
 	dispose() {
+		if (this._islandSurfaceApplyTimer !== null) {
+			clearTimeout(this._islandSurfaceApplyTimer);
+			this._islandSurfaceApplyTimer = null;
+		}
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		this._interactionActorGuiFolder = null;
 		this._interactionActorGuiAncestors = [];

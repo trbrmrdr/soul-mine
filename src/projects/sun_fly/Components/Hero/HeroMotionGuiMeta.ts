@@ -8,6 +8,7 @@ import {
     HERO_JUMP_DEBUG_LEGEND,
     HERO_MOTION_DEBUG_LEGEND,
     HERO_START_DEBUG_LEGEND,
+    HERO_TERRAIN_APPROACH_DEBUG_LEGEND,
 } from "./HeroDebugGuiMeta";
 
 export const HERO_MOTION_GUI = {
@@ -59,6 +60,7 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
     { key: "control_mode", label: "mode" },
+    { key: "control_model", label: "camera_3d_model" },
     { key: "control_source", label: "source" },
     { key: "heading_x", label: "heading_x", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "heading_z", label: "heading_z", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -71,24 +73,42 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
     { key: "camera_pitch", label: "camera_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "vertical_intent", label: "vertical_intent", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "vertical_intent", label: "vertical graph", view: "graph", min: -1, max: 1 },
+    { key: "directional_active", label: "directional_active", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "directional_view_pitch", label: "view_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "directional_flight_pitch", label: "flight_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "directional_target_speed", label: "target_xyz", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "directional_target_vertical", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "directional_applied_vertical", label: "applied_y", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
-        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах W=forward, D=right=(-forward.z, 0, forward.x); боковая команда движущегося героя в Free orbit сохраняет forward. Вертикальная тяга от pitch доступна только в POWERED_FLIGHT.",
+        desc: "Level использует только yaw камеры, Camera 3D использует выбранную модель yaw/pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах W=forward, D=right=(-forward.z, 0, forward.x); вертикальное управление Camera 3D доступно только в POWERED_FLIGHT.",
     },
     {
-        name: "deadzone",
-        desc: "Мёртвая зона pitch камеры. Убирает микродрожь камеры, чтобы птица не набирала и не теряла высоту от почти горизонтального взгляда.",
+        name: "camera_3d_model",
+        desc: "LEGACY — прежняя реализация: полная горизонтальная скорость плюс отдельный vertical channel. DIRECTIONAL — opt-in XYZ target, где одна скорость делится на horizontal/Y по flight pitch. Переключение обратно в LEGACY не переносит новые параметры и возвращает прежний кодовый путь.",
     },
     {
-        name: "vertical_speed",
-        desc: "Целевая вертикальная скорость от pitch камеры в POWERED_FLIGHT. Это не jump impulse: Space/Start/Takeoff остаются отдельными подъёмами, а camera pitch мягко ведёт высоту в полёте.",
+        name: "Legacy Camera 3D",
+        desc: "deadzone, vertical_speed и response_t принадлежат только старому вертикальному каналу. Поля сохранены на прежних config-path и не используются Directional Camera 3D.",
     },
     {
-        name: "response_t",
-        desc: "Время догоняния target vertical speed. Меньше — резче реагирует на камеру, больше — плавнее и спокойнее для казуального полёта.",
+        name: "neutral_pitch / pitch_deadzone",
+        desc: "neutral_pitch задаёт угол взгляда, который означает ровный полёт: можно смотреть немного вниз на спину героя без снижения. pitch_deadzone оставляет вокруг него спокойную зону в радианах.",
+    },
+    {
+        name: "flight_pitch / pitch_curve",
+        desc: "flight_pitch — независимый диапазон угла траектории: безопасный orbit камеры можно преобразовать почти в вертикальный полёт. pitch_curve формирует чувствительность внутри диапазона, не меняя Cruise/Boost speed.",
+    },
+    {
+        name: "Directional response_t",
+        desc: "Время, за которое вертикальная часть XYZ target догоняет команду. При активном forward это powered velocity controller: нейтраль удерживает level flight, а поле и collision после него всё ещё могут ограничить итоговое движение.",
+    },
+    {
+        name: "action priority",
+        desc: "Space/Jump/Air Lift и Ctrl/Dive сохраняют приоритет. Пока их импульс активен, Directional pitch не подмешивается; Camera 3D сама не запускает взлёт с земли.",
     },
     {
         name: "QuickControls / Q",
@@ -251,6 +271,45 @@ export const HERO_MOTION_GLIDE_INFO: ConfigDescriptionItem[] = [
         desc: "Glide legend показывает фактическое ускорение планирования, gravity и drag как отдельные силы.",
         legend: HERO_GLIDE_DEBUG_LEGEND,
         fieldHelp: false,
+    },
+];
+
+export const HERO_MOTION_TERRAIN_APPROACH_MONITORS: MonitorListItem[] = [
+    { key: "approach_k", label: "approach_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_k", label: "approach graph", view: "graph", min: 0, max: 1 },
+    { key: "approach_speed", label: "flight_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_radius", label: "turn_radius", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_conflict_t", label: "conflict_t", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
+    { key: "approach_pull_t", label: "pull_start_t", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
+    { key: "approach_free_clearance", label: "free_clearance", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
+    { key: "approach_planned_clearance", label: "planned_clearance", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
+    { key: "approach_angle", label: "angle", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_target_angle", label: "target_angle", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_unavoidable", label: "unavoidable", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "approach_energy_error", label: "speed_error", format: (v: number) => Number(v || 0).toExponential(2) },
+];
+
+export const HERO_MOTION_TERRAIN_APPROACH_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        label: "Автопланирование к поверхности",
+        desc: "Прогнозирует свободную траекторию и заранее поворачивает собственный вектор скорости к касательной поверхности. Позицию героя не исправляет, камеру не читает и скорость не тормозит.",
+    },
+    {
+        name: "clearance_h",
+        label: "Безопасная высота",
+        desc: "Вертикальный зазор над WorldField, относительно которого ищется первое будущее пересечение. Финальная граница и контакт по-прежнему принадлежат Surface arcade response.",
+    },
+    {
+        name: "curve_strength",
+        label: "Сила искривления пути",
+        desc: "Максимальное нормальное ускорение поворота траектории. Оно меняет направление, но сохраняет длину собственного speed-вектора; фактический радиус равен speed² / curve_strength.",
+    },
+    {
+        name: "debug exercise",
+        label: "Упражнение для проверки",
+        desc: "Поднимитесь выше рельефа, разгонитесь и удерживайте Dive. Красная линия должна пересечь clearance, зелёная — выйти вдоль поверхности; speed_error должен оставаться около нуля. Красный conflict и голубой pull start показывают момент срабатывания.",
+        legend: HERO_TERRAIN_APPROACH_DEBUG_LEGEND,
     },
 ];
 

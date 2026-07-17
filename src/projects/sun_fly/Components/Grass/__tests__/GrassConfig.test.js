@@ -95,6 +95,24 @@ test("Grass normalize сохраняет A/B режим Dirty Chunks", () => {
     assert.equal(normalized.tree.interaction.atlas_update_mode, "dirty_chunks");
 });
 
+test("Grass Island Surface ограничивает отдельный budget", () => {
+    const config = createGrassConfigDefaults();
+    const islandSurface = config.tree.island_surface;
+    Object.assign(islandSurface, {
+        enabled: true,
+        density_scale: 9,
+        edge_inset: -1,
+        max_instances: 900_000,
+    });
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.equal(normalized.tree.island_surface.enabled, true);
+    assert.equal(normalized.tree.island_surface.density_scale, 2);
+    assert.equal(normalized.tree.island_surface.edge_inset, 0);
+    assert.equal(normalized.tree.island_surface.max_instances, 100_000);
+});
+
 test("legacy Grass save получает независимые Contact и Island debug defaults", () => {
     const config = createGrassConfigDefaults();
     delete config.tree.interaction.pulse.debug_map_enabled;

@@ -34,6 +34,13 @@ export const ISLAND_FIELD_GUI = {
     residency: "XYZ Residency",
     quality: "Mesh Quality",
     appearance: "Appearance",
+    transition: "Streaming Transition",
+    physics: "Solid Field (experimental)",
+} as const;
+
+export const ISLAND_FIELD_FADE_MODE_OPTIONS = {
+    "Scale (depth-safe)": "scale",
+    "Dither + Scale": "dither_scale",
 } as const;
 
 export const ISLAND_FIELD_ISLAND_TYPE_OPTIONS = {
@@ -69,13 +76,6 @@ export const ISLAND_FIELD_RESIDENCY_LEGEND: readonly DebugLegendItem[] = [
         label: "Far",
         description: "Дальний закрытый proxy острова.",
         color: ISLAND_FIELD_RESIDENCY_COLORS.far,
-        shape: "volume",
-    },
-    {
-        id: "island_preload",
-        label: "Preload",
-        description: "Детерминированный record уже известен, но render geometry ещё не создана.",
-        color: ISLAND_FIELD_RESIDENCY_COLORS.preload,
         shape: "volume",
     },
 ];
@@ -120,6 +120,8 @@ export const ISLAND_FIELD_SHAPE_INFO: ConfigDescriptionItem[] = [
     field("core_depth_cells", "Глубина ядра", "Глубина нижней каменной части в центре острова."),
     field("underside_power", "Профиль низа", "Экспонента перехода от тонкого края к глубокому центру."),
     field("boundary_irregularity", "Неровность контура", "Амплитуда низкочастотных лепестков границы без появления отдельных несвязанных кусков."),
+    field("boundary_smoothness", "Сглаживание контура", "Ослабляет мелкие углы аналитического контура. Это не blur текстуры и не меняет collision-истину."),
+    field("contour_segments", "Сегменты контура", "Общее для Near/Mid/Far число сегментов силуэта. LOD меняет внутренние кольца, но не форму внешней границы."),
 ];
 
 export const ISLAND_FIELD_RESIDENCY_INFO: ConfigDescriptionItem[] = [
@@ -134,9 +136,9 @@ export const ISLAND_FIELD_RESIDENCY_INFO: ConfigDescriptionItem[] = [
         ],
     ),
     field("max_records", "Бюджет records", "Жёсткий deterministic cap Near/Mid/Far/Preload; при переполнении сначала сохраняются ближайшие tier и клетки."),
-    field("near_resolution", "Near resolution", "Число ячеек по каждой XZ-оси генератора Near mesh."),
-    field("mid_resolution", "Mid resolution", "Разрешение средней shell; нормализация не позволяет ему превышать Near."),
-    field("far_resolution", "Far resolution", "Разрешение дальнего proxy; минимум достаточен для замкнутого корпуса."),
+    field("near_resolution", "Near resolution", "Количество внутренних радиальных колец Near shell; внешний contour остаётся общим для всех LOD."),
+    field("mid_resolution", "Mid resolution", "Число внутренних колец средней shell; нормализация не позволяет ему превышать Near."),
+    field("far_resolution", "Far resolution", "Число внутренних колец дальнего proxy; замкнутый внешний contour не упрощается до квадрата."),
 ];
 
 export const ISLAND_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
@@ -151,6 +153,41 @@ export const ISLAND_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     field("receive_shadows", "Принимать тени", "Разрешает освещению сцены затенять материалы острова."),
 ];
 
+export const ISLAND_FIELD_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Stable record transition",
+        "Incoming и outgoing records сохраняют один global XYZ key; меняется только render-scale/fade, поэтому остров не пересеивается на границе окна.",
+        [
+            "Preload хранит record без GPU geometry.",
+            "Outgoing record удаляется только после завершения fade-out.",
+            "Frustum margin заранее создаёт GPU geometry, но appearance остаётся на нуле до первого реального попадания в кадр.",
+            "После первого появления поворот камеры меняет только visibility: стабильный resident record не проигрывает рост повторно.",
+        ],
+    ),
+    field("transition_enabled", "Плавное появление", "Выключение оставляет мгновенный legacy-переход для сравнения."),
+    field("fade_mode", "Режим появления", "Scale не использует transparency. Dither + Scale добавляет depth-safe пространственное растворение."),
+    field("appear_seconds", "Время появления", "Время перехода нового Far/Mid/Near record от минимального к полному масштабу."),
+    field("disappear_seconds", "Время ухода", "Сколько outgoing record остаётся живым перед освобождением geometry."),
+    field("lod_crossfade_seconds", "Переход LOD", "Скорость замены внутренней детализации при неизменном аналитическом контуре."),
+    field("min_scale", "Начальный масштаб", "Нижняя граница scale во время появления; значение около 0.8 скрывает pop без схлопывания острова в точку."),
+    field("frustum_margin_cells", "Frustum preload margin", "Geometry подготавливается за пределами реального frustum; fade запускается только в самом кадре, поэтому предварительная загрузка не вызывает pop."),
+];
+
+export const ISLAND_FIELD_PHYSICS_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Closed solid field",
+        "Опциональный analytic collider читает ту же непрерывную top/side/bottom форму, но не зависит от mesh, LOD или frustum.",
+        [
+            "Верх может поддерживать посадку.",
+            "Бок и низ только отталкивают и не включают grounded.",
+            "Перевёрнутое цепляние ногами в этот прототип не входит.",
+        ],
+    ),
+    field("physics_enabled", "Твёрдые острова", "Подключает острова к единственному Hero field-response; при выключении старый ground-path остаётся точным baseline."),
+    field("collision_margin_world", "Collision skin", "Небольшой внешний отступ от analytic shell для устойчивого контакта."),
+    field("query_margin_cells", "Physics query band", "CPU broadphase вокруг корпуса в базовых клетках; не создаёт render geometry."),
+];
+
 export const ISLAND_FIELD_RUNTIME_MONITORS: MonitorListItem[] = [
     { key: "residentRecords", label: "resident records" },
     { key: "nearRecords", label: "near" },
@@ -162,4 +199,8 @@ export const ISLAND_FIELD_RUNTIME_MONITORS: MonitorListItem[] = [
     { key: "triangles", label: "triangles" },
     { key: "geometryBytes", label: "geometry bytes" },
     { key: "residencyRevision", label: "residency revision" },
+    { key: "transitioningRecords", label: "transitions" },
+    { key: "retiringRecords", label: "retiring" },
+    { key: "solidQueries", label: "solid queries" },
+    { key: "solidHits", label: "solid hits" },
 ];

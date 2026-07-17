@@ -180,22 +180,22 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
 export const GRASS_INTERACTION_INFO = {
     root: [
         { name: "enable", desc: "Включает trail-memory и применение следа к траве." },
-        { name: "mode", desc: "legacy включает Manual Legacy и выключает Actor Auto. actor включает Actor Auto и блокирует ручную legacy-папку." },
+        { name: "mode", desc: "legacy использует Contact Footprint напрямую. actor добавляет к нему размеры и pressure из Hero Actor Profile; сама папка Contact Footprint остаётся активной в обоих режимах." },
     ] as ConfigDescriptionItem[],
     space: [
-        { name: "atlas mode", desc: "Full Atlas сохраняет прежнюю полную CPU-сборку. Dirty Chunks даёт тот же RGBA-результат, но очищает и пересобирает только занятые тайлы; в Three r169 GPU upload DataTexture пока остаётся полным." },
+        { name: "dirty chunks", desc: "OFF использует стабильный Full Atlas. ON включает экспериментальную CPU-оптимизацию Dirty Chunks с тем же RGBA-результатом; в Three r169 GPU upload DataTexture пока остаётся полным." },
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
     shape: [
-        { name: "Manual Legacy", desc: "Ручная настройка контакта. Доступна только в mode = legacy; пока оставляем её как рабочую базовую систему." },
-        { name: "radius / softness / scatter", desc: "Размер, мягкость и шум контактной маски." },
+        { name: "Contact Footprint", desc: "Общая форма записи следа. В actor mode min_radius, min_edge и min_reach_h задают нижнюю границу, а Hero Actor Profile может сделать контакт больше." },
+        { name: "min_radius / min_edge / scatter", desc: "Минимальный радиус, мягкость края и шум контактной маски. Они работают и в legacy, и в actor mode." },
         { name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
         { name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
-        { name: "r_height", desc: "Линейная высота входа pressure. На высоте r_height сила 0, на земле сила 1." },
+        { name: "min_reach_h", desc: "Минимальная высота входа pressure. На этой высоте сила 0, у поверхности сила 1; Actor Auto масштабирует итоговую высоту." },
     ] as ConfigDescriptionItem[],
     actor: [
-        { name: "Actor Auto", desc: "Автонастройка от Hero Actor Profile. В mode = actor геометрия контакта не читает скрытые radius/softness/react-height из Manual Legacy." },
+        { name: "Actor Auto", desc: "Автонастройка от Hero Actor Profile. Размеры героя объединяются с нижними границами Contact Footprint, поэтому малый actor-collider не выключает видимое пригибание травы." },
         { name: "radius_k / height_k", desc: "Масштабирует измеренные ширину и высоту actor-contact. Высота поверхности берётся в фактической точке контакта впереди героя." },
         { name: "pressure_k / edge_k", desc: "Глобальный gain силы и мягкости края записи. Обычно достаточно трогать только эти четыре actor-поля." },
         { name: "resolved", desc: "resolved_* и overlap ниже показывают реальные значения, которыми этот кадр пишет trail." },
@@ -381,6 +381,41 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const GRASS_ISLAND_SURFACE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Island Surface",
+        desc: "Отдельный Grass-owned adapter размещает корни только на аналитической верхней оболочке IslandField. Он не читает видимость MorphMesh и не создаёт вторую карту высот.",
+    },
+    {
+        name: "island_grass_enabled",
+        label: "Трава на островах",
+        desc: "Включает только островную траву. Обычная наземная Grass и сами острова от этого флага не пересобираются и не меняются.",
+    },
+    {
+        name: "island_density_scale",
+        label: "Плотность травы на островах",
+        desc: "Множитель Near/Mid/Far candidate budget на площадь конкретного острова. Корни используют стабильную последовательность, поэтому изменение LOD не пересеивает всю поверхность.",
+    },
+    {
+        name: "island_edge_inset",
+        label: "Отступ от края",
+        desc: "Не размещает корни у самого силуэта. Увеличивай, если высокая трава визуально проходит сквозь боковую оболочку при взгляде снизу.",
+    },
+    {
+        name: "island_max_instances",
+        label: "Лимит инстансов",
+        desc: "Жёсткий отдельный бюджет canonical roots островной травы. Allocation сохраняется при стриминге и идёт Near -> Mid -> Far; camera-visible записи приоритетнее prepared offscreen. На коротком LOD-crossfade один retiring buffer временно даёт до 2× submitted instances без провала густоты; это видно отдельным monitor.",
+    },
+    {
+        name: "visibility contract",
+        desc: "Островная трава наследует активную игровую камеру, IslandField Near/Mid/Far, общий fade/scale и depth закрытой оболочки. Снизу целая запись дополнительно отключается только когда камера гарантированно ниже острова.",
+    },
+    {
+        name: "interaction contract",
+        desc: "Текущие 2D Interaction/Pulse atlas намеренно отключены: у них нет высоты и record key, поэтому они одновременно сгибали бы траву на нескольких островах с одинаковыми XZ.",
+    },
+];
+
 export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "До создания GPU buffers отбрасывает candidate roots по непрерывной field-space noise map. Raw noise кэшируется по WorldField-чанкам и не пересчитывается для каждого root при пересечении границы." },
     { name: "quality", desc: "Число samples на один WorldField-чанк: Low 2, Balanced 4, High 8, Ultra 16. Между samples используется билинейная выборка; Balanced — основной производительный режим." },
@@ -438,4 +473,15 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "stream_updates", label: "field edge updates", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "stream_active", label: "stream active", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "stream_k", label: "edge k", view: "graph", min: 0, max: 1 },
+];
+
+export const GRASS_ISLAND_SURFACE_MONITORS: MonitorListItem[] = [
+    { key: "island_grass_records", label: "island grass records", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_visible_records", label: "island visible records", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_instances", label: "island instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_resident_instances", label: "resident buffer instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_visible_instances", label: "island visible instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_requested_instances", label: "island requested", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_budget_limited", label: "island cap active" },
+    { key: "island_grass_rebuilds", label: "island rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
 ];

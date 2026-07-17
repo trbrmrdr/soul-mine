@@ -1,13 +1,23 @@
 import { MathUtils, Vector3 } from "three";
 
-import { MorphMesh } from "../MorphMesh/MorphMesh";
-import { FieldProfile } from "../../Physics/FieldSample";
+import type { MorphMesh } from "../MorphMesh/MorphMesh";
+import type { FieldProfile } from "../../Physics/FieldSample";
 import {
     createSurfaceBoundarySample,
     sampleSurfaceBoundary,
     SurfaceBoundarySample,
 } from "../../Physics/SurfaceFieldAdapter";
-import { HeroCameraConfig } from "./HeroCameraConfig";
+import type {
+    HeroCameraCollisionStrategy,
+    HeroCameraConfig,
+} from "./HeroCameraConfig";
+
+export function getActiveHeroCameraCollisionStrategy(
+    enabled: boolean,
+    strategy: HeroCameraCollisionStrategy,
+): HeroCameraCollisionStrategy | null {
+    return enabled ? strategy : null;
+}
 
 export type HeroCameraCollisionConst = {
     pitchMin: number;
@@ -351,7 +361,7 @@ export class HeroCameraCollisionSolver {
 
     private _prepareHybridCandidate(
         mesh: MorphMesh,
-        orbitFocus: Vector3,
+        _orbitFocus: Vector3,
         candidate: Vector3,
         actorCenter: Vector3 | null,
         actorRadiusXZ: number,
@@ -359,7 +369,11 @@ export class HeroCameraCollisionSolver {
     ) {
         let groundClamp = false;
         if (this._conf.collision.surface_enable) {
-            groundClamp = this.resolveGroundCollisionTarget(mesh, orbitFocus, candidate, candidate) || groundClamp;
+            const minY = this.getGroundMinY(mesh, candidate);
+            if (candidate.y < minY) {
+                candidate.y = minY;
+                groundClamp = true;
+            }
         }
         const actorConstrained = this._projectActorExclusion(
             candidate,
@@ -388,7 +402,9 @@ export class HeroCameraCollisionSolver {
         out: Vector3,
     ) {
         const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
-        const radius = this.clampRadiusValue(toCamera.length());
+        // Сохраняем фактическую длину после Operator Spring. User zoom bounds
+        // уже применены к requested orbit и не должны повторно обрезать lag.
+        const radius = toCamera.length();
         if (radius <= 0.000001) return false;
 
         const yaw = Math.atan2(toCamera.z, toCamera.x);
@@ -441,36 +457,86 @@ export class HeroCameraCollisionSolver {
         out: Vector3,
     ) {
         const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
-        const desiredRadius = this.clampRadiusValue(toCamera.length());
+        const desiredRadius = toCamera.length();
         if (desiredRadius <= 0.000001) return false;
-        const yaw = Math.atan2(toCamera.z, toCamera.x);
-        const pitch = MathUtils.clamp(
-            Math.asin(MathUtils.clamp(toCamera.y / desiredRadius, -1, 1)),
-            this._confConst.pitchMin,
-            this._confConst.pitchMax,
-        );
-        const minRadius = this.getRadiusMin();
-        const steps = 10;
+        toCamera.multiplyScalar(1 / desiredRadius);
+
+        // radius_min ограничивает только пользовательский zoom. Collision arm
+        // имеет право стать короче, пока camera endpoint остаётся снаружи
+        // Actor Exclusion. Иначе RIDER_HYBRID не может обойти препятствие рядом
+        // с героем и ошибочно переходит в fallback.
+        const steps = Math.max(8, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
+        let lastBlockedRadius = desiredRadius;
 
         for (let i = 1; i <= steps; i++) {
-            const radius = MathUtils.lerp(desiredRadius, minRadius, i / steps);
-            this.calcOrbitCameraPos(orbitFocus, pitch, yaw, radius, this._tmpHybridTest);
-            this._prepareHybridCandidate(
+            const radius = desiredRadius * (1 - i / steps);
+            if (!this._isHybridPullRadiusSafe(
                 mesh,
                 orbitFocus,
-                this._tmpHybridTest,
+                visibilityFocus,
+                toCamera,
+                radius,
                 actorCenter,
                 actorRadiusXZ,
                 actorRadiusY,
-            );
-            const rayBlocked = this._conf.collision.ray_enable
-                && !!this._findRayBlock(mesh, visibilityFocus, this._tmpHybridTest, false);
-            if (!rayBlocked && this._isHybridEndpointSafe(mesh, this._tmpHybridTest)) {
-                out.copy(this._tmpHybridTest);
-                return true;
+                this._tmpHybridTest,
+            )) {
+                lastBlockedRadius = radius;
+                continue;
             }
+
+            out.copy(this._tmpHybridTest);
+            let safeRadius = radius;
+            let blockedRadius = lastBlockedRadius;
+            for (let j = 0; j < this._confConst.collisionSolveIterations; j++) {
+                const midRadius = (safeRadius + blockedRadius) * 0.5;
+                if (this._isHybridPullRadiusSafe(
+                    mesh,
+                    orbitFocus,
+                    visibilityFocus,
+                    toCamera,
+                    midRadius,
+                    actorCenter,
+                    actorRadiusXZ,
+                    actorRadiusY,
+                    this._tmpHybridTest,
+                )) {
+                    safeRadius = midRadius;
+                    out.copy(this._tmpHybridTest);
+                } else {
+                    blockedRadius = midRadius;
+                }
+            }
+            return true;
         }
         return false;
+    }
+
+    private _isHybridPullRadiusSafe(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        visibilityFocus: Vector3,
+        armDirection: Vector3,
+        radius: number,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+        out: Vector3,
+    ) {
+        out.copy(orbitFocus).addScaledVector(armDirection, Math.max(0, radius));
+        this._projectActorExclusion(
+            out,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        );
+        // Lift уже был отдельной предыдущей стадией. Pull обязан только
+        // сокращать плечо; вертикальный ground-clamp здесь превратил бы короткий
+        // endpoint в далёкую точку над горой и снова изменил бы композицию.
+        if (!this._isHybridEndpointSafe(mesh, out)) return false;
+        const rayBlocked = this._conf.collision.ray_enable
+            && !!this._findRayBlock(mesh, visibilityFocus, out, false);
+        return !rayBlocked;
     }
 
     private _isHybridEndpointSafe(mesh: MorphMesh, point: Vector3) {
@@ -807,13 +873,14 @@ export class HeroCameraCollisionSolver {
         captureSamples: boolean,
     ): HeroCameraRayBlockInfo | null {
         const rayLength = focus.distanceTo(desiredCameraPos);
-        const radiusMin = this.getRadiusMin();
-        if (rayLength <= radiusMin + 0.000001) {
-            return null;
-        }
+        if (rayLength <= 0.000001) return null;
 
         const samples = Math.max(2, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
-        const minT = Math.max(0.25, radiusMin / rayLength);
+        // Socket может быть ближе collision margin к поверхности. Игнорируем
+        // только короткий участок у pivot, но не пользовательский radius_min:
+        // zoom bounds не должны скрывать препятствие от collision solver-а.
+        const pivotIgnoreDistance = Math.min(rayLength * 0.2, this.getCollisionMargin() * 0.35);
+        const minT = MathUtils.clamp(pivotIgnoreDistance / rayLength, 0, 0.2);
         const hitEpsilon = this._getRayHitSlack();
         let lastSafeT = minT;
 

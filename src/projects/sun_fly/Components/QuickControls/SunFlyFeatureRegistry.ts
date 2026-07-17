@@ -255,6 +255,7 @@ export type SunFlyFeatureSnapshot = {
         pressurePulseEnabled: boolean;
         pressurePulseMix: number;
         islandInfluenceEnabled: boolean;
+		islandSurfaceEnabled: boolean;
         islandInfluenceRadius: number;
         islandInfluenceSpeed: number;
         islandInfluenceMix: number;
@@ -386,7 +387,11 @@ export class SunFlyFeatureRegistry {
             () => this._emit(),
         ) ?? (() => undefined);
         this._unsubscribeIslandFieldConfig = this._sources.islandField()?.subscribeConfig(
-            () => this._emit(),
+            (_config, change) => {
+                // Live slider input already owns its local preview. Rebuilding the
+                // whole Quick DOM here would release pointer capture mid-drag.
+                if (change.commit) this._emit();
+            },
         ) ?? (() => undefined);
         this._unsubscribeWorldVisualLabConfig = this._sources.worldVisualLab()?.subscribeConfig(
             () => this._emit(),
@@ -671,6 +676,7 @@ export class SunFlyFeatureRegistry {
                 pressurePulseEnabled: grass?.config.tree.interaction.pulse.enabled === true,
                 pressurePulseMix: grass?.config.tree.interaction.pulse.mix ?? 0.85,
                 islandInfluenceEnabled: grass?.config.tree.interaction.pulse.island.enabled === true,
+				islandSurfaceEnabled: grass?.config.tree.island_surface.enabled === true,
                 islandInfluenceRadius: grass?.config.tree.interaction.pulse.island.radius ?? 8,
                 islandInfluenceSpeed: grass?.config.tree.interaction.pulse.island.speed ?? 4,
                 islandInfluenceMix: grass?.config.tree.interaction.pulse.island.mix ?? 0.8,
@@ -1063,6 +1069,11 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
+	setGrassIslandSurface(enabled: boolean) {
+		this._sources.grass()?.setIslandSurfaceEnabled(enabled);
+		this._changed();
+	}
+
     setGrassLayout(patch: Parameters<Grass["applyQuickLayoutPatch"]>[0]) {
         this._sources.grass()?.applyQuickLayoutPatch(patch);
         this._changed();
@@ -1226,12 +1237,10 @@ export class SunFlyFeatureRegistry {
 
     setIslandEnabled(enabled: boolean) {
         this._sources.islandField()?.applyQuickPatch({ enabled });
-        this._changed();
     }
 
     setIslandType(islandType: IslandFieldIslandType) {
         this._sources.islandField()?.applyQuickPatch({ islandType });
-        this._changed();
     }
 
     setIslandGeneration(
@@ -1239,7 +1248,6 @@ export class SunFlyFeatureRegistry {
         commit = true,
     ) {
         this._sources.islandField()?.applyQuickPatch(patch, commit);
-        if (commit) this._changed();
     }
 
     setTrees(patch: Parameters<WorldVisualLab["applyQuickTreePatch"]>[0], commit = true) {
@@ -1258,17 +1266,17 @@ export class SunFlyFeatureRegistry {
 
     setChunkLayerEnabled(id: ChunkLayerId, enabled: boolean) {
         this._getChunkLayerControl(id)?.setEnabled(enabled);
-        this._changed();
+        if (id !== "islands") this._changed();
     }
 
     setChunkLayerDebug(id: ChunkLayerId, enabled: boolean) {
         this._getChunkLayerControl(id)?.setDebug(enabled);
-        this._changed();
+        if (id !== "islands") this._changed();
     }
 
     setChunkLayerWindow(id: ChunkLayerId, band: string, outerWindow: number, commit = true) {
         this._getChunkLayerControl(id)?.setWindow(band, outerWindow, commit);
-        if (commit) this._changed();
+        if (commit && id !== "islands") this._changed();
     }
 
     setChunkLayerValue(
@@ -1278,7 +1286,7 @@ export class SunFlyFeatureRegistry {
         commit = true,
     ) {
         this._getChunkLayerControl(id)?.setValue(fieldId, value, commit);
-        if (commit) this._changed();
+        if (commit && id !== "islands") this._changed();
     }
 
     setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch", enabled: boolean) {

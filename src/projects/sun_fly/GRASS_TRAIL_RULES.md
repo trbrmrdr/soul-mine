@@ -78,7 +78,7 @@ Atlas имеет два совместимых режима сборки:
 - `Full Atlas` — эталонный прежний путь: весь RGBA atlas очищается и собирается каждый кадр;
 - `Dirty Chunks` — production-кандидат: при неподвижном окне очищаются и собираются только занятые trail-тайлы.
 
-Оба режима обязаны выдавать одинаковый RGBA-массив на одной последовательности контактов, включая сдвиг окна. В Three r169 `DataTexture` всё ещё загружается на GPU целиком при любом изменении; поэтому Dirty Chunks пока оптимизирует CPU compose/clear, но не заявляет частичный GPU upload. `Full Atlas` нельзя удалять до A/B-приёмки.
+В UI это один выключатель: `dirty chunks = OFF` выбирает `Full Atlas`, `ON` выбирает `Dirty Chunks`. Оба режима обязаны выдавать одинаковый RGBA-массив на одной последовательности контактов, включая сдвиг окна. В Three r169 `DataTexture` всё ещё загружается на GPU целиком при любом изменении; поэтому Dirty Chunks пока оптимизирует CPU compose/clear, но не заявляет частичный GPU upload. `Full Atlas` нельзя удалять до A/B-приёмки.
 
 ## 5. Как считается применение к траве
 
@@ -247,9 +247,10 @@ Atlas имеет два совместимых режима сборки:
 ## 13. Producer и consumer контакта
 
 - Hero владеет bounds модели, surface-contact и actor-profile. Эти значения настраиваются только в `Hero / Bounds & Contact`.
-- Grass получает готовый `GrassInteractionState`, а `Interaction / Actor Auto` содержит только consumer-множители и resolved-мониторы.
+- Grass получает готовый `GrassInteractionState`. `Interaction / Contact Footprint` владеет минимально видимым consumer-отпечатком травы, а `Actor Auto` содержит его множители и resolved-мониторы.
 - В `Actor Auto` фактическая world-position всегда строится от actor contact offset, даже если offset равен нулю; высота до поверхности измеряется в этой конечной точке через `WorldField`.
-- `Actor Auto` не наследует radius/softness/react-height из скрытого `Manual Legacy`. Общим художественным response остаётся только pressure/timing.
+- В `Actor Auto` итоговые radius/softness/react-height берут максимум между Hero Actor Profile и `Contact Footprint`, затем применяют actor-множители. Это не меняет bounds героя и не создаёт обратного влияния Grass на физику.
+- `scatter`, `center_back`, `spread` и `thinness` являются общей формой consumer-следа и работают в обоих режимах. Скрытой папки `Manual Legacy` быть не должно.
 - Двусторонние ссылки TwinPeek соединяют source и consumer, но не создают mirror-config и не меняют владельца данных.
 - Другой персонаж обязан подключаться через тот же контракт без специальных camera/grass-параметров внутри его физики.
 

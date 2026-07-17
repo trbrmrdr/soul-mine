@@ -41,6 +41,10 @@ const {
 const { planHeroMotionSubsteps } = require("../../Components/Hero/HeroMotionSubsteps.ts");
 const { createFieldSample } = require("../FieldSample.ts");
 const {
+    composeClosedSolidField,
+    createClosedSolidSample,
+} = require("../SurfaceFieldAdapter.ts");
+const {
     createNearFieldResponseState,
     solveNearFieldResponse,
 } = require("../NearFieldResponse.ts");
@@ -128,6 +132,50 @@ function resolveSupport({
         delta,
     });
 }
+
+test("closed-solid compose не наследует ground flow и не query-ит disabled source", () => {
+    const field = createField({ flow: new Vector3(7, 0, -3) });
+    field.phi = 2;
+    const solid = createClosedSolidSample();
+    const profile = {
+        gravity_v: new Vector3(0, -10, 0),
+        field_h: 2,
+        field_curve_mode: "CONSTANT",
+        field_curve: [0, 0, 1, 1],
+        near_h: 0.4,
+        hold_k: 1,
+        hold_target_phi: 0,
+        flow_k: 1,
+        block_k: 1,
+        soft_depth: 0,
+        stick_k: 1,
+        drag_k: 1,
+        friction_k: 1,
+    };
+    let queries = 0;
+    const source = {
+        enabled: false,
+        isSolidFieldActive() { return this.enabled; },
+        sampleSolidWorld(_position, out) {
+            queries++;
+            out.hit = true;
+            out.phi = -0.1;
+            out.boundaryPoint.set(0, 1, 0);
+            out.normal.set(1, 0, 0);
+            out.region = "side";
+            out.recordKey = "island";
+            return true;
+        },
+    };
+
+    assert.equal(composeClosedSolidField(source, new Vector3(), profile, field, solid), false);
+    assert.equal(queries, 0);
+    source.enabled = true;
+    assert.equal(composeClosedSolidField(source, new Vector3(), profile, field, solid), true);
+    assert.equal(queries, 1);
+    assert.deepEqual(field.flow_v.toArray(), [0, 0, 0]);
+    assert.equal(field.boundary_kind, "solid_side");
+});
 
 test("Physics Field снимает stale support и блокирует его во время launch", () => {
     assert.equal(resolveSupport({ phi: 0.2 }), false);
@@ -334,6 +382,79 @@ test("position correction не создаёт импульс или кинети
         assert.equal(velocity.lengthSq(), 9);
         assert.equal(response.boundary_acc.y, 0);
     }
+});
+
+test("closed solid side гасит только входящую normal-скорость и не даёт grounded", () => {
+    const config = createConfig();
+    config.surface.soft_depth = 0;
+    const position = new Vector3(-0.2, 0, 0);
+    const velocity = new Vector3(-2, 0, 3);
+    const field = createField({
+        phi: -0.2,
+        boundaryW: 1,
+        normal: new Vector3(1, 0, 0),
+        flow: new Vector3(),
+    });
+    field.distance_mode = "euclidean";
+    field.boundary_kind = "solid_side";
+    field.field_w = 0;
+    const response = createNearFieldResponseState();
+    const debug = createArcadeFlowResponseDebugState();
+
+    solveArcadeFlowResponse(
+        position,
+        velocity,
+        field,
+        0.1,
+        config,
+        response,
+        debug,
+        velocity.clone(),
+        "BOUNDARY_ONLY",
+    );
+
+    assert.ok(Math.abs(velocity.x) < 1e-12);
+    assert.equal(velocity.z, 3);
+    assert.ok(position.x > -0.2);
+    assert.equal(response.grounded, false);
+    assert.ok(response.boundary_acc.x > 0);
+    assert.equal(response.boundary_acc.y, 0);
+});
+
+test("closed solid bottom останавливает подъём и выталкивает наружу вниз", () => {
+    const config = createConfig();
+    config.surface.soft_depth = 0;
+    const position = new Vector3(0, 0.15, 0);
+    const velocity = new Vector3(1, 2, 0);
+    const field = createField({
+        phi: -0.15,
+        boundaryW: 1,
+        normal: new Vector3(0, -1, 0),
+        flow: new Vector3(),
+    });
+    field.distance_mode = "euclidean";
+    field.boundary_kind = "solid_bottom";
+    field.field_w = 0;
+    const response = createNearFieldResponseState();
+    const debug = createArcadeFlowResponseDebugState();
+
+    solveArcadeFlowResponse(
+        position,
+        velocity,
+        field,
+        0.1,
+        config,
+        response,
+        debug,
+        velocity.clone(),
+        "BOUNDARY_ONLY",
+    );
+
+    assert.equal(velocity.x, 1);
+    assert.ok(Math.abs(velocity.y) < 1e-12);
+    assert.ok(position.y < 0.15);
+    assert.equal(response.grounded, false);
+    assert.ok(response.boundary_acc.y < 0);
 });
 
 test("NearField переводит vertical phi в корректную normal correction на склоне", () => {

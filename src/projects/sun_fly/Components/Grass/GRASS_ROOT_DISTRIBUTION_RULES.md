@@ -49,6 +49,39 @@
   создавать запрещено.
 - Grass Wind не создаёт собственную density/height texture и не пересобирает roots.
 
+## Grass on IslandField
+
+- `tree.island_surface.enabled` включает отдельный Grass-owned adapter и не меняет
+  обычный WorldField root layout.
+- Источник поверхности — только `sampleIslandFieldSurface()` и production records
+  IslandField. Зависимость от MorphMesh display/material/visibility запрещена.
+- Root создаётся только на верхней shell и не ближе `edge_inset` к контуру. Shape-local
+  polar-area sampling использует canonical boundary radius, `sqrt(area)` и обратный
+  rotation острова: rejection sampling и недобор requested count запрещены. Near,
+  Mid и Far используют 10/5/2 joints и соответствующий per-chunk budget обычной
+  Grass, умноженный на площадь острова и `density_scale`.
+- `max_instances` — отдельный hard cap canonical root population островной травы. Allocation стабилен при
+  стриминге и распределяется `Near -> Mid -> Far`; внутри band фактически видимые
+  camera-frustum records приоритетнее prepared offscreen. Новый Near может вытеснить
+  только нижний band/offscreen allocation, но пропорционально пересчитывать все
+  candidate records запрещено.
+- Island record владеет transition: grass mesh копирует `renderScale`, читает
+  `renderFade` и не запускает свой таймер. Удаление record удаляет его instance
+  buffer в тот же lifecycle. При смене tier blade detail может пересобраться, но
+  roots обязаны сохранить общий canonical prefix и текущее appearance record без
+  второго Grass-таймера. До конца короткого перехода допустим один retiring
+  instance buffer на record: это сохраняет густоту без pop, временно увеличивает
+  submitted instances максимум до `2 * max_instances`, отдельно показывается в
+  `resident buffer instances` и сразу освобождается при `lodProgress=1`.
+- Camera/frustum visibility приходит из IslandField. Закрытая shell пишет depth;
+  дополнительный below-cull применяется только когда камера гарантированно ниже
+  нижней границы, чтобы не срезать силуэт сбоку.
+- Цвета, blade size, текстура и World Wind uniforms общие с наземной Grass.
+  Interaction/Pressure Pulse/Island Influence atlas для island roots принудительно
+  выключен до появления 3D atlas с Y и record identity.
+- При `island_surface.enabled=false` renderer, material, blade templates и все
+  island instance buffers освобождаются; отдельный update loop не остаётся.
+
 ## Обязательные инварианты
 
 1. `candidate zone total = instances per chunk × zone chunks` до общего safety cap.
@@ -79,6 +112,10 @@
 26. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
 27. `Island Influence` не создаёт вторую density-noise систему. Его связная маска обязана читать тот же effective Density × Ground Height Mask sampler, а выключенный эффект не держит полноразмерное поле или отдельный update loop.
 28. `Interaction Atlas` сохраняет два A/B-режима одного owner-config. `Full Atlas` является эталоном, `Dirty Chunks` обязан выдавать тот же RGBA и меняет только CPU-сборку занятых тайлов. Частичный GPU upload нельзя заявлять, пока renderer действительно не использует texture sub-image.
+29. Island roots не читают `getPosInMesh()`, Ground Height Mask или WorldField tile-wrap. Их `offset.y` уже является sampled top height конкретного island record.
+30. IslandField LOD/frustum/fade не входят во второй Grass residency solver. Один island record соответствует максимум одному island-grass mesh, пока отдельное batching-измерение не докажет пользу объединения.
+31. Переключение `Grass on Islands` не имеет права пересобирать обычную наземную Grass; изменение density/edge/cap затрагивает только IslandGrassRenderer.
+32. InstanceGeometry острова не владеет shared blade index/position/uv. Перед её dispose shared attributes отсоединяются; template освобождается только owner-renderer.
 
 ## Проверка перед приёмкой
 
@@ -96,3 +133,11 @@
 - На внешнем краю отдельно проверить `Time`, `Depth` и `Hybrid`: входящий ряд начинает с `edge k = 0`, а `Depth` завершается после прохождения настроенного числа чанков.
 - Включить только `Grass LOD Transition`: карта показывает N/M/F и streamed edge, но не включает Grass Density и 3D chunk trace.
 - Сравнить `Off / Height / Height × Density`: `Height` совпадает с видимыми островами Morph Terrain Alpha, а Multiply сохраняет внутри них рисунок Grass Density.
+- Включить `Grass on Islands`: корни появляются только сверху, синхронно с fade
+  shell; снизу и через боковую стенку depth не показывает внутренние roots.
+- Выключить `Grass on Islands`: island instance/material resources становятся
+  нулевыми, а наземная Grass не меняет `rebuilds` и число инстансов.
+- Проверить Near/Mid/Far острова: положение общего prefix не меняется, joints и
+  фактический instance budget уменьшаются к Far, общий cap не превышается.
+- При заполненном cap ввести новый visible Near/Mid: allocations видимых siblings
+  того же приоритета остаются стабильны, а вытесняются только offscreen/нижние bands.

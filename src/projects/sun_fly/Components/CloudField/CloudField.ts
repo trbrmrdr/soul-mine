@@ -200,6 +200,8 @@ type CloudScreenRuntimeState = {
     cloudMarchCulled?: boolean;
 };
 
+export type CloudFieldSkyTimeHourDraftHandler = (draftHour: number) => boolean;
+
 export class CloudField extends Group {
     private readonly _disposeQuickControlTargets: Array<() => void> = [];
     private readonly _configListeners = new Set<() => void>();
@@ -213,6 +215,7 @@ export class CloudField extends Group {
     private _skyTimeGuiFolder: FolderApi | null = null;
     private _skyGuiFolder: FolderApi | null = null;
     private _nightSkyGuiFolder: FolderApi | null = null;
+    private _skyTimeHourDraftHandler: CloudFieldSkyTimeHourDraftHandler | null = null;
     private readonly _worldGuiItems: any[] = [];
     private readonly _legacyStarGuiItems: any[] = [];
     private _externalStarsActive = false;
@@ -393,6 +396,10 @@ export class CloudField extends Group {
     subscribeConfig(listener: () => void) {
         this._configListeners.add(listener);
         return () => this._configListeners.delete(listener);
+    }
+
+    setSkyTimeHourDraftHandler(handler: CloudFieldSkyTimeHourDraftHandler | null) {
+        this._skyTimeHourDraftHandler = handler;
     }
 
     applyQuickAppearancePatch(
@@ -1568,7 +1575,10 @@ export class CloudField extends Group {
             min: 0,
             max: 24,
             step: 0.01,
-        }).on("change", onSkyChange));
+        }).on("change", (event) => {
+            if (this._skyTimeHourDraftHandler?.(Number(event.value)) === true) return;
+            onSkyChange();
+        }));
         const cycleSecondsInput = skyTimeFolder.addInput(this.config.sky_time, "cycle_seconds", {
             label: "cycle sec",
             min: 10,

@@ -1,6 +1,7 @@
 import { normalizeWorldVolumeWindow } from "../WorldWind/WorldVolumeGrid";
 
 export type IslandFieldIslandType = "balanced" | "plateau" | "spire";
+export type IslandFieldFadeMode = "scale" | "dither_scale";
 
 export interface IslandFieldGenerationConfig {
     island_type: IslandFieldIslandType;
@@ -21,6 +22,8 @@ export interface IslandFieldShapeConfig {
     core_depth_cells: number;
     underside_power: number;
     boundary_irregularity: number;
+    boundary_smoothness: number;
+    contour_segments: number;
 }
 
 export interface IslandFieldResidencyConfig {
@@ -45,6 +48,22 @@ export interface IslandFieldAppearanceConfig {
     receive_shadows: boolean;
 }
 
+export interface IslandFieldTransitionConfig {
+    enabled: boolean;
+    fade_mode: IslandFieldFadeMode;
+    appear_seconds: number;
+    disappear_seconds: number;
+    lod_crossfade_seconds: number;
+    min_scale: number;
+    frustum_margin_cells: number;
+}
+
+export interface IslandFieldPhysicsConfig {
+    enabled: boolean;
+    collision_margin_world: number;
+    query_margin_cells: number;
+}
+
 export interface IslandFieldDebugConfig {
     enabled: boolean;
     trace_height_offset: number;
@@ -56,6 +75,8 @@ export interface IslandFieldConfig {
     shape: IslandFieldShapeConfig;
     residency: IslandFieldResidencyConfig;
     appearance: IslandFieldAppearanceConfig;
+    transition: IslandFieldTransitionConfig;
+    physics: IslandFieldPhysicsConfig;
     debug: IslandFieldDebugConfig;
 }
 
@@ -95,6 +116,10 @@ const islandTypeOr = (value: unknown, fallback: IslandFieldIslandType): IslandFi
         : fallback;
 };
 
+const fadeModeOr = (value: unknown, fallback: IslandFieldFadeMode): IslandFieldFadeMode => {
+    return value === "scale" || value === "dither_scale" ? value : fallback;
+};
+
 export function createIslandFieldConfig(): IslandFieldConfig {
     return {
         enabled: false,
@@ -116,12 +141,15 @@ export function createIslandFieldConfig(): IslandFieldConfig {
             core_depth_cells: 1.25,
             underside_power: 1.55,
             boundary_irregularity: 0.2,
+            boundary_smoothness: 0.62,
+            contour_segments: 32,
         },
         residency: {
             near_window: 5,
             mid_window: 9,
             far_window: 15,
-            preload_window: 19,
+			// One cell shell outside Far (15 -> 17), not a second hidden band.
+            preload_window: 17,
             max_records: 256,
             near_resolution: 32,
             mid_resolution: 18,
@@ -136,6 +164,20 @@ export function createIslandFieldConfig(): IslandFieldConfig {
             flat_shading: false,
             cast_shadows: false,
             receive_shadows: true,
+        },
+        transition: {
+            enabled: true,
+            fade_mode: "dither_scale",
+            appear_seconds: 0.7,
+            disappear_seconds: 0.5,
+            lod_crossfade_seconds: 0.35,
+            min_scale: 0.82,
+            frustum_margin_cells: 2.25,
+        },
+        physics: {
+            enabled: false,
+            collision_margin_world: 0.08,
+            query_margin_cells: 0.75,
         },
         debug: {
             enabled: false,
@@ -158,6 +200,8 @@ export function normalizeIslandFieldConfig(
     const sourceShape = asRecord(source.shape);
     const sourceResidency = asRecord(source.residency);
     const sourceAppearance = asRecord(source.appearance);
+    const sourceTransition = asRecord(source.transition);
+    const sourcePhysics = asRecord(source.physics);
     const sourceDebug = asRecord(source.debug);
 
     target.enabled = boolOr(source.enabled, defaults.enabled);
@@ -243,6 +287,18 @@ export function normalizeIslandFieldConfig(
         0,
         0.42,
     );
+    shape.boundary_smoothness = clamp(
+        sourceShape.boundary_smoothness,
+        defaults.shape.boundary_smoothness,
+        0,
+        1,
+    );
+    shape.contour_segments = clampInt(
+        sourceShape.contour_segments,
+        defaults.shape.contour_segments,
+        16,
+        96,
+    );
 
     const residency = target.residency || (target.residency = { ...defaults.residency });
     residency.near_window = normalizeWorldVolumeWindow(
@@ -300,6 +356,55 @@ export function normalizeIslandFieldConfig(
     appearance.cast_shadows = boolOr(sourceAppearance.cast_shadows, defaults.appearance.cast_shadows);
     appearance.receive_shadows = boolOr(sourceAppearance.receive_shadows, defaults.appearance.receive_shadows);
 
+    const transition = target.transition || (target.transition = { ...defaults.transition });
+    transition.enabled = boolOr(sourceTransition.enabled, defaults.transition.enabled);
+    transition.fade_mode = fadeModeOr(sourceTransition.fade_mode, defaults.transition.fade_mode);
+    transition.appear_seconds = clamp(
+        sourceTransition.appear_seconds,
+        defaults.transition.appear_seconds,
+        0.02,
+        5,
+    );
+    transition.disappear_seconds = clamp(
+        sourceTransition.disappear_seconds,
+        defaults.transition.disappear_seconds,
+        0.02,
+        5,
+    );
+    transition.lod_crossfade_seconds = clamp(
+        sourceTransition.lod_crossfade_seconds,
+        defaults.transition.lod_crossfade_seconds,
+        0.02,
+        3,
+    );
+    transition.min_scale = clamp(
+        sourceTransition.min_scale,
+        defaults.transition.min_scale,
+        0.05,
+        1,
+    );
+    transition.frustum_margin_cells = clamp(
+        sourceTransition.frustum_margin_cells,
+        defaults.transition.frustum_margin_cells,
+        0,
+        8,
+    );
+
+    const physics = target.physics || (target.physics = { ...defaults.physics });
+    physics.enabled = boolOr(sourcePhysics.enabled, defaults.physics.enabled);
+    physics.collision_margin_world = clamp(
+        sourcePhysics.collision_margin_world,
+        defaults.physics.collision_margin_world,
+        0,
+        2,
+    );
+    physics.query_margin_cells = clamp(
+        sourcePhysics.query_margin_cells,
+        defaults.physics.query_margin_cells,
+        0.05,
+        4,
+    );
+
     const debug = target.debug || (target.debug = { ...defaults.debug });
     debug.enabled = boolOr(sourceDebug.enabled, defaults.debug.enabled);
     debug.trace_height_offset = clamp(
@@ -335,6 +440,8 @@ export function islandFieldGenerationStateKey(config: IslandFieldConfig) {
         s.core_depth_cells,
         s.underside_power,
         s.boundary_irregularity,
+        s.boundary_smoothness,
+        s.contour_segments,
     ].join("|");
 }
 

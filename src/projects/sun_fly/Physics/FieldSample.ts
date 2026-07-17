@@ -6,6 +6,8 @@ import {
 } from "../../../base/tweakpane/MotionCurve";
 
 export type FieldCurveMode = "CONSTANT" | "CURVE";
+export type FieldDistanceMode = "height" | "euclidean";
+export type FieldBoundaryKind = "height" | "solid_top" | "solid_side" | "solid_bottom";
 
 export type FieldProfile = {
     gravity_v: Vector3;
@@ -25,6 +27,8 @@ export type FieldProfile = {
 
 export type FieldSample = {
     phi: number;
+    distance_mode: FieldDistanceMode;
+    boundary_kind: FieldBoundaryKind;
     boundary_point: Vector3;
     normal: Vector3;
     flow_v: Vector3;
@@ -70,6 +74,8 @@ export function computeFieldHeightWeight(
 export function createFieldSample(): FieldSample {
     return {
         phi: 0,
+        distance_mode: "height",
+        boundary_kind: "height",
         boundary_point: new Vector3(),
         normal: new Vector3(0, 1, 0),
         flow_v: new Vector3(),

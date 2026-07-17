@@ -24,6 +24,29 @@ export type HeroVerticalStepResult = {
     groundedIdle: boolean;
 };
 
+export type HeroVerticalForceSample = {
+    nextDiveHeldTime: number;
+    glideWeight: number;
+    glideAccel: number;
+    diveAccel: number;
+    dragAccel: number;
+    acceleration: number;
+    forecastBaseAcceleration: number;
+    forecastDragK: number;
+};
+
+export type HeroVerticalForceSampleInput = {
+    delta: number;
+    grounded: boolean;
+    diveHeld: boolean;
+    flightMotionSpeed: number;
+    verticalVelocity: number;
+    diveHeldTime: number;
+    jumpLiftVelocity?: number;
+    releasedImpulseVelocity?: number;
+    terrainApproachK?: number;
+};
+
 const _zeroVelocity = new Vector3();
 
 export function createHeroVerticalStepResult(): HeroVerticalStepResult {
@@ -38,6 +61,74 @@ export function createHeroVerticalStepResult(): HeroVerticalStepResult {
         dragAccel: 0,
         groundedIdle: false,
     };
+}
+
+export function createHeroVerticalForceSample(): HeroVerticalForceSample {
+    return {
+        nextDiveHeldTime: 0,
+        glideWeight: 0,
+        glideAccel: 0,
+        diveAccel: 0,
+        dragAccel: 0,
+        acceleration: 0,
+        forecastBaseAcceleration: 0,
+        forecastDragK: 0,
+    };
+}
+
+const _verticalForceSample = createHeroVerticalForceSample();
+
+export function sampleHeroVerticalForces(
+    conf: HeroMotionConfig,
+    input: HeroVerticalForceSampleInput,
+    out: HeroVerticalForceSample = createHeroVerticalForceSample(),
+) {
+    const mass = Math.max(0.01, conf.body.mass);
+    const nextDiveHeldTime = input.diveHeld ? input.diveHeldTime + input.delta : 0;
+
+    let diveForce = 0;
+    if (input.diveHeld) {
+        const diveT = clamp01(nextDiveHeldTime / Math.max(0.01, conf.fall.dive_t));
+        const diveMul = evalCurve(conf.fall.dive_curve, diveT);
+        diveForce = -conf.fall.dive_acc * diveMul * mass;
+    }
+
+    const gravityForce = -conf.field.gravity * mass;
+    const glideEnabled = heroCanGlide(conf) && !input.diveHeld;
+    const glideDescending = glideEnabled
+        && !input.grounded
+        && input.verticalVelocity < -0.0001
+        && (input.jumpLiftVelocity ?? 0) <= 0.0001
+        && (input.releasedImpulseVelocity ?? 0) <= 0.0001;
+    const rawGlideWeight = glideDescending
+        ? heroMotionRangeT(Math.max(0, input.flightMotionSpeed), conf.motion.glide.speed_range)
+        : 0;
+    const approachScale = 1 - clamp01(input.terrainApproachK ?? 0);
+    const glideWeight = rawGlideWeight * approachScale;
+    const glideK = Math.max(0, conf.motion.glide.support_k);
+    const glideSupportAccel = conf.field.gravity * glideK * glideWeight;
+    const glideDampingK = glideWeight > 0
+        ? glideK * glideWeight / Math.max(0.01, conf.motion.glide.vertical_damping_t)
+        : 0;
+    const glideAccel = glideSupportAccel - input.verticalVelocity * glideDampingK;
+
+    const glideDragK = glideWeight > 0
+        ? glideK * glideWeight * (0.6 + 1.4 * glideWeight)
+        : 0;
+    const dragK = glideDragK + conf.field.drag_k;
+    const dragAccel = -input.verticalVelocity * dragK;
+    const diveAcceleration = diveForce / mass;
+    const gravityAcceleration = gravityForce / mass;
+
+    out.nextDiveHeldTime = nextDiveHeldTime;
+    out.glideWeight = glideWeight;
+    out.glideAccel = glideAccel;
+    out.diveAccel = Math.max(0, -diveAcceleration);
+    out.dragAccel = dragAccel;
+    out.acceleration = gravityAcceleration + glideAccel + diveAcceleration + dragAccel;
+    out.forecastBaseAcceleration = gravityAcceleration + glideSupportAccel + diveAcceleration;
+    out.forecastDragK = glideDampingK + dragK;
+    return out;
 }
 
 const _impulseStep = { deltaY: 0, releasedVelocity: 0, releasedOverstepY: 0 };
@@ -139,9 +230,9 @@ export function stepVerticalMotion(
     verticalVelocity: number,
     diveHeldTime: number,
     out: HeroVerticalStepResult = createHeroVerticalStepResult(),
+    terrainApproachK = 0,
 ) {
     const safeDelta = Math.max(0.0001, delta);
-    const mass = Math.max(0.01, conf.body.mass);
     const impulseStep = updateJumpImpulseDelta(conf, flightImpulses, delta);
     const jumpDeltaY = impulseStep.deltaY;
     const jumpLiftVelocity = jumpDeltaY / safeDelta;
@@ -161,44 +252,19 @@ export function stepVerticalMotion(
         return out;
     }
 
-    const nextDiveHeldTime = diveHeld ? diveHeldTime + delta : 0;
-
-    let diveForce = 0;
-    if (diveHeld) {
-        const diveT = clamp01(nextDiveHeldTime / Math.max(0.01, conf.fall.dive_t));
-        const diveMul = evalCurve(conf.fall.dive_curve, diveT);
-        diveForce = -conf.fall.dive_acc * diveMul * mass;
-    }
-
-    const gravityForce = -conf.field.gravity * mass;
-    const glideEnabled = heroCanGlide(conf) && !diveHeld;
-    const glideDescending = glideEnabled
-        && !grounded
-        && verticalVelocity < -0.0001
-        && jumpLiftVelocity <= 0.0001
-        && releasedImpulseVelocity <= 0.0001;
-    const glideWeight = glideDescending
-        ? heroMotionRangeT(Math.max(0, flightMotionSpeed), conf.motion.glide.speed_range)
-        : 0;
-    const glideK = Math.max(0, conf.motion.glide.support_k);
-    let glideForce = 0;
-    if (glideWeight > 0) {
-        // Glide only compensates gravity and damps vertical speed. It never owns
-        // a world-space altitude and cannot create a powered climb by itself.
-        glideForce += conf.field.gravity * mass * glideK * glideWeight;
-        const dampingTime = Math.max(0.01, conf.motion.glide.vertical_damping_t);
-        const dampingAcc = (0 - verticalVelocity) / dampingTime;
-        glideForce += dampingAcc * mass * glideK * glideWeight;
-    }
-
-    const glideDragK = glideWeight > 0
-        ? glideK * glideWeight * (0.6 + 1.4 * glideWeight)
-        : 0;
-    const dragK = glideDragK + conf.field.drag_k;
-    const dragForce = -verticalVelocity * dragK * mass;
-    const accelY = (gravityForce + glideForce + diveForce + dragForce) / mass;
-    let nextVerticalVelocity = verticalVelocity + accelY * delta + releasedImpulseVelocity;
-    if (glideDescending && nextVerticalVelocity > 0) {
+    const forces = sampleHeroVerticalForces(conf, {
+        delta,
+        grounded,
+        diveHeld,
+        flightMotionSpeed,
+        verticalVelocity,
+        diveHeldTime,
+        jumpLiftVelocity,
+        releasedImpulseVelocity,
+        terrainApproachK,
+    }, _verticalForceSample);
+    let nextVerticalVelocity = verticalVelocity + forces.acceleration * delta + releasedImpulseVelocity;
+    if (forces.glideWeight > 0 && nextVerticalVelocity > 0) {
         nextVerticalVelocity = 0;
     }
     if (jumpLiftVelocity > 0.0001 && nextVerticalVelocity < 0) {
@@ -207,12 +273,12 @@ export function stepVerticalMotion(
 
     out.positionDeltaY = jumpDeltaY + nextVerticalVelocity * delta + releasedOverstepY;
     out.verticalVelocity = nextVerticalVelocity;
-    out.diveHeldTime = nextDiveHeldTime;
+    out.diveHeldTime = forces.nextDiveHeldTime;
     out.jumpLiftVelocity = jumpLiftVelocity;
-    out.glideWeight = glideWeight;
-    out.glideAccel = glideForce / mass;
-    out.diveAccel = Math.max(0, -diveForce / mass);
-    out.dragAccel = dragForce / mass;
+    out.glideWeight = forces.glideWeight;
+    out.glideAccel = forces.glideAccel;
+    out.diveAccel = forces.diveAccel;
+    out.dragAccel = forces.dragAccel;
     out.groundedIdle = false;
     return out;
 }

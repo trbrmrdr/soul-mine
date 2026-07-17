@@ -2,6 +2,7 @@ import {
     ClampToEdgeWrapping,
     DataTexture,
     FloatType,
+    LinearFilter,
     NearestFilter,
     RGBAFormat,
     Texture,
@@ -263,7 +264,7 @@ export class GrassPulsePropagationField {
         }
         this._nextUpdateTime = this._lastElapsed + 1 / UPDATE_HZ;
 
-        const changed = this._processDueEvents(input.config);
+        const changed = this._scheduleReachableEvents(input.config);
         if (changed && this._texture instanceof DataTexture) {
             this._texture.needsUpdate = true;
         }
@@ -423,8 +424,10 @@ export class GrassPulsePropagationField {
         const texture = new DataTexture(this._textureData, resolution, resolution, RGBAFormat, FloatType);
         texture.wrapS = ClampToEdgeWrapping;
         texture.wrapT = ClampToEdgeWrapping;
-        texture.minFilter = NearestFilter;
-        texture.magFilter = NearestFilter;
+        // Arrival is a continuous distance field. Linear sampling removes the
+        // visible cell-sized steps while the shader still gates future arrivals.
+        texture.minFilter = LinearFilter;
+        texture.magFilter = LinearFilter;
         texture.flipY = false;
         texture.generateMipmaps = false;
         texture.name = "grass_pulse_island_spread";
@@ -745,7 +748,7 @@ export class GrassPulsePropagationField {
         return z * this._resolution + x;
     }
 
-    private _processDueEvents(config: GrassInteractionIslandSpreadConfig) {
+    private _scheduleReachableEvents(config: GrassInteractionIslandSpreadConfig) {
         const speed = Math.max(0.1, Number(config.speed) || 0.1);
         const maxDuration = this._getMaxPropagationDuration(config);
         const stepTime = this._cellSize / speed;
@@ -753,7 +756,9 @@ export class GrassPulsePropagationField {
         let processed = 0;
         let changed = false;
 
-        while (this._heapSize > 0 && this._heapArrival[0] <= this._lastElapsed + EPS && processed < eventBudget) {
+        // Store future arrival times immediately. The GPU advances the wave from
+        // elapsed time, so neighboring cells no longer pop in on 30 Hz CPU ticks.
+        while (this._heapSize > 0 && processed < eventBudget) {
             this._popHeap();
             processed++;
             const index = this._poppedIndex;
@@ -916,7 +921,7 @@ export class GrassPulsePropagationField {
     private _cellOutput(index: number, elapsed: number) {
         const arrival = this._arrival[index];
         const strength = this._strength[index];
-        if (arrival < 0 || strength <= EPS) return 0;
+        if (arrival < 0 || strength <= EPS || elapsed + EPS < arrival) return 0;
         const age = Math.max(0, elapsed - arrival);
         const fade = age <= this._lastTravelTime
             ? 1

@@ -20,6 +20,8 @@ export interface IslandFieldRecordShape {
     coreDepthCells: number;
     undersidePower: number;
     boundaryIrregularity: number;
+    boundarySmoothness: number;
+    contourSegments: number;
     phaseA: number;
     phaseB: number;
     detailPhase: number;
@@ -128,6 +130,8 @@ export function createIslandFieldRecordShape(
         undersidePower: Math.max(0.2, shape.underside_power + typePowerOffset),
         boundaryIrregularity: shape.boundary_irregularity
             * (0.7 + hashIslandFieldCell(cellX, cellY, cellZ, generation.seed, 9) * 0.6),
+        boundarySmoothness: shape.boundary_smoothness,
+        contourSegments: shape.contour_segments,
         phaseA: hashIslandFieldCell(cellX, cellY, cellZ, generation.seed, 10) * TAU,
         phaseB: hashIslandFieldCell(cellX, cellY, cellZ, generation.seed, 11) * TAU,
         detailPhase: hashIslandFieldCell(cellX, cellY, cellZ, generation.seed, 12) * TAU,
@@ -135,19 +139,61 @@ export function createIslandFieldRecordShape(
     };
 }
 
-interface ShapeSample {
+export interface IslandFieldSurfaceSample {
     radial: number;
     inside: boolean;
     top: number;
     bottom: number;
+    sideDistance: number;
 }
 
-const sampleShape = (
+export const getIslandFieldBoundaryRadiusAtAngle = (
+    angle: number,
+    shape: IslandFieldRecordShape,
+) => {
+    const smoothness = Math.max(0, Math.min(1, shape.boundarySmoothness ?? 0));
+    const lowFrequency = 1 - smoothness * 0.28;
+    const highFrequency = 1 - smoothness * 0.92;
+    return Math.max(
+        0.55,
+        1
+            + Math.sin(angle * 3 + shape.phaseA)
+                * shape.boundaryIrregularity * lowFrequency
+            + Math.sin(angle * 5 + shape.phaseB)
+                * shape.boundaryIrregularity * 0.42 * highFrequency,
+    );
+};
+
+/**
+ * Conservative world-space X/Z radius for a rotated irregular island.
+ *
+ * The collision broadphase deliberately uses one symmetric radius: using
+ * radiusX for world X and radiusZ for world Z misses rotated ellipses.
+ */
+export const getIslandFieldHorizontalExtent = (
+    shape: IslandFieldRecordShape,
+    cellSize: number,
+) => {
+    const smoothness = Math.max(0, Math.min(1, shape.boundarySmoothness ?? 0));
+    const lowFrequency = 1 - smoothness * 0.28;
+    const highFrequency = 1 - smoothness * 0.92;
+    const boundaryMaximum = 1 + Math.abs(shape.boundaryIrregularity)
+        * (lowFrequency + 0.42 * highFrequency);
+    return Math.max(shape.radiusXCells, shape.radiusZCells)
+        * Math.max(0.01, cellSize)
+        * Math.max(0.55, boundaryMaximum);
+};
+
+/**
+ * Canonical allocation-free surface sampler shared by render, grass and
+ * collision adapters. Coordinates are relative to the island record anchor.
+ */
+export const sampleIslandFieldSurface = (
     x: number,
     z: number,
     shape: IslandFieldRecordShape,
     cellSize: number,
-    out: ShapeSample,
+    out: IslandFieldSurfaceSample,
 ) => {
     const cos = Math.cos(shape.rotation);
     const sin = Math.sin(shape.rotation);
@@ -157,12 +203,7 @@ const sampleShape = (
     const normalizedZ = rotatedZ / Math.max(0.001, shape.radiusZCells * cellSize);
     const angle = Math.atan2(normalizedZ, normalizedX);
     const radialBase = Math.sqrt(normalizedX * normalizedX + normalizedZ * normalizedZ);
-    const boundary = Math.max(
-        0.55,
-        1
-            + Math.sin(angle * 3 + shape.phaseA) * shape.boundaryIrregularity
-            + Math.sin(angle * 5 + shape.phaseB) * shape.boundaryIrregularity * 0.42,
-    );
+    const boundary = getIslandFieldBoundaryRadiusAtAngle(angle, shape);
     const radial = radialBase / boundary;
     const core = Math.max(0, 1 - radial);
     const broadTop = Math.pow(core, shape.islandType === "plateau" ? 0.42 : 0.78);
@@ -183,6 +224,8 @@ const sampleShape = (
     out.inside = radial <= 1;
     out.top = top;
     out.bottom = top - thickness;
+    out.sideDistance = (radial - 1)
+        * Math.max(0.001, Math.min(shape.radiusXCells, shape.radiusZCells) * cellSize);
     return out;
 };
 
@@ -201,148 +244,117 @@ const pushVertex = (
     return index;
 };
 
-const pushIndices = (target: number[], a: number, b: number, c: number, d: number) => {
-    target.push(a, b, c, a, c, d);
-};
+const makeSurfaceSample = (): IslandFieldSurfaceSample => ({
+    radial: 0,
+    inside: false,
+    top: 0,
+    bottom: 0,
+    sideDistance: 0,
+});
 
 /**
- * Creates a compact closed shell: occupied top quads, mirrored bottom quads and
- * contour walls. No triangle is emitted for empty footprint cells.
+ * Creates a compact closed polar shell. All LODs use the same smooth analytic
+ * contour; resolution changes only the number of angular/radial samples.
  */
 export function createIslandFieldGeometry(
     shape: IslandFieldRecordShape,
     resolution: number,
     cellSize: number,
 ): IslandFieldGeometryBuildResult {
-    const segments = Math.max(3, Math.min(64, Math.round(resolution)));
+    const resolutionLevel = Math.max(3, Math.min(64, Math.round(resolution)));
     const safeCellSize = Math.max(0.01, Number.isFinite(cellSize) ? cellSize : 1);
-    const extentX = shape.radiusXCells * safeCellSize * 1.45;
-    const extentZ = shape.radiusZCells * safeCellSize * 1.45;
-    const stepX = extentX * 2 / segments;
-    const stepZ = extentZ * 2 / segments;
-    const occupancy = new Uint8Array(segments * segments);
-    const sample = { radial: 0, inside: false, top: 0, bottom: 0 };
-    let occupiedCells = 0;
-
-    for (let z = 0; z < segments; z++) {
-        const localZ = -extentZ + (z + 0.5) * stepZ;
-        for (let x = 0; x < segments; x++) {
-            const localX = -extentX + (x + 0.5) * stepX;
-            sampleShape(localX, localZ, shape, safeCellSize, sample);
-            if (!sample.inside) continue;
-            occupancy[z * segments + x] = 1;
-            occupiedCells++;
-        }
-    }
-
-    if (occupiedCells === 0) {
-        const center = Math.floor(segments * 0.5);
-        occupancy[center * segments + center] = 1;
-        occupiedCells = 1;
-    }
+    // A fixed minimum contour prevents Far from becoming a square. Higher LOD
+    // adds rings and contour detail without changing the analytic silhouette.
+    const angularSegments = Math.max(16, Math.min(96, Math.round(shape.contourSegments)));
+    const radialSegments = Math.max(2, Math.min(32, Math.round(resolutionLevel * 0.5)));
+    const occupiedCells = angularSegments * radialSegments;
 
     const positions: number[] = [];
     const uvs: number[] = [];
     const topIndices: number[] = [];
     const bottomIndices: number[] = [];
     const sideIndices: number[] = [];
-    const cornerSamples: ShapeSample[] = [
-        { radial: 0, inside: false, top: 0, bottom: 0 },
-        { radial: 0, inside: false, top: 0, bottom: 0 },
-        { radial: 0, inside: false, top: 0, bottom: 0 },
-        { radial: 0, inside: false, top: 0, bottom: 0 },
-    ];
-
-    const occupiedAt = (x: number, z: number) => {
-        if (x < 0 || z < 0 || x >= segments || z >= segments) return false;
-        return occupancy[z * segments + x] !== 0;
+    const topRings: number[][] = [];
+    const bottomRings: number[][] = [];
+    const sample = makeSurfaceSample();
+    const cosRotation = Math.cos(shape.rotation);
+    const sinRotation = Math.sin(shape.rotation);
+    const pointAt = (radialT: number, angularIndex: number) => {
+        const angle = angularIndex / angularSegments * TAU;
+        const boundary = getIslandFieldBoundaryRadiusAtAngle(angle, shape);
+        const rotatedX = Math.cos(angle) * boundary * radialT
+            * shape.radiusXCells * safeCellSize;
+        const rotatedZ = Math.sin(angle) * boundary * radialT
+            * shape.radiusZCells * safeCellSize;
+        return {
+            x: cosRotation * rotatedX - sinRotation * rotatedZ,
+            z: sinRotation * rotatedX + cosRotation * rotatedZ,
+        };
     };
 
-    const addWall = (
-        topA: [number, number, number],
-        topB: [number, number, number],
-        bottomA: [number, number, number],
-        bottomB: [number, number, number],
-        flip: boolean,
-    ) => {
-        const a = pushVertex(positions, uvs, topA[0], topA[1], topA[2], 0, 1);
-        const b = pushVertex(positions, uvs, topB[0], topB[1], topB[2], 1, 1);
-        const c = pushVertex(positions, uvs, bottomB[0], bottomB[1], bottomB[2], 1, 0);
-        const d = pushVertex(positions, uvs, bottomA[0], bottomA[1], bottomA[2], 0, 0);
-        if (flip) {
-            pushIndices(sideIndices, a, d, c, b);
-        } else {
-            pushIndices(sideIndices, a, b, c, d);
+    sampleIslandFieldSurface(0, 0, shape, safeCellSize, sample);
+    const topCenter = pushVertex(positions, uvs, 0, sample.top, 0, 0.5, 0.5);
+    const bottomCenter = pushVertex(positions, uvs, 0, sample.bottom, 0, 0.5, 0.5);
+
+    for (let ring = 1; ring <= radialSegments; ring++) {
+        const radialT = ring / radialSegments;
+        const topRing: number[] = [];
+        const bottomRing: number[] = [];
+        for (let angular = 0; angular < angularSegments; angular++) {
+            const point = pointAt(radialT, angular);
+            sampleIslandFieldSurface(point.x, point.z, shape, safeCellSize, sample);
+            const u = 0.5 + point.x / Math.max(0.001, shape.radiusXCells * safeCellSize * 2.8);
+            const v = 0.5 + point.z / Math.max(0.001, shape.radiusZCells * safeCellSize * 2.8);
+            topRing.push(pushVertex(positions, uvs, point.x, sample.top, point.z, u, v));
+            bottomRing.push(pushVertex(positions, uvs, point.x, sample.bottom, point.z, u, v));
         }
-    };
+        topRings.push(topRing);
+        bottomRings.push(bottomRing);
+    }
 
-    for (let z = 0; z < segments; z++) {
-        const z0 = -extentZ + z * stepZ;
-        const z1 = z0 + stepZ;
-        for (let x = 0; x < segments; x++) {
-            if (!occupiedAt(x, z)) continue;
-            const x0 = -extentX + x * stepX;
-            const x1 = x0 + stepX;
-            sampleShape(x0, z0, shape, safeCellSize, cornerSamples[0]);
-            sampleShape(x1, z0, shape, safeCellSize, cornerSamples[1]);
-            sampleShape(x1, z1, shape, safeCellSize, cornerSamples[2]);
-            sampleShape(x0, z1, shape, safeCellSize, cornerSamples[3]);
-            const u0 = x / segments;
-            const u1 = (x + 1) / segments;
-            const v0 = z / segments;
-            const v1 = (z + 1) / segments;
+    const firstTopRing = topRings[0];
+    const firstBottomRing = bottomRings[0];
+    for (let angular = 0; angular < angularSegments; angular++) {
+        const next = (angular + 1) % angularSegments;
+        topIndices.push(topCenter, firstTopRing[next], firstTopRing[angular]);
+        bottomIndices.push(bottomCenter, firstBottomRing[angular], firstBottomRing[next]);
+    }
 
-            const ta = pushVertex(positions, uvs, x0, cornerSamples[0].top, z0, u0, v0);
-            const tb = pushVertex(positions, uvs, x1, cornerSamples[1].top, z0, u1, v0);
-            const tc = pushVertex(positions, uvs, x1, cornerSamples[2].top, z1, u1, v1);
-            const td = pushVertex(positions, uvs, x0, cornerSamples[3].top, z1, u0, v1);
-            // Counter-clockwise from above: +Y outward.
-            topIndices.push(ta, td, tc, ta, tc, tb);
-
-            const ba = pushVertex(positions, uvs, x0, cornerSamples[0].bottom, z0, u0, v0);
-            const bb = pushVertex(positions, uvs, x1, cornerSamples[1].bottom, z0, u1, v0);
-            const bc = pushVertex(positions, uvs, x1, cornerSamples[2].bottom, z1, u1, v1);
-            const bd = pushVertex(positions, uvs, x0, cornerSamples[3].bottom, z1, u0, v1);
-            // Reverse winding: -Y outward.
-            bottomIndices.push(ba, bb, bc, ba, bc, bd);
-
-            if (!occupiedAt(x - 1, z)) {
-                addWall(
-                    [x0, cornerSamples[0].top, z0],
-                    [x0, cornerSamples[3].top, z1],
-                    [x0, cornerSamples[0].bottom, z0],
-                    [x0, cornerSamples[3].bottom, z1],
-                    true,
-                );
-            }
-            if (!occupiedAt(x + 1, z)) {
-                addWall(
-                    [x1, cornerSamples[1].top, z0],
-                    [x1, cornerSamples[2].top, z1],
-                    [x1, cornerSamples[1].bottom, z0],
-                    [x1, cornerSamples[2].bottom, z1],
-                    false,
-                );
-            }
-            if (!occupiedAt(x, z - 1)) {
-                addWall(
-                    [x0, cornerSamples[0].top, z0],
-                    [x1, cornerSamples[1].top, z0],
-                    [x0, cornerSamples[0].bottom, z0],
-                    [x1, cornerSamples[1].bottom, z0],
-                    false,
-                );
-            }
-            if (!occupiedAt(x, z + 1)) {
-                addWall(
-                    [x0, cornerSamples[3].top, z1],
-                    [x1, cornerSamples[2].top, z1],
-                    [x0, cornerSamples[3].bottom, z1],
-                    [x1, cornerSamples[2].bottom, z1],
-                    true,
-                );
-            }
+    for (let ring = 1; ring < radialSegments; ring++) {
+        const innerTop = topRings[ring - 1];
+        const outerTop = topRings[ring];
+        const innerBottom = bottomRings[ring - 1];
+        const outerBottom = bottomRings[ring];
+        for (let angular = 0; angular < angularSegments; angular++) {
+            const next = (angular + 1) % angularSegments;
+            topIndices.push(
+                innerTop[angular], innerTop[next], outerTop[next],
+                innerTop[angular], outerTop[next], outerTop[angular],
+            );
+            bottomIndices.push(
+                innerBottom[angular], outerBottom[next], innerBottom[next],
+                innerBottom[angular], outerBottom[angular], outerBottom[next],
+            );
         }
+    }
+
+    const sideTop: number[] = [];
+    const sideBottom: number[] = [];
+    for (let angular = 0; angular < angularSegments; angular++) {
+        const point = pointAt(1, angular);
+        sampleIslandFieldSurface(point.x, point.z, shape, safeCellSize, sample);
+        const u = angular / angularSegments;
+        sideTop.push(pushVertex(positions, uvs, point.x, sample.top, point.z, u, 1));
+        sideBottom.push(pushVertex(positions, uvs, point.x, sample.bottom, point.z, u, 0));
+    }
+    for (let angular = 0; angular < angularSegments; angular++) {
+        const next = (angular + 1) % angularSegments;
+        // Keep separate side vertices for a clean material seam while sharing
+        // vertices around the contour for smooth side normals.
+        sideIndices.push(
+            sideTop[angular], sideBottom[next], sideBottom[angular],
+            sideTop[angular], sideTop[next], sideBottom[next],
+        );
     }
 
     const indices = topIndices.concat(sideIndices, bottomIndices);
@@ -371,4 +383,3 @@ export function createIslandFieldGeometry(
         occupiedCells,
     };
 }
-

@@ -59,6 +59,21 @@
     "command": ["npm", "run", "dev:corn-flight-corridor"]
   },
   {
+    "id": "corn-flight-world-flow-lab",
+    "name": "World Flow Movement Lab",
+    "kind": "lab",
+    "projectId": "corn-flight",
+    "sourceRoot": "src/projects/CornFlight/Labs/WorldFlowMovementLab",
+    "entry": "src/projects/CornFlight/Labs/WorldFlowMovementLab/index.ts",
+    "output": "labs/corn-flight-world-flow/corn-flight-world-flow-lab.js",
+    "html": "public/labs/corn-flight-world-flow/index.html",
+    "webpackConfig": "webpack/webpack.corn-flight-world-flow-lab.js",
+    "storageKey": "WorldFlow-Movement-Lab",
+    "port": 3338,
+    "openUrls": ["http://localhost:3338/labs/corn-flight-world-flow/"],
+    "command": ["npm", "run", "dev:corn-flight-world-flow"]
+  },
+  {
     "id": "skybox-lab",
     "name": "SkyBox Lab",
     "kind": "lab",

@@ -15,10 +15,10 @@ import {
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 
-import AssetLoader_sf from "../../AssetLoader_sf";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { WorldField } from "../WorldField/WorldField";
 import TreeObject from "../Three/Three";
+import { TreeAssetRegistry, type TreeAssetProviderId } from "./TreeAssetRegistry";
 import { TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
 import {
     getTreeSpeciesCatalogItem,
@@ -41,6 +41,7 @@ const UNCALIBRATED_MODEL_COLOR = new Color("#ff73c8");
 export class TreeCalibrationLab extends Group {
     readonly worldField: WorldField;
     private readonly _treesConfig: WorldVisualLabConfig["trees"];
+    private readonly _assets: TreeAssetRegistry;
     private readonly _instances: CalibrationInstance[] = [];
     private readonly _pending = new Set<string>();
     private readonly _anchorWorld = new Vector3();
@@ -49,11 +50,16 @@ export class TreeCalibrationLab extends Group {
     private _status = "disabled";
     private _loadedCount = 0;
 
-    constructor(worldField: WorldField, treesConfig: WorldVisualLabConfig["trees"]) {
+    constructor(
+        worldField: WorldField,
+        treesConfig: WorldVisualLabConfig["trees"],
+        assets: TreeAssetRegistry,
+    ) {
         super();
         this.name = "tree_calibration_lab";
         this.worldField = worldField;
         this._treesConfig = treesConfig;
+        this._assets = assets;
         this.visible = false;
     }
 
@@ -67,6 +73,12 @@ export class TreeCalibrationLab extends Group {
 
     markDirty() {
         this._layoutKey = "";
+    }
+
+    releaseProvider(_provider: TreeAssetProviderId) {
+        this._clearPreview();
+        this._pending.clear();
+        this.markDirty();
     }
 
     update(delta: number, morphMesh: MorphMesh, heroPos: Vector3 | null) {
@@ -195,7 +207,7 @@ export class TreeCalibrationLab extends Group {
         let loaded = 0;
         const missing: string[] = [];
         ids.forEach((id, index) => {
-            const gltf = AssetLoader_sf.assets[id] as GLTF | undefined;
+            const gltf = this._assets.getModel(id)?.gltf;
             const column = index % columns;
             const row = Math.floor(index / columns);
             const x = (column - (columns - 1) * 0.5) * cellWidth;
@@ -214,10 +226,15 @@ export class TreeCalibrationLab extends Group {
         // three-to-ten simultaneous GLTF+texture decodes.
         const selectedMissing = missing.includes(config.selected_species);
         const nextMissing = selectedMissing ? config.selected_species : missing[0];
-        if (nextMissing) this._requestModel(nextMissing);
+        if (nextMissing && this._assets.isProviderEnabled(nextMissing)) {
+            this._requestModel(nextMissing);
+        }
 
         this._loadedCount = loaded;
-        this._status = loaded === ids.length ? `${loaded}/${ids.length} ready` : `${loaded}/${ids.length} loading`;
+        const providerOff = missing.some(id => !this._assets.isProviderEnabled(id));
+        this._status = loaded === ids.length
+            ? `${loaded}/${ids.length} ready`
+            : providerOff ? `${loaded}/${ids.length} · provider off` : `${loaded}/${ids.length} loading`;
     }
 
     private _createPlaceholderCell(
@@ -262,7 +279,7 @@ export class TreeCalibrationLab extends Group {
     private _requestModel(id: string) {
         if (this._pending.has(id)) return;
         this._pending.add(id);
-        AssetLoader_sf.loadTreeModel(id)
+        this._assets.requestSpecies(id)
             .catch((error) => console.warn(`[TreeCalibrationLab] tree asset failed: ${id}`, error))
             .finally(() => {
                 this._pending.delete(id);

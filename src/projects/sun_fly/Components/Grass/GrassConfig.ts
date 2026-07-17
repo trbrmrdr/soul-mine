@@ -77,6 +77,13 @@ export type GrassLodTransitionConfig = {
     curve: Curve4;
 };
 
+export type GrassIslandSurfaceConfig = {
+    enabled: boolean;
+    density_scale: number;
+    edge_inset: number;
+    max_instances: number;
+};
+
 // Постоянная решётка render-секторов вокруг carrier-центра.
 export type GrassCameraTilesConfig = {
     enabled: boolean;
@@ -113,6 +120,7 @@ export type GrassTreeConfig = {
     prt_grass: number;
     prt_grass_out: number;
     camera_tiles: GrassCameraTilesConfig;
+    island_surface: GrassIslandSurfaceConfig;
     border_blend: number;
     w: number;
     h: number;
@@ -167,6 +175,13 @@ const DEFAULT_WIND: GrassWindConfig = {
     variation: 0.65,
     wave_scale: 1,
     smoothing_time: 0.35,
+};
+
+const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
+    enabled: false,
+    density_scale: 0.35,
+    edge_inset: 0.1,
+    max_instances: 40_000,
 };
 
 const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
@@ -288,6 +303,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
                 ground_mask: { ...DEFAULT_CAMERA_TILES.ground_mask },
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
             },
+            island_surface: { ...DEFAULT_ISLAND_SURFACE },
             border_blend: 0.12,
             w: 0.005,
             h: 0.37,
@@ -328,6 +344,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     // переносятся. prt_grass/prt_grass_out читаются только один раз как
     // migration source для новых понятных бюджетов instances / chunk.
     const cameraTilesRaw = asRecord(treeRaw.camera_tiles ?? treeRaw.per_chunk);
+    const islandSurfaceRaw = asRecord(treeRaw.island_surface);
     const centerWindow = Math.min(tree.ch_size, tree.ch_size_c);
     const derivedMidWindow = deriveMidWindow(centerWindow, tree.ch_size);
     const rawMidWindow = Number(cameraTilesRaw.mid_ch_size);
@@ -463,6 +480,27 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             )),
         },
     } as GrassCameraTilesConfig;
+    tree.island_surface = {
+        enabled: islandSurfaceRaw.enabled === true,
+        density_scale: Math.max(0, Math.min(
+            2,
+            Number.isFinite(Number(islandSurfaceRaw.density_scale))
+                ? Number(islandSurfaceRaw.density_scale)
+                : DEFAULT_ISLAND_SURFACE.density_scale,
+        )),
+        edge_inset: Math.max(0, Math.min(
+            0.45,
+            Number.isFinite(Number(islandSurfaceRaw.edge_inset))
+                ? Number(islandSurfaceRaw.edge_inset)
+                : DEFAULT_ISLAND_SURFACE.edge_inset,
+        )),
+        max_instances: Math.max(0, Math.min(
+            100_000,
+            Math.round(Number.isFinite(Number(islandSurfaceRaw.max_instances))
+                ? Number(islandSurfaceRaw.max_instances)
+                : DEFAULT_ISLAND_SURFACE.max_instances),
+        )),
+    };
     // per_chunk читается выше только как migration alias и больше не попадает
     // обратно в сохранённую нормализованную схему.
     delete tree.per_chunk;

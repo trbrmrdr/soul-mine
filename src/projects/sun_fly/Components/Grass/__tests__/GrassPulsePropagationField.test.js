@@ -149,3 +149,43 @@ test("Island Influence распространяется симметрично �
     });
     field.dispose();
 });
+
+test("Island Influence заранее хранит arrival и не включает будущую клетку скачком CPU", () => {
+    const field = new GrassPulsePropagationField();
+    const config = {
+        ...islandConfig,
+        radius: 4,
+        speed: 1,
+        life: 4,
+    };
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 4,
+        chunkSize: 2,
+        samplesPerChunk: 2,
+        maskKey: "future-arrival",
+        pulseThreshold: 0.08,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+    const futureCell = [0.5, -0.5];
+
+    field.update({ ...common, elapsed: 0, seeds: [-0.5, -0.5, 1, 0] });
+    const snapshot = field.getDebugSnapshot();
+    const cellSize = snapshot.worldSize / snapshot.resolution;
+    const futureX = Math.floor((futureCell[0] - snapshot.centerFieldX + snapshot.worldSize * 0.5) / cellSize);
+    const futureZ = Math.floor((futureCell[1] - snapshot.centerFieldZ + snapshot.worldSize * 0.5) / cellSize);
+    const futureIndex = futureZ * snapshot.resolution + futureX;
+    assert.ok(Math.abs(field.texture.image.data[futureIndex * 4] - 1) < 1e-6, "arrival is scheduled up front");
+    assert.equal((field.sampleDebugPacked(...futureCell) >>> 8) & 255, 0, "future cell is still visually off");
+
+    field.update({ ...common, elapsed: 0.5, seeds: [] });
+    assert.equal((field.sampleDebugPacked(...futureCell) >>> 8) & 255, 0, "cell stays off before arrival");
+
+    field.update({ ...common, elapsed: 1.05, seeds: [] });
+    assert.ok(((field.sampleDebugPacked(...futureCell) >>> 8) & 255) > 0, "elapsed time activates the scheduled cell");
+    field.dispose();
+});

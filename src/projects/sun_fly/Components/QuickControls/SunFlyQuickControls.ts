@@ -19,7 +19,12 @@ import type {
 } from "../HeroSpirit/HeroSpiritConfig";
 import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
 import type { IslandFieldIslandType } from "../IslandField/IslandFieldConfig";
-import { ISLAND_FIELD_ISLAND_TYPE_OPTIONS } from "../IslandField/IslandFieldGuiMeta";
+import {
+    ISLAND_FIELD_GENERATION_INFO,
+    ISLAND_FIELD_ISLAND_TYPE_OPTIONS,
+    ISLAND_FIELD_ROOT_INFO,
+} from "../IslandField/IslandFieldGuiMeta";
+import { GRASS_ISLAND_SURFACE_INFO } from "../Grass/GrassGuiMeta";
 import { GRASS_TRAIL_LIMITS } from "../Grass/GrassTrailConfig";
 import type {
     MorphMeshQuickDisplayMode,
@@ -88,6 +93,10 @@ type QuickToggleDefinition = {
 };
 
 const stopSceneInput = (event: Event) => event.stopPropagation();
+const infoDescription = (
+    items: ReadonlyArray<{ name: string; desc?: string }>,
+    name: string,
+) => items.find(item => item.name === name)?.desc;
 
 export class SunFlyQuickControls {
     private readonly _root: HTMLDivElement;
@@ -1055,7 +1064,10 @@ export class SunFlyQuickControls {
                 "Island Layer",
                 state.islands.enabled,
                 (value) => this._registry.setIslandEnabled(value),
-                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled },
+                {
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled,
+                    title: infoDescription(ISLAND_FIELD_ROOT_INFO, "enabled"),
+                },
             );
             const islandTypeOptions = Object.entries(ISLAND_FIELD_ISLAND_TYPE_OPTIONS)
                 .map(([label, value]) => [value, label] as [IslandFieldIslandType, string]);
@@ -1065,6 +1077,8 @@ export class SunFlyQuickControls {
                 islandTypeOptions,
                 (value) => this._registry.setIslandType(value),
                 SUNFLY_QUICK_CONTROL_TARGETS.islandType,
+                false,
+                infoDescription(ISLAND_FIELD_GENERATION_INFO, "island_type"),
             );
             this._addRange(
                 "Density",
@@ -1075,7 +1089,9 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setIslandGeneration({ density: value }),
                 undefined,
                 (value) => `${Math.round(value * 100)}%`,
-                SUNFLY_QUICK_CONTROL_TARGETS.islandRoot,
+                SUNFLY_QUICK_CONTROL_TARGETS.islandDensity,
+                false,
+                infoDescription(ISLAND_FIELD_GENERATION_INFO, "density"),
             );
             this._addRange(
                 "Spacing, cells",
@@ -1086,10 +1102,21 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setIslandGeneration({ spacingCells: Math.round(value) }),
                 undefined,
                 (value) => Math.round(value).toString(),
-                SUNFLY_QUICK_CONTROL_TARGETS.islandRoot,
+                SUNFLY_QUICK_CONTROL_TARGETS.islandSpacing,
+                false,
+                infoDescription(ISLAND_FIELD_GENERATION_INFO, "spacing_cells"),
             );
         }
         if (panelId === "grass") {
+			this._addToggle(
+				"Grass on Islands",
+				state.grassSettings.islandSurfaceEnabled,
+				(value) => this._registry.setGrassIslandSurface(value),
+				{
+					settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassIslandSurfaceEnabled,
+					title: infoDescription(GRASS_ISLAND_SURFACE_INFO, "island_grass_enabled"),
+				},
+			);
             this._addSegments<boolean>("Distribution", state.grassDensityMap, [
                 [false, "All"], [true, "Density"],
             ], (value) => this._registry.setGrassDensityMap(value), SUNFLY_QUICK_CONTROL_TARGETS.grassDensity);
@@ -1172,7 +1199,7 @@ export class SunFlyQuickControls {
             this._addToggle("Layout Debug (Трассировка)", layer.debug, (value) => {
                 this._registry.setChunkLayerDebug(this._activeChunkLayer, value);
             }, {
-                settingsTarget: this._getChunkSettingsTarget(this._activeChunkLayer),
+                settingsTarget: this._getChunkDebugSettingsTarget(this._activeChunkLayer),
                 title: "Show chunk zones and traces without forcing production objects on (Показать зоны без включения объектов)",
             });
 
@@ -1231,6 +1258,7 @@ export class SunFlyQuickControls {
                             this._registry.setChunkLayerValue(this._activeChunkLayer, field.id, next);
                         }, {
                             disabled: field.disabled,
+                            title: field.description,
                             settingsTarget: this._getChunkFieldSettingsTarget(
                                 this._activeChunkLayer,
                                 field.id,
@@ -1255,6 +1283,7 @@ export class SunFlyQuickControls {
                             ),
                             field.disabled,
                             this._getChunkFieldSettingsTarget(this._activeChunkLayer, field.id),
+                            field.description,
                         );
                         return;
                     }
@@ -1270,6 +1299,7 @@ export class SunFlyQuickControls {
                         (next) => field.step != null && field.step < 1 ? next.toFixed(2) : Math.round(next).toString(),
                         this._getChunkFieldSettingsTarget(this._activeChunkLayer, field.id),
                         field.disabled,
+                        field.description,
                     );
                 });
             }
@@ -1489,6 +1519,11 @@ export class SunFlyQuickControls {
         }[id];
     }
 
+    private _getChunkDebugSettingsTarget(id: ChunkLayerId): SunFlyQuickControlTargetId {
+        if (id === "islands") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandDebug;
+        return this._getChunkSettingsTarget(id);
+    }
+
     private _getChunkWindowSettingsTarget(
         id: ChunkLayerId,
         band: string,
@@ -1509,13 +1544,13 @@ export class SunFlyQuickControls {
             return SUNFLY_QUICK_CONTROL_TARGETS.windRegionPreloadWindow;
         }
         if (id === "islands" && band === "near") {
-            return SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow;
+            return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandNearWindow;
         }
         if (id === "islands" && band === "mid") {
-            return SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow;
+            return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandMidWindow;
         }
         if (id === "islands" && band === "far") {
-            return SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow;
+            return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandFarWindow;
         }
         return this._getChunkSettingsTarget(id);
     }
@@ -1554,6 +1589,25 @@ export class SunFlyQuickControls {
             }
             if (fieldId === "max_height") {
                 return SUNFLY_QUICK_CONTROL_TARGETS.windVisualMaxHeight;
+            }
+        }
+        if (id === "islands") {
+            if (fieldId === "island_type") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandType;
+            if (fieldId === "density") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandDensity;
+            if (fieldId === "spacing_cells") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSpacing;
+            if (fieldId === "max_records") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandRecordBudget;
+            if (fieldId === "transition_enabled") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSmoothStreaming;
+            if (fieldId === "physics_enabled") return SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSolid;
+        }
+        if (id === "grass") {
+            if (fieldId === "island_grass_enabled") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandEnabled;
+            }
+            if (fieldId === "island_density_scale") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandDensity;
+            }
+            if (fieldId === "island_max_instances") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandMaxInstances;
             }
         }
         return this._getChunkSettingsTarget(id);
@@ -1616,8 +1670,10 @@ export class SunFlyQuickControls {
         onChange: (value: T) => void,
         settingsTarget?: SunFlyQuickControlTargetId,
         disabled = false,
+        title?: string,
     ) {
         const row = this._makeRow(label, settingsTarget);
+        if (title) row.title = title;
         row.classList.toggle("is-disabled", disabled);
         const group = document.createElement("div");
         group.className = "sunfly-quick-controls__segments";
@@ -1641,8 +1697,10 @@ export class SunFlyQuickControls {
         onChange: (value: T) => void,
         disabled = false,
         settingsTarget?: SunFlyQuickControlTargetId,
+        title?: string,
     ) {
         const row = this._makeRow(label, settingsTarget);
+        if (title) row.title = title;
         row.classList.toggle("is-disabled", disabled);
         const select = document.createElement("select");
         select.className = "sunfly-quick-controls__select";
@@ -1669,8 +1727,10 @@ export class SunFlyQuickControls {
         format: (value: number) => string = (next) => next.toFixed(2),
         settingsTarget?: SunFlyQuickControlTargetId,
         disabled = false,
+        title?: string,
     ) {
         const row = this._makeRow(label, settingsTarget);
+        if (title) row.title = title;
         row.classList.toggle("is-disabled", disabled);
         const range = document.createElement("input");
         range.type = "range";

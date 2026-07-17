@@ -55,6 +55,15 @@ const makeState = (x, z) => ({
     heightAboveSurface: 0,
 });
 
+const makeActorState = (x, z) => ({
+    ...makeState(x, z),
+    bottomHeightAboveSurface: 0.049,
+    radius: 0.073,
+    height: 0.112,
+    pressure: 1,
+    softness: 0.0256,
+});
+
 const makeConfig = (atlasUpdateMode) => {
     const config = GrassTrailConfigModel.createDefaults();
     config.atlas_update_mode = atlasUpdateMode;
@@ -130,6 +139,36 @@ test("atlas mode можно переключать без сброса или и
 
     reference.dispose();
     switched.dispose();
+});
+
+test("Actor Auto сохраняет минимальный Grass footprint и пишет след в обоих atlas modes", () => {
+    const worldField = makeWorldField();
+
+    for (const atlasUpdateMode of ["full_atlas", "dirty_chunks"]) {
+        const field = new GrassInteractionField(new Group());
+        const config = makeConfig(atlasUpdateMode);
+        Object.assign(config, {
+            mode: "actor",
+            auto_actor: true,
+            radius: 0.1,
+            softness: 0.2,
+            react_height: 1.12,
+            actor_radius_scale: 0.247,
+            actor_height_scale: 0.782,
+            actor_pressure_gain: 1.755,
+            actor_softness_scale: 3.635,
+            pressure: 0.69,
+        });
+
+        field.update(null, 1 / 60, 0, makeActorState(0, 0), worldField, 6, config, 0.35);
+
+        assert.ok(Math.abs(field.debugState.resolved_radius - 0.0247) < 1e-6);
+        assert.ok(Math.abs(field.debugState.resolved_softness - 0.727) < 1e-6);
+        assert.ok(Math.abs(field.debugState.grass_react_h - 0.87584) < 1e-6);
+        assert.ok(field.debugState.height_factor > 0.9, "saved contact reach remains active near the surface");
+        assert.ok(field.debugState.stamp_force > 0, `${atlasUpdateMode} writes a visible actor contact`);
+        field.dispose();
+    }
 });
 
 test("Island получает один явный seed текущего контакта", () => {

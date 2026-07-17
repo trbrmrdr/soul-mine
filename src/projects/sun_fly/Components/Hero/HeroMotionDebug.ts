@@ -8,6 +8,8 @@ export type HeroMotionDebugVectors = ReturnType<typeof createHeroMotionDebugVect
 export function createHeroMotionDebugVectors() {
     return {
         inputTarget: new Vector3(),
+        cameraView: new Vector3(),
+        cameraSteering: new Vector3(),
         flow: new Vector3(),
         input: new Vector3(),
         inertia: new Vector3(),
@@ -39,6 +41,8 @@ export function createHeroMotionDebugVectors() {
 export function createHeroMotionDebugVectorList(vectors: HeroMotionDebugVectors): HeroMotionDebugVector[] {
     return [
         { key: "input_target", vector: vectors.inputTarget, color: HERO_DEBUG_COLORS.motionInputTarget, radius: 0.0014, group: "cruise" },
+        { key: "camera_view", vector: vectors.cameraView, color: HERO_DEBUG_COLORS.motionCameraView, radius: 0.0014, group: "cruise" },
+        { key: "camera_steering", vector: vectors.cameraSteering, color: HERO_DEBUG_COLORS.motionCameraSteering, radius: 0.0017, group: "cruise" },
         { key: "flow", vector: vectors.flow, color: HERO_DEBUG_COLORS.motionFlow, radius: 0.0016, group: "cruise" },
         { key: "input", vector: vectors.input, color: HERO_DEBUG_COLORS.motionInput, radius: 0.0018, group: "cruise" },
         { key: "inertia", vector: vectors.inertia, color: HERO_DEBUG_COLORS.motionInertia, radius: 0.0018, group: "cruise" },

@@ -49,7 +49,9 @@
 - `Components/WorldTransition/WORLD_TRANSITION_RULES.ru.md` - opt-in owner режимов surface/transition/upper, вертикальный 3D LOD и bounded upper-world proof.
 - `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
 - `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
+- `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
+- `Components/Hero/HERO_TERRAIN_APPROACH_RULES.ru.md` - прогноз рельефа при быстром снижении, поворот self-velocity без торможения и debug-упражнение.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
 - `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.
 - `CHARACTER_WORK_LOG.md` - рабочий лог персонажей; новые записи вести на русском.

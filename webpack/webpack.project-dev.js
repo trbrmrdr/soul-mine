@@ -3,6 +3,7 @@ const path = require("path");
 const common = require("./webpack.common.js");
 const { targets, getDevTarget } = require("./dev-targets.js");
 const { withDevReloadGate } = require("./dev-reload-gate.js");
+const { getSeedThreeDevStaticEntries } = require("./seedthree-dev-assets.js");
 
 const projectId = process.env.PROJECT || "sun-fly";
 const project = getDevTarget(projectId);
@@ -20,7 +21,7 @@ const config = merge(common, {
         port: project.port,
         open: process.env.SOULMINE_CONTROLLED === "true" ? false : project.open,
         hot: false,
-        static: {
+        static: [{
             directory: publicRoot,
             watch: {
                 ignored: [
@@ -32,7 +33,7 @@ const config = merge(common, {
                     path.join(publicRoot, "assets_gen/**"),
                 ],
             },
-        },
+        }, ...(projectId === "sun-fly" ? getSeedThreeDevStaticEntries() : [])],
     },
     optimization: {
         minimize: false,

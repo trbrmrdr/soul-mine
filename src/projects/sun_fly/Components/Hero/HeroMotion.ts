@@ -25,12 +25,24 @@ import {
     FieldProfile,
     FieldSample,
 } from "../../Physics/FieldSample";
-import { refreshSurfaceFieldDistance, sampleSurfaceField } from "../../Physics/SurfaceFieldAdapter";
 import {
+    composeClosedSolidField,
+    createClosedSolidSample,
+    refreshSurfaceFieldDistance,
+    sampleSurfaceField,
+    type ClosedSolidFieldSource,
+} from "../../Physics/SurfaceFieldAdapter";
+import {
+    createHeroVerticalForceSample,
     createHeroVerticalStepResult,
+    sampleHeroVerticalForces,
     stepVerticalMotion,
     updateHorizontalMotionState,
 } from "./HeroForceStage";
+import {
+    rotateVelocityTowardSurfacePath,
+    SurfaceApproachPlanner,
+} from "../../Physics/SurfaceApproachPlanner";
 import {
     applyHeroMotionConfig,
     createHeroMotionDefaultConfig,
@@ -51,6 +63,11 @@ import {
     composeHorizontalControlIntent,
     writeHorizontalControlAxes,
 } from "./HeroControlFrame";
+import {
+    createHeroCamera3DSteeringSample,
+    sampleHeroCamera3DSteering,
+    writeHeroCamera3DDesiredVelocity,
+} from "./HeroCamera3DSteering";
 import { initHeroMotionGui } from "./HeroMotionGui";
 import {
     registerSunFlyQuickControlTarget,
@@ -63,7 +80,7 @@ import {
 } from "./HeroMotionDebug";
 import { HeroProceduralPose } from "./HeroProceduralPose";
 import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
-import { planHeroMotionSubsteps } from "./HeroMotionSubsteps";
+import { planHeroMotionSubsteps, resolveHeroDebugTravelStep } from "./HeroMotionSubsteps";
 import {
     shouldStartBoostFromExplicitInput,
     shouldStartBoostFromForwardDoubleTap,
@@ -72,6 +89,7 @@ import { setWorldFieldSamplingVelocity } from "../WorldField/WorldFieldSamplingT
 import {
     GrassInteractionState,
     HeroCameraJumpKind,
+    HeroCamera3DModel,
     HeroCameraMotionState,
     HeroFlightControlMode,
     HeroFlightImpulse,
@@ -90,6 +108,7 @@ import {
 
 export type {
     GrassInteractionState,
+    HeroCamera3DModel,
     HeroCameraMotionState,
     HeroFlightControlMode,
     HeroMotionAnimationState,
@@ -140,6 +159,10 @@ export class HeroMotion {
     };
 
     private readonly _desiredMoveVelocity = new Vector3();
+    private readonly _directionalDesiredVelocity = new Vector3();
+    private readonly _directionalSteeringForward = new Vector3(0, 0, 1);
+    private readonly _directionalViewForward = new Vector3(0, 0, 1);
+    private readonly _directionalSteeringSample = createHeroCamera3DSteeringSample();
     private readonly _moveVelocity = new Vector3();
     private readonly _inertiaVelocity = new Vector3();
     private readonly _appliedMoveVelocity = new Vector3();
@@ -164,6 +187,8 @@ export class HeroMotion {
         forward: this._tmpForward,
     };
     private readonly _tmpMoveStep = new Vector3();
+    private readonly _preContactPosition = new Vector3();
+    private readonly _contactPositionCorrection = new Vector3();
     private readonly _debugTravelPendingDelta = new Vector3();
     private readonly _debugTravelVelocity = new Vector3();
     private _debugTravelPointerActive = false;
@@ -243,6 +268,7 @@ export class HeroMotion {
         dive_k: 0,
         fall_k: 0,
         control_mode: "CAMERA_LEVEL" as HeroFlightControlMode,
+        control_model: "LEGACY" as HeroCamera3DModel,
         control_source: "hero_camera",
         heading_x: 0,
         heading_z: 1,
@@ -254,10 +280,27 @@ export class HeroMotion {
         camera_fall_guard: 0,
         camera_pitch: 0,
         vertical_intent: 0,
+        directional_view_pitch: 0,
+        directional_flight_pitch: 0,
+        directional_target_speed: 0,
+        directional_target_vertical: 0,
+        directional_applied_vertical: 0,
+        directional_active: 0,
         jump_event_id: 0,
         jump_event_age: 0,
         jump_lift_k: 0,
         reverse_brake_k: 0,
+        approach_k: 0,
+        approach_speed: 0,
+        approach_radius: 0,
+        approach_conflict_t: Infinity,
+        approach_pull_t: Infinity,
+        approach_free_clearance: Infinity,
+        approach_planned_clearance: Infinity,
+        approach_angle: 0,
+        approach_target_angle: 0,
+        approach_unavoidable: 0,
+        approach_energy_error: 0,
     };
 
     private readonly _debugVectorList: HeroMotionDebugVector[] = createHeroMotionDebugVectorList(this._debugVectors);
@@ -409,6 +452,13 @@ export class HeroMotion {
     private readonly _poseLockedVelocity = new Vector3();
     private _poseVelocitySrc: "none" | "desired" | "self" | "effective" | "locked" = "none";
     private readonly _reverseBrakeForward = new Vector3();
+    private readonly _terrainApproachPlanner = new SurfaceApproachPlanner();
+    private readonly _terrainApproachRelativeVelocity = new Vector3();
+    private readonly _terrainApproachRotatedVelocity = new Vector3();
+    private readonly _terrainApproachForceSample = createHeroVerticalForceSample();
+    private _terrainApproachPlanPending = false;
+    private _terrainApproachFrameDelta = 0;
+    private _terrainApproachEnergyError = 0;
 
     private _motionFolder: FolderApi | null = null;
     private _startFolder: FolderApi | null = null;
@@ -416,7 +466,8 @@ export class HeroMotion {
     private _airLiftFolder: FolderApi | null = null;
     private _diveFolder: FolderApi | null = null;
     private _landingAssistFolder: FolderApi | null = null;
-    private _cameraControlVerticalBindings: Array<{ disabled: boolean }> = [];
+    private _cameraControlLegacyFolder: FolderApi | null = null;
+    private _cameraControlDirectionalFolder: FolderApi | null = null;
     private _reverseBrakeFolder: FolderApi | null = null;
     private _fieldRootFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
@@ -460,6 +511,12 @@ export class HeroMotion {
     private _cameraControlFallGuardK = 0;
     private _cameraPitchIntent = 0;
     private _verticalIntent = 0;
+    private _runtimeCamera3DModel: HeroCamera3DModel = "LEGACY";
+    private _directionalControlActive = false;
+    private _directionalTargetSpeed = 0;
+    private _directionalTargetVerticalVelocity = 0;
+    private _directionalAppliedVerticalVelocity = 0;
+    private _directionalVerticalActive = false;
     private _reverseBrakeK = 0;
     private _takeoffAnimTime = 0;
     private _airImpulseAnimTime = 0;
@@ -523,6 +580,9 @@ export class HeroMotion {
         friction_k: 0,
     };
     private readonly _surfaceFieldSample = createFieldSample();
+    private readonly _closedSolidSample = createClosedSolidSample();
+    private _closedSolidFieldSource: ClosedSolidFieldSource | null = null;
+    private _surfaceFieldUsesClosedSolid = false;
     private readonly _contactState = createNearFieldResponseState();
     private readonly _arcadeFlowDebug = createArcadeFlowResponseDebugState();
 
@@ -587,7 +647,6 @@ export class HeroMotion {
         this._airLiftFolder = gui.airLiftFolder;
         this._diveFolder = gui.diveFolder;
         this._landingAssistFolder = gui.landingAssistFolder;
-        this._cameraControlVerticalBindings = gui.cameraControlVerticalBindings;
         this._reverseBrakeFolder = gui.reverseBrakeFolder;
         this._fieldRootFolder = gui.fieldRootFolder;
         this._interactionFolder = gui.interactionFolder;
@@ -664,8 +723,13 @@ export class HeroMotion {
         if (save) this._saveConfig();
     }
 
+    setClosedSolidFieldSource(source: ClosedSolidFieldSource | null) {
+        this._closedSolidFieldSource = source;
+        this._surfaceFieldUsesClosedSolid = false;
+    }
+
     setDebugTravelFrame(delta: Vector3, pointerActive: boolean) {
-        this._debugTravelPendingDelta.copy(delta);
+        this._debugTravelPendingDelta.add(delta);
         this._debugTravelPendingDelta.y = 0;
         this._debugTravelPointerActive = pointerActive;
     }
@@ -709,6 +773,19 @@ export class HeroMotion {
         return this._canPoweredFlight() && this.conf.motion.control.mode === "CAMERA_3D";
     }
 
+    private _usesDirectionalCamera3D() {
+        return this._usesVerticalFlightControl()
+            && this.conf.motion.control.camera_3d_model === "DIRECTIONAL";
+    }
+
+    private _getCameraVerticalMotionSignal() {
+        if (!this._usesVerticalFlightControl()) return 0;
+        if (this.conf.motion.control.camera_3d_model === "DIRECTIONAL") {
+            return this._directionalControlActive ? this._directionalTargetVerticalVelocity : 0;
+        }
+        return this._verticalIntent * Math.max(0, this.conf.motion.control.vertical_power);
+    }
+
     private _canGlide() {
         return heroCanGlide(this.conf);
     }
@@ -730,6 +807,7 @@ export class HeroMotion {
             this._lastGlideAccel = 0;
             this._verticalStepResult.glideWeight = 0;
             this._verticalStepResult.glideAccel = 0;
+            this._terrainApproachPlanner.reset();
         }
 
         this._runtimeAirCapability = next;
@@ -758,6 +836,7 @@ export class HeroMotion {
         this._cameraControlFallGuardK = 0;
         this._cameraPitchIntent = 0;
         this._verticalIntent = 0;
+        this._resetDirectionalCamera3DRuntime();
         this._animationVerticalFlightActive = false;
         this._prevAnimationVerticalFlightActive = false;
     }
@@ -779,9 +858,15 @@ export class HeroMotion {
         if (this._landingAssistFolder) {
             this._landingAssistFolder.disabled = !poweredFlight;
         }
-        this._cameraControlVerticalBindings.forEach((binding) => {
-            binding.disabled = !poweredFlight;
-        });
+        const camera3DActive = poweredFlight && this.conf.motion.control.mode === "CAMERA_3D";
+        if (this._cameraControlLegacyFolder) {
+            this._cameraControlLegacyFolder.disabled = !camera3DActive
+                || this.conf.motion.control.camera_3d_model !== "LEGACY";
+        }
+        if (this._cameraControlDirectionalFolder) {
+            this._cameraControlDirectionalFolder.disabled = !camera3DActive
+                || this.conf.motion.control.camera_3d_model !== "DIRECTIONAL";
+        }
         if (this._reverseBrakeFolder) {
             this._reverseBrakeFolder.disabled = !poweredFlight;
         }
@@ -919,6 +1004,10 @@ export class HeroMotion {
         return this._debugVectorList.filter((item) => this._isMotionDebugVectorVisible(item));
     }
 
+    getTerrainApproachDebugState() {
+        return this._terrainApproachPlanner.state;
+    }
+
     private _isMotionDebugVectorVisible(item: HeroMotionDebugVector) {
         switch (item.group) {
             case "start":
@@ -959,7 +1048,7 @@ export class HeroMotion {
     }
 
     prepareFrame({ heroPos, morphMesh, controlFrame, delta, inputDir, hasShift, inputPulse }: HeroMotionPrepareArgs) {
-        this._prepareDebugTravelFrame(delta);
+        this._prepareDebugTravelFrame(delta, morphMesh);
         const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
         // В POWERED_FLIGHT Ctrl/down работает без Shift как vertical descent intent.
         // Горизонтальная остановка POWERED_FLIGHT остаётся за Shift+назад.
@@ -987,6 +1076,8 @@ export class HeroMotion {
         this._groundJumpVisualTime = Math.max(0, this._groundJumpVisualTime - Math.max(0, delta));
 
         const substeps = this._planPhysicsSubsteps(morphMesh, controlFrame, inputDir, hasShift, delta);
+        this._terrainApproachPlanPending = true;
+        this._terrainApproachFrameDelta = substeps.simulatedDelta;
         morphMesh.beginPhysicsSamplingFrame(substeps.simulatedDelta);
         try {
             for (let step = 0; step < substeps.steps; step++) {
@@ -1036,6 +1127,11 @@ export class HeroMotion {
     private _stepSimulation({ heroPos, morphMesh, controlFrame, inputDir, hasShift, delta }: HeroMotionStepArgs) {
         this._advanceBoost(delta);
         this._updateMovementVelocity(morphMesh, controlFrame, inputDir, hasShift, delta);
+        if (this._terrainApproachPlanPending) {
+            this._updateTerrainApproachPlan(heroPos, morphMesh);
+            this._terrainApproachPlanPending = false;
+        }
+        this._applyTerrainApproachGuidance(delta);
 
         this._tmpMoveStep.copy(this._appliedMoveVelocity).multiplyScalar(delta);
         if (this._tmpMoveStep.lengthSq() > 0.0000001) {
@@ -1046,30 +1142,52 @@ export class HeroMotion {
             }
         }
 
-        const fieldSample = this._sampleSurfaceField(heroPos, morphMesh);
+        let fieldSample = this._sampleSurfaceField(heroPos, morphMesh);
         const stepGrounded = this._resolveCurrentStepGrounded(fieldSample, delta);
         this._isGrounded = stepGrounded;
         this._updateVerticalMotion(heroPos, delta, stepGrounded, this._stepSurfaceVerticalSpeed);
-        refreshSurfaceFieldDistance(fieldSample, heroPos.y);
-        this._resolveFieldContact(heroPos, fieldSample, delta);
+        if (
+            this._closedSolidFieldSource
+            && this._closedSolidFieldSource.isSolidFieldActive?.() !== false
+        ) {
+            fieldSample = this._sampleSurfaceField(heroPos, morphMesh);
+        } else {
+            refreshSurfaceFieldDistance(fieldSample, heroPos.y);
+        }
+        this._resolveFieldContact(heroPos, morphMesh, fieldSample, delta);
     }
 
     private _sampleSurfaceField(heroPos: Vector3, morphMesh: MorphMesh) {
         const boundaryY = this._surfaceAlign.sampleWorldField(morphMesh.worldField, heroPos);
+        const profile = this._getSurfaceFieldProfile();
         const fieldSample = sampleSurfaceField(
             morphMesh.worldField,
             heroPos,
-            this._getSurfaceFieldProfile(),
+            profile,
             this._surfaceFieldSample,
             boundaryY,
             this._surfaceAlign.normal,
+        );
+		const groundBoundaryY = fieldSample.boundary_point.y;
+        this._surfaceFieldUsesClosedSolid = composeClosedSolidField(
+            this._closedSolidFieldSource,
+            heroPos,
+            profile,
+            fieldSample,
+            this._closedSolidSample,
         );
         fieldSample.flow_v.multiplyScalar(this._surfaceSamplingTimeScale);
         this._surfaceFlowVelocity.copy(fieldSample.flow_v);
         this._getSurfaceSamplingVelocity(morphMesh);
         this._lastGravityVector.copy(fieldSample.gravity_v);
-        this._lastInteractionSurfaceHeight = fieldSample.boundary_point.y;
+        this._lastInteractionSurfaceHeight = this._surfaceFieldUsesClosedSolid
+			&& fieldSample.boundary_kind !== "solid_top"
+			? groundBoundaryY
+			: fieldSample.boundary_point.y;
+        const supportsVerticalRide = fieldSample.boundary_kind === "height"
+            || fieldSample.boundary_kind === "solid_top";
         this._stepSurfaceVerticalSpeed = this.conf.field.controller === "ARCADE_FLOW"
+            && supportsVerticalRide
             ? computeArcadeSurfaceVerticalSpeed(
                 fieldSample.normal,
                 this._getArcadeFieldMotionVelocity(),
@@ -1080,6 +1198,10 @@ export class HeroMotion {
 
     private _resolveCurrentStepGrounded(fieldSample: FieldSample, delta: number) {
         if (this.conf.field.controller !== "ARCADE_FLOW") return this._isGrounded;
+        if (
+            fieldSample.boundary_kind === "solid_side"
+            || fieldSample.boundary_kind === "solid_bottom"
+        ) return false;
 
         const arcade = this.conf.field.arcade;
         return resolveArcadeSurfaceSupport({
@@ -1105,6 +1227,7 @@ export class HeroMotion {
         const environment = this._sampleEnvironmentVelocity();
         const currentRelativeSpeed = Math.hypot(
             this._appliedMoveVelocity.x + surfaceFlow.x + environment.x,
+            this._verticalVelocity + environment.y,
             this._appliedMoveVelocity.z + surfaceFlow.z + environment.z,
         );
         const activeBoostPeak = Number.isFinite(this._boostElapsed)
@@ -1116,24 +1239,135 @@ export class HeroMotion {
             ? Math.max(0, this.conf.motion.cruise.max_speed) * activeBoostPeak
             : 0;
         const targetScale = targetSelfSpeed / Math.max(0.000001, desiredLength);
+        const targetVerticalSpeed = this._usesVerticalFlightControl()
+            ? Math.max(Math.abs(this._verticalVelocity), Math.max(0, this.conf.motion.control.vertical_power))
+            : Math.abs(this._verticalVelocity);
         const targetRelativeSpeed = this._debugTravelFrameActive
             ? Math.hypot(
                 this._debugTravelVelocity.x + surfaceFlow.x + environment.x,
+                targetVerticalSpeed + environment.y,
                 this._debugTravelVelocity.z + surfaceFlow.z + environment.z,
             )
             : Math.hypot(
                 desired.x * targetScale + surfaceFlow.x + environment.x,
+                targetVerticalSpeed + environment.y,
                 desired.z * targetScale + surfaceFlow.z + environment.z,
             );
         const relativeSpeed = Math.max(currentRelativeSpeed, targetRelativeSpeed);
         const chunkConfig = morphMesh.worldField.chunkConfig;
-        const sampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
+        const terrainSampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
             / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+        const islandSampleSpacing = this._closedSolidFieldSource?.isSolidFieldActive?.() !== false
+            ? this._closedSolidFieldSource?.getCollisionSampleSpacing?.()
+            : undefined;
+        const sampleSpacing = Number.isFinite(islandSampleSpacing)
+            ? Math.min(terrainSampleSpacing, Math.max(0.0001, islandSampleSpacing as number))
+            : terrainSampleSpacing;
         return planHeroMotionSubsteps({
             delta,
             relativeSpeed,
             sampleSpacing,
         });
+    }
+
+    private _updateTerrainApproachPlan(heroPos: Vector3, morphMesh: MorphMesh) {
+        const approach = this.conf.motion.glide.terrain_approach;
+        const canPlan = approach.enable
+            && this._canGlide()
+            && !this._isGrounded
+            && this._flightImpulses.length === 0
+            && !this._airLiftActive
+            && !this._airLiftSeedActive
+            && (this._diveHeld || this._verticalVelocity < -0.01);
+        const horizontalSpeed = Math.hypot(
+            this._appliedMoveVelocity.x,
+            this._appliedMoveVelocity.z,
+        );
+        const forceSample = sampleHeroVerticalForces(this.conf, {
+            delta: this._terrainApproachFrameDelta,
+            grounded: false,
+            diveHeld: this._diveHeld,
+            flightMotionSpeed: horizontalSpeed,
+            verticalVelocity: this._verticalVelocity,
+            diveHeldTime: this._diveHeldTime,
+            terrainApproachK: this._terrainApproachPlanner.state.approachK,
+        }, this._terrainApproachForceSample);
+        const chunkConfig = morphMesh.worldField.chunkConfig;
+        const sampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
+            / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+        this._terrainApproachRelativeVelocity
+            .copy(this._appliedMoveVelocity)
+            .add(this._surfaceSamplingVelocity)
+            .add(this._environmentVelocity);
+        this._terrainApproachRelativeVelocity.y = 0;
+
+        this._terrainApproachPlanner.update({
+            enabled: approach.enable,
+            active: canPlan,
+            position: heroPos,
+            selfHorizontalVelocity: this._appliedMoveVelocity,
+            relativeHorizontalVelocity: this._terrainApproachRelativeVelocity,
+            fallbackForward: this._locomotionForward,
+            verticalVelocity: this._verticalVelocity,
+            verticalBaseAcceleration: forceSample.forecastBaseAcceleration,
+            verticalDragK: forceSample.forecastDragK,
+            clearance: approach.clearance_h,
+            curveStrength: approach.curve_strength,
+            sampleSpacing,
+            // A dive can exchange downward speed for an uphill trajectory in
+            // every Glide-capable profile. This is steering, not powered lift.
+            allowClimb: true,
+            delta: this._terrainApproachFrameDelta,
+            sampler: morphMesh.worldField,
+        });
+    }
+
+    private _applyTerrainApproachGuidance(delta: number) {
+        const state = this._terrainApproachPlanner.state;
+        if (!state.enabled || state.approachK <= 0.0001) {
+            this._terrainApproachEnergyError = 0;
+            return;
+        }
+
+        const speedBefore = Math.hypot(
+            this._appliedMoveVelocity.x,
+            this._verticalVelocity,
+            this._appliedMoveVelocity.z,
+        );
+        rotateVelocityTowardSurfacePath(
+            this._appliedMoveVelocity,
+            this._verticalVelocity,
+            state.forward,
+            state.targetAngle,
+            this.conf.motion.glide.terrain_approach.curve_strength,
+            state.approachK,
+            delta,
+            this._terrainApproachRotatedVelocity,
+        );
+        this._appliedMoveVelocity.set(
+            this._terrainApproachRotatedVelocity.x,
+            0,
+            this._terrainApproachRotatedVelocity.z,
+        );
+        this._verticalVelocity = this._terrainApproachRotatedVelocity.y;
+        this._inertiaVelocity.set(
+            this._appliedMoveVelocity.x - this._moveVelocity.x,
+            0,
+            this._appliedMoveVelocity.z - this._moveVelocity.z,
+        );
+        this._effectiveMoveVelocity
+            .copy(this._appliedMoveVelocity)
+            .add(this._surfaceFlowVelocity)
+            .add(this._environmentVelocity);
+
+        const speedAfter = Math.hypot(
+            this._appliedMoveVelocity.x,
+            this._verticalVelocity,
+            this._appliedMoveVelocity.z,
+        );
+        this._terrainApproachEnergyError = speedBefore > 0.000001
+            ? (speedAfter - speedBefore) / speedBefore
+            : 0;
     }
 
     getGrassInteractionState(heroPos: Vector3) {
@@ -1353,8 +1587,20 @@ export class HeroMotion {
 
     private _updateCameraControlIntent(controlFrame: HeroMotionControlFrame, inputDir: Vector3, hasShift: boolean, delta: number) {
         const control = this.conf.motion.control;
+        this._syncCamera3DModelRuntime(control.camera_3d_model);
         this._speedInfoRuntime.control_mode = control.mode;
+        this._speedInfoRuntime.control_model = control.camera_3d_model;
         this._speedInfoRuntime.control_source = controlFrame.source;
+        if (control.camera_3d_model === "DIRECTIONAL") {
+            this._updateDirectionalCamera3DIntent(controlFrame, inputDir, hasShift);
+            return;
+        }
+        this._directionalViewForward.set(0, 0, 0);
+        this._directionalSteeringForward.set(0, 0, 0);
+        this._directionalDesiredVelocity.set(0, 0, 0);
+        this._directionalControlActive = false;
+        this._directionalTargetSpeed = 0;
+        this._directionalTargetVerticalVelocity = 0;
         if (!this._usesVerticalFlightControl()) {
             this._cameraControlViewY = 0;
             this._cameraControlInputY = 0;
@@ -1398,6 +1644,77 @@ export class HeroMotion {
 
         // Camera control не запускает Start/Takeoff сам: с земли стартует forward/Space,
         // в воздухе pitch камеры только задаёт вертикальную скорость.
+    }
+
+    private _syncCamera3DModelRuntime(model: HeroCamera3DModel) {
+        if (this._runtimeCamera3DModel === model) return;
+        this._runtimeCamera3DModel = model;
+        this._cameraControlViewY = 0;
+        this._cameraControlInputY = 0;
+        this._cameraControlInputZ = 0;
+        this._cameraControlTargetVertical = 0;
+        this._cameraControlFallGuardK = 0;
+        this._cameraPitchIntent = 0;
+        this._verticalIntent = 0;
+        this._resetDirectionalCamera3DRuntime();
+    }
+
+    private _resetDirectionalCamera3DRuntime() {
+        this._directionalControlActive = false;
+        this._directionalTargetSpeed = 0;
+        this._directionalTargetVerticalVelocity = 0;
+        this._directionalAppliedVerticalVelocity = 0;
+        this._directionalVerticalActive = false;
+        this._directionalDesiredVelocity.set(0, 0, 0);
+        this._directionalSteeringForward.set(0, 0, 0);
+        this._directionalViewForward.set(0, 0, 0);
+        this._directionalSteeringSample.viewPitch = 0;
+        this._directionalSteeringSample.inputK = 0;
+        this._directionalSteeringSample.flightPitch = 0;
+    }
+
+    private _updateDirectionalCamera3DIntent(
+        controlFrame: HeroMotionControlFrame,
+        inputDir: Vector3,
+        hasShift: boolean,
+    ) {
+        const control = this.conf.motion.control;
+        const inputZ = Math.max(-1, Math.min(1, Number(inputDir.z) || 0));
+        const inputY = Math.max(-1, Math.min(1, Number(inputDir.y) || 0));
+        const forwardInput = Math.max(0, inputZ);
+        const explicitVerticalCommand = Math.abs(inputY) > 0.001;
+        const ownedVerticalAction = this._isGrounded
+            || this._diveHeld
+            || this._airLiftActive
+            || this._airLiftSeedActive
+            || this._flightImpulses.length > 0;
+        const viewForwardAllowed = this._usesDirectionalCamera3D()
+            && forwardInput > 0.001
+            && !explicitVerticalCommand
+            && !ownedVerticalAction
+            && (hasShift || this._takeoffCruiseActive);
+
+        sampleHeroCamera3DSteering(
+            controlFrame.viewForward?.y,
+            controlFrame.viewPitchMin,
+            controlFrame.viewPitchMax,
+            control.directional,
+            this._directionalSteeringSample,
+        );
+        this._directionalViewForward.copy(controlFrame.viewForward);
+        if (this._directionalViewForward.lengthSq() > 0.000001) {
+            this._directionalViewForward.normalize();
+        }
+        this._directionalControlActive = viewForwardAllowed;
+        this._cameraControlViewY = Math.max(-1, Math.min(1, Number(controlFrame.viewForward?.y) || 0));
+        this._cameraControlInputY = inputY;
+        this._cameraControlInputZ = viewForwardAllowed ? inputZ : 0;
+        this._cameraControlTargetVertical = 0;
+        this._cameraControlFallGuardK = 0;
+        this._cameraPitchIntent = viewForwardAllowed
+            ? this._directionalSteeringSample.inputK * forwardInput
+            : 0;
+        this._verticalIntent = 0;
     }
 
     private _updateCameraControlFallGuard(delta: number) {
@@ -1654,6 +1971,7 @@ export class HeroMotion {
             this._verticalVelocity,
             this._diveHeldTime,
             this._verticalStepResult,
+            this._terrainApproachPlanner.state.approachK,
         );
 
         if (result.groundedIdle) {
@@ -1667,7 +1985,13 @@ export class HeroMotion {
         let nextVerticalVelocity = result.verticalVelocity;
         if (!this._isGrounded && this._isLandAssistDescent()) {
             // Дополнительное мягкое снижение у земли без гашения горизонтальной скорости.
-            nextVerticalVelocity -= Math.max(0, this.conf.landing.down_acc) * Math.max(0, delta);
+            const approachScale = 1 - Math.max(
+                0,
+                Math.min(1, this._terrainApproachPlanner.state.approachK),
+            );
+            nextVerticalVelocity -= Math.max(0, this.conf.landing.down_acc)
+                * approachScale
+                * Math.max(0, delta);
         }
         nextVerticalVelocity = this._applyAirLiftVerticalVelocity(nextVerticalVelocity, delta, result.jumpLiftVelocity);
         nextVerticalVelocity = this._applyCameraVerticalVelocity(nextVerticalVelocity, delta);
@@ -1799,6 +2123,9 @@ export class HeroMotion {
     }
 
     private _applyCameraVerticalVelocity(verticalVelocity: number, delta: number) {
+        if (this.conf.motion.control.camera_3d_model === "DIRECTIONAL") {
+            return this._applyDirectionalCamera3DVerticalVelocity(verticalVelocity, delta);
+        }
         const control = this.conf.motion.control;
         if (
             !this._usesVerticalFlightControl()
@@ -1819,7 +2146,45 @@ export class HeroMotion {
         return verticalVelocity + (targetVelocity - verticalVelocity) * Math.max(0, Math.min(1, blend));
     }
 
-    private _resolveFieldContact(heroPos: Vector3, fieldSample: FieldSample, delta: number) {
+    private _applyDirectionalCamera3DVerticalVelocity(verticalVelocity: number, delta: number) {
+        const canApply = this._usesDirectionalCamera3D()
+            && this._directionalControlActive
+            && !this._isGrounded
+            && !this._diveHeld
+            && !this._airLiftActive
+            && !this._airLiftSeedActive
+            && this._flightImpulses.length === 0;
+        if (!canApply) {
+            this._directionalVerticalActive = false;
+            this._directionalAppliedVerticalVelocity = verticalVelocity;
+            return verticalVelocity;
+        }
+
+        if (!this._directionalVerticalActive) {
+            this._directionalAppliedVerticalVelocity = verticalVelocity;
+            this._directionalVerticalActive = true;
+        }
+        const responseTime = Math.max(0.001, this.conf.motion.control.directional.response_t);
+        const blend = 1 - Math.exp(-Math.max(0, delta) / responseTime);
+        this._directionalAppliedVerticalVelocity += (
+            this._directionalTargetVerticalVelocity - this._directionalAppliedVerticalVelocity
+        ) * Math.max(0, Math.min(1, blend));
+        if (
+            this._directionalTargetVerticalVelocity > 0.001
+            && this._directionalAppliedVerticalVelocity > verticalVelocity + 0.0001
+        ) {
+            this._airMobilityConsumedSinceLanding = true;
+        }
+        return this._directionalAppliedVerticalVelocity;
+    }
+
+    private _resolveFieldContact(
+        heroPos: Vector3,
+        morphMesh: MorphMesh,
+        fieldSample: FieldSample,
+        delta: number,
+    ) {
+        this._preContactPosition.copy(heroPos);
         const velocity = this._tmpRight.set(this._appliedMoveVelocity.x, this._verticalVelocity, this._appliedMoveVelocity.z);
         // CameraTargetFrame: вертикальный интент до решателя поля — чтобы камера
         // отличала заблокированный поверхностью спуск от фактического.
@@ -1867,6 +2232,22 @@ export class HeroMotion {
                 this._contactState,
             );
             clearArcadeFlowDebugState(this._arcadeFlowDebug);
+        }
+
+        if (
+            fieldSample.distance_mode === "euclidean"
+            && this.conf.move.world_motion === "WORLD_SCROLL"
+        ) {
+            this._contactPositionCorrection.copy(heroPos).sub(this._preContactPosition);
+            if (
+                Math.abs(this._contactPositionCorrection.x) > 0.0000001
+                || Math.abs(this._contactPositionCorrection.z) > 0.0000001
+            ) {
+                heroPos.x = this._preContactPosition.x;
+                heroPos.z = this._preContactPosition.z;
+                this._contactPositionCorrection.y = 0;
+                morphMesh.applyScroll(this._contactPositionCorrection);
+            }
         }
 
         if (this._lastJumpLiftV > 0.0001 && velocity.y < 0) {
@@ -1986,9 +2367,20 @@ export class HeroMotion {
 
     private _calcDesiredMoveVelocity(controlFrame: HeroMotionControlFrame, inputDir: Vector3, hasShift: boolean) {
         this._desiredMoveVelocity.set(0, 0, 0);
+        this._directionalDesiredVelocity.set(0, 0, 0);
+        this._directionalTargetSpeed = 0;
+        this._directionalTargetVerticalVelocity = 0;
         const targetSpeed = this._isStartActive()
             ? this._getStartTargetSpeed()
             : this._getCruiseSpeed() * this._getBoostK();
+        if (this._usesDirectionalCamera3D()) {
+            return this._calcDirectionalCamera3DDesiredVelocity(
+                controlFrame,
+                inputDir,
+                hasShift,
+                targetSpeed,
+            );
+        }
         const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
         const hasManualHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
         const forwardInput = this._canPoweredFlight()
@@ -2023,6 +2415,54 @@ export class HeroMotion {
                 .multiplyScalar(targetSpeed * Math.min(1, inputLen));
         }
 
+        return this._desiredMoveVelocity;
+    }
+
+    private _calcDirectionalCamera3DDesiredVelocity(
+        controlFrame: HeroMotionControlFrame,
+        inputDir: Vector3,
+        hasShift: boolean,
+        targetSpeed: number,
+    ) {
+        const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
+        const hasManualHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
+        const forwardInput = Math.max(0, Number(inputDir.z) || 0);
+        const sideInput = Number(inputDir.x) || 0;
+        writeHorizontalControlAxes(
+            controlFrame.forward,
+            this._horizontalControlFrame.forward,
+            this._horizontalControlFrame.right,
+        );
+        writeHeroCamera3DDesiredVelocity(
+            this._directionalDesiredVelocity,
+            this._directionalSteeringForward,
+            this._horizontalControlFrame.forward,
+            this._horizontalControlFrame.right,
+            this._directionalControlActive ? this._directionalSteeringSample.flightPitch : 0,
+            forwardInput,
+            sideInput,
+            targetSpeed,
+            hasShift,
+        );
+        if (!hasManualHorizontalInput && !reverseBrakeInput && this._takeoffCruiseActive) {
+            this._directionalDesiredVelocity
+                .copy(this._horizontalControlFrame.forward)
+                .multiplyScalar(targetSpeed);
+            this._directionalSteeringForward.copy(this._horizontalControlFrame.forward);
+        }
+
+        this._desiredMoveVelocity.set(
+            this._directionalDesiredVelocity.x,
+            0,
+            this._directionalDesiredVelocity.z,
+        );
+        this._directionalTargetSpeed = this._directionalDesiredVelocity.length();
+        this._directionalTargetVerticalVelocity = this._directionalControlActive
+            ? this._directionalDesiredVelocity.y
+            : 0;
+        const targetSpeedSafe = Math.max(0.000001, this._directionalTargetSpeed);
+        this._cameraControlTargetVertical = this._directionalTargetVerticalVelocity / targetSpeedSafe;
+        this._verticalIntent = this._cameraControlTargetVertical;
         return this._desiredMoveVelocity;
     }
 
@@ -2074,16 +2514,36 @@ export class HeroMotion {
         return this._moveVelocity;
     }
 
-    private _prepareDebugTravelFrame(delta: number) {
-        const hasDelta = this._debugTravelPendingDelta.lengthSq() > 0.0000000001;
+    private _prepareDebugTravelFrame(delta: number, morphMesh: MorphMesh) {
+        const pendingDistance = this._debugTravelPendingDelta.length();
+        const hasDelta = pendingDistance > 0.00001;
         this._debugTravelFrameActive = this._debugTravelPointerActive || hasDelta;
         if (hasDelta) {
             const simulatedDelta = Math.max(0.0001, Math.min(0.1, Number(delta) || 0));
-            this._debugTravelVelocity.copy(this._debugTravelPendingDelta).divideScalar(simulatedDelta);
+            const chunkConfig = morphMesh.worldField.chunkConfig;
+            const sampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
+                / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+            const stepDistance = resolveHeroDebugTravelStep({
+                pendingDistance,
+                delta: simulatedDelta,
+                cruiseSpeed: this.conf.motion.cruise.max_speed,
+                boostMultiplier: this.conf.boost.speed_mul,
+                sampleSpacing,
+            });
+            this._debugTravelVelocity
+                .copy(this._debugTravelPendingDelta)
+                .multiplyScalar(stepDistance / pendingDistance / simulatedDelta);
+            this._debugTravelPendingDelta.addScaledVector(
+                this._debugTravelVelocity,
+                -simulatedDelta,
+            );
+            if (this._debugTravelPendingDelta.lengthSq() <= 0.0000000001) {
+                this._debugTravelPendingDelta.set(0, 0, 0);
+            }
         } else {
             this._debugTravelVelocity.set(0, 0, 0);
+            this._debugTravelPendingDelta.set(0, 0, 0);
         }
-        this._debugTravelPendingDelta.set(0, 0, 0);
     }
 
     private _prepareMovementFrame(inputDir: Vector3, hasShift: boolean) {
@@ -2260,10 +2720,32 @@ export class HeroMotion {
         this._speedInfoRuntime.camera_fall_guard = this._cameraControlFallGuardK;
         this._speedInfoRuntime.camera_pitch = this._cameraPitchIntent;
         this._speedInfoRuntime.vertical_intent = this._verticalIntent;
+        this._speedInfoRuntime.directional_view_pitch = this._directionalSteeringSample.viewPitch;
+        this._speedInfoRuntime.directional_flight_pitch = this._directionalControlActive
+            ? this._directionalSteeringSample.flightPitch
+            : 0;
+        this._speedInfoRuntime.directional_target_speed = this._directionalTargetSpeed;
+        this._speedInfoRuntime.directional_target_vertical = this._directionalTargetVerticalVelocity;
+        this._speedInfoRuntime.directional_applied_vertical = this._directionalVerticalActive
+            ? this._directionalAppliedVerticalVelocity
+            : this._verticalVelocity;
+        this._speedInfoRuntime.directional_active = this._directionalControlActive ? 1 : 0;
         this._speedInfoRuntime.jump_event_id = this._cameraJumpEventId;
         this._speedInfoRuntime.jump_event_age = this._getCameraJumpEventAge();
         this._speedInfoRuntime.jump_lift_k = this._cameraJumpEventStrength;
         this._speedInfoRuntime.reverse_brake_k = this._reverseBrakeK;
+        const approach = this._terrainApproachPlanner.state;
+        this._speedInfoRuntime.approach_k = approach.approachK;
+        this._speedInfoRuntime.approach_speed = approach.speed;
+        this._speedInfoRuntime.approach_radius = approach.turnRadius;
+        this._speedInfoRuntime.approach_conflict_t = approach.conflictTime;
+        this._speedInfoRuntime.approach_pull_t = approach.pullStartTime;
+        this._speedInfoRuntime.approach_free_clearance = approach.minFreeClearance;
+        this._speedInfoRuntime.approach_planned_clearance = approach.minPlannedClearance;
+        this._speedInfoRuntime.approach_angle = approach.currentAngle;
+        this._speedInfoRuntime.approach_target_angle = approach.targetAngle;
+        this._speedInfoRuntime.approach_unavoidable = approach.unavoidable ? 1 : 0;
+        this._speedInfoRuntime.approach_energy_error = this._terrainApproachEnergyError;
     }
 
     private _smoothstep(edge0: number, edge1: number, value: number) {
@@ -2430,9 +2912,7 @@ export class HeroMotion {
         const motionSyncedHeading = this.conf.animation.horizontal_pose.heading_mode === "MOTION_SYNC";
         const verticalPoseSignal = this._verticalVelocity
             + this._lastJumpLiftV
-            + (this._usesVerticalFlightControl()
-                ? this._verticalIntent * Math.max(0, this.conf.motion.control.vertical_power)
-                : 0);
+            + this._getCameraVerticalMotionSignal();
         const frame = this._proceduralPose.update({
             conf: this.conf,
             delta,
@@ -2588,7 +3068,18 @@ export class HeroMotion {
         if (this.conf.debug.motion !== true) return;
         const scale = Math.max(0, Number(options.base?.debugDraw?.vec_scale) || 1) * 0.35;
 
-        this._debugVectors.inputTarget.copy(this._desiredMoveVelocity).multiplyScalar(scale);
+        this._debugVectors.inputTarget
+            .copy(this._usesDirectionalCamera3D()
+                ? this._directionalDesiredVelocity
+                : this._desiredMoveVelocity)
+            .multiplyScalar(scale);
+        if (this._usesDirectionalCamera3D()) {
+            this._debugVectors.cameraView.copy(this._directionalViewForward).multiplyScalar(scale);
+            this._debugVectors.cameraSteering.copy(this._directionalSteeringForward).multiplyScalar(scale);
+        } else {
+            this._debugVectors.cameraView.set(0, 0, 0);
+            this._debugVectors.cameraSteering.set(0, 0, 0);
+        }
         this._debugVectors.flow.copy(this._surfaceFlowVelocity).multiplyScalar(scale);
         this._debugVectors.input.copy(this._moveVelocity).multiplyScalar(scale);
         this._debugVectors.inertia.copy(this._inertiaVelocity).multiplyScalar(scale);
@@ -2670,9 +3161,7 @@ export class HeroMotion {
         const withinLandingHeight = heightAboveSurface <= landHeight;
         const verticalSignal = this._verticalVelocity
             + this._lastJumpLiftV
-            + (this._usesVerticalFlightControl()
-                ? this._verticalIntent * Math.max(0, this.conf.motion.control.vertical_power)
-                : 0);
+            + this._getCameraVerticalMotionSignal();
         const reverseBrakeInput = this._isFlightReverseBrakeInput(this._animationInputDir, this._animationHasShift);
         const hasManualMoveInput = this._hasHorizontalMoveInput(this._animationInputDir, this._animationHasShift);
         const hasHorizontalInput = hasManualMoveInput || this._takeoffCruiseActive;
@@ -2952,6 +3441,7 @@ export class HeroMotion {
 
     resetAfterTeleport() {
         this._desiredMoveVelocity.set(0, 0, 0);
+        this._resetDirectionalCamera3DRuntime();
         this._moveVelocity.set(0, 0, 0);
         this._inertiaVelocity.set(0, 0, 0);
         this._appliedMoveVelocity.set(0, 0, 0);
@@ -2961,6 +3451,10 @@ export class HeroMotion {
         this._debugTravelVelocity.set(0, 0, 0);
         this._debugTravelPointerActive = false;
         this._debugTravelFrameActive = false;
+        this._terrainApproachPlanner.reset();
+        this._terrainApproachPlanPending = false;
+        this._terrainApproachFrameDelta = 0;
+        this._terrainApproachEnergyError = 0;
         this._flightImpulses.length = 0;
         this._clearAirLiftJump();
         this._verticalVelocity = 0;

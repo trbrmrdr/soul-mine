@@ -66,6 +66,9 @@ Double Jump. После release обычная Character physics продолж�
   кинетическую энергию.
 - [x] `resolved_phi` хранит post-correction расстояние без мутации исходного
   sample; Arcade ride target не остаётся внутри непроходимой глубины.
+- [x] `Terrain Approach` прогнозирует будущее пересечение с surface clearance и
+  поворачивает только self-velocity Hero без position correction и без изменения
+  её длины; финальный contact по-прежнему решает `ArcadeFlowResponse`.
 
 ## Закрытый этап: перенос импульса на перегибе
 
@@ -108,6 +111,9 @@ Double Jump. После release обычная Character physics продолж�
 - [ ] При остаточном рывке смотреть `surface_v_y`, `boundary_acc`,
   `follow_acc`, `resolved_phi`, `correction_depth`, `emergency_correction` и
   frame hitch.
+- [ ] Для `Terrain Approach` сравнить выключенный/включённый путь при быстром
+  Dive: free path пересекает clearance, planned path выходит по касательной,
+  `speed_error` остаётся около нуля, а обычный contact не становится emergency.
 
 ## Следующие решения после A/B
 

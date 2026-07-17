@@ -24,6 +24,8 @@ export type HeroMotionSubstepPlan = {
 const DEFAULT_SAMPLE_SPACING = 0.625;
 const DEFAULT_MAX_SUBSTEPS = 12;
 const DEFAULT_MAX_STEP_DELTA = 1 / 60;
+const DEBUG_TRAVEL_SPEED_MULTIPLIER = 8;
+const DEBUG_TRAVEL_MIN_SPEED = 0.5;
 
 function finiteNonNegative(value: number, fallback = 0) {
     return Number.isFinite(value) ? Math.max(0, value) : fallback;
@@ -76,4 +78,38 @@ export function planHeroMotionSubsteps(input: HeroMotionSubstepPlanInput): HeroM
         maxStepDistance,
         saturated: requestedSteps > steps,
     };
+}
+
+export function resolveHeroDebugTravelStep(input: {
+    pendingDistance: number;
+    delta: number;
+    cruiseSpeed: number;
+    boostMultiplier: number;
+    sampleSpacing: number;
+    maxSubsteps?: number;
+}) {
+    const pendingDistance = finiteNonNegative(input.pendingDistance);
+    if (pendingDistance <= 0) return 0;
+
+    const delta = Math.min(WORLD_FIELD_MAX_FRAME_DELTA, finiteNonNegative(input.delta));
+    if (delta <= 0) return 0;
+
+    const sampleSpacing = Math.max(
+        0.0001,
+        finiteNonNegative(input.sampleSpacing, DEFAULT_SAMPLE_SPACING),
+    );
+    const maxSubsteps = Math.max(
+        1,
+        Math.floor(finiteNonNegative(input.maxSubsteps ?? DEFAULT_MAX_SUBSTEPS, DEFAULT_MAX_SUBSTEPS)),
+    );
+    const maxStepDistance = Math.min(0.35, Math.max(0.15, sampleSpacing * 0.5));
+    const physicalBudget = maxStepDistance * maxSubsteps;
+    const configuredSpeed = Math.max(
+        DEBUG_TRAVEL_MIN_SPEED,
+        finiteNonNegative(input.cruiseSpeed)
+            * Math.max(1, finiteNonNegative(input.boostMultiplier, 1))
+            * DEBUG_TRAVEL_SPEED_MULTIPLIER,
+    );
+
+    return Math.min(pendingDistance, configuredSpeed * delta, physicalBudget);
 }

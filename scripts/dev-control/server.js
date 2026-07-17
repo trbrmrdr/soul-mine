@@ -143,7 +143,7 @@ for (const runtime of processes.values()) {
 }
 
 function updateCompileStatus(runtime, line) {
-    if (/compiled successfully/i.test(line)) {
+    if (/compiled successfully|compiled with \d+ warnings?/i.test(line)) {
         runtime.status = "running";
         runtime.exitCode = null;
         broadcastState();

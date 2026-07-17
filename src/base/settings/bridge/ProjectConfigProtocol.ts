@@ -7,11 +7,21 @@ export type ConfigOwnerChange = {
     value: unknown;
 };
 
+export type ConfigOwnerManifestPath = {
+    path: string;
+    type: "number";
+    minimum: number;
+    maximum: number;
+    step: number;
+    capability: "continuous";
+    initialValue?: number;
+};
+
 export type ConfigOwnerManifestEntry = {
     ownerId: string;
-    storageKey: string;
-    schemaVersion: number;
-    writablePaths: string[];
+    storageKey?: string;
+    ownerSchemaVersion?: number;
+    paths: ConfigOwnerManifestPath[];
 };
 
 export type ConfigSnapshot = {
@@ -30,6 +40,12 @@ export type ConfigBridgeClientMessage =
     }
     | {
         protocol: typeof SOULMINE_CONFIG_PROTOCOL;
+        type: "bridge.ping";
+        messageId: string;
+        projectId: "sun-fly";
+    }
+    | {
+        protocol: typeof SOULMINE_CONFIG_PROTOCOL;
         type: "config.snapshot.get";
         messageId: string;
         projectId: "sun-fly";
@@ -42,11 +58,6 @@ export type ConfigBridgeClientMessage =
         projectId: "sun-fly";
         baseRevision: number;
         changes: ConfigOwnerChange[];
-    }
-    | {
-        protocol: typeof SOULMINE_CONFIG_PROTOCOL;
-        type: "bridge.ping";
-        messageId: string;
     };
 
 export type ConfigBridgeServerMessage =
@@ -58,6 +69,14 @@ export type ConfigBridgeServerMessage =
         projectId: "sun-fly";
         revision: number;
         manifest: ConfigOwnerManifestEntry[];
+    }
+    | {
+        protocol: typeof SOULMINE_CONFIG_PROTOCOL;
+        type: "bridge.pong";
+        messageId: string;
+        sessionId: string;
+        projectId: "sun-fly";
+        revision: number;
     }
     | {
         protocol: typeof SOULMINE_CONFIG_PROTOCOL;
@@ -93,24 +112,21 @@ export type ConfigBridgeServerMessage =
     }
     | {
         protocol: typeof SOULMINE_CONFIG_PROTOCOL;
-        type: "bridge.pong";
-        messageId: string;
-    }
-    | {
-        protocol: typeof SOULMINE_CONFIG_PROTOCOL;
         type: "bridge.error";
         messageId: string;
         code: string;
         message?: string;
+        requestType?: string;
+        revision?: number;
     };
 
 const SERVER_MESSAGE_TYPES = new Set([
     "bridge.hello.ack",
+    "bridge.pong",
     "config.snapshot",
     "config.patch.applied",
     "config.patch.rejected",
     "config.changed",
-    "bridge.pong",
     "bridge.error",
 ]);
 
@@ -128,12 +144,41 @@ function requireString(record: Record<string, unknown>, key: string) {
     }
 }
 
+function validateManifest(manifest: unknown[]) {
+    manifest.forEach((rawOwner) => {
+        if (!isRecord(rawOwner)) throw new Error("Config bridge manifest owner is invalid");
+        requireString(rawOwner, "ownerId");
+        if (!Array.isArray(rawOwner.paths)) {
+            throw new Error("Config bridge manifest paths are invalid");
+        }
+        rawOwner.paths.forEach((rawPath) => {
+            if (!isRecord(rawPath)
+                || typeof rawPath.path !== "string"
+                || !rawPath.path.startsWith("/")
+                || rawPath.type !== "number"
+                || typeof rawPath.minimum !== "number"
+                || typeof rawPath.maximum !== "number"
+                || typeof rawPath.step !== "number"
+                || rawPath.capability !== "continuous") {
+                throw new Error("Config bridge manifest path is invalid");
+            }
+        });
+    });
+}
+
 function validateServerMessage(record: Record<string, unknown>) {
     if (record.type === "bridge.hello.ack") {
         requireString(record, "sessionId");
         if (record.projectId !== "sun-fly") throw new Error("Config bridge project mismatch");
         if (!isRevision(record.revision)) throw new Error("Config bridge revision is invalid");
         if (!Array.isArray(record.manifest)) throw new Error("Config bridge manifest is invalid");
+        validateManifest(record.manifest);
+        return;
+    }
+    if (record.type === "bridge.pong") {
+        requireString(record, "sessionId");
+        if (record.projectId !== "sun-fly") throw new Error("Config bridge project mismatch");
+        if (!isRevision(record.revision)) throw new Error("Config bridge revision is invalid");
         return;
     }
     if (record.type === "config.snapshot") {
@@ -170,6 +215,13 @@ function validateServerMessage(record: Record<string, unknown>) {
             throw new Error("Config bridge changed revision moves backwards");
         }
         if (!Array.isArray(record.changes)) throw new Error("Config bridge changed changes are invalid");
+        return;
+    }
+    if (record.type === "bridge.error") {
+        requireString(record, "code");
+        if (record.revision !== undefined && !isRevision(record.revision)) {
+            throw new Error("Config bridge error revision is invalid");
+        }
     }
 }
 

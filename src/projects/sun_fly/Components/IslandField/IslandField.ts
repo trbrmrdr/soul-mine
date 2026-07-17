@@ -35,13 +35,21 @@ import {
 import {
     createIslandFieldGeometry,
     createIslandFieldRecordShape,
+    getIslandFieldHorizontalExtent,
     hashIslandFieldCell,
     islandFieldRecordKey,
     shouldGenerateIslandFieldRecord,
     type IslandFieldRecordShape,
 } from "./IslandFieldGenerator";
 import {
+    createIslandFieldSolidSample,
+    sampleIslandFieldRecordSolid,
+    type IslandFieldSolidSample,
+    type IslandFieldSolidSource,
+} from "./IslandFieldSolid";
+import {
     ISLAND_FIELD_APPEARANCE_INFO,
+    ISLAND_FIELD_FADE_MODE_OPTIONS,
     ISLAND_FIELD_GENERATION_INFO,
     ISLAND_FIELD_GUI,
     ISLAND_FIELD_ISLAND_TYPE_OPTIONS,
@@ -51,6 +59,8 @@ import {
     ISLAND_FIELD_ROOT_INFO,
     ISLAND_FIELD_RUNTIME_MONITORS,
     ISLAND_FIELD_SHAPE_INFO,
+    ISLAND_FIELD_TRANSITION_INFO,
+    ISLAND_FIELD_PHYSICS_INFO,
 } from "./IslandFieldGuiMeta";
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 
@@ -75,6 +85,10 @@ export interface IslandFieldMetrics {
     geometryRebuilds: number;
     createdRecords: number;
     releasedRecords: number;
+    transitioningRecords: number;
+    retiringRecords: number;
+    solidQueries: number;
+    solidHits: number;
 }
 
 export interface IslandFieldRecordView {
@@ -88,9 +102,14 @@ export interface IslandFieldRecordView {
     readonly localZ: number;
     readonly shape: IslandFieldRecordShape;
     readonly hasMesh: boolean;
+    readonly frustumVisible: boolean;
     readonly visible: boolean;
     readonly triangles: number;
     readonly geometryBytes: number;
+    readonly renderFade: number;
+    readonly renderScale: number;
+    readonly lodProgress: number;
+    readonly retained: boolean;
 }
 
 export interface IslandFieldQuickPatch {
@@ -107,6 +126,7 @@ export interface IslandFieldQuickPatch {
     preloadWindow?: number;
     maxRecords?: number;
     debug?: boolean;
+    collisionEnabled?: boolean;
 }
 
 export interface IslandFieldConfigChange {
@@ -129,10 +149,37 @@ interface IslandFieldRecord extends IslandFieldRecordView {
     mesh: Mesh | null;
     resolution: number;
     hasMesh: boolean;
+    frustumVisible: boolean;
     triangles: number;
     geometryBytes: number;
     visible: boolean;
+    renderFade: number;
+    renderScale: number;
+    appearanceStarted: boolean;
+    retained: boolean;
+    collisionReady: boolean;
+    collisionScale: number;
+    targetFade: number;
+    lodMesh: Mesh | null;
+    lodTriangles: number;
+    lodGeometryBytes: number;
+    lodProgress: number;
+    lodTargetResolution: number;
 }
+
+type IslandFadeUniforms = {
+    presence: { value: number };
+    lodProgress: { value: number };
+    lodRole: { value: number };
+    seed: { value: number };
+    ditherEnabled: { value: number };
+};
+
+type IslandFadeMaterial = MeshStandardMaterial & {
+    userData: MeshStandardMaterial["userData"] & {
+        islandFadeUniforms?: IslandFadeUniforms;
+    };
+};
 
 const createMetrics = (): IslandFieldMetrics => ({
     residentRecords: 0,
@@ -152,7 +199,16 @@ const createMetrics = (): IslandFieldMetrics => ({
     geometryRebuilds: 0,
     createdRecords: 0,
     releasedRecords: 0,
+    transitioningRecords: 0,
+    retiringRecords: 0,
+    solidQueries: 0,
+    solidHits: 0,
 });
+
+const smoothstep01 = (value: number) => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+};
 
 const resolveFocusPosition = (
     cameraOrPosition: Camera | { x: number; y: number; z: number },
@@ -170,7 +226,7 @@ const resolveFocusPosition = (
  * Experimental owner of sparse floating-island records. WorldVolumeGrid owns
  * coordinate conversion only; this class owns records, geometry and materials.
  */
-export class IslandField extends Group {
+export class IslandField extends Group implements IslandFieldSolidSource {
     static guiFolder: FolderApi | null = null;
 
     readonly config: IslandFieldConfig;
@@ -191,8 +247,11 @@ export class IslandField extends Group {
     private readonly _viewProjection = new Matrix4();
     private readonly _recordWorldCenter = new Vector3();
     private readonly _recordSphere = new Sphere();
+    private readonly _solidLocalPosition = new Vector3();
+    private readonly _solidRecordPosition = new Vector3();
+    private readonly _solidCandidate = createIslandFieldSolidSample();
 
-    private _materials: MeshStandardMaterial[] | null = null;
+    private _materials: IslandFadeMaterial[] | null = null;
     private _debugTrace: IslandFieldVolumeTraceView | null = null;
     private _chunkLayerControl: ChunkLayerControl | null = null;
     private _generationStateKey = "";
@@ -239,6 +298,7 @@ export class IslandField extends Group {
         if (patch.preloadWindow != null) this.config.residency.preload_window = patch.preloadWindow;
         if (patch.maxRecords != null) this.config.residency.max_records = patch.maxRecords;
         if (patch.debug != null) this.config.debug.enabled = patch.debug;
+        if (patch.collisionEnabled != null) this.config.physics.enabled = patch.collisionEnabled;
         if (commit) {
             this.applyConfig(this.config);
         } else {
@@ -292,7 +352,7 @@ export class IslandField extends Group {
      * Camera must be the active render/optimization camera. Position selects
      * residency; its projection frustum controls actual mesh visibility.
      */
-    update(camera: Camera | { x: number; y: number; z: number }) {
+    update(camera: Camera | { x: number; y: number; z: number }, delta = 1 / 60) {
         if (this._disposed || (!this.config.enabled && !this.config.debug.enabled)) return;
 
         this._grid.sync(this._worldField);
@@ -334,11 +394,115 @@ export class IslandField extends Group {
 
         this.updateMatrixWorld(true);
         this._syncRecordMeshesForFrustum();
+        this._updateTransitions(delta);
         this._refreshCurrentMetrics();
     }
 
     forEachRecord(visitor: (record: IslandFieldRecordView) => void) {
         this._records.forEach(visitor);
+    }
+
+    getCellSize() {
+        this._grid.sync(this._worldField);
+        return this._grid.cellSize;
+    }
+
+    isSolidFieldActive() {
+        return this.config.enabled && this.config.physics.enabled;
+    }
+
+    getCollisionSampleSpacing() {
+		const cellSize = this.getCellSize();
+		const edgeFeature = Math.max(0.02, this.config.shape.edge_depth_cells) * cellSize;
+		return Math.max(0.05, Math.min(cellSize * 0.25, edgeFeature * 0.5));
+    }
+
+    getWorldRootPosition(out: Vector3) {
+        return this._worldField.layoutFieldToWorldPosition(
+            0,
+            0,
+            this._worldField.origin.y,
+            out,
+        );
+    }
+
+    /** Analytic gameplay query for resident production shells with established collision. */
+    sampleSolidWorld(position: Vector3, out: IslandFieldSolidSample) {
+        out.hit = false;
+        out.phi = Number.POSITIVE_INFINITY;
+        out.recordKey = null;
+        this.metrics.solidQueries++;
+        if (!this.config.enabled || !this.config.physics.enabled || this._records.size === 0) {
+            return false;
+        }
+
+        this._grid.sync(this._worldField);
+        this.getWorldRootPosition(this._rootWorld);
+        this._solidLocalPosition.copy(position).sub(this._rootWorld);
+        const cellSize = this._grid.cellSize;
+        const queryMargin = this.config.physics.query_margin_cells * cellSize;
+        const clearance = this.config.physics.collision_margin_world;
+        let bestPhi = Number.POSITIVE_INFINITY;
+        let bestKey = "";
+
+        this._records.forEach((record) => {
+            if (
+                !record.collisionReady
+                || record.tier === "preload"
+                || record.tier === "outside"
+                || (!record.retained && record.renderFade <= 0.0001)
+            ) return;
+            const localX = this._solidLocalPosition.x - record.localX;
+            const localY = this._solidLocalPosition.y - record.localY;
+            const localZ = this._solidLocalPosition.z - record.localZ;
+            const collisionScale = Math.max(0.05, record.collisionScale || 1);
+            const horizontalExtent = getIslandFieldHorizontalExtent(record.shape, cellSize)
+                * collisionScale + queryMargin;
+            const topExtent = record.shape.topReliefCells * cellSize * 1.2
+                * collisionScale + queryMargin;
+            const bottomExtent = (
+                record.shape.topReliefCells * 0.2
+                + record.shape.edgeDepthCells
+                + record.shape.coreDepthCells * 1.5
+            ) * cellSize * collisionScale + queryMargin;
+            if (
+                Math.abs(localX) > horizontalExtent
+                || Math.abs(localZ) > horizontalExtent
+                || localY > topExtent
+                || localY < -bottomExtent
+            ) return;
+
+            this._solidRecordPosition.set(localX, localY, localZ).divideScalar(collisionScale);
+            sampleIslandFieldRecordSolid(
+                this._solidRecordPosition,
+                record.shape,
+                cellSize,
+                clearance / collisionScale,
+                this._solidCandidate,
+            );
+            this._solidCandidate.phi *= collisionScale;
+            this._solidCandidate.boundaryPoint.multiplyScalar(collisionScale);
+            if (this._solidCandidate.phi > queryMargin) return;
+            const candidatePhi = this._solidCandidate.phi;
+            if (
+                candidatePhi > bestPhi + 0.000001
+                || (Math.abs(candidatePhi - bestPhi) <= 0.000001 && record.key >= bestKey)
+            ) return;
+            bestPhi = candidatePhi;
+            bestKey = record.key;
+            out.hit = true;
+            out.phi = candidatePhi;
+            out.normal.copy(this._solidCandidate.normal);
+            out.boundaryPoint
+                .copy(this._solidCandidate.boundaryPoint)
+                .add(this._rootWorld)
+                .add(this._recordWorldCenter.set(record.localX, record.localY, record.localZ));
+            out.region = this._solidCandidate.region;
+            out.recordKey = record.key;
+        });
+
+        if (out.hit) this.metrics.solidHits++;
+        return out.hit;
     }
 
     getChunkLayerControl() {
@@ -368,7 +532,7 @@ export class IslandField extends Group {
                 this._notifyConfig("enabled.header", true);
             },
         });
-        this.getChunkLayerControl().mount(folder);
+        this.getChunkLayerControl().mount(folder, { includeEnabled: false });
         return folder;
     }
 
@@ -399,9 +563,27 @@ export class IslandField extends Group {
         const apply = (reason: string) => (event?: { last?: boolean }) => {
             const commit = event?.last !== false;
             if (commit) this.applyConfig();
-            else normalizeIslandFieldConfigInPlace(config);
+            else {
+                normalizeIslandFieldConfigInPlace(config);
+                if (reason.startsWith("appearance.")) this._applyAppearance();
+            }
             this._notifyConfig(reason, commit);
         };
+        const applySectionReset = (reason: string) => {
+            normalizeIslandFieldConfigInPlace(config);
+            this.applyConfig();
+            this._notifyConfig(`reset.${reason}`, true);
+        };
+        const qualityResetTarget = {
+            get max_records() { return config.residency.max_records; },
+            set max_records(value: number) { config.residency.max_records = value; },
+            get near_resolution() { return config.residency.near_resolution; },
+            set near_resolution(value: number) { config.residency.near_resolution = value; },
+            get mid_resolution() { return config.residency.mid_resolution; },
+            set mid_resolution(value: number) { config.residency.mid_resolution = value; },
+            get far_resolution() { return config.residency.far_resolution; },
+            set far_resolution(value: number) { config.residency.far_resolution = value; },
+        } as unknown as Record<string, any>;
         return new ChunkLayerControl({
             id: ISLAND_FIELD_CHUNK_LAYER_ID as ChunkLayerId,
             title: "Island Chunks",
@@ -417,13 +599,7 @@ export class IslandField extends Group {
                 onChange: apply("enabled"),
                 quick: true,
             },
-            info: [
-                ...ISLAND_FIELD_ROOT_INFO,
-                ...ISLAND_FIELD_GENERATION_INFO,
-                ...ISLAND_FIELD_SHAPE_INFO,
-                ...ISLAND_FIELD_RESIDENCY_INFO,
-                ...ISLAND_FIELD_APPEARANCE_INFO,
-            ],
+            info: [...ISLAND_FIELD_ROOT_INFO],
             monitors: {
                 model: this.metrics as unknown as Record<string, any>,
                 items: ISLAND_FIELD_RUNTIME_MONITORS,
@@ -504,6 +680,13 @@ export class IslandField extends Group {
                     id: "generation",
                     title: ISLAND_FIELD_GUI.generation,
                     foldable: true,
+                    info: ISLAND_FIELD_GENERATION_INFO,
+                    reset: {
+                        target: config.generation as unknown as Record<string, any>,
+                        getDefaults: () => createIslandFieldConfig().generation as unknown as Record<string, any>,
+                        onReset: () => applySectionReset("generation"),
+                        tooltip: "Reset Island generation",
+                    },
                     fields: [
                         {
                             id: "island_type",
@@ -528,6 +711,13 @@ export class IslandField extends Group {
                     id: "shape",
                     title: ISLAND_FIELD_GUI.shape,
                     foldable: true,
+                    info: ISLAND_FIELD_SHAPE_INFO,
+                    reset: {
+                        target: config.shape as unknown as Record<string, any>,
+                        getDefaults: () => createIslandFieldConfig().shape as unknown as Record<string, any>,
+                        onReset: () => applySectionReset("shape"),
+                        tooltip: "Reset closed shell shape",
+                    },
                     fields: [
                         { id: "radius_min", label: "Radius Min, cells", model: config.shape as unknown as Record<string, any>, key: "radius_min_cells", min: 0.15, max: 8, step: 0.05, onChange: apply("shape.radius_min_cells") },
                         { id: "radius_max", label: "Radius Max, cells", model: config.shape as unknown as Record<string, any>, key: "radius_max_cells", min: 0.15, max: 12, step: 0.05, onChange: apply("shape.radius_max_cells") },
@@ -536,11 +726,28 @@ export class IslandField extends Group {
                         { id: "core_depth", label: "Core Depth, cells", model: config.shape as unknown as Record<string, any>, key: "core_depth_cells", min: 0.02, max: 12, step: 0.05, onChange: apply("shape.core_depth_cells") },
                         { id: "underside_power", label: "Underside Power", model: config.shape as unknown as Record<string, any>, key: "underside_power", min: 0.25, max: 5, step: 0.05, onChange: apply("shape.underside_power") },
                         { id: "boundary_irregularity", label: "Boundary Irregularity", model: config.shape as unknown as Record<string, any>, key: "boundary_irregularity", min: 0, max: 0.42, step: 0.01, onChange: apply("shape.boundary_irregularity") },
+                        { id: "boundary_smoothness", label: "Contour Smoothness", model: config.shape as unknown as Record<string, any>, key: "boundary_smoothness", min: 0, max: 1, step: 0.01, onChange: apply("shape.boundary_smoothness") },
+                        { id: "contour_segments", label: "Contour Segments", model: config.shape as unknown as Record<string, any>, key: "contour_segments", min: 16, max: 96, step: 1, onChange: apply("shape.contour_segments") },
                     ],
                 },
                 {
                     id: "quality",
                     title: ISLAND_FIELD_GUI.quality,
+                    info: ISLAND_FIELD_RESIDENCY_INFO,
+                    reset: {
+                        target: qualityResetTarget,
+                        getDefaults: () => {
+                            const defaults = createIslandFieldConfig().residency;
+                            return {
+                                max_records: defaults.max_records,
+                                near_resolution: defaults.near_resolution,
+                                mid_resolution: defaults.mid_resolution,
+                                far_resolution: defaults.far_resolution,
+                            };
+                        },
+                        onReset: () => applySectionReset("quality"),
+                        tooltip: "Reset Island mesh quality",
+                    },
                     fields: [
                         { id: "max_records", label: "Record Budget", model: config.residency as unknown as Record<string, any>, key: "max_records", min: 1, max: 2048, step: 1, onChange: apply("residency.max_records"), quick: true },
                         { id: "near_resolution", label: "Near Resolution", model: config.residency as unknown as Record<string, any>, key: "near_resolution", min: 4, max: 64, step: 1, onChange: apply("residency.near_resolution") },
@@ -549,10 +756,57 @@ export class IslandField extends Group {
                     ],
                 },
                 {
+                    id: "transition",
+                    title: ISLAND_FIELD_GUI.transition,
+                    foldable: true,
+                    info: ISLAND_FIELD_TRANSITION_INFO,
+                    headerEnableFieldId: "transition_enabled",
+                    reset: {
+                        target: config.transition as unknown as Record<string, any>,
+                        getDefaults: () => createIslandFieldConfig().transition as unknown as Record<string, any>,
+                        onReset: () => applySectionReset("transition"),
+                        tooltip: "Reset streaming transition",
+                    },
+                    fields: [
+                        { id: "transition_enabled", label: "Smooth Streaming", model: config.transition as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply("transition.enabled"), quick: true },
+                        { id: "fade_mode", label: "Appearance Mode", model: config.transition as unknown as Record<string, any>, key: "fade_mode", kind: "select", options: ISLAND_FIELD_FADE_MODE_OPTIONS, onChange: apply("transition.fade_mode") },
+                        { id: "appear_seconds", label: "Appear, seconds", model: config.transition as unknown as Record<string, any>, key: "appear_seconds", min: 0.02, max: 5, step: 0.02, onChange: apply("transition.appear_seconds") },
+                        { id: "disappear_seconds", label: "Disappear, seconds", model: config.transition as unknown as Record<string, any>, key: "disappear_seconds", min: 0.02, max: 5, step: 0.02, onChange: apply("transition.disappear_seconds") },
+                        { id: "lod_crossfade_seconds", label: "LOD Crossfade, seconds", model: config.transition as unknown as Record<string, any>, key: "lod_crossfade_seconds", min: 0.02, max: 3, step: 0.02, onChange: apply("transition.lod_crossfade_seconds") },
+                        { id: "min_scale", label: "Minimum Scale", model: config.transition as unknown as Record<string, any>, key: "min_scale", min: 0.05, max: 1, step: 0.01, onChange: apply("transition.min_scale") },
+                        { id: "frustum_margin_cells", label: "Frustum Margin, cells", model: config.transition as unknown as Record<string, any>, key: "frustum_margin_cells", min: 0, max: 8, step: 0.05, onChange: apply("transition.frustum_margin_cells") },
+                    ],
+                },
+                {
+                    id: "physics",
+                    title: ISLAND_FIELD_GUI.physics,
+                    foldable: true,
+                    info: ISLAND_FIELD_PHYSICS_INFO,
+                    headerEnableFieldId: "physics_enabled",
+                    reset: {
+                        target: config.physics as unknown as Record<string, any>,
+                        getDefaults: () => createIslandFieldConfig().physics as unknown as Record<string, any>,
+                        onReset: () => applySectionReset("physics"),
+                        tooltip: "Reset Island solid field",
+                    },
+                    fields: [
+                        { id: "physics_enabled", label: "Solid Islands", model: config.physics as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply("physics.enabled"), quick: true },
+                        { id: "collision_margin_world", label: "Collision Skin, world", model: config.physics as unknown as Record<string, any>, key: "collision_margin_world", min: 0, max: 2, step: 0.01, onChange: apply("physics.collision_margin_world") },
+                        { id: "query_margin_cells", label: "Query Margin, cells", model: config.physics as unknown as Record<string, any>, key: "query_margin_cells", min: 0.05, max: 4, step: 0.05, onChange: apply("physics.query_margin_cells") },
+                    ],
+                },
+                {
                     id: "appearance",
                     title: ISLAND_FIELD_GUI.appearance,
                     foldable: true,
                     advanced: true,
+                    info: ISLAND_FIELD_APPEARANCE_INFO,
+                    reset: {
+                        target: config.appearance as unknown as Record<string, any>,
+                        getDefaults: () => createIslandFieldConfig().appearance as unknown as Record<string, any>,
+                        onReset: () => applySectionReset("appearance"),
+                        tooltip: "Reset Island appearance",
+                    },
                     fields: [
                         { id: "top_color", label: "Top Color", model: config.appearance as unknown as Record<string, any>, key: "top_color", onChange: apply("appearance.top_color") },
                         { id: "side_color", label: "Side Color", model: config.appearance as unknown as Record<string, any>, key: "side_color", onChange: apply("appearance.side_color") },
@@ -570,6 +824,10 @@ export class IslandField extends Group {
 
     private _rebuildResidency() {
         this._desiredKeys.clear();
+        this._records.forEach((record) => {
+            record.retained = false;
+            record.targetFade = 0;
+        });
         this.metrics.candidateCellsScanned = 0;
         const generation = this.config.generation;
         const residency = this.config.residency;
@@ -660,15 +918,32 @@ export class IslandField extends Group {
                 this._records.set(key, record);
                 this.metrics.createdRecords++;
             }
+            record.retained = true;
             this._applyRecordTier(record, tier);
         }
 
         this._records.forEach((record, key) => {
             if (this._desiredKeys.has(key)) return;
-            this._releaseRecord(record);
-            this._records.delete(key);
-            this.metrics.releasedRecords++;
+            if (!this.config.transition.enabled || record.renderFade <= 0.0001) {
+                this._releaseRecord(record);
+                this._records.delete(key);
+                this.metrics.releasedRecords++;
+            }
         });
+
+        // A long fade combined with fast travel must not accumulate every old
+        // volume window. Keep at most one additional max_records-sized outgoing
+        // generation; least-visible records are released first.
+        const outgoing = [...this._records.values()]
+            .filter(record => !record.retained)
+            .sort((a, b) => b.renderFade - a.renderFade || a.key.localeCompare(b.key));
+        const outgoingLimit = Math.max(1, residency.max_records);
+        for (let index = outgoingLimit; index < outgoing.length; index++) {
+            const record = outgoing[index];
+            this._releaseRecord(record);
+            this._records.delete(record.key);
+            this.metrics.releasedRecords++;
+        }
         this.metrics.residencyRevision++;
         this._refreshCurrentMetrics();
     }
@@ -694,36 +969,49 @@ export class IslandField extends Group {
             mesh: null,
             resolution: 0,
             hasMesh: false,
+            frustumVisible: false,
             visible: false,
             triangles: 0,
             geometryBytes: 0,
+            renderFade: 0,
+            renderScale: this.config.transition.min_scale,
+            appearanceStarted: false,
+            retained: true,
+            collisionReady: false,
+            collisionScale: this.config.transition.enabled
+                ? this.config.transition.min_scale
+                : 1,
+            targetFade: tier === "preload" ? 0 : 1,
+            lodMesh: null,
+            lodTriangles: 0,
+            lodGeometryBytes: 0,
+            lodProgress: 1,
+            lodTargetResolution: 0,
         };
     }
 
     private _applyRecordTier(record: IslandFieldRecord, tier: WorldVolumeResidencyTier) {
         record.tier = tier;
-        if (tier === "preload" || tier === "outside") {
-            this._releaseRecordMesh(record);
-            return;
-        }
-        const resolution = tier === "near"
-            ? this.config.residency.near_resolution
-            : tier === "mid"
-                ? this.config.residency.mid_resolution
-                : this.config.residency.far_resolution;
-        if (record.mesh && record.resolution === resolution) return;
-        this._releaseRecordMesh(record);
+        record.targetFade = record.retained
+            && record.appearanceStarted
+            && tier !== "preload"
+            && tier !== "outside"
+            ? 1
+            : 0;
+        record.lodTargetResolution = this._resolutionForTier(tier);
     }
 
     private _ensureRecordMesh(record: IslandFieldRecord) {
         if (record.tier === "preload" || record.tier === "outside") return;
-        const resolution = record.tier === "near"
-            ? this.config.residency.near_resolution
-            : record.tier === "mid"
-                ? this.config.residency.mid_resolution
-                : this.config.residency.far_resolution;
+        const resolution = this._resolutionForTier(record.tier);
         if (record.mesh && record.resolution === resolution) return;
-        this._releaseRecordMesh(record);
+		const firstVisibleMesh = record.mesh == null;
+		if (firstVisibleMesh && !record.appearanceStarted) {
+			record.renderFade = this.config.transition.enabled ? 0 : 1;
+			record.renderScale = this.config.transition.enabled
+				? this.config.transition.min_scale
+				: 1;
+		}
         const result = createIslandFieldGeometry(record.shape, resolution, this._grid.cellSize);
         const mesh = new Mesh(result.geometry, this._ensureMaterials());
         mesh.name = `IslandField:${record.key}:${record.tier}`;
@@ -731,14 +1019,44 @@ export class IslandField extends Group {
         mesh.castShadow = this.config.appearance.cast_shadows;
         mesh.receiveShadow = this.config.appearance.receive_shadows;
         mesh.frustumCulled = false;
+        mesh.userData.islandPresence = record.renderFade;
+        mesh.userData.islandLodProgress = record.mesh ? 0 : 1;
+        mesh.userData.islandLodRole = record.mesh ? 1 : 0;
+        mesh.userData.islandFadeSeed = hashIslandFieldCell(
+            record.cellX,
+            record.cellY,
+            record.cellZ,
+            this.config.generation.seed,
+            149,
+        ) * 4096;
+        this._bindMeshFadeUniforms(mesh);
         this.add(mesh);
+        if (record.lodMesh) this._disposeMesh(record.lodMesh);
+        if (record.mesh) {
+            record.lodMesh = record.mesh;
+            record.lodTriangles = record.triangles;
+            record.lodGeometryBytes = record.geometryBytes;
+            record.lodMesh.userData.islandLodRole = -1;
+            record.lodProgress = 0;
+        } else {
+            record.lodTriangles = 0;
+            record.lodGeometryBytes = 0;
+            record.lodProgress = 1;
+        }
         record.mesh = mesh;
         record.resolution = resolution;
         record.hasMesh = true;
-        record.visible = true;
+        record.visible = false;
         record.triangles = result.triangles;
         record.geometryBytes = result.bytes;
         this.metrics.geometryRebuilds++;
+    }
+
+    private _resolutionForTier(tier: WorldVolumeResidencyTier) {
+        if (tier === "near") return this.config.residency.near_resolution;
+        if (tier === "mid") return this.config.residency.mid_resolution;
+        if (tier === "far") return this.config.residency.far_resolution;
+        return 0;
     }
 
     private _ensureMaterials() {
@@ -750,24 +1068,89 @@ export class IslandField extends Group {
                 roughness: appearance.roughness,
                 metalness: appearance.metalness,
                 flatShading: appearance.flat_shading,
-            }),
+            }) as IslandFadeMaterial,
             new MeshStandardMaterial({
                 color: appearance.side_color,
                 roughness: appearance.roughness,
                 metalness: appearance.metalness,
                 flatShading: appearance.flat_shading,
-            }),
+            }) as IslandFadeMaterial,
             new MeshStandardMaterial({
                 color: appearance.bottom_color,
                 roughness: appearance.roughness,
                 metalness: appearance.metalness,
                 flatShading: appearance.flat_shading,
-            }),
+            }) as IslandFadeMaterial,
         ];
         this._materials[0].name = "IslandFieldTop";
         this._materials[1].name = "IslandFieldSide";
         this._materials[2].name = "IslandFieldBottom";
+        this._materials.forEach(material => this._patchFadeMaterial(material));
         return this._materials;
+    }
+
+    private _patchFadeMaterial(material: IslandFadeMaterial) {
+        const uniforms: IslandFadeUniforms = {
+            presence: { value: 1 },
+            lodProgress: { value: 1 },
+            lodRole: { value: 0 },
+            seed: { value: 0 },
+            ditherEnabled: { value: 0 },
+        };
+        material.userData.islandFadeUniforms = uniforms;
+        material.onBeforeCompile = shader => {
+            shader.uniforms.uIslandPresence = uniforms.presence;
+            shader.uniforms.uIslandLodProgress = uniforms.lodProgress;
+            shader.uniforms.uIslandLodRole = uniforms.lodRole;
+            shader.uniforms.uIslandFadeSeed = uniforms.seed;
+            shader.uniforms.uIslandDitherEnabled = uniforms.ditherEnabled;
+            shader.vertexShader = shader.vertexShader
+                .replace(
+                    "#include <common>",
+                    "#include <common>\nvarying vec3 vIslandFadePosition;",
+                )
+                .replace(
+                    "#include <begin_vertex>",
+                    "#include <begin_vertex>\nvIslandFadePosition = transformed;",
+                );
+            shader.fragmentShader = shader.fragmentShader
+                .replace(
+                    "#include <common>",
+                    "#include <common>\nvarying vec3 vIslandFadePosition;\nuniform float uIslandPresence;\nuniform float uIslandLodProgress;\nuniform float uIslandLodRole;\nuniform float uIslandFadeSeed;\nuniform float uIslandDitherEnabled;",
+                )
+                .replace(
+                    "#include <clipping_planes_fragment>",
+                    `#include <clipping_planes_fragment>
+                    if (uIslandDitherEnabled > 0.5) {
+                        vec3 islandFadeCell = floor(vIslandFadePosition * 1.73 + uIslandFadeSeed);
+                        float islandFadeRank = fract(sin(dot(islandFadeCell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+                        if (islandFadeRank > uIslandPresence) discard;
+                        if (uIslandLodRole > 0.5 && islandFadeRank > uIslandLodProgress) discard;
+                        if (uIslandLodRole < -0.5 && islandFadeRank <= uIslandLodProgress) discard;
+                    }`,
+                );
+        };
+        material.customProgramCacheKey = () => "island-field-fade-v1";
+    }
+
+    private _bindMeshFadeUniforms(mesh: Mesh) {
+        mesh.onBeforeRender = () => {
+            const presence = Number(mesh.userData.islandPresence) || 0;
+            const lodProgress = Number(mesh.userData.islandLodProgress) || 0;
+            const lodRole = Number(mesh.userData.islandLodRole) || 0;
+            const seed = Number(mesh.userData.islandFadeSeed) || 0;
+            const ditherEnabled = this.config.transition.enabled
+                && this.config.transition.fade_mode === "dither_scale";
+            this._materials?.forEach((material) => {
+                const uniforms = material.userData.islandFadeUniforms;
+                if (!uniforms) return;
+                uniforms.presence.value = presence;
+                uniforms.lodProgress.value = lodProgress;
+                uniforms.lodRole.value = lodRole;
+                uniforms.seed.value = seed;
+                uniforms.ditherEnabled.value = ditherEnabled ? 1 : 0;
+            });
+        };
     }
 
     private _applyAppearance() {
@@ -778,13 +1161,16 @@ export class IslandField extends Group {
             material.color.set(colors[index]);
             material.roughness = appearance.roughness;
             material.metalness = appearance.metalness;
+            const flatShadingChanged = material.flatShading !== appearance.flat_shading;
             material.flatShading = appearance.flat_shading;
-            material.needsUpdate = true;
+            if (flatShadingChanged) material.needsUpdate = true;
         });
         this._records.forEach((record) => {
-            if (!record.mesh) return;
-            record.mesh.castShadow = appearance.cast_shadows;
-            record.mesh.receiveShadow = appearance.receive_shadows;
+            [record.mesh, record.lodMesh].forEach((mesh) => {
+                if (!mesh) return;
+                mesh.castShadow = appearance.cast_shadows;
+                mesh.receiveShadow = appearance.receive_shadows;
+            });
         });
     }
 
@@ -802,33 +1188,146 @@ export class IslandField extends Group {
 
     private _syncRecordMeshesForFrustum() {
         this._records.forEach((record) => {
-            if (record.tier === "preload" || record.tier === "outside") {
-                this._releaseRecordMesh(record);
-                return;
-            }
             const shape = record.shape;
-            const baseRadius = this._grid.cellSize * Math.max(
-                shape.radiusXCells * 1.5,
-                shape.radiusZCells * 1.5,
-                shape.coreDepthCells + shape.topReliefCells + shape.edgeDepthCells,
+            const horizontalRadius = getIslandFieldHorizontalExtent(shape, this._grid.cellSize);
+            const verticalRadius = this._grid.cellSize * (
+                shape.topReliefCells * 1.2
+                + shape.edgeDepthCells
+                + shape.coreDepthCells * 1.5
             );
+            const baseRadius = Math.hypot(horizontalRadius, verticalRadius);
             this.localToWorld(
                 this._recordWorldCenter.set(record.localX, record.localY, record.localZ),
             );
             this._recordSphere.center.copy(this._recordWorldCenter);
             this._recordSphere.radius = Math.max(this._grid.cellSize * 0.25, baseRadius);
             const visible = !this._hasCameraFrustum || this._frustum.intersectsSphere(this._recordSphere);
-            this._recordSphere.radius += this._grid.cellSize * 1.5;
+            const prepareMargin = this._grid.cellSize * this.config.transition.frustum_margin_cells;
+            const releaseMargin = prepareMargin + this._grid.cellSize;
+            this._recordSphere.radius += record.mesh ? releaseMargin : prepareMargin;
             const shouldKeepGeometry = !this._hasCameraFrustum
                 || this._frustum.intersectsSphere(this._recordSphere);
             if (!shouldKeepGeometry) {
                 this._releaseRecordMesh(record);
                 return;
             }
-            this._ensureRecordMesh(record);
-            if (!record.mesh) return;
-            record.mesh.visible = visible;
-            record.visible = visible;
+            if (record.tier !== "preload" && record.tier !== "outside") {
+                this._ensureRecordMesh(record);
+            }
+            [record.mesh, record.lodMesh].forEach((mesh) => {
+                if (mesh) mesh.visible = visible && record.renderFade > 0.0001;
+            });
+            record.frustumVisible = visible && record.mesh != null;
+            record.visible = record.frustumVisible && record.renderFade > 0.0001;
+        });
+    }
+
+    private _updateTransitions(delta: number) {
+        const transition = this.config.transition;
+        const dt = Math.max(0, Math.min(0.25, Number(delta) || 0));
+        const remove: string[] = [];
+        this._records.forEach((record, key) => {
+            const productionResident = record.retained
+                && record.tier !== "preload"
+                && record.tier !== "outside";
+            if (productionResident && record.frustumVisible) {
+                record.appearanceStarted = true;
+            }
+            const target = productionResident && record.appearanceStarted ? 1 : 0;
+            record.targetFade = target;
+            if (!transition.enabled) {
+                record.renderFade = target;
+            } else if (record.renderFade < target) {
+                record.renderFade = Math.min(
+                    target,
+                    record.renderFade + dt / Math.max(0.02, transition.appear_seconds),
+                );
+            } else if (record.renderFade > target) {
+                record.renderFade = Math.max(
+                    target,
+                    record.renderFade - dt / Math.max(0.02, transition.disappear_seconds),
+                );
+            }
+
+            const easedFade = smoothstep01(record.renderFade);
+            record.renderScale = transition.enabled
+                ? transition.min_scale + (1 - transition.min_scale) * easedFade
+                : 1;
+            // Rendering may later leave the frustum, but an already established
+            // production island remains a canonical full-size gameplay solid.
+            // This prevents a landed hero from falling merely by turning camera.
+            if (
+                record.retained
+                && record.tier !== "preload"
+                && record.tier !== "outside"
+                && record.appearanceStarted
+                && record.renderFade > 0.0001
+            ) {
+                record.collisionReady = true;
+                record.collisionScale = Math.max(record.collisionScale, record.renderScale);
+                if (record.renderFade >= 0.9) record.collisionScale = 1;
+            }
+
+            if (record.lodMesh) {
+                record.lodProgress = transition.enabled
+                    ? Math.min(
+                        1,
+                        record.lodProgress + dt / Math.max(0.02, transition.lod_crossfade_seconds),
+                    )
+                    : 1;
+            } else {
+                record.lodProgress = 1;
+            }
+
+            const ditherLod = transition.enabled && transition.fade_mode === "dither_scale";
+			record.visible = record.frustumVisible
+				&& record.mesh != null
+				&& record.renderFade > 0.0001;
+            if (record.mesh) {
+                record.mesh.scale.setScalar(record.renderScale);
+                record.mesh.userData.islandPresence = record.renderFade;
+                record.mesh.userData.islandLodProgress = record.lodProgress;
+                record.mesh.userData.islandLodRole = record.lodMesh ? 1 : 0;
+                record.mesh.visible = record.visible
+                    && record.renderFade > 0.0001
+                    && (ditherLod || !record.lodMesh || record.lodProgress >= 0.5);
+            }
+            if (record.lodMesh) {
+                record.lodMesh.scale.setScalar(record.renderScale);
+                record.lodMesh.userData.islandPresence = record.renderFade;
+                record.lodMesh.userData.islandLodProgress = record.lodProgress;
+                record.lodMesh.userData.islandLodRole = -1;
+                record.lodMesh.visible = record.visible
+                    && record.renderFade > 0.0001
+                    && (ditherLod || record.lodProgress < 0.5);
+                if (record.lodProgress >= 1) {
+                    this._disposeMesh(record.lodMesh);
+                    record.lodMesh = null;
+                    record.lodTriangles = 0;
+                    record.lodGeometryBytes = 0;
+                    if (record.mesh) record.mesh.userData.islandLodRole = 0;
+                }
+            }
+
+            if (record.renderFade <= 0.0001) {
+                if (!record.retained) {
+                    remove.push(key);
+                } else if (record.tier === "preload" || record.tier === "outside") {
+                    this._releaseRecordMesh(record);
+                    record.appearanceStarted = false;
+                    record.collisionReady = false;
+                    record.collisionScale = transition.enabled
+                        ? transition.min_scale
+                        : 1;
+                }
+            }
+        });
+        remove.forEach((key) => {
+            const record = this._records.get(key);
+            if (!record) return;
+            this._releaseRecord(record);
+            this._records.delete(key);
+            this.metrics.releasedRecords++;
         });
     }
 
@@ -870,6 +1369,8 @@ export class IslandField extends Group {
         let visible = 0;
         let triangles = 0;
         let bytes = 0;
+        let transitions = 0;
+        let retiring = 0;
         this._records.forEach((record) => {
             if (record.tier === "near") near++;
             else if (record.tier === "mid") mid++;
@@ -877,10 +1378,18 @@ export class IslandField extends Group {
             else if (record.tier === "preload") preload++;
             if (record.mesh) {
                 meshes++;
-                if (record.visible) visible++;
+                if (record.mesh.visible) visible++;
                 triangles += record.triangles;
                 bytes += record.geometryBytes;
             }
+            if (record.lodMesh) {
+                meshes++;
+                if (record.lodMesh.visible) visible++;
+                triangles += record.lodTriangles;
+                bytes += record.lodGeometryBytes;
+            }
+            if (Math.abs(record.renderFade - record.targetFade) > 0.0001 || record.lodMesh) transitions++;
+            if (!record.retained) retiring++;
         });
         this.metrics.residentRecords = this._records.size;
         this.metrics.nearRecords = near;
@@ -891,18 +1400,30 @@ export class IslandField extends Group {
         this.metrics.visibleMeshes = visible;
         this.metrics.triangles = triangles;
         this.metrics.geometryBytes = bytes;
+        this.metrics.transitioningRecords = transitions;
+        this.metrics.retiringRecords = retiring;
     }
 
     private _releaseRecordMesh(record: IslandFieldRecord) {
-        if (!record.mesh) return;
-        record.mesh.geometry.dispose();
-        record.mesh.removeFromParent();
+        if (record.mesh) this._disposeMesh(record.mesh);
+        if (record.lodMesh) this._disposeMesh(record.lodMesh);
         record.mesh = null;
+        record.lodMesh = null;
+        record.lodTriangles = 0;
+        record.lodGeometryBytes = 0;
         record.resolution = 0;
         record.hasMesh = false;
+        record.frustumVisible = false;
         record.visible = false;
         record.triangles = 0;
         record.geometryBytes = 0;
+        record.lodProgress = 1;
+    }
+
+    private _disposeMesh(mesh: Mesh) {
+        mesh.geometry.dispose();
+        mesh.onBeforeRender = () => undefined;
+        mesh.removeFromParent();
     }
 
     private _releaseRecord(record: IslandFieldRecord) {
@@ -945,6 +1466,8 @@ export class IslandField extends Group {
         this.metrics.triangles = 0;
         this.metrics.geometryBytes = 0;
         this.metrics.candidateCellsScanned = 0;
+        this.metrics.transitioningRecords = 0;
+        this.metrics.retiringRecords = 0;
     }
 
     private _notifyConfig(reason: string, commit: boolean) {

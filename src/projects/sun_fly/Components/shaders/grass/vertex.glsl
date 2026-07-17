@@ -274,7 +274,14 @@ void main() {
     vLodVisibility = 1.0;
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
-#ifdef CAMERA_TILE
+#ifdef ISLAND_SURFACE
+    // Island roots are already sampled on the analytic top shell. Mesh origin
+    // is the stable IslandField record anchor; no XZ wrapping/terrain lookup.
+    vec2 tileOffset = modelMatrix[3].xz - uDpos.xz;
+    vec2 tileLocalRoot = offset.xz;
+    vec2 rootOffset = tileLocalRoot + tileOffset;
+    vec2 tOffset = rootOffset;
+#elif defined(CAMERA_TILE)
     // Organic path: mesh является canonical WorldField chunk и целиком едет с
     // общей фазой MorphMesh. Root identity никогда не wrap-ается внутри render
     // tile. Старый R2 fallback сохраняет прежний локальный torus для A/B.
@@ -298,8 +305,13 @@ void main() {
 #endif
     // Эта выборка уже нужна для посадки root на Terrain. Та же высота даёт
     // точную визуальную границу Ground Mask без дополнительного texture sample.
+#ifdef ISLAND_SURFACE
+    float pos_in_mesh_y = offset.y;
+    float groundHeightMask = 1.0;
+#else
     float pos_in_mesh_y = getPosInMesh(rootOffset);
     float groundHeightMask = grassGroundHeightMask(pos_in_mesh_y);
+#endif
     // Волне пульса нужны ограниченные координаты окна, но расстояние считаем
     // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
     vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
@@ -418,6 +430,11 @@ void main() {
     if (uOrganicRootsEnabled > 0.5) {
         borderHeightK = 1.0;
     }
+#ifdef ISLAND_SURFACE
+    // Island roots have no Center/Outer border. Reusing the ground window
+    // distance would shorten arbitrary world-space stripes across the shell.
+    borderHeightK = 1.0;
+#endif
 #ifdef CAMERA_TILE
     float lodRootVisibility = 1.0;
     if (uLodExperimental > 0.5 || uOrganicRootsEnabled > 0.5) {
@@ -445,7 +462,14 @@ void main() {
     // сохраняет размер общего prefix: только полностью скрытые extra roots
     // схлопываются, а частичные проявляются через alpha coverage во fragment.
     float lodGeometryVisible = step(0.0001, lodRootVisibility);
+#ifdef ISLAND_SURFACE
+    // Shell scale is applied by the record mesh itself. Here the same owner
+    // fade controls depth-safe alpha coverage instead of a second timer.
+    bladeLocal *= lodGeometryVisible;
+    vLodVisibility *= clamp(uGrassChunkFade, 0.0, 1.0);
+#else
     bladeLocal *= lodGeometryVisible * clamp(uGrassChunkFade, 0.0, 1.0);
+#endif
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
@@ -514,7 +538,11 @@ void main() {
                 vec4 spreadState = texture2D(uInteractionPulseSpreadMap, interactionUv);
                 float spreadArrival = spreadState.r;
                 float spreadStrength = clamp(spreadState.g, 0.0, 1.0);
-                if(spreadArrival >= 0.0 && spreadStrength > 0.0001) {
+                if(
+                    spreadArrival >= 0.0
+                    && spreadStrength > 0.0001
+                    && uInteractionPulseElapsed + 0.0001 >= spreadArrival
+                ) {
                     float spreadAge = max(0.0, uInteractionPulseElapsed - spreadArrival);
                     float spreadTravelK = clamp(spreadAge / travelTime, 0.0, 1.0);
                     float spreadFront = 1.0 - spreadTravelK;

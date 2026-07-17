@@ -417,10 +417,10 @@ export class WindDissolveEffect {
                     uOldDissolve: { value: 0 },
                     uNewReveal: { value: 0 },
                     uSpeed: { value: 1 },
-                    uNoiseScale: { value: 4.5 },
+                    uNoiseScale: { value: 3.2 },
                     uTurbulence: { value: 0.72 },
-                    uSmear: { value: 0.08 },
-                    uEdgeSoftness: { value: 0.045 },
+                    uSmear: { value: 0.18 },
+                    uEdgeSoftness: { value: 0.12 },
                 },
             });
             const scene = new Scene();

@@ -16,7 +16,10 @@ require.extensions[".ts"] = (module, filename) => {
     module._compile(output, filename);
 };
 
-const { planHeroMotionSubsteps } = require("../HeroMotionSubsteps.ts");
+const {
+    planHeroMotionSubsteps,
+    resolveHeroDebugTravelStep,
+} = require("../HeroMotionSubsteps.ts");
 
 test("planner безопасно нормализует нулевые и невалидные входы", () => {
     const plan = planHeroMotionSubsteps({
@@ -95,4 +98,28 @@ test("time-критерий работает даже без движения", 
     assert.equal(plan.timeSteps, 6);
     assert.equal(plan.spatialSteps, 1);
     assert.equal(plan.steps, 6);
+});
+
+test("Debug Map travel расходует дальнюю drag-цель без туннелирования", () => {
+    const step = resolveHeroDebugTravelStep({
+        pendingDistance: 57,
+        delta: 1 / 30,
+        cruiseSpeed: 2.7,
+        boostMultiplier: 1.65,
+        sampleSpacing: 0.625,
+    });
+
+    assert.ok(step > 0);
+    assert.ok(step < 57);
+    assert.ok(step <= 0.3125 * 12);
+});
+
+test("Debug Map travel не перелетает остаток короткой команды", () => {
+    assert.equal(resolveHeroDebugTravelStep({
+        pendingDistance: 0.02,
+        delta: 1 / 60,
+        cruiseSpeed: 2.7,
+        boostMultiplier: 1.65,
+        sampleSpacing: 0.625,
+    }), 0.02);
 });

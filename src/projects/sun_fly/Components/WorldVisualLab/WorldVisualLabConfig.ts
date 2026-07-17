@@ -17,6 +17,22 @@ export type TreeSpeciesCalibration = {
 
 export type TreeCalibrationLayout = "selected_neighbors" | "calibrated_grid" | "all_grid";
 export type TreeFadeCurve = "linear" | "smoothstep" | "smootherstep";
+export type TreeBiomeFilter = "auto" | "all" | "temperate" | "desert";
+
+export type TreeProviderConfig = {
+    soulmine: boolean;
+    seedthree: boolean;
+    biome_link_enabled: boolean;
+    biome_filter: TreeBiomeFilter;
+};
+
+export type TreeSurfaceVerticalLodConfig = {
+    enabled: boolean;
+    near_end_cells: number;
+    fit_end_cells: number;
+    far_end_cells: number;
+    hysteresis_cells: number;
+};
 
 export type TreeCalibrationConfig = {
     enabled: boolean;
@@ -113,6 +129,8 @@ export type WorldVisualLabConfig = {
     };
     trees: {
         enabled: boolean;
+        providers: TreeProviderConfig;
+        vertical_lod: TreeSurfaceVerticalLodConfig;
         chunk_lod_enabled: boolean;
         near_chunks: number;
         mid_chunks: number;
@@ -159,9 +177,9 @@ const clampInt = (value: unknown, fallback: number, min: number, max: number) =>
 
 const clampFadeChSize = (value: unknown, fallback: number) => clampInt(value, fallback, 0, 31);
 
-function createTreeSpeciesCalibration(nativeHeight: number): TreeSpeciesCalibration {
+function createTreeSpeciesCalibration(nativeHeight: number, enabled = true, rootOffsetM = 0): TreeSpeciesCalibration {
     return {
-        enabled: true,
+        enabled,
         calibrated: false,
         // Until an artist calibrates a species, retain its authored numeric height
         // as the physical-height starting point instead of silently flattening all trees.
@@ -169,13 +187,19 @@ function createTreeSpeciesCalibration(nativeHeight: number): TreeSpeciesCalibrat
         individual_scale: 1,
         generation_scale_min: 0.9,
         generation_scale_max: 1.1,
-        root_offset_m: 0,
+        root_offset_m: rootOffsetM,
     };
 }
 
 function createTreeSpeciesConfig() {
     return Object.fromEntries(
-        TREE_SPECIES_CATALOG.map((item) => [item.id, createTreeSpeciesCalibration(item.nativeHeight)])
+        TREE_SPECIES_CATALOG.map((item) => [
+            item.id,
+            // Provider gates runtime demand. Keeping every species enabled here
+            // makes an opt-in source immediately inspectable without loading it
+            // while that provider is Off.
+            createTreeSpeciesCalibration(item.nativeHeight, true, item.defaultRootOffsetM ?? 0),
+        ])
     ) as Record<string, TreeSpeciesCalibration>;
 }
 
@@ -253,6 +277,19 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
         },
         trees: {
             enabled: true,
+            providers: {
+                soulmine: true,
+                seedthree: false,
+                biome_link_enabled: true,
+                biome_filter: "auto",
+            },
+            vertical_lod: {
+                enabled: false,
+                near_end_cells: 1.5,
+                fit_end_cells: 4,
+                far_end_cells: 12,
+                hysteresis_cells: 0.35,
+            },
             chunk_lod_enabled: true,
             near_chunks: 1,
             mid_chunks: 2,
@@ -316,6 +353,8 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const dust = (source.dust ?? {}) as any;
     const jellyfish = (source.jellyfish ?? {}) as any;
     const trees = (source.trees ?? {}) as any;
+    const treeProviders = (trees.providers ?? {}) as any;
+    const treeVerticalLod = (trees.vertical_lod ?? {}) as any;
     const treeCalibration = (trees.calibration ?? {}) as any;
     const migrateOldTreeDefaults = Number(trees.near_chunks) === 0
         && Number(trees.mid_chunks) === 1
@@ -347,6 +386,29 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
         legacyJellyfishScale * 0.75,
         0.001,
         100
+    );
+    const treeVerticalNear = clampNumber(
+        treeVerticalLod.near_end_cells,
+        defaults.trees.vertical_lod.near_end_cells,
+        0.05,
+        62,
+    );
+    const treeVerticalFit = clampNumber(
+        treeVerticalLod.fit_end_cells,
+        defaults.trees.vertical_lod.fit_end_cells,
+        treeVerticalNear + 0.05,
+        63,
+    );
+    const treeVerticalFar = clampNumber(
+        treeVerticalLod.far_end_cells,
+        defaults.trees.vertical_lod.far_end_cells,
+        treeVerticalFit + 0.05,
+        64,
+    );
+    const treeVerticalSmallestGap = Math.min(
+        treeVerticalNear,
+        treeVerticalFit - treeVerticalNear,
+        treeVerticalFar - treeVerticalFit,
     );
 
     return {
@@ -428,6 +490,26 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
         },
         trees: {
             enabled: trees.enabled !== false,
+            providers: {
+                soulmine: treeProviders.soulmine !== false,
+                seedthree: treeProviders.seedthree === true,
+                biome_link_enabled: treeProviders.biome_link_enabled !== false,
+                biome_filter: ["auto", "all", "temperate", "desert"].includes(treeProviders.biome_filter)
+                    ? treeProviders.biome_filter
+                    : defaults.trees.providers.biome_filter,
+            },
+            vertical_lod: {
+                enabled: treeVerticalLod.enabled === true,
+                near_end_cells: treeVerticalNear,
+                fit_end_cells: treeVerticalFit,
+                far_end_cells: treeVerticalFar,
+                hysteresis_cells: clampNumber(
+                    treeVerticalLod.hysteresis_cells,
+                    defaults.trees.vertical_lod.hysteresis_cells,
+                    0,
+                    Math.max(0, treeVerticalSmallestGap * 0.49),
+                ),
+            },
             chunk_lod_enabled: true,
             near_chunks: treeNearChunks,
             mid_chunks: treeMidChunks,
@@ -471,7 +553,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
                 const value = (trees.species?.[item.id] ?? {}) as any;
                 const scaleMin = clampNumber(value.generation_scale_min, fallback.generation_scale_min, 0.01, 10);
                 return [item.id, {
-                    enabled: value.enabled !== false,
+                    enabled: value.enabled == null ? fallback.enabled : value.enabled !== false,
                     calibrated: value.calibrated === true,
                     target_height_m: clampNumber(value.target_height_m, fallback.target_height_m, 0.05, 300),
                     individual_scale: clampNumber(value.individual_scale, fallback.individual_scale, 0.01, 20),

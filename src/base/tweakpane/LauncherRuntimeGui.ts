@@ -582,7 +582,8 @@ export default class LauncherRuntimeGui {
         const target = folder.addInput(this._previewUi, "target", { label: "target B" });
         const timeline = folder.addInput(this._previewUi, "timeline", { label: "timeline" });
         const lastTiming = folder.addInput(this._previewUi, "lastTiming", { label: "last run" });
-        [state, adapter, source, target, timeline, lastTiming].forEach((input) => {
+        const error = folder.addInput(this._previewUi, "error", { label: "fallback / error" });
+        [state, adapter, source, target, timeline, lastTiming, error].forEach((input) => {
             input.disabled = true;
         });
         this._refreshables.push(
@@ -595,6 +596,7 @@ export default class LauncherRuntimeGui {
             target,
             timeline,
             lastTiming,
+            error,
         );
 
         addConfigDescriptionList({ folder, items: BASE_TRANSITION_PREVIEW_INFO });
@@ -612,6 +614,7 @@ export default class LauncherRuntimeGui {
                 { api: target, ...BASE_TRANSITION_PREVIEW_FIELDS.target },
                 { api: timeline, ...BASE_TRANSITION_PREVIEW_FIELDS.timeline },
                 { api: lastTiming, ...BASE_TRANSITION_PREVIEW_FIELDS.lastTiming },
+                { api: error, ...BASE_TRANSITION_PREVIEW_FIELDS.error },
             ],
         });
     }

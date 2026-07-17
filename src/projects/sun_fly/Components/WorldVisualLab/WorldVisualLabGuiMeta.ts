@@ -151,6 +151,31 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
 ];
 
+export const WORLD_VISUAL_LAB_TREE_SOURCE_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Источники деревьев",
+        "Оба источника используют один TreeChunkLodRenderer, одну density-карту и одну retained identity. SeedThree является opt-in baked asset provider.",
+        [
+            "SeedThree Off: нет manifest, GLB и texture запросов; загруженные provider-ресурсы освобождаются.",
+            "Auto связывает palette с текущим Morph biome; Density Map по-прежнему определяет лесные пятна.",
+            "Каталог показывает все upstream-файлы постранично и загружает миниатюры только открытой страницы.",
+            "WorldWind speed приходит из канонического consumer Trees; отдельного локального wind owner здесь нет.",
+        ],
+    ),
+];
+
+export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Вертикальный LOD",
+        "Качество surface-shell деревьев понижается при подъёме render-camera над sampled terrain, не создавая Y-чанки и не меняя XZ identity.",
+        [
+            "Near/Fit/Far/Off используют общий Schmitt hysteresis WorldTransition math.",
+            "Effective tier всегда выбирает более дешёвый из горизонтального и вертикального LOD.",
+            "Полёт по Y меняет GLTF tier, mixer и shadows, но не layout key и не density placement.",
+        ],
+    ),
+];
+
 export const WORLD_VISUAL_LAB_TREE_FADE_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Появление дерева",

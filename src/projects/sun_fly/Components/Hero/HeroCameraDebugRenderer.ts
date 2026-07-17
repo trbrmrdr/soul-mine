@@ -33,6 +33,7 @@ export type HeroCameraDebugState = {
     camera0: Vector3;
     camera1: Vector3;
     rayLiftCamera: Vector3 | null;
+    rayPullCamera: Vector3 | null;
     rayRawCamera: Vector3;
     camera2: Vector3;
     baseDesired: Vector3;
@@ -148,6 +149,7 @@ export class HeroCameraDebugRenderer {
         const camera0 = state.camera0;
         const camera1 = state.camera1;
         const rayLiftCamera = state.rayLiftCamera;
+        const rayPullCamera = state.rayPullCamera;
         const rayRawCamera = state.rayRawCamera;
         const camera2 = state.camera2;
         const baseDesired = state.baseDesired;
@@ -307,6 +309,10 @@ export class HeroCameraDebugRenderer {
             if (rayLiftCamera && this._channel(conf, "collision_lift")) {
                 this.group.add(this._debugFactory.makeSphere(rayLiftCamera, 0.0115, COLORS.camera.lifted));
                 this.group.add(this._debugFactory.makeLine(camera1, rayLiftCamera, COLORS.camera.lifted, 0.0035));
+            }
+            if (rayPullCamera && this._channel(conf, "collision_pull")) {
+                this.group.add(this._debugFactory.makeSphere(rayPullCamera, 0.0115, COLORS.camera.pulled));
+                this.group.add(this._debugFactory.makeLine(camera1, rayPullCamera, COLORS.camera.pulled, 0.0035));
             }
             if (
                 this._channel(conf, "collision_ray")

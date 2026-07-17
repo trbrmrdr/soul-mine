@@ -101,6 +101,23 @@
 - Character Motion и Space Field передают камере только фактический `CameraTargetFrame`; ни одна из этих систем не пишет focus/operator, а камера никогда не ограничивает transform или скорость героя;
 - сферы Focus/Operator Spring ограничивают только camera-lag. Выход персонажа за сферу ускоряет/ограничивает camera-point, но не возвращает персонажа внутрь.
 
+## 1.2.1 Debug Map travel
+
+`DebugMapDock` не является третьим владельцем движения. Его `Move`-жест только выдаёт
+временную XZ-дельту в кадровую точку сборки `SunFlyApp`.
+
+Жёсткий контракт:
+
+- `SunFlyApp` передаёт дельту в `HeroMotion` до `prepareFieldState` и `Hero.prepareFrame`;
+- `HeroMotion` использует те же `HERO_MOVE / WORLD_SCROLL`, surface sampling, contact, animation,
+  CameraTargetFrame и physics-substeps, что и обычное управление;
+- большая drag-дельта не становится однокадровым телепортом: она расходуется по
+  скорости текущего character profile и не превышает пространственный бюджет substeps;
+- UI не пишет в `posHero`, `fieldOffset`, Grass, chunks или camera transform напряму;
+- reset возвращает Hero в config spawn, обнуляет накопленный movement/runtime state и убирает
+  unwrapped travel-offset WorldField; production конфиги и автономные фазы среды не сбрасываются;
+- при pointer cancel, blur, pagehide и hidden-document временный input обязан нейтрализоваться.
+
 ## 1.3 Hero / air_capability: прыжок, планирование и полёт
 
 Воздушные возможности героя задаёт одно каноническое поле `air_capability`. Runtime не должен собирать режим из независимых `can_fly`, Flight Support и Altitude Hold.
@@ -135,13 +152,26 @@
 - Altitude Hold, запоминание высоты, legacy release/decay и post-jump settle не входят в канонический runtime;
 - удержание слоя поверхности остаётся ответственностью `Space field / Surface arcade response`, а не Glide.
 
+`Terrain Approach` является вложенным guidance-слоем Glide, а не новым contact solver:
+
+- он читает `WorldField` вперёд по относительному XZ-пути, но меняет только собственный вектор скорости Hero;
+- при будущем пересечении с clearance он заранее поворачивает self-velocity к касательной рельефа и сохраняет её длину; Cruise, Boost, gravity и drag остаются владельцами величины скорости;
+- набранная в пикировании вертикальная скорость может перейти в горизонтальное движение или подъём вдоль склона и в `GLIDE`, без создания дополнительной энергии;
+- planner не пишет позицию, grounded, contact, camera или surface response; окончательная непроницаемость остаётся у `ArcadeFlowResponse`;
+- выключенный `Terrain Approach` не сэмплирует прогноз и не меняет прежний Glide-path;
+- подробная приёмка и debug-каналы: `Components/Hero/HERO_TERRAIN_APPROACH_RULES.ru.md`.
+
 Правила `POWERED_FLIGHT`:
 
 - `Space` запускает takeoff, Air Lift или повторный подъём по состоянию `HeroMotion`;
 - `Ctrl/down` запускает dive/descent и near-ground landing assist, но не гасит cruise, boost, self forward speed или inertia;
 - `Camera control / mode` имеет один источник состояния во всех air-capability: `CAMERA_LEVEL` и `CAMERA_3D` используют yaw камеры, `FREE_ORBIT` полностью отвязывает горизонтальное направление героя от камеры; высоту от pitch `CAMERA_3D` добавляет только в `POWERED_FLIGHT`;
+- `Camera control / camera_3d_model` обязан оставаться явным rollback-контрактом: отсутствие поля в старом save означает `LEGACY`; `LEGACY` выполняет прежние horizontal + vertical формулы и читает прежние flat-поля без миграции в новую модель;
+- `DIRECTIONAL` является opt-in моделью: полный XYZ target имеет одну длину Cruise/Boost speed, а pitch только перераспределяет её между horizontal и Y; `neutral_pitch`, `pitch_deadzone`, `flight_pitch_range`, `pitch_curve` и `response_t` принадлежат только этой модели;
+- в `DIRECTIONAL` нейтральный forward является powered velocity target и может удерживать level flight; Jump/Air Lift/Dive/Ctrl имеют приоритет и на время своего импульса полностью блокируют directional vertical controller;
+- Hero Camera передаёт полный `viewForward` и семантические пределы orbit-pitch, но не владеет физикой: преобразование safe orbit range в независимый flight-pitch и итоговая скорость остаются в `HeroMotion`;
 - в `FREE_ORBIT` mouse/touch/right-stick продолжают вращать обычную Hero Camera вокруг focus, а WASD считаются в frame собственного heading героя; heading хранит `HeroMotion` и обновляет только из собственной сглаженной `_moveVelocity`, без camera yaw, visual pose, surface flow и environment; Spring Rig и collision остаются общими;
-- forward + camera pitch задаёт vertical target speed только в `CAMERA_3D`, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl;
+- forward + camera pitch задаёт vertical target только в `CAMERA_3D`, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl; в `LEGACY` это отдельная скорость, в `DIRECTIONAL` — Y-проекция единого XYZ target;
 - `Landing Assist` предугадывает и смягчает посадку по высоте/вертикали, но не является скрытым horizontal brake;
 - явная остановка живёт в `Shift+назад` / reverse brake и ограничивает скорость до нуля, без полёта назад;
 - посадочная анимация включается по prediction/contact условиям посадки, а не от самого факта удержания `Ctrl/down`.

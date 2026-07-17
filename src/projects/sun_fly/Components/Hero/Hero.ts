@@ -8,11 +8,13 @@ import { objV3Get } from "../../../../helper/ThreeHelper";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 import { FieldProfile } from "../../Physics/FieldSample";
+import type { ClosedSolidFieldSource } from "../../Physics/SurfaceFieldAdapter";
 import { BaseHero, createHeroLightDefaults, HERO_INPUT_ACTIONS } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
+import { HeroTerrainApproachDebugRenderer } from "./HeroTerrainApproachDebugRenderer";
 import type { HeroMotionGuiHandles } from "./HeroMotionGui";
 import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion, type HeroAutoMotionQuickPatch } from "./HeroAutoMotion";
@@ -87,6 +89,7 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
+    private readonly _terrainApproachDebug = new HeroTerrainApproachDebugRenderer();
     private _heroMotionHud: HeroMotionHud | null = null;
     private _touchControls: TouchControls | null = null;
     private _surfaceContactGuiFolder: FolderApi | null = null;
@@ -267,6 +270,7 @@ export class Hero extends BaseHero {
             this.helperBox.from,
             this.helperBox.to,
             this.helperBox.interaction,
+            this._terrainApproachDebug,
         );
 
         this._surfaceAlignRoot.name = "hero_surface_align_root";
@@ -362,6 +366,7 @@ export class Hero extends BaseHero {
         this._disposeLightQuickControlTarget?.();
         this._disposeLightQuickControlTarget = null;
         this._heroCamera.dispose();
+        this._terrainApproachDebug.dispose();
         this._heroModel.dispose();
         super.dispose();
     }
@@ -1123,6 +1128,10 @@ export class Hero extends BaseHero {
         this._heroCamera.setDebugPreviewEnabled(enabled);
     }
 
+    setClosedSolidFieldSource(source: ClosedSolidFieldSource | null) {
+        this._heroMotion.setClosedSolidFieldSource(source);
+    }
+
     prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {
         this._heroModel.update(delta);
         this._touchControls?.update(delta);
@@ -1167,6 +1176,10 @@ export class Hero extends BaseHero {
             morphMesh,
             delta,
         });
+        this._terrainApproachDebug.update(
+            this._heroMotion.getTerrainApproachDebugState(),
+            this.confHero.debug,
+        );
 
         const modelPose = this._heroMotion.modelPose;
         this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);

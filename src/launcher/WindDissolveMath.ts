@@ -21,10 +21,10 @@ export const WIND_DISSOLVE_DEFAULTS: Readonly<WindDissolveConfig> = Object.freez
     lifetimeMs: 1400,
     speed: 1,
     directionDeg: 12,
-    noiseScale: 4.5,
+    noiseScale: 3.2,
     turbulence: 0.72,
-    smear: 0.08,
-    edgeSoftness: 0.045,
+    smear: 0.18,
+    edgeSoftness: 0.12,
     color: "#dff9ff",
 });
 

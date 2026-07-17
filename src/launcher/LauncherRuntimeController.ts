@@ -131,7 +131,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
             getConfig: () => this._config,
             onAdapterStatusChange: (status, reason = null) => {
                 this._snapshot.preview.adapterStatus = status;
-                if (status === "FALLBACK" && reason) this._snapshot.preview.error = reason;
+                this._snapshot.preview.error = status === "FALLBACK" && reason ? reason : null;
                 this._emit();
             },
         });
@@ -492,6 +492,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
     dispose() {
         if (this._disposed) return;
         this._disposed = true;
+        document.documentElement.dataset.soulmineLauncherRuntime = "disposed";
         this._shellEvents?.close();
         this._shellEvents = null;
         if (this._bundleMonitorTimer != null) window.clearInterval(this._bundleMonitorTimer);
@@ -557,10 +558,8 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
             if (token !== this._previewToken) return false;
             this._snapshot.preview.adapterStatus = this._transition.adapterStatus;
             this._snapshot.preview.lastTiming = `${Math.round(this._now() - startedAt)} ms · ${result.effect}`;
-            this._snapshot.preview.state = target ? "captured-b" : "captured-a";
+            this._snapshot.preview.state = "tuning";
             this._setTransitionState("tuning");
-            this._snapshot.transition.state = "idle";
-            this._emit();
             return true;
         } catch (error) {
             if (token === this._previewToken) this._setPreviewError(this._errorMessage(error));
@@ -718,6 +717,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
             console.warn("[LauncherRuntime] Найден второй runtime port; используется новый owner оболочки.");
         }
         window.__SOULMINE_LAUNCHER_RUNTIME_V1__ = this;
+        document.documentElement.dataset.soulmineLauncherRuntime = "ready-v2";
     }
 
     private _emit() {

@@ -25,6 +25,8 @@ import {
     HERO_FIELD_NEAR_FIELD_LEGACY_INFO,
     HERO_MOTION_GLIDE_INFO,
     HERO_MOTION_GLIDE_MONITORS,
+    HERO_MOTION_TERRAIN_APPROACH_INFO,
+    HERO_MOTION_TERRAIN_APPROACH_MONITORS,
     HERO_MOTION_AIR_LIFT_INFO,
     HERO_MOTION_AIR_LIFT_MONITORS,
     HERO_MOTION_AUTOMATIC_LANDING_INFO,
@@ -73,6 +75,7 @@ import {
     HERO_JUMP_DEBUG_LEGEND,
     HERO_MOTION_DEBUG_LEGEND,
     HERO_START_DEBUG_LEGEND,
+    HERO_TERRAIN_APPROACH_DEBUG_LEGEND,
 } from "./HeroDebugGuiMeta";
 import { createHeroMotionDefaultConfig } from "./HeroMotionConfig";
 import { HeroMotionConfig } from "./HeroMotionTypes";
@@ -111,7 +114,8 @@ export type HeroMotionGuiHandles = {
     automaticLandingFolder: FolderApi;
     cameraControlFolder: FolderApi;
     cameraControlModeBinding: { element: HTMLElement };
-    cameraControlVerticalBindings: Array<{ disabled: boolean }>;
+    cameraControlLegacyFolder: FolderApi;
+    cameraControlDirectionalFolder: FolderApi;
     reverseBrakeFolder: FolderApi;
     proceduralPoseFolder: FolderApi;
     headingBankFolder: FolderApi;
@@ -199,6 +203,25 @@ export function initHeroMotionGui({
             },
         };
     });
+    const terrainApproachDebugLegend = HERO_TERRAIN_APPROACH_DEBUG_LEGEND.map((item): DebugLegendItem => {
+        const channelKey = item.id === "free_path"
+            ? "free_path"
+            : item.id === "surface"
+                ? "surface"
+                : item.id === "radius"
+                    ? "radius"
+                    : "planned_path";
+        return {
+            ...item,
+            channel: {
+                isEnabled: () => conf.debug.motion_terrain_approach_channels[channelKey] !== false,
+                setEnabled: (enabled) => {
+                    conf.debug.motion_terrain_approach_channels[channelKey] = enabled;
+                    onChange();
+                },
+            },
+        };
+    });
 
     addConfigDescriptionList({
         folder: motionFolder,
@@ -276,24 +299,75 @@ export function initHeroMotionGui({
             "Free orbit": "FREE_ORBIT",
         },
     }).on("change", onChange);
-    const cameraControlDeadzoneBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
+    cameraControlFolder.addInput(conf.motion.control, "camera_3d_model", {
+        label: "camera_3d_model",
+        options: {
+            "Legacy": "LEGACY",
+            "Directional": "DIRECTIONAL",
+        },
+    }).on("change", onChange);
+
+    const cameraControlLegacyFolder = cameraControlFolder.addFolder({
+        title: "Legacy Camera 3D",
+        expanded: false,
+    });
+    cameraControlLegacyFolder.addInput(conf.motion.control, "vertical_deadzone", {
         label: "deadzone",
         min: 0,
         max: 0.95,
         step: 0.001,
     }).on("change", onChange);
-    const cameraControlVerticalPowerBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_power", {
+    cameraControlLegacyFolder.addInput(conf.motion.control, "vertical_power", {
         label: "vertical_speed",
         min: 0,
         max: 5,
         step: 0.001,
     }).on("change", onChange);
-    const cameraControlVerticalTimeBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
+    cameraControlLegacyFolder.addInput(conf.motion.control, "vertical_t", {
         label: "response_t",
         min: 0.001,
         max: 2,
         step: 0.001,
     }).on("change", onChange);
+
+    const cameraControlDirectionalFolder = cameraControlFolder.addFolder({
+        title: "Directional Camera 3D",
+        expanded: true,
+    });
+    const directional = conf.motion.control.directional;
+    cameraControlDirectionalFolder.addInput(directional, "neutral_pitch", {
+        label: "neutral_pitch",
+        min: -Math.PI * 0.5,
+        max: Math.PI * 0.5,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlDirectionalFolder.addInput(directional, "pitch_deadzone", {
+        label: "pitch_deadzone",
+        min: 0,
+        max: Math.PI * 0.5,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlDirectionalFolder.addInput(directional, "flight_pitch_range", {
+        label: "flight_pitch",
+        min: -Math.PI * 0.5,
+        max: Math.PI * 0.5,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlDirectionalFolder.addInput(directional, "response_t", {
+        label: "response_t",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
+    const cameraDirectionalCurveControl = addCustomBezierControl({
+        folder: cameraControlDirectionalFolder,
+        model: directional as unknown as Record<string, any>,
+        curveKey: "pitch_curve",
+        presetKey: "pitch_curve_preset",
+        labelPreset: "pitch_curve",
+        labelCurve: "pitch_curve4",
+        onChange,
+    });
     addConfigDescriptionList({
         folder: cameraControlFolder,
         expanded: false,
@@ -307,7 +381,7 @@ export function initHeroMotionGui({
         () => createHeroMotionDefaultConfig().motion.control as unknown as Record<string, any>,
         "Reset Camera control",
     );
-    const motionCurveControls: CustomBezierControl[] = [];
+    const motionCurveControls: CustomBezierControl[] = [cameraDirectionalCurveControl];
     const flightCycleFolder = motionFolder.addFolder({
         title: "Air movement phases",
         expanded: true,
@@ -480,6 +554,55 @@ export function initHeroMotionGui({
         max: 4,
         step: 0.001,
     }).on("change", onChange);
+    const terrainApproachFolder = glideFolder.addFolder({
+        title: "Terrain Approach",
+        expanded: true,
+    });
+    addConfigEnableBinding({
+        folder: terrainApproachFolder,
+        model: conf.motion.glide.terrain_approach as unknown as Record<string, any>,
+        key: "enable",
+        onChange,
+        tooltip: "Terrain Approach",
+    });
+    addConfigDebugToggle({
+        folder: terrainApproachFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "motion_terrain_approach",
+        title: "D",
+        tooltip: "Terrain Approach trajectory exercise",
+        legend: terrainApproachDebugLegend,
+        onChange: (enabled) => {
+            if (enabled) conf.debug.motion = true;
+            onChange();
+        },
+    });
+    terrainApproachFolder.addInput(conf.motion.glide.terrain_approach, "clearance_h", {
+        label: "clearance_h",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    }).on("change", onChange);
+    terrainApproachFolder.addInput(conf.motion.glide.terrain_approach, "curve_strength", {
+        label: "curve_strength",
+        min: 0.1,
+        max: 100,
+        step: 0.1,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: terrainApproachFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: HERO_MOTION_TERRAIN_APPROACH_MONITORS,
+        items: HERO_MOTION_TERRAIN_APPROACH_INFO,
+        lazyMonitors: true,
+    });
+    addReset(
+        terrainApproachFolder,
+        conf.motion.glide.terrain_approach as unknown as Record<string, any>,
+        () => createHeroMotionDefaultConfig().motion.glide.terrain_approach as unknown as Record<string, any>,
+        "Reset Terrain Approach",
+    );
     addConfigDescriptionList({
         folder: glideFolder,
         expanded: false,
@@ -1032,11 +1155,8 @@ export function initHeroMotionGui({
         automaticLandingFolder,
         cameraControlFolder,
         cameraControlModeBinding,
-        cameraControlVerticalBindings: [
-            cameraControlDeadzoneBinding,
-            cameraControlVerticalPowerBinding,
-            cameraControlVerticalTimeBinding,
-        ],
+        cameraControlLegacyFolder,
+        cameraControlDirectionalFolder,
         reverseBrakeFolder: proceduralPoseGui.reverseBrakeFolder,
         proceduralPoseFolder: proceduralPoseGui.poseFolder,
         headingBankFolder: proceduralPoseGui.headingBankFolder,

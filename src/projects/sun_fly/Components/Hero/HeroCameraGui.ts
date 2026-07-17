@@ -7,7 +7,6 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
-    addMonitorList,
     CustomBezierControl,
     type DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -21,8 +20,6 @@ import {
     HeroCameraPresetId,
 } from "./HeroCameraPreset";
 import {
-    HERO_CAMERA_COLLISION_DIAG_INFO,
-    HERO_CAMERA_COLLISION_DIAG_MONITORS,
     HERO_CAMERA_ACTOR_EXCLUSION_INFO,
     HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
     HERO_CAMERA_DEBUG_COLLISION_LEGEND,
@@ -32,7 +29,6 @@ import {
     HERO_CAMERA_DEBUG_RIDER_LEGEND,
     HERO_CAMERA_DEBUG_ROOT_LEGEND,
     HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
-    HERO_CAMERA_COLLISION_MONITORS,
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOCUS_GRIP_INFO,
     HERO_CAMERA_FOCUS_MONITORS,
@@ -76,7 +72,6 @@ export type HeroCameraGuiHandles = {
     previewBinding: { element: HTMLElement };
     followFolder: FolderApi;
     collisionFolder: FolderApi;
-    collisionDiagFolder: FolderApi;
     riderSoftCurveControl: CustomBezierControl;
     focusVerticalCurveControl: CustomBezierControl;
     jumpReturnCurveControl: CustomBezierControl;
@@ -94,9 +89,6 @@ export function initHeroCameraGui({
     focusDebug,
     jumpCameraDebug,
     jumpSignalDebug,
-    collisionDebug,
-    collisionDiag,
-    actorExclusionDebug,
     onCameraChange,
     onCameraFold,
     onPresetSelect,
@@ -115,9 +107,6 @@ export function initHeroCameraGui({
     focusDebug: Record<string, number>;
     jumpCameraDebug: Record<string, number>;
     jumpSignalDebug: Record<string, number>;
-    collisionDebug: Record<string, number>;
-    collisionDiag: Record<string, number>;
-    actorExclusionDebug: Record<string, number>;
     onCameraChange: () => void;
     onCameraFold: () => void;
     onPresetSelect: (id: HeroCameraPresetId) => void;
@@ -866,13 +855,19 @@ export function initHeroCameraGui({
     });
     cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
     cameraCollisionFolder.addInput(conf.collision, "strategy", {
-        label: "legacy_strategy",
+        label: "strategy",
         options: {
-            RIDER_HYBRID: "RIDER_HYBRID",
-            PULL_IN: "PULL_IN",
-            LEGACY_LIFT: "LEGACY_LIFT",
+            "Rider hybrid": "RIDER_HYBRID",
+            "Pull in": "PULL_IN",
+            "Legacy lift": "LEGACY_LIFT",
         },
     }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: cameraCollisionFolder,
+        title: "Surface query",
+        accent: COLORS.collision.raySafe,
+        tooltip: "Heightfield endpoint and socket-to-camera arm checks",
+    });
     cameraCollisionFolder.addInput(conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
     cameraCollisionFolder.addInput(conf.collision, "ray_enable", { label: "arm sweep" }).on("change", onCameraChange);
     cameraCollisionFolder.addInput(conf.collision, "margin", {
@@ -882,6 +877,18 @@ export function initHeroCameraGui({
     cameraCollisionFolder.addInput(conf.collision, "raySamples", {
         label: "arm samples",
         min: 2, max: 64, step: 1
+    }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: cameraCollisionFolder,
+        title: "Response",
+        accent: COLORS.camera.safe,
+        tooltip: "Collision release without changing the requested orbit",
+    });
+    cameraCollisionFolder.addInput(conf.collision, "pull_out_t", {
+        label: "pull_out_t",
+        min: 0,
+        max: 3,
+        step: 0.001,
     }).on("change", onCameraChange);
 
     const actorExclusionFolder = cameraCollisionFolder.addFolder({
@@ -929,15 +936,6 @@ export function initHeroCameraGui({
         folder: actorExclusionFolder,
         expanded: false,
         items: HERO_CAMERA_ACTOR_EXCLUSION_INFO,
-        model: actorExclusionDebug,
-        monitors: [
-            { key: "center_x", label: "center_x", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "center_y", label: "center_y", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "center_z", label: "center_z", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "radius_xz", label: "radius_xz", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "radius_y", label: "radius_y", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "constrained", label: "constrained", format: (v: number) => Number(v || 0).toFixed(0) },
-        ],
     });
     addConfigDebugToggle({
         folder: actorExclusionFolder,
@@ -949,24 +947,24 @@ export function initHeroCameraGui({
         onChange: onCameraChange,
     });
 
-    const collisionDebugFolder = cameraCollisionFolder.addFolder({
-        title: "Debug",
-        expanded: false,
+    addLabeledSectionBlade({
+        folder: cameraCollisionFolder,
+        title: "World debug",
+        accent: COLORS.camera.constrained,
+        tooltip: "Collision stages rendered in the scene; no numeric GUI diagnostics",
     });
-    collisionDebugFolder.addInput(conf.collision, "debug_draw_mode", {
+    cameraCollisionFolder.addInput(conf.collision, "debug_draw_mode", {
         label: "debug_draw",
         options: {
-            PANEL_ONLY: "PANEL_ONLY",
-            WORLD_WHEN_CAMERA_OFF: "WORLD_WHEN_CAMERA_OFF",
-            WORLD_ALWAYS: "WORLD_ALWAYS",
+            Off: "PANEL_ONLY",
+            "Camera off": "WORLD_WHEN_CAMERA_OFF",
+            Always: "WORLD_ALWAYS",
         },
     }).on("change", onCameraChange);
     addConfigDescriptionList({
         folder: cameraCollisionFolder,
         expanded: false,
         items: HERO_CAMERA_COLLISION_INFO,
-        model: collisionDebug,
-        monitors: HERO_CAMERA_COLLISION_MONITORS,
     });
     addConfigDebugToggle({
         folder: cameraCollisionFolder,
@@ -976,29 +974,6 @@ export function initHeroCameraGui({
         tooltip: "Camera collision debug",
         legend: bindDebugLegend(HERO_CAMERA_DEBUG_COLLISION_LEGEND),
         onChange: onCameraChange,
-    });
-
-    const collisionDiagFolder = collisionDebugFolder.addFolder({
-        title: "Diagnostics",
-        expanded: false,
-    });
-    collisionDiagFolder.addInput(conf.collision, "diag_enable", { label: "enable" }).on("change", onCameraChange);
-    collisionDiagFolder.addInput(conf.collision, "diag_log", { label: "log" }).on("change", onCameraChange);
-    collisionDiagFolder.addInput(conf.collision, "diag_threshold", {
-        label: "threshold",
-        min: 0.001,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: collisionDiagFolder,
-        expanded: false,
-        items: HERO_CAMERA_COLLISION_DIAG_INFO,
-    });
-    addMonitorList({
-        folder: collisionDiagFolder,
-        model: collisionDiag,
-        items: HERO_CAMERA_COLLISION_DIAG_MONITORS,
     });
 
     // ── Legacy Advanced: вытесненные слои, живы только для legacy-пути ───
@@ -1232,12 +1207,6 @@ export function initHeroCameraGui({
         title: "Legacy collision",
         expanded: false,
     });
-    legacyAdoptFolder.addInput(conf.collision, "pull_out_t", {
-        label: "pull_out_t",
-        min: 0,
-        max: 3,
-        step: 0.001,
-    }).on("change", onCameraChange);
     legacyAdoptFolder.addInput(conf.collision, "collision_response_t", {
         label: "response_t",
         min: 0,
@@ -1273,7 +1242,6 @@ export function initHeroCameraGui({
         previewBinding,
         followFolder: springArmFolder,
         collisionFolder: cameraCollisionFolder,
-        collisionDiagFolder,
         riderSoftCurveControl,
         focusVerticalCurveControl,
         jumpReturnCurveControl,

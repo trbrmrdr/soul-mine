@@ -16,6 +16,7 @@ import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
 } from "../QuickControls/SunFlyQuickControlNavigation";
+import type { SunFlyQuickControlTargetId } from "../QuickControls/SunFlyQuickControlNavigation";
 
 export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
@@ -150,6 +151,32 @@ export function initChunkControlPanel({
     if (grass) {
         const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
         grass.addChunkLayoutGui(layout);
+        const grassControl = grass.getChunkLayerControl();
+        const registerGrassLayoutTarget = (
+            id: SunFlyQuickControlTargetId,
+            fieldId: string,
+        ) => {
+            const mounted = grassControl.getMountedFieldTarget(fieldId, layout);
+            if (!mounted) return;
+            registerTarget(id, {
+                root: folder,
+                ancestors: [folder, layout, ...mounted.ancestors],
+                pages: [grassPage],
+                target: mounted.binding,
+            });
+        };
+        registerGrassLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandEnabled,
+            "island_grass_enabled",
+        );
+        registerGrassLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandDensity,
+            "island_density_scale",
+        );
+        registerGrassLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksGrassIslandMaxInstances,
+            "island_max_instances",
+        );
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass, {
             root: folder,
             ancestors: [folder, layout],
@@ -230,19 +257,54 @@ export function initChunkControlPanel({
     if (islandField) {
         const layout = islandsPage.addFolder({ title: "Island Layout", expanded: true });
         islandField.addChunkLayoutGui(layout);
-        const chunkTargetIds = [
-            SUNFLY_QUICK_CONTROL_TARGETS.chunksIslands,
-            SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow,
-            SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow,
-            SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow,
-            SUNFLY_QUICK_CONTROL_TARGETS.islandDebug,
-        ] as const;
-        chunkTargetIds.forEach((id) => registerTarget(id, {
+        const islandControl = islandField.getChunkLayerControl();
+        const registerIslandLayoutTarget = (
+            id: SunFlyQuickControlTargetId,
+            mounted: ReturnType<typeof islandControl.getMountedFieldTarget>,
+        ) => {
+            if (!mounted) return;
+            registerTarget(id, {
+                root: folder,
+                ancestors: [folder, layout, ...mounted.ancestors],
+                pages: [islandsPage],
+                target: mounted.binding,
+            });
+        };
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksIslands, {
             root: folder,
             ancestors: [folder, layout],
             pages: [islandsPage],
             target: layout,
-        }));
+        });
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandDebug, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [islandsPage],
+            target: layout,
+        });
+        registerIslandLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandNearWindow,
+            islandControl.getMountedWindowTarget("near", layout),
+        );
+        registerIslandLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandMidWindow,
+            islandControl.getMountedWindowTarget("mid", layout),
+        );
+        registerIslandLayoutTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandFarWindow,
+            islandControl.getMountedWindowTarget("far", layout),
+        );
+        [
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandType, "island_type"],
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandDensity, "density"],
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSpacing, "spacing_cells"],
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandRecordBudget, "max_records"],
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSmoothStreaming, "transition_enabled"],
+            [SUNFLY_QUICK_CONTROL_TARGETS.chunksIslandSolid, "physics_enabled"],
+        ].forEach(([id, fieldId]) => registerIslandLayoutTarget(
+            id as SunFlyQuickControlTargetId,
+            islandControl.getMountedFieldTarget(fieldId, layout),
+        ));
         linkObjectToChunkPage({
             chunksRoot: folder,
             page: islandsPage,

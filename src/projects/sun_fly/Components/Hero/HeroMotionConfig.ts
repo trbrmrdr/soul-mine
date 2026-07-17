@@ -13,6 +13,7 @@ import type { ArcadeFlowParticipation } from "../../Physics/ArcadeFlowResponse";
 import {
     FieldControllerMode,
     HeroAirCapability,
+    HeroCamera3DModel,
     HeroFlightControlMode,
     HeroMotionConfig,
     HeroMotionRange,
@@ -54,6 +55,10 @@ export function normalizeHeroFlightControlMode(
     return legacyCameraVerticalEnabled ? "CAMERA_3D" : "CAMERA_LEVEL";
 }
 
+export function normalizeHeroCamera3DModel(value: unknown): HeroCamera3DModel {
+    return value === "DIRECTIONAL" ? "DIRECTIONAL" : "LEGACY";
+}
+
 export function normalizeHeroPoseHeadingMode(value: unknown): HeroPoseHeadingMode {
     return value === "MOTION_SYNC" ? "MOTION_SYNC" : "INTENT";
 }
@@ -75,6 +80,13 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             },
             motion_dive: true,
             motion_glide: true,
+            motion_terrain_approach: false,
+            motion_terrain_approach_channels: {
+                free_path: true,
+                planned_path: true,
+                surface: true,
+                radius: true,
+            },
             interaction: false,
         },
         air_capability: "GLIDE",
@@ -102,9 +114,23 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 support_k: 0.55,
                 speed_range: { min: 0.18, max: 0.34 },
                 vertical_damping_t: 0.22,
+                terrain_approach: {
+                    enable: true,
+                    clearance_h: 0.25,
+                    curve_strength: 18,
+                },
             },
             control: {
                 mode: "CAMERA_LEVEL",
+                camera_3d_model: "LEGACY",
+                directional: {
+                    neutral_pitch: 0,
+                    pitch_deadzone: 0.04,
+                    flight_pitch_range: { min: -1.4, max: 1.4 },
+                    response_t: 0.18,
+                    pitch_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                    pitch_curve_preset: "ease_in_out",
+                },
                 vertical_deadzone: 0.18,
                 vertical_power: 0.75,
                 view_forward_k: 1,
@@ -327,6 +353,27 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (motionGlideDebug != null) {
             conf.debug.motion_glide = motionGlideDebug !== false;
         }
+        if (source.debug.motion_terrain_approach != null) {
+            conf.debug.motion_terrain_approach = source.debug.motion_terrain_approach === true;
+        }
+        if (
+            source.debug.motion_terrain_approach_channels
+            && typeof source.debug.motion_terrain_approach_channels === "object"
+        ) {
+            const channels = source.debug.motion_terrain_approach_channels;
+            if (channels.free_path != null) {
+                conf.debug.motion_terrain_approach_channels.free_path = channels.free_path !== false;
+            }
+            if (channels.planned_path != null) {
+                conf.debug.motion_terrain_approach_channels.planned_path = channels.planned_path !== false;
+            }
+            if (channels.surface != null) {
+                conf.debug.motion_terrain_approach_channels.surface = channels.surface !== false;
+            }
+            if (channels.radius != null) {
+                conf.debug.motion_terrain_approach_channels.radius = channels.radius !== false;
+            }
+        }
         if (source.debug.interaction != null) {
             conf.debug.interaction = source.debug.interaction === true;
         }
@@ -382,6 +429,18 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (glide.vertical_damping_t != null) {
                 conf.motion.glide.vertical_damping_t = Number(glide.vertical_damping_t);
             }
+            if (glide.terrain_approach && typeof glide.terrain_approach === "object") {
+                const approach = glide.terrain_approach;
+                if (approach.enable != null) {
+                    conf.motion.glide.terrain_approach.enable = approach.enable === true;
+                }
+                if (approach.clearance_h != null) {
+                    conf.motion.glide.terrain_approach.clearance_h = Number(approach.clearance_h);
+                }
+                if (approach.curve_strength != null) {
+                    conf.motion.glide.terrain_approach.curve_strength = Number(approach.curve_strength);
+                }
+            }
         } else if (motion.air_support && typeof motion.air_support === "object") {
             // Legacy migration: speed lift always used idle_speed..cruise.max_speed;
             // old speed_min/speed_full belonged only to the removed altitude memory.
@@ -404,6 +463,46 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
                     control.mode,
                     control.camera_vertical_enable === true,
                 );
+            }
+            if (control.camera_3d_model != null) {
+                conf.motion.control.camera_3d_model = normalizeHeroCamera3DModel(control.camera_3d_model);
+            }
+            if (control.directional && typeof control.directional === "object") {
+                const directional = control.directional;
+                if (directional.neutral_pitch != null) {
+                    conf.motion.control.directional.neutral_pitch = Number(directional.neutral_pitch);
+                }
+                if (directional.pitch_deadzone != null) {
+                    conf.motion.control.directional.pitch_deadzone = Number(directional.pitch_deadzone);
+                }
+                if (directional.flight_pitch_range != null) {
+                    applyRangeSource(
+                        conf.motion.control.directional.flight_pitch_range,
+                        directional.flight_pitch_range,
+                    );
+                }
+                if (directional.response_t != null) {
+                    conf.motion.control.directional.response_t = Number(directional.response_t);
+                }
+                if (directional.pitch_curve != null) {
+                    conf.motion.control.directional.pitch_curve = curveFromUnknown(
+                        directional.pitch_curve,
+                        conf.motion.control.directional.pitch_curve,
+                    );
+                    if (directional.pitch_curve_preset == null) {
+                        conf.motion.control.directional.pitch_curve_preset = "custom";
+                    }
+                }
+                if (directional.pitch_curve_preset != null) {
+                    conf.motion.control.directional.pitch_curve_preset = normalizePreset(
+                        directional.pitch_curve_preset,
+                    );
+                    if (conf.motion.control.directional.pitch_curve_preset !== "custom") {
+                        conf.motion.control.directional.pitch_curve = cloneCurve(
+                            CURVE_PRESETS[conf.motion.control.directional.pitch_curve_preset],
+                        );
+                    }
+                }
             }
             if (control.vertical_deadzone != null) conf.motion.control.vertical_deadzone = Number(control.vertical_deadzone);
             if (control.vertical_power != null) conf.motion.control.vertical_power = Number(control.vertical_power);
@@ -905,6 +1004,13 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         },
         motion_dive: true,
         motion_glide: true,
+        motion_terrain_approach: false,
+        motion_terrain_approach_channels: {
+            free_path: true,
+            planned_path: true,
+            surface: true,
+            radius: true,
+        },
         interaction: false,
     };
     conf.debug.motion = conf.debug.motion === true;
@@ -920,6 +1026,17 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.debug.motion_jump_channels.jump_camera = conf.debug.motion_jump_channels.jump_camera !== false;
     conf.debug.motion_dive = conf.debug.motion_dive !== false;
     conf.debug.motion_glide = conf.debug.motion_glide !== false;
+    conf.debug.motion_terrain_approach = conf.debug.motion_terrain_approach === true;
+    conf.debug.motion_terrain_approach_channels = conf.debug.motion_terrain_approach_channels ?? {
+        free_path: true,
+        planned_path: true,
+        surface: true,
+        radius: true,
+    };
+    conf.debug.motion_terrain_approach_channels.free_path = conf.debug.motion_terrain_approach_channels.free_path !== false;
+    conf.debug.motion_terrain_approach_channels.planned_path = conf.debug.motion_terrain_approach_channels.planned_path !== false;
+    conf.debug.motion_terrain_approach_channels.surface = conf.debug.motion_terrain_approach_channels.surface !== false;
+    conf.debug.motion_terrain_approach_channels.radius = conf.debug.motion_terrain_approach_channels.radius !== false;
     conf.debug.interaction = conf.debug.interaction === true;
     conf.air_capability = normalizeHeroAirCapability(conf.air_capability);
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
@@ -954,8 +1071,53 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         0.01,
         readNumber(conf.motion.glide.vertical_damping_t, 0.22),
     );
-    conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
+    const terrainApproachDefaults = createHeroMotionDefaultConfig().motion.glide.terrain_approach;
+    conf.motion.glide.terrain_approach = conf.motion.glide.terrain_approach ?? terrainApproachDefaults;
+    conf.motion.glide.terrain_approach.enable = conf.motion.glide.terrain_approach.enable !== false;
+    conf.motion.glide.terrain_approach.clearance_h = Math.max(
+        0,
+        readNumber(conf.motion.glide.terrain_approach.clearance_h, terrainApproachDefaults.clearance_h),
+    );
+    conf.motion.glide.terrain_approach.curve_strength = Math.max(
+        0.001,
+        readNumber(conf.motion.glide.terrain_approach.curve_strength, terrainApproachDefaults.curve_strength),
+    );
+    const controlDefaults = createHeroMotionDefaultConfig().motion.control;
+    conf.motion.control = conf.motion.control ?? controlDefaults;
     conf.motion.control.mode = normalizeHeroFlightControlMode(conf.motion.control.mode);
+    conf.motion.control.camera_3d_model = normalizeHeroCamera3DModel(conf.motion.control.camera_3d_model);
+    conf.motion.control.directional = conf.motion.control.directional ?? controlDefaults.directional;
+    const directional = conf.motion.control.directional;
+    const pitchLimit = Math.PI * 0.5 - 0.001;
+    directional.neutral_pitch = Math.max(
+        -pitchLimit,
+        Math.min(pitchLimit, readNumber(directional.neutral_pitch, controlDefaults.directional.neutral_pitch)),
+    );
+    directional.pitch_deadzone = Math.max(
+        0,
+        Math.min(pitchLimit, readNumber(directional.pitch_deadzone, controlDefaults.directional.pitch_deadzone)),
+    );
+    directional.flight_pitch_range = directional.flight_pitch_range
+        ?? { ...controlDefaults.directional.flight_pitch_range };
+    const flightPitchRange = normalizeRange(
+        directional.flight_pitch_range,
+        controlDefaults.directional.flight_pitch_range.min,
+        controlDefaults.directional.flight_pitch_range.max,
+        -pitchLimit,
+        pitchLimit,
+    );
+    directional.flight_pitch_range.min = Math.min(0, flightPitchRange.min);
+    directional.flight_pitch_range.max = Math.max(0, flightPitchRange.max);
+    directional.response_t = Math.max(
+        0.001,
+        readNumber(directional.response_t, controlDefaults.directional.response_t),
+    );
+    normalizeCurveConfig(
+        directional as unknown as Record<string, any>,
+        "pitch_curve",
+        "pitch_curve_preset",
+        CURVE_PRESETS.ease_in_out,
+    );
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
     conf.motion.control.vertical_power = Math.max(0, readNumber(conf.motion.control.vertical_power, 0.75));
     conf.motion.control.view_forward_k = Math.max(0, readNumber(conf.motion.control.view_forward_k, 1));

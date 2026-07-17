@@ -37,7 +37,10 @@ export class LauncherSceneTransition {
         this._wind = new WindDissolveEffect({
             className: "project-switch-wind-dissolve",
             zIndex: 19,
-            maxDpr: 1.25,
+            // The snapshot is already capped by sceneTransition.maxDpr and
+            // snapshotScale. Keep the compositor ceiling high enough so a
+            // user-selected maxDpr is not silently clamped a second time.
+            maxDpr: 3,
         });
     }
 

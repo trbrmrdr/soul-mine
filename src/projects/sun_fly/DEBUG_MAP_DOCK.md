@@ -141,8 +141,17 @@ owner-флаг означает выключенную карту, а не ош�
 
 - Все world-xz карты используют единый field-space center/span и `fieldToMap`. Cloud
   State получает тот же center/span через GPU UV-window; отдельного масштаба у него нет.
-- Нижний scaler меняет `world_zoom` для всех world-xz карт. `follow_target` выбирает
-  центр `Hero / Camera / World`; физический span подписан в chunks и world units.
+- Нижний scaler, `+ / -`, wheel и touch-pinch меняют один `world_zoom` для всех
+  world-xz карт. `follow_target` выбирает центр `Hero / Camera / World / Free`;
+  физический span подписан в chunks и world units. Максимальное приближение
+  ограничено динамическим span размера текущего персонажа, а не константой Bird.
+- В режиме `Map` drag меняет только field-space center и автоматически переводит follow в
+  `Free`. `◎` возвращает прежний follow target; drag не пишет в WorldField и Hero.
+- В режиме `Move` Dock выдаёт однокадровую XZ-дельту, но не меняет transform. `SunFlyApp`
+  передаёт её в `HeroMotion`, а тот исполняет команду через обычную симуляцию как
+  `HERO_MOVE` или `WORLD_SCROLL`. Большая drag-дельта остаётся целью и расходуется с лимитом
+  скорости текущего персонажа и бюджетом physics-substeps, поэтом не телепортируется сквозь рельеф.
+- `↺` сбрасывает Hero в config spawn и обнуляет travel-offset WorldField, не сбрасывая автономную фазу среды.
 - Центр viewport обновляется каждый кадр с небольшой dead zone и плавным follow.
   Тяжёлые samplers продолжают работать на `update_hz`: CPU-карта рисуется в overscan
   cache, а видимое окно между sampling-шагами только дешёво сдвигает/crop-ит cache.
@@ -155,3 +164,14 @@ owner-флаг означает выключенную карту, а не ош�
   выключенном owner-флаге или недоступном источнике.
 - Debug Map не участвует в production physics и не имеет per-frame polling Tweakpane.
   Каждый кадр разрешены только дешёвые viewport/crop/decorations для плавного движения.
+
+## Контракт будущих 2.5D и 3D видов
+
+- Текущий production-viewport остаётся `top-xz`. Боковые виды добавляются как явные
+  проекции `profile-xy` и `profile-zy`, а не как изменение знаков в текущей XZ-математике.
+- Provider объявляет поддерживаемые проекции и height/slice contract. Если production-данных для
+  профиля нет, Dock показывает unavailable reason; он не строит фиктивную 3D-карту.
+- Hero, Camera, chunk bounds, Sun, cloud/wind samples и другие anchors проецируются одним
+  общим projector API; каждый owner не пишет собственную версию мировых осей.
+- Полноценный 3D-preview должен использовать viewport/scissor основного `WebGLRenderer`, ту же scene
+  и тот же render loop. Второй renderer, canvas, WebGL context или `requestAnimationFrame` для Debug Map запрещены.

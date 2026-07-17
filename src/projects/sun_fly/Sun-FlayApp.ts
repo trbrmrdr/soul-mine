@@ -66,6 +66,10 @@ import {
 	type DevelopmentCameraActor,
 } from '../../base/camera/DevelopmentCameraController';
 import { registerSunFlyPresetAdapters } from './RuntimeConfig/SunFlyPresetAdapters';
+import {
+	startSunFlyUnrealBridgeRuntime,
+	type SunFlyUnrealBridgeRuntime,
+} from './RuntimeConfig/SunFlyUnrealBridgeRuntime';
 
 const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
 const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
@@ -118,6 +122,7 @@ export default class SunFlyApp extends BaseApp {
 	private _disposeChunkControlPanel: (() => void) | null = null;
 	private _islandGuiAncestors: FolderApi[] = [];
 	private _disposePresetAdapters: (() => void) | null = null;
+	private _unrealConfigBridge: SunFlyUnrealBridgeRuntime | null = null;
 	private _disposeIslandConfigPersistence: (() => void) | null = null;
 	private _windDebugMapDispose: (() => void) | null = null;
 	private readonly _windDebugSourceDisposers: Array<() => void> = [];
@@ -269,6 +274,7 @@ export default class SunFlyApp extends BaseApp {
 		const mainChunkSize = Math.max(1, Number(this.worldField?.chunkConfig?.chunkSize ?? getChunkMainSize()) || 1);
 		try {
 			this._make_object();
+			this.hero?.setClosedSolidFieldSource(this.islandField);
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 			this.islandField && this.mainGroup.add(this.islandField);
@@ -420,6 +426,12 @@ export default class SunFlyApp extends BaseApp {
 				hero: this.hero,
 				postEffects: this._postEffects,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
+			});
+		}
+		if (this.cloudField) {
+			this._unrealConfigBridge = startSunFlyUnrealBridgeRuntime({
+				cloudField: this.cloudField,
+				refreshGui: () => (options.gui as any)?.refresh?.(),
 			});
 		}
 
@@ -833,6 +845,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
+		this._unrealConfigBridge?.dispose();
+		this._unrealConfigBridge = null;
 		this._disposePresetAdapters?.();
 		this._disposePresetAdapters = null;
 		this._disposeIslandConfigPersistence?.();
@@ -1187,9 +1201,35 @@ export default class SunFlyApp extends BaseApp {
 		const islandFolder = this.islandField?.guiFolder ?? null;
 		if (islandFolder) {
 			const islandAncestors = this._islandGuiAncestors;
+			const islandControl = this.islandField?.getChunkLayerControl();
+			const registerIslandField = (
+				id: SunFlyQuickControlTargetId,
+				fieldId: string,
+			) => {
+				const mounted = islandControl?.getMountedFieldTarget(fieldId, islandFolder);
+				if (!mounted) return;
+				register(id, [...islandAncestors, ...mounted.ancestors], mounted.binding);
+			};
+			const registerIslandWindow = (
+				id: SunFlyQuickControlTargetId,
+				band: string,
+			) => {
+				const mounted = islandControl?.getMountedWindowTarget(band, islandFolder);
+				if (!mounted) return;
+				register(id, [...islandAncestors, ...mounted.ancestors], mounted.binding);
+			};
 			register(SUNFLY_QUICK_CONTROL_TARGETS.islandRoot, islandAncestors, islandFolder);
 			register(SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled, islandAncestors, islandFolder);
-			register(SUNFLY_QUICK_CONTROL_TARGETS.islandType, islandAncestors, islandFolder);
+			register(SUNFLY_QUICK_CONTROL_TARGETS.islandDebug, islandAncestors, islandFolder);
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandType, "island_type");
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandDensity, "density");
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandSpacing, "spacing_cells");
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandRecordBudget, "max_records");
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandSmoothStreaming, "transition_enabled");
+			registerIslandField(SUNFLY_QUICK_CONTROL_TARGETS.islandSolid, "physics_enabled");
+			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow, "near");
+			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow, "mid");
+			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow, "far");
 		}
 
 		const effects = this._postEffects;
@@ -1616,22 +1656,22 @@ export default class SunFlyApp extends BaseApp {
 			this.secondView.renderer.domElement.style.visibility = options.gui.expanded ? "visible" : "hidden";
 		}
 
-			if (this.hero && this.morph_mesh) {
-				const travelFrame = this.debugMapDock.consumeTravelFrame();
-				if (travelFrame.modeRequested) {
-					this.hero.setWorldMotionMode(travelFrame.modeRequested, true);
-				}
-				this.debugMapDock.syncTravelMode(this.hero.getWorldMotionMode());
-				if (travelFrame.resetRequested) {
-					this.morph_mesh.resetTravelOffset();
-					this.hero.resetToSpawn();
-					travelFrame.delta.set(0, 0);
-				}
-				this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
-				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+		if (this.hero && this.morph_mesh) {
+			const travelFrame = this.debugMapDock.consumeTravelFrame();
+			if (travelFrame.modeRequested) {
+				this.hero.setWorldMotionMode(travelFrame.modeRequested, true);
 			}
+			this.debugMapDock.syncTravelMode(this.hero.getWorldMotionMode());
+			if (travelFrame.resetRequested) {
+				this.morph_mesh.resetTravelOffset();
+				this.hero.resetToSpawn();
+				travelFrame.delta.set(0, 0);
+			}
+			this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
+			this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+		}
 
-			if (this.morph_mesh) {
+		if (this.morph_mesh) {
 			// Сначала синхронизируем runtime-поле на текущий кадр для CPU-клиентов.
 			// После отвязки phase от camera target это безопасно: Hero читает тот же мир,
 			// который потом будет нарисован в MorphMesh.draw().
@@ -1698,7 +1738,7 @@ export default class SunFlyApp extends BaseApp {
 				cloudVerticalBounds?.center,
 				cloudVerticalBounds?.halfHeight,
 			);
-			this.islandField?.update(optimizationCamera);
+			this.islandField?.update(optimizationCamera, frameDelta);
 		if (this.worldField && this.morph_mesh) {
 			this.debugMapDock.update(
 				frameDelta,
@@ -1710,10 +1750,10 @@ export default class SunFlyApp extends BaseApp {
 				this.hero?.getSkyMotionVelocity?.() ?? null,
 				optimizationCamera,
 				this.cloudField,
-					this.hero?.confCamera.debug.preview === true,
-					debugPreviewCamera != null,
-					this.hero?.getDebugMapMinimumWorldSize() ?? 0,
-				);
+				this.hero?.confCamera.debug.preview === true,
+				debugPreviewCamera != null,
+				this.hero?.getDebugMapMinimumWorldSize() ?? 0,
+			);
 		}
 
 		this.worldFieldDebug?.update();
@@ -1725,6 +1765,8 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh,
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
+			optimizationCamera,
+			this.worldWind,
 		);
 
 			this.heroSpirit?.update(
@@ -1750,6 +1792,7 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.getGrassInteractionState(this.morph_mesh?.worldField) ?? null,
 			optimizationCamera,
 			this.worldWind,
+			this.islandField,
 		);
 		this.colorEnergy?.update(frameDelta, frameElapsed);
 		if (this.hero) this.worldTransition?.update(frameDelta, this.hero.posHero);

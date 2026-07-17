@@ -1,6 +1,7 @@
 import type { ConfigBridgeSocket, ConfigBridgeSocketFactory } from "./ProjectConfigBridgeClient";
 
 export const SOULMINE_REMOTE_CONTROL_ROUTE = "soulmine.config.v1";
+export const UNREAL_REMOTE_CONTROL_TRANSPORT_ID_MAX = 2147483647;
 
 type RawWebSocket = {
     send(data: string): void;
@@ -17,17 +18,32 @@ type RawWebSocketFactory = (url: string) => RawWebSocket;
  */
 export class UnrealRemoteControlSocket implements ConfigBridgeSocket {
     private readonly _socket: RawWebSocket;
+    private _nextTransportId: number;
 
-    constructor(url: string, rawSocketFactory: RawWebSocketFactory) {
+    constructor(
+        url: string,
+        rawSocketFactory: RawWebSocketFactory,
+        initialTransportId = 1,
+    ) {
+        if (!Number.isSafeInteger(initialTransportId)
+            || initialTransportId < 1
+            || initialTransportId > UNREAL_REMOTE_CONTROL_TRANSPORT_ID_MAX) {
+            throw new Error("Unreal Remote Control transport Id must be a positive int32");
+        }
         this._socket = rawSocketFactory(url);
+        this._nextTransportId = initialTransportId;
     }
 
     send(data: string) {
         const innerMessage = JSON.parse(data);
+        const transportId = this._nextTransportId;
+        this._nextTransportId = transportId === UNREAL_REMOTE_CONTROL_TRANSPORT_ID_MAX
+            ? 1
+            : transportId + 1;
         this._socket.send(JSON.stringify({
             MessageName: SOULMINE_REMOTE_CONTROL_ROUTE,
             Parameters: innerMessage,
-            Id: innerMessage.messageId,
+            Id: transportId,
         }));
     }
 

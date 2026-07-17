@@ -8,6 +8,7 @@ import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
 export type HeroFlightControlMode = "CAMERA_LEVEL" | "CAMERA_3D" | "FREE_ORBIT";
+export type HeroCamera3DModel = "LEGACY" | "DIRECTIONAL";
 export type HeroPoseHeadingMode = "INTENT" | "MOTION_SYNC";
 export type HeroAirCapability = "JUMP_ONLY" | "GLIDE" | "POWERED_FLIGHT";
 
@@ -111,6 +112,10 @@ export type HeroMotionControlFrame = {
     right: Vector3;
     forward: Vector3;
     viewForward: Vector3;
+    // Семантический pitch полного viewForward: вверх положительный. Hero Camera
+    // передаёт реальные пределы orbit; остальные frame могут оставить их пустыми.
+    viewPitchMin?: number;
+    viewPitchMax?: number;
     source: "hero_camera" | "scene_camera" | "hero_heading";
 };
 
@@ -222,6 +227,13 @@ export type HeroMotionConfig = {
         };
         motion_dive: boolean;
         motion_glide: boolean;
+        motion_terrain_approach: boolean;
+        motion_terrain_approach_channels: {
+            free_path: boolean;
+            planned_path: boolean;
+            surface: boolean;
+            radius: boolean;
+        };
         interaction: boolean;
     };
     air_capability: HeroAirCapability;
@@ -249,9 +261,25 @@ export type HeroMotionConfig = {
             support_k: number;
             speed_range: HeroMotionRange;
             vertical_damping_t: number;
+            terrain_approach: {
+                enable: boolean;
+                clearance_h: number;
+                curve_strength: number;
+            };
         };
         control: {
             mode: HeroFlightControlMode;
+            camera_3d_model: HeroCamera3DModel;
+            directional: {
+                neutral_pitch: number;
+                pitch_deadzone: number;
+                flight_pitch_range: HeroMotionRange;
+                response_t: number;
+                pitch_curve: Curve4;
+                pitch_curve_preset: CurvePresetName;
+            };
+            // Legacy Camera 3D channel. These fields intentionally stay flat so
+            // old saves and the rollback path retain their exact runtime contract.
             vertical_deadzone: number;
             vertical_power: number;
             view_forward_k: number;

@@ -728,6 +728,11 @@ export const BASE_TRANSITION_PREVIEW_FIELDS: Record<string, ConfigFieldHelpMeta>
         label: "Фактический запуск",
         desc: "Фактическая длительность последнего preview и использованный эффект.",
     },
+    error: {
+        name: "error",
+        label: "Ошибка или fallback",
+        desc: "Последняя причина отказа shader или ошибка preview. Значение не сохраняется и очищается следующим успешным запуском.",
+    },
 };
 
 export const BASE_DEV_RELOAD_INFO: ConfigDescriptionItem[] = [

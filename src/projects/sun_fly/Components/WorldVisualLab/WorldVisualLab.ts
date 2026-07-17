@@ -5,6 +5,7 @@ import {
     Box3,
     Box3Helper,
     BufferGeometry,
+    Camera,
     CanvasTexture,
     DataTexture,
     DoubleSide,
@@ -63,10 +64,13 @@ import {
 } from "./WorldVisualLabConfig";
 import { TreeCalibrationLab } from "./TreeCalibrationLab";
 import { TreeChunkLodRenderer, TreeLodBand } from "./TreeChunkLodRenderer";
+import { TreeAssetRegistry } from "./TreeAssetRegistry";
+import { addSeedThreeResourceCatalogView } from "./SeedThreeTrees/SeedThreeResourceCatalogView";
 import {
     getTreeSpeciesCatalogItem,
     getTreeSpeciesIndex,
     getTreeSpeciesOptions,
+    isTreeSpeciesAvailable,
     TREE_SPECIES_CATALOG,
 } from "./TreeSpeciesCatalog";
 import {
@@ -81,6 +85,8 @@ import {
     WORLD_VISUAL_LAB_SELECTED_TREE_INFO,
     WORLD_VISUAL_LAB_SPACE_INFO,
     WORLD_VISUAL_LAB_TREE_INFO,
+    WORLD_VISUAL_LAB_TREE_SOURCE_INFO,
+    WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO,
     WORLD_VISUAL_LAB_DEBUG_LEGEND,
     WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_LEGEND,
     WORLD_VISUAL_LAB_TREE_DENSITY_INFO,
@@ -94,6 +100,7 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import type { WorldWind } from "../WorldWind/WorldWind";
 
 const CONFIG_KEY = "world_visual_lab_config";
 
@@ -153,9 +160,10 @@ export class WorldVisualLab extends Group {
     private _jellyfish: JellyfishInstance[] = [];
     private readonly _treeRoot = new Group();
     private readonly _treeChunkLod = new TreeChunkLodRenderer();
+    private readonly _treeAssets = new TreeAssetRegistry();
     private readonly _treeCalibrationLab: TreeCalibrationLab;
     private _trees: TreeObject[] = [];
-    private _treeModels: Array<{ name: string; gltf: GLTF }> = [];
+    private readonly _preparedTreeModels = new Set<string>();
     private _boundsHelper: Box3Helper | null = null;
     private _legacyEffectsGuiFolder: FolderApi | null = null;
     private _treeGuiFolder: FolderApi | null = null;
@@ -167,11 +175,14 @@ export class WorldVisualLab extends Group {
     private _treeLodApplyTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly _jellyfishLoadRequested = new Set<string>();
     private readonly _treeLoadRequested = new Set<string>();
+    private _treeProviderKey = "";
+    private _seedThreeCatalogView: { refresh(): void; dispose(): void } | null = null;
     private readonly _treeQuickControlTargetDisposers: Array<() => void> = [];
     private readonly _configListeners = new Set<() => void>();
     private readonly _tmpFlow = new Vector3();
     private readonly _tmpPos = new Vector3();
     private readonly _tmpHeroLocal = new Vector3();
+    private readonly _treeWindPosition = new Vector3();
     private readonly _tmpAway = new Vector3();
     private readonly _tmpColorA = new Vector3();
     private readonly _tmpColorB = new Vector3();
@@ -202,7 +213,7 @@ export class WorldVisualLab extends Group {
         this.name = "WorldVisualLab";
         this.worldField = worldField;
         this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
-        this._treeCalibrationLab = new TreeCalibrationLab(this.worldField, this.config.trees);
+        this._treeCalibrationLab = new TreeCalibrationLab(this.worldField, this.config.trees, this._treeAssets);
         this._syncTreeCalibrationEditor();
         this.visible = this._isRuntimeVisible();
         this._jellyfishRoot.name = "world_visual_lab_jellyfish";
@@ -303,15 +314,21 @@ export class WorldVisualLab extends Group {
         // stale calibration object after the first change.
         const currentSpecies = this.config.trees.species;
         const currentCalibration = this.config.trees.calibration;
+        const currentProviders = this.config.trees.providers;
+        const currentVerticalLod = this.config.trees.vertical_lod;
         Object.assign(this.config.trees, next.trees, {
             species: currentSpecies,
             calibration: currentCalibration,
+            providers: currentProviders,
+            vertical_lod: currentVerticalLod,
         });
         Object.keys(next.trees.species).forEach((id) => {
             if (!currentSpecies[id]) currentSpecies[id] = next.trees.species[id];
             else Object.assign(currentSpecies[id], next.trees.species[id]);
         });
         Object.assign(currentCalibration, next.trees.calibration);
+        Object.assign(currentProviders, next.trees.providers);
+        Object.assign(currentVerticalLod, next.trees.vertical_lod);
         this._dropLegacyConfigKeys();
     }
 
@@ -610,11 +627,71 @@ export class WorldVisualLab extends Group {
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
 
+        const treeSourcesFolder = treeFolder.addFolder({ title: "Tree Sources & Biome", expanded: true });
+        const sourceChanged = () => {
+            this._treeProviderKey = "";
+            onChange(true);
+            this._syncTreeAssetProviders();
+            this._treeCalibrationLab.markDirty();
+        };
+        treeSourcesFolder.addInput(this.config.trees.providers, "soulmine", { label: "Soulmine trees" }).on("change", sourceChanged);
+        treeSourcesFolder.addInput(this.config.trees.providers, "seedthree", { label: "SeedThree trees" }).on("change", sourceChanged);
+        treeSourcesFolder.addInput(this.config.trees.providers, "biome_link_enabled", { label: "link Morph biome" }).on("change", sourceChanged);
+        treeSourcesFolder.addInput(this.config.trees.providers, "biome_filter", {
+            label: "biome filter",
+            options: {
+                "Auto · Morph": "auto",
+                All: "all",
+                Temperate: "temperate",
+                Desert: "desert",
+            },
+        }).on("change", sourceChanged);
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "status", { label: "SeedThree", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "loaded", { label: "loaded species", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "pending", { label: "load queue", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "resources", { label: "GPU resources", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "catalog_files", { label: "catalog files", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "catalog_megabytes", { label: "catalog MiB", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "catalog_groups", { label: "catalog groups", interval: 200 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "wind_speed", { label: "WorldWind speed", interval: 100 });
+        treeSourcesFolder.addMonitor(this._treeAssets.runtime, "error", { label: "last error", interval: 200 });
+        this._seedThreeCatalogView?.dispose();
+        this._seedThreeCatalogView = addSeedThreeResourceCatalogView(treeSourcesFolder, this._treeAssets);
+        addConfigDescriptionList({ folder: treeSourcesFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_SOURCE_INFO });
+        addConfigResetButton({
+            folder: treeSourcesFolder,
+            target: this.config.trees.providers as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().trees.providers as unknown as Record<string, any>,
+            tooltip: "Reset tree sources and biome link",
+            onReset: sourceChanged,
+        });
+
         const localTreeChunks = treeFolder.addFolder({
             title: "Chunk Layout (Чанковая раскладка)",
             expanded: false,
         });
         this.addTreeChunkLayoutGui(localTreeChunks);
+
+        const verticalLodFolder = treeFolder.addFolder({ title: "Vertical LOD (3D Flight)", expanded: false });
+        verticalLodFolder.addInput(this.config.trees.vertical_lod, "enabled", { label: "enable" }).on("change", () => onChange());
+        verticalLodFolder.addInput(this.config.trees.vertical_lod, "near_end_cells", { label: "Near end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
+        verticalLodFolder.addInput(this.config.trees.vertical_lod, "fit_end_cells", { label: "Mid end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
+        verticalLodFolder.addInput(this.config.trees.vertical_lod, "far_end_cells", { label: "Far end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
+        verticalLodFolder.addInput(this.config.trees.vertical_lod, "hysteresis_cells", { label: "hysteresis, cells", min: 0, max: 8, step: 0.05 }).on("change", () => onChange());
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "vertical_lod", { label: "effective tier", interval: 100 });
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "altitude_world", { label: "altitude world", interval: 100 });
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "altitude_cells", { label: "altitude cells", interval: 100 });
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "vertical_detail", { label: "detail weight", interval: 100 });
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "animated_models", { label: "animated", interval: 100 });
+        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "shadow_casters", { label: "shadow casters", interval: 100 });
+        addConfigDescriptionList({ folder: verticalLodFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO });
+        addConfigResetButton({
+            folder: verticalLodFolder,
+            target: this.config.trees.vertical_lod as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().trees.vertical_lod as unknown as Record<string, any>,
+            tooltip: "Reset tree vertical LOD",
+            onReset: () => onChange(),
+        });
         addConfigDebugToggle({
             folder: treeFolder,
             model: this.config.trees as unknown as Record<string, any>,
@@ -829,7 +906,17 @@ export class WorldVisualLab extends Group {
         return folder;
     }
 
-    update(delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null = null, heroVelocity: Vector3 | null = null) {
+    update(
+        delta: number,
+        elapsed: number,
+        morphMesh: MorphMesh,
+        heroPos: Vector3 | null = null,
+        heroVelocity: Vector3 | null = null,
+        camera: Camera | null = null,
+        worldWind: WorldWind | null = null,
+    ) {
+        this._syncTreeAssetProviders();
+        this._updateTreeWorldWind(elapsed, camera, heroPos, worldWind);
         this._releaseDisabledLayers();
         // The lab updates before the root visibility guard so disabling its last
         // visible layer also releases preview clones immediately.
@@ -844,15 +931,33 @@ export class WorldVisualLab extends Group {
 
         if (this.config.trees.chunk_lod_enabled) {
             if (this._trees.length > 0) this._disposeTrees();
+            const speciesIds = this._resolveTreeSpeciesIds(morphMesh);
             const models = this.config.trees.enabled && this.config.trees.count > 0
                 ? this._getTreeModels()
                 : [];
-            this._treeChunkLod.update(delta, this.worldField, this.config.trees, models);
+            this._treeChunkLod.update(
+                delta,
+                this.worldField,
+                this.config.trees,
+                models,
+                speciesIds,
+                camera,
+            );
+            if (this.config.trees.enabled) {
+                this._treeChunkLod.getDemandedSpeciesIds().forEach(id => this._requestTreeModel(id));
+            }
         } else {
             if (this.config.trees.lod_debug) {
-                this._treeChunkLod.update(delta, this.worldField, this.config.trees, []);
+                this._treeChunkLod.update(
+                    delta,
+                    this.worldField,
+                    this.config.trees,
+                    [],
+                    this._resolveTreeSpeciesIds(morphMesh),
+                    camera,
+                );
             } else {
-                this._treeChunkLod.clearRecords();
+                this._treeChunkLod.clearRecords(true);
             }
             this._ensureTrees(morphMesh);
             this._updateTrees(delta, morphMesh);
@@ -906,6 +1011,9 @@ export class WorldVisualLab extends Group {
         this._disposeTrees();
         this._treeChunkLod.dispose();
         this._treeCalibrationLab.dispose();
+        this._treeAssets.dispose();
+        this._seedThreeCatalogView?.dispose();
+        this._seedThreeCatalogView = null;
         this._boundsHelper?.removeFromParent();
         this._boundsHelper?.dispose?.();
         this._boundsHelper = null;
@@ -918,7 +1026,10 @@ export class WorldVisualLab extends Group {
         this._disposeDust();
         this._disposeJellyfish();
         this._disposeTrees();
-        this._treeChunkLod.clearRecords();
+        this._treeChunkLod.clearRecords(true);
+        this._treeChunkLod.releaseProvider("seedthree");
+        this._treeAssets.configure(false);
+        this._treeProviderKey = "";
         this.visible = false;
     }
 
@@ -934,7 +1045,7 @@ export class WorldVisualLab extends Group {
         }
         if (!this.config.trees.enabled && !this.config.trees.lod_debug) {
             this._disposeTrees();
-            this._treeChunkLod.clearRecords();
+            this._treeChunkLod.clearRecords(true);
         }
     }
 
@@ -1555,26 +1666,16 @@ export class WorldVisualLab extends Group {
     }
 
     private _getTreeModels() {
-        const names = Object.keys(AssetLoader_sf.three_map)
-            .filter((name) => this.config.trees.species[name]?.enabled !== false);
-        const targetCount = Math.min(names.length, Math.max(0, Math.floor(Number(this.config.trees.count) || 0)));
-        if (this._treeModels.length >= targetCount && targetCount > 0) return this._treeModels;
-
-        const models: Array<{ name: string; gltf: GLTF }> = [];
-        names.slice(0, targetCount).forEach(name => {
-            const gltf = AssetLoader_sf.assets[name] as GLTF | undefined;
-            if (!gltf) {
-                this._requestTreeModel(name);
-                return;
-            }
-            gltf.scene.traverse(obj => {
-                TreeObject.CheckObject(name, obj);
-            });
-            models.push({ name, gltf });
+        const models = this._treeAssets.getModels();
+        models.forEach(model => {
+            const key = `${model.name}@${model.revision}`;
+            if (this._preparedTreeModels.has(key)) return;
+            const uniqueLods = new Set(Object.values(model.lods));
+            uniqueLods.forEach(gltf => gltf?.scene.traverse(obj => {
+                TreeObject.CheckObject(model.name, obj);
+            }));
+            this._preparedTreeModels.add(key);
         });
-        if (models.length >= targetCount && targetCount > 0) {
-            this._treeModels = models;
-        }
         return models;
     }
 
@@ -1582,15 +1683,70 @@ export class WorldVisualLab extends Group {
         if (this._treeLoadRequested.has(name)) return;
 
         this._treeLoadRequested.add(name);
-        AssetLoader_sf.loadTreeModel(name)
+        this._treeAssets.requestSpecies(name)
             .then(() => {
-                this._treeModels = [];
                 this._treeLayoutKey = "";
             })
             .catch((err) => {
-                this._treeLoadRequested.delete(name);
                 console.warn(`[WorldVisualLab] tree asset failed: ${name}`, err);
+            })
+            .finally(() => {
+                this._treeLoadRequested.delete(name);
             });
+    }
+
+    private _resolveTreeSpeciesIds(morphMesh: MorphMesh) {
+        const providers = this.config.trees.providers;
+        const configuredFilter = providers.biome_filter;
+        const biome = configuredFilter === "auto"
+            ? providers.biome_link_enabled
+                ? morphMesh.config.environment.biome
+                : "all"
+            : configuredFilter;
+        return TREE_SPECIES_CATALOG
+            .filter(item => this.config.trees.species[item.id]?.enabled !== false)
+            .filter(item => isTreeSpeciesAvailable(item, providers, biome))
+            .map(item => item.id);
+    }
+
+    private _syncTreeAssetProviders() {
+        const seedThreeEnabled = this.config.trees.providers.seedthree
+            && (this.config.trees.enabled || this.config.trees.calibration.enabled);
+        const key = seedThreeEnabled ? "seedthree:on" : "seedthree:off";
+        if (key === this._treeProviderKey) return;
+        if (!seedThreeEnabled) {
+            this._treeCalibrationLab.releaseProvider("seedthree");
+            this._treeChunkLod.releaseProvider("seedthree");
+            this._disposeTrees();
+        }
+        this._treeAssets.configure({ seedThreeEnabled });
+        this._treeProviderKey = key;
+        this._treeCalibrationLab.markDirty();
+        this._treeLayoutKey = "";
+        this._seedThreeCatalogView?.refresh();
+    }
+
+    private _updateTreeWorldWind(
+        elapsed: number,
+        camera: Camera | null,
+        heroPos: Vector3 | null,
+        worldWind: WorldWind | null,
+    ) {
+        if (!this.config.trees.providers.seedthree) return;
+        if (camera) camera.getWorldPosition(this._treeWindPosition);
+        else if (heroPos) this._treeWindPosition.copy(heroPos);
+        else this._treeWindPosition.copy(this.worldField.origin);
+        const velocity = worldWind?.resolveDirectionalConsumer(
+            "trees",
+            0,
+            0,
+            this._treeWindPosition,
+        ).velocity;
+        this._treeAssets.updateSeedThreeWorldWind(
+            elapsed,
+            velocity?.x ?? 0,
+            velocity?.z ?? 0,
+        );
     }
 
     private _ensureTrees(morphMesh: MorphMesh) {
@@ -1601,8 +1757,12 @@ export class WorldVisualLab extends Group {
         this._treeLayoutKey = key;
         if (!this.config.trees.enabled || this.config.trees.count <= 0) return;
 
-        const models = this._getTreeModels();
+        const eligibleIds = this._resolveTreeSpeciesIds(morphMesh);
+        const eligible = new Set(eligibleIds);
+        const models = this._getTreeModels().filter(model => eligible.has(model.name));
         if (!models.length) {
+            eligibleIds.slice(0, Math.max(1, Math.min(eligibleIds.length, this.config.trees.count)))
+                .forEach(id => this._requestTreeModel(id));
             this._treeLayoutKey = "";
             return;
         }
@@ -1631,11 +1791,14 @@ export class WorldVisualLab extends Group {
         const window = this._getTreeWindow(morphMesh);
         this._trees.forEach(tree => {
             const preset = this.config.trees.species[tree.speciesId];
+            const physicalSeedThree = getTreeSpeciesCatalogItem(tree.speciesId).provider === "seedthree";
             const scale = this.config.trees.use_species_scale && preset
                 ? this._getTreeRuntimeScale(tree, preset)
-                : this.config.trees.scale;
+                : physicalSeedThree
+                    ? this.config.trees.scale / Math.max(0.001, this.config.trees.calibration.meters_per_world_unit)
+                    : this.config.trees.scale;
             const rootOffset = this.config.trees.root_offset + (
-                this.config.trees.use_species_scale && preset
+                (this.config.trees.use_species_scale || physicalSeedThree) && preset
                     ? preset.root_offset_m / Math.max(0.001, this.config.trees.calibration.meters_per_world_unit)
                     : 0
             );
@@ -2042,8 +2205,6 @@ export class WorldVisualLab extends Group {
         this._dustLayoutKey = "";
         this._jellyfishLayoutKey = "";
         this._treeLayoutKey = "";
-        this._treeModels = [];
-        this._treeChunkLod.clearRecords();
         this._treeCalibrationLab?.markDirty();
     }
 
