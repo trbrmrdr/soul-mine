@@ -18,7 +18,10 @@ function createLauncherLoaderConfig(raw?: Partial<LauncherLoaderConfig> | null):
 
 const SCENE_TRANSITION_DEFAULTS: LauncherSceneTransitionConfig = {
     enabled: true,
+    outboundMs: 1400,
     minimumCoverMs: 140,
+    inboundMs: 1400,
+    handoffFadeMs: 420,
     snapshotScale: 0.75,
     maxDpr: 1.25,
 };
@@ -26,13 +29,33 @@ const SCENE_TRANSITION_DEFAULTS: LauncherSceneTransitionConfig = {
 export function createLauncherGlobalConfig(raw?: Partial<LauncherGlobalConfig> | null): LauncherGlobalConfig {
     const source = raw ?? {};
     const sceneTransition = source.sceneTransition ?? {} as LauncherSceneTransitionConfig;
+    const loader = createLauncherLoaderConfig(source.loader);
+    const legacyEffectMs = loader.transition.windDissolve.lifetimeMs;
     return {
-        loader: createLauncherLoaderConfig(source.loader),
+        loader,
         sceneTransition: {
             enabled: sceneTransition.enabled !== false,
+            outboundMs: finiteInRange(
+                sceneTransition.outboundMs,
+                legacyEffectMs || SCENE_TRANSITION_DEFAULTS.outboundMs,
+                16,
+                30000,
+            ),
             minimumCoverMs: finiteInRange(
                 sceneTransition.minimumCoverMs,
                 SCENE_TRANSITION_DEFAULTS.minimumCoverMs,
+                0,
+                10000,
+            ),
+            inboundMs: finiteInRange(
+                sceneTransition.inboundMs,
+                legacyEffectMs || SCENE_TRANSITION_DEFAULTS.inboundMs,
+                16,
+                30000,
+            ),
+            handoffFadeMs: finiteInRange(
+                sceneTransition.handoffFadeMs,
+                loader.transition.fadeDurationMs,
                 0,
                 10000,
             ),
@@ -80,4 +103,3 @@ export function mergeLauncherGlobalConfig(
         },
     });
 }
-

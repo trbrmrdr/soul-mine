@@ -760,6 +760,7 @@ export default class SunFlyApp extends BaseApp {
 			worldField.getFieldShiftWorld(1, this._cloudScreenFieldShift),
 			this.hero?.posHero ?? null,
 			windOverride,
+			this.islandField,
 		);
 		const spiritCloudInteractionAvailable = disabled !== true
 			&& cloudField.config.enabled === true
@@ -823,6 +824,7 @@ export default class SunFlyApp extends BaseApp {
 			stateUpdates: pass.stateUpdates,
 			stateUpdateMs: pass.stateUpdateMs,
 			stateMemoryKiB: pass.stateMemoryKiB,
+			stateObstacleCount: pass.stateObstacleCount,
 			islandRequested: pass.islandRequested,
 			islandMaskAvailable: pass.islandMaskAvailable,
 			islandDepthCapSafe: pass.islandDepthCapSafe,
@@ -1767,6 +1769,7 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 			optimizationCamera,
 			this.worldWind,
+			this.islandField,
 		);
 
 			this.heroSpirit?.update(

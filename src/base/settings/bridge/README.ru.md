@@ -9,7 +9,12 @@
 - Unreal PIE владеет подтверждённой конфигурацией и монотонной `revision`.
 - Browser/Tweakpane отправляет draft и возвращает control к последнему
   authoritative value до `config.patch.applied`.
-- Сейчас подключён только `sunfly.cloud-field` → `/sky_time/hour`.
+- Whitelist владельца `sunfly.cloud-field` содержит `/sky_time/hour` и `/height`.
+  Browser Tweakpane draft-handler пока подключён только к часу; `/height` уже имеет
+  canonical native API, revision/persist, transport path и native QuickPanel
+  adapter без raw JSON.
+- Смена native preset `01/02` одним `config.changed` публикует оба canonical значения
+  активного владельца; повторный snapshot для этого не требуется.
 - Внутренний `Parameters.messageId` остаётся строкой. Внешний Unreal transport
   `Id` — независимый JSON integer `1..2147483647`; после максимума счётчик
   начинается с `1`.
@@ -29,7 +34,7 @@ Unreal Editor с `-SunFlyConfigBridge` создаёт локальный фай�
 
 `SoulmineUnreal/Saved/SunFly/Bridge/session-v1.json`
 
-В открытой вкладке SunFly (`http://localhost:3379`) откройте DevTools Console и
+В открытой вкладке SunFly (`http://127.0.0.1:3379`) откройте DevTools Console и
 выполните команду ниже. Она не содержит token; полный JSON descriptor нужно
 вставить в появившееся поле:
 
@@ -51,7 +56,7 @@ location.reload();
 
 ## Почему handoff пока не автоматический
 
-Страница на localhost не имеет права сама читать sibling-файл
+Страница на loopback-адресе не имеет права сама читать sibling-файл
 `SoulmineUnreal/Saved/.../session-v1.json`. Класть token в URL, `localStorage`,
 репозиторий или публичный web-root нельзя. Автоматизация требует отдельного
 доверенного bootstrap-механизма: например, user-initiated file picker либо

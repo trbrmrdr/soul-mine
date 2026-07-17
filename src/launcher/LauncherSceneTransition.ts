@@ -14,10 +14,16 @@ export type LauncherTransitionPlayback = {
     reason?: string;
 };
 
+export type LauncherSceneOutboundHandle = {
+    token: number;
+    startedAt: number;
+    oldSnapshot: HTMLCanvasElement;
+    finished: Promise<LauncherTransitionPlayback>;
+};
+
 /**
- * SITE-owned transition compositor. It keeps the last stable frame visible while
- * the next project is constructed, then owns the wind shader and the final fade
- * back to the live (paused) canvas.
+ * SITE-owned transition compositor. Outbound A overlaps project construction;
+ * inbound owns a frozen B frame; handoff removes it only after live B rendered.
  */
 export class LauncherSceneTransition {
     private readonly _getConfig: () => LauncherGlobalConfig;
@@ -27,7 +33,6 @@ export class LauncherSceneTransition {
     ) => void;
     private readonly _wind: WindDissolveEffect;
     private _overlay: HTMLCanvasElement | null = null;
-    private _heldAt = 0;
     private _token = 0;
     private _adapterStatus: "READY" | "FALLBACK" = "READY";
 
@@ -75,8 +80,93 @@ export class LauncherSceneTransition {
         const overlay = this._getOverlay();
         this._drawSnapshot(overlay, snapshot);
         this._showOverlay(overlay);
-        this._heldAt = this._now();
         return true;
+    }
+
+    startOutbound(oldSnapshot: HTMLCanvasElement): LauncherSceneOutboundHandle {
+        const token = ++this._token;
+        const startedAt = this._now();
+        const finished = this._playOutbound(oldSnapshot, token);
+        return { token, startedAt, oldSnapshot, finished };
+    }
+
+    async finishInbound(
+        handle: LauncherSceneOutboundHandle,
+        newSnapshot: HTMLCanvasElement,
+    ): Promise<LauncherTransitionPlayback> {
+        await handle.finished;
+        if (handle.token !== this._token) {
+            return { handled: false, effect: "fade", durationMs: 0, reason: "cancelled" };
+        }
+
+        const config = this._getConfig();
+        if (!config.sceneTransition.enabled) {
+            this.cancel();
+            return { handled: false, effect: "fade", durationMs: 0, reason: "transition-disabled" };
+        }
+
+        const windConfig = config.loader.transition.windDissolve;
+        const useWind = config.loader.transition.mode === "wind-dissolve" && windConfig.enabled;
+        if (useWind) {
+            const result = this._wind.play({
+                oldSnapshot: newSnapshot,
+                newSnapshot,
+                mode: "in",
+                config: { ...windConfig, lifetimeMs: config.sceneTransition.inboundMs },
+                holdFinalFrame: true,
+                onFallback: (reason) => this._setAdapterStatus("FALLBACK", reason),
+            });
+            if (result.handled) {
+                this._setAdapterStatus("READY", null);
+                const completion = await result.finished;
+                if (handle.token !== this._token) {
+                    return {
+                        handled: false,
+                        effect: "wind-dissolve",
+                        durationMs: result.durationMs,
+                        reason: "cancelled",
+                    };
+                }
+                if (completion.status === "completed") {
+                    this._drawSnapshot(this._getOverlay(), newSnapshot);
+                    this._showOverlay(this._getOverlay());
+                    this._wind.cancel("inbound-frozen-frame");
+                    return {
+                        handled: true,
+                        effect: "wind-dissolve",
+                        durationMs: result.durationMs,
+                    };
+                }
+            }
+        }
+
+        const presentation = resolveSoulmineLoaderPresentation(config.loader as any);
+        if (useWind) this._setAdapterStatus("FALLBACK", "wind-dissolve-fallback");
+        else this._setAdapterStatus("READY", null);
+        await this._fadeSnapshotIn(
+            newSnapshot,
+            config.sceneTransition.inboundMs,
+            presentation.fadeEasing,
+            handle.token,
+        );
+        return {
+            handled: true,
+            effect: "fade",
+            durationMs: config.sceneTransition.inboundMs,
+            reason: useWind ? "wind-dissolve-fallback" : "fade-selected",
+        };
+    }
+
+    async handoffToLive(handle: LauncherSceneOutboundHandle) {
+        if (handle.token !== this._token) return false;
+        const config = this._getConfig();
+        const presentation = resolveSoulmineLoaderPresentation(config.loader as any);
+        await this._fadeOverlay(
+            config.sceneTransition.handoffFadeMs,
+            presentation.fadeEasing,
+            handle.token,
+        );
+        return handle.token === this._token;
     }
 
     async play(
@@ -84,32 +174,44 @@ export class LauncherSceneTransition {
         newSnapshot: HTMLCanvasElement | null,
         mode: "out" | "old-to-new" = newSnapshot ? "old-to-new" : "out",
     ): Promise<LauncherTransitionPlayback> {
-        const token = ++this._token;
+        const handle = this.startOutbound(oldSnapshot);
+        const outbound = await handle.finished;
+        if (mode === "old-to-new" && newSnapshot) {
+            const inbound = await this.finishInbound(handle, newSnapshot);
+            await this.handoffToLive(handle);
+            return {
+                handled: outbound.handled || inbound.handled,
+                effect: inbound.effect,
+                durationMs: outbound.durationMs + inbound.durationMs
+                    + this._getConfig().sceneTransition.handoffFadeMs,
+                reason: inbound.reason ?? outbound.reason,
+            };
+        }
+        await this.handoffToLive(handle);
+        return {
+            ...outbound,
+            durationMs: outbound.durationMs + this._getConfig().sceneTransition.handoffFadeMs,
+        };
+    }
+
+    private async _playOutbound(
+        oldSnapshot: HTMLCanvasElement,
+        token: number,
+    ): Promise<LauncherTransitionPlayback> {
         const config = this._getConfig();
-        const presentation = resolveSoulmineLoaderPresentation(config.loader as any);
         if (!config.sceneTransition.enabled) {
-            this.cancel();
             return { handled: false, effect: "fade", durationMs: 0, reason: "transition-disabled" };
         }
 
-        if (!this._overlay?.classList.contains("show")) this.hold(oldSnapshot);
-        const elapsed = Math.max(0, this._now() - this._heldAt);
-        const holdMs = Math.max(0, config.sceneTransition.minimumCoverMs - elapsed);
-        if (holdMs > 0) await this._wait(holdMs);
-        if (token !== this._token) {
-            return { handled: false, effect: "fade", durationMs: 0, reason: "cancelled" };
-        }
-
+        this.hold(oldSnapshot);
         const windConfig = config.loader.transition.windDissolve;
         const useWind = config.loader.transition.mode === "wind-dissolve" && windConfig.enabled;
-        if (mode === "out") this._drawDark(this._getOverlay());
-
         if (useWind) {
+            this._drawDark(this._getOverlay());
             const result = this._wind.play({
                 oldSnapshot,
-                newSnapshot,
-                mode,
-                config: windConfig,
+                mode: "out",
+                config: { ...windConfig, lifetimeMs: config.sceneTransition.outboundMs },
                 holdFinalFrame: true,
                 onFallback: (reason) => this._setAdapterStatus("FALLBACK", reason),
             });
@@ -117,32 +219,41 @@ export class LauncherSceneTransition {
                 this._setAdapterStatus("READY", null);
                 const completion = await result.finished;
                 if (token !== this._token) {
-                    return { handled: false, effect: "wind-dissolve", durationMs: result.durationMs, reason: "cancelled" };
+                    return {
+                        handled: false,
+                        effect: "wind-dissolve",
+                        durationMs: result.durationMs,
+                        reason: "cancelled",
+                    };
                 }
                 if (completion.status === "completed") {
-                    if (newSnapshot) this._drawSnapshot(this._getOverlay(), newSnapshot);
-                    else this._drawDark(this._getOverlay());
+                    this._drawDark(this._getOverlay());
                     this._showOverlay(this._getOverlay());
-                    this._wind.cancel("handoff-to-fade");
-                    await this._fadeOverlay(presentation.fadeDurationMs, presentation.fadeEasing, token);
+                    this._wind.cancel("outbound-covered-frame");
                     return {
                         handled: true,
                         effect: "wind-dissolve",
-                        durationMs: result.durationMs + presentation.fadeDurationMs,
+                        durationMs: result.durationMs,
                     };
                 }
             }
         }
 
-        const reason = useWind ? "wind-dissolve-fallback" : "fade-selected";
-        if (newSnapshot && mode === "old-to-new") this._drawSnapshot(this._getOverlay(), oldSnapshot);
+        const presentation = resolveSoulmineLoaderPresentation(config.loader as any);
+        if (useWind) this._setAdapterStatus("FALLBACK", "wind-dissolve-fallback");
+        else this._setAdapterStatus("READY", null);
+        this._drawSnapshot(this._getOverlay(), oldSnapshot);
         this._showOverlay(this._getOverlay());
-        await this._fadeOverlay(presentation.fadeDurationMs, presentation.fadeEasing, token);
+        await this._fadeHeldToDark(
+            config.sceneTransition.outboundMs,
+            presentation.fadeEasing,
+            token,
+        );
         return {
             handled: true,
             effect: "fade",
-            durationMs: presentation.fadeDurationMs,
-            reason,
+            durationMs: config.sceneTransition.outboundMs,
+            reason: useWind ? "wind-dissolve-fallback" : "fade-selected",
         };
     }
 
@@ -150,7 +261,11 @@ export class LauncherSceneTransition {
         if (!this._overlay?.classList.contains("show")) return false;
         const token = ++this._token;
         const presentation = resolveSoulmineLoaderPresentation(this._getConfig().loader as any);
-        await this._fadeOverlay(presentation.fadeDurationMs, presentation.fadeEasing, token);
+        await this._fadeOverlay(
+            this._getConfig().sceneTransition.handoffFadeMs,
+            presentation.fadeEasing,
+            token,
+        );
         return token === this._token;
     }
 
@@ -203,10 +318,43 @@ export class LauncherSceneTransition {
     }
 
     private _showOverlay(overlay: HTMLCanvasElement) {
+        overlay.style.opacity = "";
         overlay.classList.remove("fade-out");
         overlay.style.transition = "none";
         overlay.classList.add("show");
         void overlay.offsetWidth;
+    }
+
+    private async _fadeHeldToDark(durationMs: number, easing: string, token: number) {
+        const overlay = this._getOverlay();
+        overlay.style.transition = `opacity ${Math.max(0, durationMs)}ms ${easing}`;
+        void overlay.offsetWidth;
+        overlay.classList.add("fade-out");
+        await this._wait(durationMs);
+        if (token !== this._token) return;
+        this._drawDark(overlay);
+        this._showOverlay(overlay);
+    }
+
+    private async _fadeSnapshotIn(
+        snapshot: HTMLCanvasElement,
+        durationMs: number,
+        easing: string,
+        token: number,
+    ) {
+        const overlay = this._getOverlay();
+        overlay.classList.remove("show", "fade-out");
+        overlay.style.transition = "none";
+        overlay.style.opacity = "0";
+        this._drawSnapshot(overlay, snapshot);
+        void overlay.offsetWidth;
+        overlay.style.transition = `opacity ${Math.max(0, durationMs)}ms ${easing}`;
+        overlay.classList.add("show");
+        overlay.style.opacity = "1";
+        await this._wait(durationMs);
+        if (token !== this._token) return;
+        overlay.style.opacity = "";
+        overlay.style.transition = "none";
     }
 
     private async _fadeOverlay(durationMs: number, easing: string, token: number) {

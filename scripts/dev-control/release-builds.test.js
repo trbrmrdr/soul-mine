@@ -17,16 +17,20 @@ function withTempRoot(callback) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "soulmine-release-status-"));
     try {
         fs.mkdirSync(path.join(root, "src/Labs"), { recursive: true });
+        fs.mkdirSync(path.join(root, "src/core/__tests__"), { recursive: true });
         fs.mkdirSync(path.join(root, "public"), { recursive: true });
         fs.writeFileSync(path.join(root, "src/main.ts"), "export {};\n");
         fs.writeFileSync(path.join(root, "src/Labs/lab.ts"), "export {};\n");
+        fs.writeFileSync(path.join(root, "src/core/__tests__/runtime.test.js"), "export {};\n");
+        fs.writeFileSync(path.join(root, "src/runtime.spec.ts"), "export {};\n");
+        fs.writeFileSync(path.join(root, "src/README.md"), "docs\n");
         callback(root);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
 }
 
-test("release status различает missing, fresh и stale и учитывает exclude", () => {
+test("release status различает missing, fresh и stale, учитывает exclude и игнорирует tests/docs", () => {
     withTempRoot((root) => {
         const bundle = {
             id: "demo",
@@ -43,6 +47,10 @@ test("release status различает missing, fresh и stale и учитыв�
         fs.utimesSync(path.join(root, "src/main.ts"), sourceTime, sourceTime);
         fs.utimesSync(path.join(root, "public/demo.js"), outputTime, outputTime);
         fs.utimesSync(path.join(root, "src/Labs/lab.ts"), new Date("2026-01-03T00:00:00Z"), new Date("2026-01-03T00:00:00Z"));
+        const ignoredTime = new Date("2026-01-05T00:00:00Z");
+        fs.utimesSync(path.join(root, "src/core/__tests__/runtime.test.js"), ignoredTime, ignoredTime);
+        fs.utimesSync(path.join(root, "src/runtime.spec.ts"), ignoredTime, ignoredTime);
+        fs.utimesSync(path.join(root, "src/README.md"), ignoredTime, ignoredTime);
         assert.equal(inspectReleaseBundle(bundle, root).status, "fresh");
 
         const staleTime = new Date("2026-01-04T00:00:00Z");
@@ -80,6 +88,18 @@ test("build controller не запускает второй job параллел
     children[0].stderr.end();
     children[0].emit("close", 0, null);
     assert.equal(controller.createState().actions.find((action) => action.id === "launcher").status, "success");
+});
+
+test("release manifest отслеживает launcher runtime и ясно называет aggregate сцен", () => {
+    const manifest = loadReleaseBuildManifest();
+    const launcher = manifest.bundles.find((bundle) => bundle.id === "launcher");
+    const inputs = launcher.inputs.map((input) => input.path);
+
+    assert.ok(inputs.includes("src/launcher"));
+    assert.ok(inputs.includes("src/base/launcher"));
+    assert.ok(inputs.includes("src/base/loader"));
+    assert.ok(inputs.includes("src/base/settings/transitions/PresetTransitionConfig.ts"));
+    assert.equal(manifest.actions.find((action) => action.id === "projects").name, "Собрать обе сцены");
 });
 
 test("release manifest отклоняет npm script вне белого списка", () => {

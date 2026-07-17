@@ -396,6 +396,8 @@ export const BASE_LOADER_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "Alpha управляет прозрачностью backdrop loader-а, а не прозрачностью canvas или сцены.",
             "Minimum visible задаёт минимальное время видимости loader-а и не задерживает готовность самой сцены.",
+            "Loader Fade duration управляет только появлением и скрытием loader/CSS-overlay. Это не финальный handoff перехода между snapshot B и live B.",
+            "Fade easing остаётся общей CSS-кривой loader-а, Fade fallback и handoff; отдельную художественную кривую эффекта можно выделить позже.",
             "Auto выбирает Development или Release по ранней release policy; два явных профиля позволяют принудительно тестировать соответствующее представление.",
         ],
     },
@@ -432,6 +434,16 @@ export const BASE_LOADER_FIELDS: Record<string, ConfigFieldHelpMeta> = {
         label: "Critical minimum · Release",
         desc: "Минимальное время показа critical-loader в release, чтобы переход не выглядел случайной короткой вспышкой.",
     },
+    fadeDurationMs: {
+        name: "fadeDurationMs",
+        label: "Длительность Loader Fade",
+        desc: "Время CSS Fade самого loader-overlay. Не задаёт outbound, inbound или финальный handoff SITE-перехода.",
+    },
+    fadeEasing: {
+        name: "fadeEasing",
+        label: "Общая CSS-кривая Fade",
+        desc: "Валидная CSS timing-function для loader-overlay, Fade fallback и handoff, например cubic-bezier(...), ease или linear.",
+    },
 };
 
 export const BASE_PROJECT_TRANSITION_INFO: ConfigDescriptionItem[] = [
@@ -442,7 +454,7 @@ export const BASE_PROJECT_TRANSITION_INFO: ConfigDescriptionItem[] = [
         desc: "Launcher удерживает snapshot последнего кадра старого проекта, создаёт новую сцену под ним и затем раскрывает новый кадр выбранным переходом.",
         bullets: [
             "Fade является рабочим и обязательным fallback.",
-            "Встроенный Wind dissolve одним shader-pass превращает стабильный кадр A в стабильный кадр B.",
+            "Встроенный Wind dissolve выполняет outbound A→cover и inbound cover→B; подготовка B идёт параллельно outbound.",
             "При потере WebGL context или ошибке shader launcher автоматически применяет Fade.",
         ],
     },
@@ -457,7 +469,7 @@ export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta>
     mode: {
         name: "mode",
         label: "Эффект перехода",
-        desc: "Выбирает обычный Fade или встроенный Wind dissolve с безопасным возвратом к Fade.",
+        desc: "Выбирает обычный Fade или встроенный Wind dissolve для outbound/inbound с безопасным возвратом к Fade.",
     },
     fadeDurationMs: {
         name: "fadeDurationMs",
@@ -483,6 +495,59 @@ export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta>
         name: "maxDpr",
         label: "Предел DPR snapshot",
         desc: "Ограничивает плотность пикселей переходного снимка независимо от DPR игрового renderer.",
+    },
+};
+
+export const BASE_SITE_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "SITE transition timing",
+        label: "Тайминг смены проекта",
+        fieldHelp: false,
+        desc: "Outbound кадра A начинается одновременно с подготовкой проекта B. После завершения outbound полностью закрытый cover удерживается не меньше minimumCoverMs и, если нужно, дольше — до стабильного кадра B. Затем идут inbound и короткий handoff от точного snapshot B к live B.",
+        bullets: [
+            "Реальная загрузка и Preview load перекрываются с outbound, поэтому их времена не складываются последовательно.",
+            "minimumCoverMs отсчитывается после завершения outbound и гарантирует минимальную полностью закрытую фазу; ожидание B может продлить её.",
+            "Phase, route и last real показывают текущую фазу, направление source→target и фактический тайминг последней реальной смены проекта.",
+            "Эти параметры принадлежат SITE launcher, переживают смену сцены и не входят в Project JSON.",
+        ],
+    },
+];
+
+export const BASE_SITE_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    outboundMs: {
+        name: "outboundMs",
+        label: "Уход кадра A",
+        desc: "Длительность outbound-фазы от полностью видимого snapshot A до полностью закрытого cover. Фаза стартует параллельно с загрузкой проекта B.",
+    },
+    minimumCoverMs: {
+        name: "minimumCoverMs",
+        label: "Минимум полного cover",
+        desc: "Минимальное время полностью закрытого cover после outbound. Если стабильный B ещё не готов, hold продолжается до его готовности.",
+    },
+    inboundMs: {
+        name: "inboundMs",
+        label: "Проявление кадра B",
+        desc: "Длительность inbound-фазы, которая начинается только после минимального cover и готовности стабильного snapshot B.",
+    },
+    handoffFadeMs: {
+        name: "handoffFadeMs",
+        label: "Передача в live B",
+        desc: "Длительность финального Fade от точного snapshot B к уже готовой live-сцене B. Это не CSS Fade loader-а.",
+    },
+    phase: {
+        name: "phase",
+        label: "Текущая фаза",
+        desc: "Текущая runtime-фаза реального или preview-перехода: capture, outbound, hold, inbound, handoff либо idle/error.",
+    },
+    route: {
+        name: "route",
+        label: "Маршрут проектов",
+        desc: "Направление текущей или последней смены проекта в формате source → target; START обозначает холодный старт без кадра A.",
+    },
+    lastTiming: {
+        name: "lastTiming",
+        label: "Последний реальный тайминг",
+        desc: "Сводка последней реальной смены: настроенные outbound/minimum cover и измеренные load, inbound, handoff и total.",
     },
 };
 
@@ -610,7 +675,8 @@ export const BASE_WIND_DISSOLVE_INFO: ConfigDescriptionItem[] = [
         desc: "Встроенный SITE-owned WebGL shader растекает старый snapshot и проявляет новый тем же полем шума. Активные игровые renderer-ы на это время стоят на паузе.",
         bullets: [
             "Один fullscreen quad используется и для Preview Studio, и для реальной смены проекта.",
-            "Финальный shader-кадр точно совпадает с snapshot B, затем короткий Fade возвращает live canvas.",
+            "Финальный shader-кадр точно совпадает с snapshot B, затем SITE handoff возвращает live canvas.",
+            "В SITE длительности outbound/inbound задаёт Timing; lifetimeMs остаётся compatibility-настройкой standalone runtime.",
         ],
     },
 ];
@@ -658,8 +724,8 @@ export const BASE_WIND_DISSOLVE_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     },
     lifetimeMs: {
         name: "lifetimeMs",
-        label: "Время жизни",
-        desc: "Длительность shader-фазы A→B в миллисекундах; финальный Fade настраивается отдельно.",
+        label: "Standalone lifetime",
+        desc: "Compatibility-длительность shader-фазы standalone runtime. В SITE launcher активные outbound/inbound задаются отдельным Timing и это поле не показывается.",
     },
 };
 
@@ -668,10 +734,11 @@ export const BASE_TRANSITION_PREVIEW_INFO: ConfigDescriptionItem[] = [
         name: "Preview Studio",
         label: "Сессионный стенд перехода",
         fieldHelp: false,
-        desc: "Позволяет настраивать переход без сборки: растворить текущий кадр либо сохранить кадры двух проектов как A/B и многократно проигрывать их переход.",
+        desc: "Позволяет проверять фазовый тайминг без сборки: outbound начинается сразу и идёт параллельно с имитацией готовности B, затем выполняются inbound и handoff.",
         bullets: [
             "Snapshot A/B живут только в памяти текущей вкладки и не записываются в localStorage или проект.",
-            "Fast, Normal и Slow имитируют 1, 3 и 5 секунд подготовки следующей сцены.",
+            "Fast, Normal и Slow имитируют готовность B через 1, 3 и 5 секунд; это время перекрывается с outbound.",
+            "Timeline явно показывает минимальный полностью закрытый hold: out ∥ load → hold ≥ minimum cover → in → handoff.",
             "Stop preview всегда снимает pause-lease и возвращает live render.",
         ],
     },
@@ -680,13 +747,13 @@ export const BASE_TRANSITION_PREVIEW_INFO: ConfigDescriptionItem[] = [
 export const BASE_TRANSITION_PREVIEW_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     loadPreset: {
         name: "loadPreset",
-        label: "Имитация загрузки",
-        desc: "Задержка удержания кадра A перед shader-фазой: Fast 1 s, Normal 3 s, Slow 5 s или Custom.",
+        label: "Готовность B в Preview",
+        desc: "Имитирует время до готовности B: Fast 1 s, Normal 3 s, Slow 5 s или Custom. Outbound запускается одновременно и не ждёт эту задержку.",
     },
     simulatedLoadMs: {
         name: "simulatedLoadMs",
-        label: "Custom load",
-        desc: "Собственная длительность имитации подготовки нового движка в миллисекундах.",
+        label: "Preview load",
+        desc: "Собственное время до готовности B в preview, в миллисекундах. Оно идёт параллельно с outbound и влияет только на возможный hold.",
     },
     pauseScene: {
         name: "pauseScene",
@@ -721,12 +788,12 @@ export const BASE_TRANSITION_PREVIEW_FIELDS: Record<string, ConfigFieldHelpMeta>
     timeline: {
         name: "timeline",
         label: "Расчётный тайминг",
-        desc: "Последовательность simulated load → paint dissolve → final fade.",
+        desc: "План перекрывающихся фаз: out ∥ preview load → возможный hold → in → handoff.",
     },
     lastTiming: {
         name: "lastTiming",
         label: "Фактический запуск",
-        desc: "Фактическая длительность последнего preview и использованный эффект.",
+        desc: "Фактическая общая длительность последнего preview; разбивка настроенных фаз остаётся в строке timeline.",
     },
     error: {
         name: "error",

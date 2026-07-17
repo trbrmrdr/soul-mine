@@ -100,6 +100,8 @@ test("Grass Island Surface ограничивает отдельный budget", 
     const islandSurface = config.tree.island_surface;
     Object.assign(islandSurface, {
         enabled: true,
+        use_density_map: true,
+        interaction_enabled: true,
         density_scale: 9,
         edge_inset: -1,
         max_instances: 900_000,
@@ -108,9 +110,22 @@ test("Grass Island Surface ограничивает отдельный budget", 
     const normalized = normalizeGrassConfig(config);
 
     assert.equal(normalized.tree.island_surface.enabled, true);
+    assert.equal(normalized.tree.island_surface.use_density_map, true);
+    assert.equal(normalized.tree.island_surface.interaction_enabled, true);
     assert.equal(normalized.tree.island_surface.density_scale, 2);
     assert.equal(normalized.tree.island_surface.edge_inset, 0);
     assert.equal(normalized.tree.island_surface.max_instances, 100_000);
+});
+
+test("legacy Grass Island Surface не включает новые consumers сам", () => {
+    const config = createGrassConfigDefaults();
+    delete config.tree.island_surface.use_density_map;
+    delete config.tree.island_surface.interaction_enabled;
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.equal(normalized.tree.island_surface.use_density_map, false);
+    assert.equal(normalized.tree.island_surface.interaction_enabled, false);
 });
 
 test("legacy Grass save получает независимые Contact и Island debug defaults", () => {

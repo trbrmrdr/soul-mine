@@ -187,13 +187,13 @@ class BtnProj {
         let finished = false;
         const definition = getProjectDefinition(this.name);
         applyProjectLoaderTheme(definition);
-        await launcherRuntime.beginProjectSwitch();
+        await launcherRuntime.beginProjectSwitch(this.name);
         showProjectLoader({
             title: this.name,
             status: "Подготовка проекта…",
             meta: definition?.bundleUrl ? `bundle: ${definition.bundleUrl}` : "Встроенный проект",
             progress: 0.08,
-        });
+        }, previousProject ? "compact" : "critical");
 
         try {
             let finalizeStarted = false;
@@ -215,7 +215,6 @@ class BtnProj {
                         meta: "Стабильный кадр подготовлен",
                         progress: 1,
                     });
-                    setProjectLoaderPhase("background");
                     try {
                         await launcherRuntime.completeProjectSwitch(() => hideProjectLoader(180));
                         finished = true;
@@ -321,11 +320,22 @@ class BtnProj {
                     if (!canvas) throw new Error(`Project canvas is unavailable: ${this.name}`);
                     return { snapshot: launcherRuntime.captureCanvas(canvas), release: () => undefined };
                 },
+                waitForNextRenderFrame: async () => {
+                    const application = this.application;
+                    if (!application) throw new Error(`Project is not active: ${this.name}`);
+                    if (typeof application.waitForNextRenderFrame === "function") {
+                        await application.waitForNextRenderFrame();
+                        return;
+                    }
+                    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+                    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+                },
                 relaunch: (request: LauncherProjectRelaunchRequest) => this.start({
                     relaunch: true,
                     forceBundleReload: request.reason !== "variant-change",
                 }),
             });
+            void enterProjectLoaderCompact();
 
             window.setTimeout(() => {
                 if (localSwitchToken !== switchToken || curr !== this) {
@@ -403,12 +413,19 @@ type ProjectLoaderView = {
     progress?: number;
 };
 
+type ProjectLoaderState = "critical" | "compact" | "ready" | "error";
+
 let projectLoaderHideTimer: number | null = null;
-let projectLoaderShowTimer: number | null = null;
+let projectLoaderCycle = 0;
+let projectLoaderCompactWait: {
+    timer: number;
+    promise: Promise<void>;
+    resolve: () => void;
+} | null = null;
 let projectLoaderShownAt = document.getElementById("loader")?.classList.contains("show")
     ? Date.now()
     : 0;
-const PROJECT_LOADER_SHOW_DELAY_MS = 180;
+const PROJECT_LOADER_PROGRESS_SETTLE_MS = 360;
 
 function applyProjectLoaderTheme(definition: ReturnType<typeof getProjectDefinition>) {
     const start = definition?.loaderAccent || "#bfe9e7";
@@ -448,89 +465,104 @@ function updateProjectLoader(view: ProjectLoaderView) {
     }
 }
 
-function setProjectLoaderPhase(phase: "critical" | "background") {
+function setProjectLoaderState(state: ProjectLoaderState) {
     const root = getProjectLoaderElements().root;
-    if (root) root.dataset.phase = phase;
+    if (!root) return;
+    root.dataset.state = state;
+    root.dataset.phase = state === "critical" || state === "error"
+        ? "critical"
+        : "background";
+    if (state !== "critical") delete root.dataset.initial;
 }
 
 function revealProjectLoader() {
     const elements = getProjectLoaderElements();
     if (!elements.root) return;
-    if (projectLoaderShowTimer != null) {
-        clearTimeout(projectLoaderShowTimer);
-        projectLoaderShowTimer = null;
-    }
-    elements.root.classList.remove("hide");
     elements.root.classList.add("show");
     elements.root.style.display = "flex";
     projectLoaderShownAt = Date.now();
 }
 
-function showProjectLoader(view: ProjectLoaderView) {
+function cancelProjectLoaderCompactWait() {
+    const wait = projectLoaderCompactWait;
+    if (!wait) return;
+    projectLoaderCompactWait = null;
+    clearTimeout(wait.timer);
+    wait.resolve();
+}
+
+function showProjectLoader(
+    view: ProjectLoaderView,
+    initialState: Extract<ProjectLoaderState, "critical" | "compact"> = "critical",
+) {
     const elements = getProjectLoaderElements();
     if (!elements.root) return;
+    projectLoaderCycle += 1;
     if (projectLoaderHideTimer != null) {
         clearTimeout(projectLoaderHideTimer);
         projectLoaderHideTimer = null;
     }
-    elements.root.classList.remove("hide", "loader-error");
+    cancelProjectLoaderCompactWait();
+    elements.root.classList.remove("loader-error");
     elements.root.classList.remove("loader-complete");
-    setProjectLoaderPhase("critical");
+    if (initialState === "critical") elements.root.dataset.initial = "true";
+    else delete elements.root.dataset.initial;
+    setProjectLoaderState(initialState);
     if (elements.retry) elements.retry.onclick = null;
     updateProjectLoader(view);
-    if (elements.root.classList.contains("show")) {
-        elements.root.style.display = "flex";
-        if (projectLoaderShownAt <= 0) projectLoaderShownAt = Date.now();
-        return;
-    }
-    if (projectLoaderShowTimer != null) return;
-    elements.root.style.display = "none";
-    projectLoaderShowTimer = window.setTimeout(revealProjectLoader, PROJECT_LOADER_SHOW_DELAY_MS);
+    revealProjectLoader();
 }
 
-function hideProjectLoader(delay = 0) {
+function enterProjectLoaderCompact(delay = 0) {
+    const elements = getProjectLoaderElements();
+    if (!elements.root || elements.root.classList.contains("loader-error")) {
+        return Promise.resolve();
+    }
+    if (elements.root.dataset.state === "compact" || elements.root.dataset.state === "ready") {
+        return Promise.resolve();
+    }
+    if (projectLoaderCompactWait) return projectLoaderCompactWait.promise;
+
     const activeLoaderPresentation = resolveSoulmineLoaderPresentation(
         launcherRuntime.getSnapshot().config.loader as any,
     );
-    return new Promise<void>((resolve) => {
-        if (projectLoaderHideTimer != null) clearTimeout(projectLoaderHideTimer);
-        if (projectLoaderShowTimer != null) {
-            clearTimeout(projectLoaderShowTimer);
-            projectLoaderShowTimer = null;
-            const elements = getProjectLoaderElements();
-            if (elements.root) {
-                elements.root.style.display = "none";
-                elements.root.classList.remove("show", "hide", "loader-complete");
-                delete elements.root.dataset.initial;
-            }
-            projectLoaderShownAt = 0;
-            resolve();
-            return;
-        }
-        if (projectLoaderShownAt <= 0) {
-            resolve();
-            return;
-        }
-        const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
-        const minimumDelay = Math.max(0, activeLoaderPresentation.criticalMinimumVisibleMs - visibleFor);
-        projectLoaderHideTimer = window.setTimeout(() => {
-            const elements = getProjectLoaderElements();
-            if (!elements.root || elements.root.classList.contains("loader-error")) {
-                projectLoaderHideTimer = null;
-                resolve();
-                return;
-            }
-            elements.root.classList.remove("show");
-            elements.root.classList.add("hide");
-            window.setTimeout(() => {
-                if (!elements.root?.classList.contains("show")) elements.root.style.display = "none";
-                if (elements.root) delete elements.root.dataset.initial;
-                projectLoaderShownAt = 0;
-                resolve();
-            }, activeLoaderPresentation.fadeDurationMs);
-            projectLoaderHideTimer = null;
-        }, Math.max(0, delay, minimumDelay));
+    const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
+    const minimumDelay = Math.max(
+        0,
+        activeLoaderPresentation.criticalMinimumVisibleMs - visibleFor,
+    );
+    let resolveWait: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+        resolveWait = resolve;
     });
+    const timer = window.setTimeout(() => {
+        projectLoaderCompactWait = null;
+        const current = getProjectLoaderElements().root;
+        if (current && !current.classList.contains("loader-error")) {
+            setProjectLoaderState("compact");
+        }
+        resolveWait();
+    }, Math.max(0, delay, minimumDelay));
+    projectLoaderCompactWait = { timer, promise, resolve: resolveWait };
+    return promise;
+}
+
+async function hideProjectLoader(delay = 0) {
+    const elements = getProjectLoaderElements();
+    if (!elements.root || elements.root.classList.contains("loader-error")) return;
+    const cycle = projectLoaderCycle;
+    updateProjectLoader({ progress: 1 });
+    await enterProjectLoaderCompact();
+    if (cycle !== projectLoaderCycle || elements.root.classList.contains("loader-error")) return;
+
+    if (projectLoaderHideTimer != null) clearTimeout(projectLoaderHideTimer);
+    projectLoaderHideTimer = window.setTimeout(() => {
+        projectLoaderHideTimer = null;
+        const current = getProjectLoaderElements().root;
+        if (cycle !== projectLoaderCycle || !current || current.classList.contains("loader-error")) return;
+        setProjectLoaderState("ready");
+        projectLoaderShownAt = 0;
+    }, Math.max(delay, PROJECT_LOADER_PROGRESS_SETTLE_MS));
 }
 
 function showProjectLoaderError(projectName: string, error: unknown) {
@@ -543,6 +575,7 @@ function showProjectLoaderError(projectName: string, error: unknown) {
     });
     const elements = getProjectLoaderElements();
     elements.root?.classList.add("loader-error");
+    setProjectLoaderState("error");
     revealProjectLoader();
     if (elements.retry) {
         elements.retry.onclick = () => window.location.reload();

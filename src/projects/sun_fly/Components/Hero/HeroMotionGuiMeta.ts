@@ -1,4 +1,5 @@
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { HeroMotionConfig } from "./HeroMotionTypes";
 import {
     HERO_GLIDE_DEBUG_LEGEND,
     HERO_CAPABILITY_DEBUG_LEGEND,
@@ -65,6 +66,9 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
     { key: "heading_x", label: "heading_x", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "heading_z", label: "heading_z", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "heading_yaw", label: "heading_yaw", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_MOTION_CAMERA_LEGACY_MONITORS: MonitorListItem[] = [
     { key: "camera_view_y", label: "view_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_y", label: "input_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_z", label: "input_z", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -73,6 +77,9 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
     { key: "camera_pitch", label: "camera_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "vertical_intent", label: "vertical_intent", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "vertical_intent", label: "vertical graph", view: "graph", min: -1, max: 1 },
+];
+
+export const HERO_MOTION_CAMERA_DIRECTIONAL_MONITORS: MonitorListItem[] = [
     { key: "directional_active", label: "directional_active", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "directional_view_pitch", label: "view_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "directional_flight_pitch", label: "flight_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -84,37 +91,137 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
-        desc: "Level использует только yaw камеры, Camera 3D использует выбранную модель yaw/pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах W=forward, D=right=(-forward.z, 0, forward.x); вертикальное управление Camera 3D доступно только в POWERED_FLIGHT.",
+        label: "Система координат управления",
+        desc: "Выбирает, откуда Character motion берёт направление движения. Level использует yaw камеры, Camera 3D — выбранную модель yaw/pitch, Free orbit — собственный heading героя. Вертикальное управление Camera 3D доступно только в POWERED_FLIGHT.",
+        bullets: [
+            "CAMERA_LEVEL — W/D строятся в горизонтальной системе координат камеры.",
+            "CAMERA_3D — горизонталь и, в POWERED_FLIGHT, pitch обрабатывает выбранная Legacy или Directional модель.",
+            "FREE_ORBIT — камера вращается независимо, а герой управляется относительно собственного heading.",
+        ],
     },
     {
         name: "camera_3d_model",
-        desc: "LEGACY — прежняя реализация: полная горизонтальная скорость плюс отдельный vertical channel. DIRECTIONAL — opt-in XYZ target, где одна скорость делится на horizontal/Y по flight pitch. Переключение обратно в LEGACY не переносит новые параметры и возвращает прежний кодовый путь.",
-    },
-    {
-        name: "Legacy Camera 3D",
-        desc: "deadzone, vertical_speed и response_t принадлежат только старому вертикальному каналу. Поля сохранены на прежних config-path и не используются Directional Camera 3D.",
-    },
-    {
-        name: "neutral_pitch / pitch_deadzone",
-        desc: "neutral_pitch задаёт угол взгляда, который означает ровный полёт: можно смотреть немного вниз на спину героя без снижения. pitch_deadzone оставляет вокруг него спокойную зону в радианах.",
-    },
-    {
-        name: "flight_pitch / pitch_curve",
-        desc: "flight_pitch — независимый диапазон угла траектории: безопасный orbit камеры можно преобразовать почти в вертикальный полёт. pitch_curve формирует чувствительность внутри диапазона, не меняя Cruise/Boost speed.",
-    },
-    {
-        name: "Directional response_t",
-        desc: "Время, за которое вертикальная часть XYZ target догоняет команду. При активном forward это powered velocity controller: нейтраль удерживает level flight, а поле и collision после него всё ещё могут ограничить итоговое движение.",
-    },
-    {
-        name: "action priority",
-        desc: "Space/Jump/Air Lift и Ctrl/Dive сохраняют приоритет. Пока их импульс активен, Directional pitch не подмешивается; Camera 3D сама не запускает взлёт с земли.",
+        label: "Модель Camera 3D",
+        desc: "Выбирает только алгоритм режима CAMERA_3D. LEGACY сохраняет прежний кодовый путь, DIRECTIONAL включает новый единый XYZ target; настройки моделей не копируются друг в друга.",
+        bullets: [
+            "LEGACY — полная горизонтальная скорость плюс отдельный вертикальный канал.",
+            "DIRECTIONAL — одна целевая скорость распределяется между horizontal и Y по flight pitch.",
+            "Возврат в LEGACY является штатным rollback и не изменяет Directional config.",
+        ],
     },
     {
         name: "QuickControls / Q",
         desc: "Сегменты `CAM / Управление` в нижнем QuickControls и hotkey Q меняют этот же mode. Q циклически переключает Level → Camera 3D → Free orbit.",
+        fieldHelp: false,
     },
 ];
+
+export const HERO_MOTION_CAMERA_LEGACY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "deadzone",
+        label: "Мёртвая зона Legacy",
+        desc: "Нормализованный порог abs(viewForward.y) в диапазоне 0..1. Пока pitch камеры находится внутри порога, старый вертикальный канал не создаёт подъём или снижение.",
+    },
+    {
+        name: "vertical_speed",
+        label: "Вертикальная скорость Legacy",
+        desc: "Максимальная собственная скорость по Y старого канала. Она умножается на сглаженный vertical_intent и не уменьшает горизонтальную Cruise/Boost speed.",
+    },
+    {
+        name: "response_t",
+        label: "Время реакции Legacy",
+        desc: "Экспоненциальное время реакции старого vertical_intent и вертикальной скорости на pitch камеры. Меньше — быстрее и жёстче, больше — мягче и с большей задержкой.",
+    },
+    {
+        name: "action priority",
+        desc: "Legacy Camera 3D не запускает взлёт с земли. Ground, Space/Jump/Air Lift и Ctrl/Dive временно блокируют вертикальный канал, чтобы две системы не управляли Y одновременно.",
+        fieldHelp: false,
+    },
+];
+
+export const HERO_MOTION_CAMERA_DIRECTIONAL_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "neutral_pitch",
+        label: "Нейтральный угол взгляда",
+        desc: "Pitch камеры в радианах, который означает ровный полёт. Он позволяет смотреть немного вниз на спину героя, не задавая снижение.",
+    },
+    {
+        name: "pitch_deadzone",
+        label: "Мёртвая зона pitch",
+        desc: "Спокойная зона в радианах вокруг neutral_pitch. Микродвижения камеры внутри неё не меняют траекторию героя.",
+    },
+    {
+        name: "flight_pitch",
+        label: "Диапазон угла траектории",
+        desc: "Минимальный и максимальный угол траектории в радианах. Orbit-pitch камеры преобразуется в этот независимый диапазон, поэтому безопасный обзор может давать почти вертикальный полёт.",
+    },
+    {
+        name: "response_t",
+        label: "Время реакции Directional",
+        desc: "Время, за которое вертикальная часть единого XYZ target догоняет команду. Нейтраль удерживает level flight; поле и collision после этого всё ещё могут ограничить итоговое движение.",
+    },
+    {
+        name: "pitch_curve",
+        label: "Профиль чувствительности pitch",
+        desc: "Preset функции плавности, которая преобразует нормализованное отклонение камеры за deadzone в flight pitch. Она меняет чувствительность, но не Cruise/Boost speed.",
+    },
+    {
+        name: "pitch_curve4",
+        label: "Кривая чувствительности pitch",
+        desc: "Редактируемая cubic-bezier форма pitch_curve. Ручная правка переводит preset в custom; кривая применяется один раз ко всему нормализованному отклонению.",
+    },
+    {
+        name: "action priority",
+        desc: "Directional Camera 3D не запускает взлёт с земли. Ground, Space/Jump/Air Lift и Ctrl/Dive временно блокируют pitch-канал, чтобы действие героя сохраняло приоритет.",
+        fieldHelp: false,
+    },
+];
+
+type HeroMotionCameraControlDefaults = HeroMotionConfig["motion"]["control"];
+
+function formatCameraDefault(value: number) {
+    const rounded = Math.round(Number(value) * 1000) / 1000;
+    return Number.isFinite(rounded) ? String(rounded) : "0";
+}
+
+export function createHeroMotionCameraDefaultInfo(defaults: HeroMotionCameraControlDefaults) {
+    return {
+        control: {
+            name: "code defaults",
+            label: "Дефолтные значения",
+            desc: "Локальный ↺ группы Camera control возвращает только выбор режима и модели, не меняя настройки Legacy и Directional.",
+            bullets: [
+                `mode = ${defaults.mode}`,
+                `camera_3d_model = ${defaults.camera_3d_model}`,
+            ],
+            fieldHelp: false,
+        } as ConfigDescriptionItem,
+        legacy: {
+            name: "code defaults",
+            label: "Дефолтные значения",
+            desc: "Локальный ↺ Legacy Camera 3D возвращает только параметры старого вертикального канала.",
+            bullets: [
+                `deadzone = ${formatCameraDefault(defaults.vertical_deadzone)}`,
+                `vertical_speed = ${formatCameraDefault(defaults.vertical_power)}`,
+                `response_t = ${formatCameraDefault(defaults.vertical_t)} s`,
+            ],
+            fieldHelp: false,
+        } as ConfigDescriptionItem,
+        directional: {
+            name: "code defaults",
+            label: "Дефолтные значения",
+            desc: "Локальный ↺ Directional Camera 3D возвращает только новый XYZ steering config и его curve.",
+            bullets: [
+                `neutral_pitch = ${formatCameraDefault(defaults.directional.neutral_pitch)} rad`,
+                `pitch_deadzone = ${formatCameraDefault(defaults.directional.pitch_deadzone)} rad`,
+                `flight_pitch = ${formatCameraDefault(defaults.directional.flight_pitch_range.min)}..${formatCameraDefault(defaults.directional.flight_pitch_range.max)} rad`,
+                `response_t = ${formatCameraDefault(defaults.directional.response_t)} s`,
+                `pitch_curve = ${defaults.directional.pitch_curve_preset}`,
+            ],
+            fieldHelp: false,
+        } as ConfigDescriptionItem,
+    };
+}
 
 export const HERO_MOTION_AIR_MOVEMENT_PHASES_INFO: ConfigDescriptionItem[] = [
     {
@@ -600,29 +707,36 @@ export const HERO_MOTION_DIVE_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_MOTION_LANDING_ASSIST_MONITORS: MonitorListItem[] = [
     { key: "land_assist", label: "land_assist", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "land_brake_h", label: "assist_h_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "land_brake_h", label: "height_max_now", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "anti_bounce_t", label: "anti_bounce_t", format: (v: number) => Number(v || 0).toFixed(2) },
 ];
 
 export const HERO_MOTION_LANDING_ASSIST_INFO: ConfigDescriptionItem[] = [
     {
-        name: "assist_h",
-        desc: "Высота над поверхностью, где Ctrl/down становится near-ground landing assist. Это prediction/vertical assist, не Start/Takeoff и не горизонтальный brake.",
+        name: "height_range",
+        label: "Единое окно высоты посадки",
+        desc: "Interval над поверхностью. Левая граница min — порог завершения и prediction посадки. Правая max — начало Ctrl/down Landing Assist и гашения X-pitch у поверхности. Это один canonical config без скрытых ограничителей; ссылки min↗ и max↗ в Animation редактируют эти же границы.",
     },
     {
         name: "down_acc",
         desc: "Дополнительное мягкое ускорение вниз у земли при Ctrl/down. Forward/cruise/boost скорость при этом сохраняется.",
     },
     {
-        name: "land_assist / assist_h_now",
-        desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; assist_h_now — текущий near-ground порог ассиста. Горизонтальное торможение здесь не применяется.",
+        name: "mesh contact",
+        label: "Контакт с мешем",
+        desc: "height_range не двигает модель к мешу. Физический контакт принадлежит Arcade Flow при phi = 0; постоянный визуальный зазор конкретного персонажа должен настраиваться отдельным стабильным Actor contact anchor, а не порогом анимации.",
+        fieldHelp: false,
+    },
+    {
+        name: "land_assist / height_max_now",
+        desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; height_max_now — фактическая правая граница canonical interval. Горизонтальное торможение здесь не применяется.",
     },
 ];
 
 export const HERO_MOTION_AUTOMATIC_LANDING_INFO: ConfigDescriptionItem[] = [
     {
-        name: "idle_speed / land_h",
-        desc: "Пороги завершения полёта: допустимая горизонтальная скорость и высота над поверхностью. Они не задают силу посадки и не меняют Jump.",
+        name: "idle_speed / land_h min↗",
+        desc: "Пороги завершения полёта: допустимая горизонтальная скорость и левая граница Landing Assist / height_range. min↗ — ссылка на canonical interval, а не копия. Они не задают силу посадки и не меняют Jump.",
     },
     {
         name: "predict_t",
@@ -682,8 +796,8 @@ export const HERO_POSE_SURFACE_GUARDS_MONITORS: MonitorListItem[] = [
 export const HERO_POSE_SURFACE_GUARDS_INFO: ConfigDescriptionItem[] = [
     {
         name: "land_h",
-        label: "Высота контакта",
-        desc: "Канонический порог завершения посадки из Air movement phases / Automatic Landing. Здесь показана та же настройка без копии; ↗ открывает владельца.",
+        label: "Порог завершения посадки",
+        desc: "Левая граница canonical Landing Assist / height_range. Здесь показана та же настройка без копии; min↗ открывает interval владельца.",
     },
     {
         name: "align_h",
@@ -883,7 +997,7 @@ export const HERO_POSE_FORWARD_INFO: ConfigDescriptionItem[] = [
 export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Оставить включённым для Bird: при `Shift+назад` физика гасит скорость до нуля, а reverse-brake удерживает старый yaw, чтобы модель не разворачивалась на 180 градусов во время остановки.",
+        desc: "Включает только визуальную позу торможения. При `Shift+назад` физическую скорость гасит Cruise / dec_time, а этот слой удерживает старый yaw, чтобы модель не разворачивалась на 180 градусов.",
     },
     {
         name: "angle",
@@ -891,7 +1005,7 @@ export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "release_speed",
-        desc: "Self-speed, ниже которого reverse-brake отпускает yaw. Это точка, где птица уже почти остановилась и может спокойно сменить направление без рывка.",
+        desc: "Self-speed, ниже которого визуальная поза отпускает yaw. Параметр не ускоряет остановку; её длительность меняется в Cruise / dec_time.",
     },
     {
         name: "hold_k",
@@ -925,7 +1039,7 @@ export const HERO_POSE_VERTICAL_PITCH_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "x_down",
-        desc: "Максимальный Pitch вокруг X при снижении — насколько модель опускает нос. Возле поверхности дополнительно ограничивается x_ground_h.",
+        desc: "Максимальный Pitch вокруг X при снижении — насколько модель опускает нос. Возле поверхности дополнительно ограничивается правой границей Landing height_range.",
     },
     {
         name: "x_speed",
@@ -945,9 +1059,9 @@ export const HERO_POSE_VERTICAL_PITCH_INFO: ConfigDescriptionItem[] = [
         desc: "Время мягкого выхода из Pitch или смены его знака между подъёмом и снижением.",
     },
     {
-        name: "x_ground_h",
+        name: "height_max",
         label: "Защита носа у поверхности",
-        desc: "При снижении Pitch носом вниз гасится от канонического land_h до x_ground_h. Это отдельная защита Pitch; full_height из Bank activation на неё не влияет.",
+        desc: "Правая граница canonical Landing Assist / height_range. При снижении Pitch носом вниз гасится между min и max этого interval. max↗ открывает единственного владельца; отдельной копии x_ground_h больше нет.",
     },
     {
         name: "vertical_speed / pitch_target / pitch_now",

@@ -86,6 +86,29 @@ test("tree vertical thresholds normalize monotonically and stay opt-in", () => {
     assert.equal(createWorldVisualLabConfig().trees.vertical_lod.enabled, false);
 });
 
+test("Island Trees остаются opt-in и имеют отдельный малый budget", () => {
+    const defaults = createWorldVisualLabConfig().trees.island_surface;
+    assert.equal(defaults.enabled, false);
+    assert.equal(defaults.use_density_map, true);
+
+    const config = normalizeWorldVisualLabConfig({
+        trees: {
+            island_surface: {
+                enabled: true,
+                use_density_map: false,
+                density_scale: 999,
+                edge_inset: -1,
+                max_instances: 50_000,
+            },
+        },
+    });
+    assert.equal(config.trees.island_surface.enabled, true);
+    assert.equal(config.trees.island_surface.use_density_map, false);
+    assert.equal(config.trees.island_surface.density_scale, 8);
+    assert.equal(config.trees.island_surface.edge_inset, 0);
+    assert.equal(config.trees.island_surface.max_instances, 512);
+});
+
 test("provider and Morph-biome gates form one eligible palette", () => {
     const oak = TREE_SPECIES_CATALOG.find(item => item.id === "seedthree-white-oak");
     const saguaro = TREE_SPECIES_CATALOG.find(item => item.id === "seedthree-saguaro");

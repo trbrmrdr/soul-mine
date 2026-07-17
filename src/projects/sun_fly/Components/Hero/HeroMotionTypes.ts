@@ -314,7 +314,6 @@ export type HeroMotionConfig = {
     };
     animation: {
         idle_speed: number;
-        land_height: number;
         auto_landing: {
             predict_t: HeroMotionRange;
         };
@@ -368,7 +367,6 @@ export type HeroMotionConfig = {
             x_speed_range: HeroMotionRange;
             x_in: number;
             x_out: number;
-            x_ground_h: number;
             x_curve: Curve4;
             x_curve_preset: CurvePresetName;
         };
@@ -397,7 +395,7 @@ export type HeroMotionConfig = {
         air_lift_release_curve_preset: CurvePresetName;
     };
     landing: {
-        assist_h: number;
+        height_range: HeroMotionRange;
         down_acc: number;
         anti_bounce_t: number;
     };

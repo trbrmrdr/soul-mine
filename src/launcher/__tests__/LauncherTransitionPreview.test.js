@@ -39,7 +39,12 @@ test("смена preset не сохраняет старое custom-время",
     assert.equal(fast.simulatedLoadMs, 1000);
 });
 
-test("timeline явно разделяет загрузку, paint и fade", () => {
+test("timeline показывает parallel outbound/load, а не последовательную загрузку до эффекта", () => {
     const settings = normalizeLauncherPreviewSettings({ loadPreset: "normal" });
-    assert.equal(formatLauncherPreviewTimeline(settings, 1400, 420), "load 3.0 s → paint 1.4 s → fade 0.4 s");
+    const timeline = formatLauncherPreviewTimeline(settings, 1400, 140, 1400, 420);
+
+    assert.match(
+        timeline,
+        /^out 1\.4 s (?:∥|parallel) load 3\.0 s → hold ≥0\.1 s → in 1\.4 s → (?:handoff|live fade) 0\.4 s$/i,
+    );
 });

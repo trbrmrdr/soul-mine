@@ -804,7 +804,7 @@ export class Hero extends BaseHero {
             const showCapabilityDebug = this.confHero.debug.motion_capability !== false;
             const showStartDebug = this.confHero.debug.motion_start !== false;
             const alignH = Math.max(0, Number(this.confHero.surface?.align_h) || 0);
-            const liftH = Math.max(0, Number(this.confHero.animation?.land_height) || 0);
+            const liftH = Math.max(0, Number(this.confHero.landing?.height_range?.min) || 0);
             const alignTop = intersection.clone().add(new Vector3(0, alignH, 0));
             const liftTop = intersection.clone().add(new Vector3(0, liftH, 0));
 

@@ -18,6 +18,8 @@ const RELEVANT_DIRECTORY_EXTENSIONS = new Set([
     ".woff", ".woff2", ".eot", ".ttf", ".otf",
     ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
 ]);
+const RELEASE_IGNORED_DIRECTORY_NAMES = new Set(["__tests__"]);
+const RELEASE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[^.]+$/i;
 const RELEASE_LOG_LIMIT = 600;
 const RELEASE_STATUS_CACHE_MS = 10000;
 
@@ -134,10 +136,15 @@ function collectInputFiles(root, input) {
             if (isExcluded(relative, input.exclude)) continue;
             const entryPath = path.join(directory, entry.name);
             if (entry.isDirectory()) {
+                if (RELEASE_IGNORED_DIRECTORY_NAMES.has(entry.name)) continue;
                 visit(entryPath, relative);
                 continue;
             }
-            if (!entry.isFile() || !RELEVANT_DIRECTORY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+            if (
+                !entry.isFile()
+                || RELEASE_TEST_FILE_PATTERN.test(entry.name)
+                || !RELEVANT_DIRECTORY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
+            ) continue;
             files.push({
                 absolute: entryPath,
                 relative: path.join(input.path, relative).split(path.sep).join("/"),
@@ -174,16 +181,16 @@ function inspectReleaseBundle(bundle, root = ROOT) {
     }
 
     let status = "fresh";
-    let reason = "Release bundle новее отслеживаемых исходников.";
+    let reason = "Bundle на диске актуален: он не старше отслеживаемых исходников.";
     if (!outputStat) {
         status = "missing";
-        reason = "Release bundle отсутствует или пуст.";
+        reason = "Bundle на диске не собран или пуст.";
     } else if (missingInputs.length) {
         status = "stale";
-        reason = `Не найдены отслеживаемые inputs: ${missingInputs.join(", ")}`;
+        reason = `Актуальность не подтверждена: не найдены inputs ${missingInputs.join(", ")}`;
     } else if (newestInput && newestInput.mtimeMs > outputStat.mtimeMs) {
         status = "stale";
-        reason = `Новее bundle: ${newestInput.path}`;
+        reason = `Исходники новее bundle: ${newestInput.path}`;
     }
 
     return {

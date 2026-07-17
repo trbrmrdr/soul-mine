@@ -22,6 +22,9 @@ import {
     shouldCheckDevBundleRevision,
 } from "../projects/ProjectRegistry";
 import { LauncherSceneTransition } from "./LauncherSceneTransition";
+import type { LauncherSceneOutboundHandle } from "./LauncherSceneTransition";
+import { LauncherProjectSurfaceCapture } from "./LauncherProjectSurfaceCapture";
+import { runLauncherTransitionTimeline } from "./LauncherTransitionTiming";
 import {
     LAUNCHER_PREVIEW_SETTINGS_DEFAULTS,
     formatLauncherPreviewTimeline,
@@ -39,6 +42,11 @@ type DevBuildSnapshot = {
 };
 
 export type LauncherFrameCapture = {
+    snapshot: HTMLCanvasElement | PromiseLike<HTMLCanvasElement>;
+    release: () => void;
+};
+
+type ResolvedLauncherFrameCapture = {
     snapshot: HTMLCanvasElement;
     release: () => void;
 };
@@ -49,11 +57,16 @@ export type LauncherActiveProjectBinding = {
     bundleUrl: string | null;
     canvas: HTMLCanvasElement | null;
     captureFrameAndPause: (reason: string) => Promise<LauncherFrameCapture>;
+    waitForNextRenderFrame: () => Promise<void>;
     relaunch: (request: LauncherProjectRelaunchRequest) => Promise<boolean>;
 };
 
-type ProjectSwitchSession = LauncherFrameCapture & {
+type ProjectSwitchSession = ResolvedLauncherFrameCapture & {
     projectName: string;
+    targetProjectName: string;
+    startedAt: number;
+    outbound: LauncherSceneOutboundHandle;
+    coverReady: Promise<void>;
 };
 
 type PreviewCapture = {
@@ -69,6 +82,20 @@ const APPLY_MODE_SESSION_KEY = "__soulmine_dev_reload_gate_locked__";
 const BEFORE_RELOAD_EVENT = "soulmine:dev-before-reload";
 const BUNDLE_MONITOR_INTERVAL_MS = 2500;
 
+function releaseOnce(release: () => void) {
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        release();
+    };
+}
+
+function seconds(milliseconds: number) {
+    const value = Math.max(0, Number(milliseconds) || 0) / 1000;
+    return `${value.toFixed(value >= 10 ? 0 : 1)} s`;
+}
+
 export class LauncherRuntimeController implements LauncherRuntimePort {
     readonly version = LAUNCHER_RUNTIME_PORT_VERSION;
 
@@ -76,6 +103,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
     private _applyMode: LauncherApplyMode;
     private readonly _listeners = new Set<LauncherRuntimeListener>();
     private readonly _transition: LauncherSceneTransition;
+    private readonly _surfaceCapture = new LauncherProjectSurfaceCapture();
     private _activeProject: LauncherActiveProjectBinding | null = null;
     private _projectSwitch: ProjectSwitchSession | null = null;
     private _previewSource: PreviewCapture | null = null;
@@ -115,7 +143,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
                 busy: false,
                 pending: false,
             },
-            transition: { state: "idle", error: null },
+            transition: { state: "idle", error: null, route: "—", lastTiming: "—" },
             preview: {
                 state: "idle",
                 settings: previewSettings,
@@ -280,34 +308,62 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
         }
     }
 
-    /** Capture and hold A before the old BaseApp is disposed. First load returns false. */
-    async beginProjectSwitch() {
+    /** Захватывает A и запускает outbound до dispose старого BaseApp. */
+    async beginProjectSwitch(targetProjectName = "—") {
         this._cancelPreviewPlayback(false);
         this.abortProjectSwitch(false);
         const active = this._activeProject;
+        this._snapshot.transition.route = `${active?.projectName ?? "START"} → ${targetProjectName}`;
         if (!active || !this._config.sceneTransition.enabled) {
             this._setTransitionState("loading");
             return false;
         }
         this._setTransitionState("capturing-old");
+        let capture: ResolvedLauncherFrameCapture | null = null;
         try {
-            const capture = await active.captureFrameAndPause("launcher:project-switch-old");
-            this._projectSwitch = { ...capture, projectName: active.projectName };
-            this._transition.hold(capture.snapshot);
-            this._setTransitionState("loading");
+            capture = await this._captureProjectFrame(active, "launcher:project-switch-old");
+            const startedAt = this._now();
+            const minimumCoverMs = this._config.sceneTransition.minimumCoverMs;
+            const outbound = this._transition.startOutbound(capture.snapshot);
+            let session: ProjectSwitchSession;
+            const coverReady = outbound.finished.then(async () => {
+                if (
+                    this._projectSwitch === session
+                    && this._snapshot.transition.state === "outbound"
+                ) {
+                    this._setTransitionState("holding");
+                }
+                // Значение фиксируется в момент старта реального перехода:
+                // правка GUI посреди запуска применяется уже к следующему run.
+                await this._wait(minimumCoverMs);
+            });
+            session = {
+                snapshot: capture.snapshot,
+                release: releaseOnce(capture.release),
+                projectName: active.projectName,
+                targetProjectName,
+                startedAt,
+                outbound,
+                coverReady,
+            };
+            this._projectSwitch = session;
+            this._setTransitionState("outbound");
             return true;
         } catch (error) {
+            capture?.release();
             this._setTransitionState("loading", this._errorMessage(error));
             return false;
         }
     }
 
-    /** Capture stable B, keep it paused, render A→B, fade to live B, then resume. */
+    /** Захватывает B, завершает inbound, возобновляет B и убирает frozen B после live draw. */
     async completeProjectSwitch(beforePlayback?: () => Promise<void>) {
         const session = this._projectSwitch;
         if (!session) {
+            const startedAt = this._now();
             await this.waitForActiveStableFrame();
             await beforePlayback?.();
+            this._snapshot.transition.lastTiming = `cold start ${seconds(this._now() - startedAt)}`;
             this._setTransitionState("idle");
             return false;
         }
@@ -317,20 +373,50 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
             return false;
         }
         this._setTransitionState("capturing-new");
-        let nextCapture: LauncherFrameCapture | null = null;
+        let nextCapture: ResolvedLauncherFrameCapture | null = null;
+        let releaseTarget = () => undefined;
         try {
-            nextCapture = await active.captureFrameAndPause("launcher:project-switch-new");
-            await beforePlayback?.();
-            this._setTransitionState("playing");
-            await this._transition.play(session.snapshot, nextCapture.snapshot, "old-to-new");
+            nextCapture = await this._captureProjectFrame(active, "launcher:project-switch-new");
+            releaseTarget = nextCapture.release;
+            const loadMs = this._now() - session.startedAt;
+            const loaderExit = beforePlayback
+                ? Promise.resolve().then(() => beforePlayback())
+                : Promise.resolve();
+            await Promise.all([
+                session.coverReady,
+                loaderExit,
+            ]);
+            if (this._projectSwitch !== session) return false;
+
+            const inboundStartedAt = this._now();
+            this._setTransitionState("inbound");
+            await this._transition.finishInbound(session.outbound, nextCapture.snapshot);
+            if (this._projectSwitch !== session) return false;
+            const inboundMs = this._now() - inboundStartedAt;
+
+            this._setTransitionState("handoff");
+            const handoffStartedAt = this._now();
+            const liveFrame = active.waitForNextRenderFrame();
+            releaseTarget();
+            await liveFrame;
+            await this._transition.handoffToLive(session.outbound);
+            const handoffMs = this._now() - handoffStartedAt;
+            const totalMs = this._now() - session.startedAt;
+            this._snapshot.transition.lastTiming = `out ${seconds(this._config.sceneTransition.outboundMs)}`
+                + ` ∥ load ${seconds(loadMs)}`
+                + ` → hold ≥${seconds(this._config.sceneTransition.minimumCoverMs)}`
+                + ` → in ${seconds(inboundMs)}`
+                + ` → live fade ${seconds(handoffMs)}`
+                + ` · total ${seconds(totalMs)}`;
             this._setTransitionState("idle");
             return true;
         } catch (error) {
             this._setTransitionState("error", this._errorMessage(error));
+            releaseTarget();
             await this._transition.revealHeld();
             return false;
         } finally {
-            nextCapture?.release();
+            releaseTarget();
             session.release();
             if (this._projectSwitch === session) this._projectSwitch = null;
         }
@@ -340,11 +426,10 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
         const active = this._activeProject;
         if (!active) return false;
         try {
-            const capture = await active.captureFrameAndPause("launcher:first-stable-frame");
-            capture.release();
+            await active.waitForNextRenderFrame();
             return true;
         } catch (error) {
-            console.warn("[LauncherRuntime] Stable frame was not captured.", error);
+            console.warn("[LauncherRuntime] Стабильный кадр не был отрисован.", error);
             return false;
         }
     }
@@ -449,7 +534,16 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
     }
 
     captureCanvas(canvas: HTMLCanvasElement) {
-        return this._transition.capture(canvas);
+        const fallbackSnapshot = this._transition.capture(canvas);
+        return this._surfaceCapture.capture({
+            sourceCanvas: canvas,
+            fallbackSnapshot,
+            config: this._config.sceneTransition,
+        });
+    }
+
+    registerTransitionCaptureRoot(root: HTMLElement) {
+        return this._surfaceCapture.registerRoot(root);
     }
 
     updateActiveProjectCanvas(canvas: HTMLCanvasElement | null) {
@@ -503,6 +597,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
         this._cancelPreviewPlayback(false);
         this.abortProjectSwitch(false);
         this._transition.dispose();
+        this._surfaceCapture.dispose();
         this._listeners.clear();
         if (window.__SOULMINE_LAUNCHER_RUNTIME_V1__ === this) {
             delete window.__SOULMINE_LAUNCHER_RUNTIME_V1__;
@@ -516,7 +611,7 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
             return null;
         }
         try {
-            const capture = await active.captureFrameAndPause(reason);
+            const capture = await this._captureProjectFrame(active, reason);
             return {
                 release: capture.release,
                 preview: {
@@ -528,6 +623,21 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
         } catch (error) {
             this._setPreviewError(this._errorMessage(error));
             return null;
+        }
+    }
+
+    private async _captureProjectFrame(
+        active: LauncherActiveProjectBinding,
+        reason: string,
+    ): Promise<ResolvedLauncherFrameCapture> {
+        const capture = await active.captureFrameAndPause(reason);
+        const release = releaseOnce(capture.release);
+        try {
+            const snapshot = await Promise.resolve(capture.snapshot);
+            return { snapshot, release };
+        } catch (error) {
+            release();
+            throw error;
         }
     }
 
@@ -544,20 +654,41 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
         this._snapshot.preview.state = "playing";
         this._snapshot.preview.error = null;
         this._setTransitionState("preview");
-        this._transition.hold(source.snapshot);
         this._emit();
         const startedAt = this._now();
+        const previewTarget = target ?? source;
         try {
-            await this._wait(this._snapshot.preview.settings.simulatedLoadMs);
-            if (token !== this._previewToken) return false;
-            const result = await this._transition.play(
-                source.snapshot,
-                target?.snapshot ?? null,
-                target ? "old-to-new" : "out",
-            );
+            await runLauncherTransitionTimeline({
+                startOutbound: () => {
+                    return this._transition.startOutbound(source.snapshot);
+                },
+                waitForTarget: async () => {
+                    await this._wait(this._snapshot.preview.settings.simulatedLoadMs);
+                    return previewTarget;
+                },
+                waitForMinimumCover: () => {
+                    return this._wait(this._config.sceneTransition.minimumCoverMs);
+                },
+                finishInbound: async (next, outbound) => {
+                    if (token !== this._previewToken) return;
+                    await this._transition.finishInbound(outbound, next.snapshot);
+                },
+                prepareLive: async () => {
+                    if (token !== this._previewToken) return;
+                    const active = this._activeProject;
+                    const liveFrame = active?.waitForNextRenderFrame() ?? Promise.resolve();
+                    this._previewRelease?.();
+                    this._previewRelease = null;
+                    await liveFrame;
+                },
+                handoffToLive: async (_next, outbound) => {
+                    if (token !== this._previewToken) return;
+                    await this._transition.handoffToLive(outbound);
+                },
+            });
             if (token !== this._previewToken) return false;
             this._snapshot.preview.adapterStatus = this._transition.adapterStatus;
-            this._snapshot.preview.lastTiming = `${Math.round(this._now() - startedAt)} ms · ${result.effect}`;
+            this._snapshot.preview.lastTiming = `${Math.round(this._now() - startedAt)} ms`;
             this._snapshot.preview.state = "tuning";
             this._setTransitionState("tuning");
             return true;
@@ -624,8 +755,10 @@ export class LauncherRuntimeController implements LauncherRuntimePort {
     private _formatPreviewTimeline(settings: LauncherPreviewSettings) {
         return formatLauncherPreviewTimeline(
             settings,
-            this._config.loader.transition.windDissolve.lifetimeMs,
-            this._config.loader.transition.fadeDurationMs,
+            this._config.sceneTransition.outboundMs,
+            this._config.sceneTransition.minimumCoverMs,
+            this._config.sceneTransition.inboundMs,
+            this._config.sceneTransition.handoffFadeMs,
         );
     }
 

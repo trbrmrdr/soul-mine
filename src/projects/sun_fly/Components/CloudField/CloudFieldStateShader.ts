@@ -67,8 +67,10 @@ const STATE_DEBUG_TINT = `                if (uStateDebugView > 0.5) {
                     vec4 stateDebug = cloudStateSample(pos);
                     if (uStateDebugView < 1.5) {
                         col = mix(col, vec3(0.12, 0.95, 0.32), clamp(stateDebug.r, 0.0, 1.0) * 0.72);
-                    } else {
+                    } else if (uStateDebugView < 2.5) {
                         col = mix(col, vec3(0.16, 0.46, 1.0), clamp(stateDebug.g, 0.0, 1.0) * 0.78);
+                    } else {
+                        col = mix(col, vec3(1.0, 0.28, 0.04), clamp(stateDebug.b, 0.0, 1.0) * 0.9);
                     }
                 }
                 col *= uExposure;`;

@@ -6,12 +6,15 @@ const state = {
     release: { bundles: [], actions: [], activeActionId: null },
     watchBuild: { candidates: [], activeActionId: null, status: "stopped", logs: [] },
     selectedWatchActionId: null,
+    showStoppedTargets: false,
     showHistory: true,
     hiddenLogBefore: new Map(),
     portOwners: new Map(),
 };
 
 const targetRoot = document.getElementById("targets");
+const targetsSummary = document.getElementById("targets-summary");
+const stoppedTargetsToggle = document.getElementById("toggle-stopped");
 const template = document.getElementById("target-template");
 const summary = document.getElementById("summary");
 const consoleTitle = document.getElementById("console-title");
@@ -39,9 +42,9 @@ const STATUS_NAMES = {
 };
 
 const FRESHNESS_NAMES = {
-    fresh: "актуален",
-    stale: "устарел",
-    missing: "отсутствует",
+    fresh: "bundle актуален",
+    stale: "исходники новее",
+    missing: "bundle не собран",
 };
 
 const BUILD_STATUS_NAMES = {
@@ -56,7 +59,7 @@ const WATCH_BUILD_STATUS_NAMES = {
     starting: "запускается",
     watching: "следит за исходниками",
     building: "собирает изменения",
-    error: "ошибка сборки; watcher активен",
+    error: "ошибка сборки; compiler продолжает следить",
     stopping: "останавливается",
     exited: "неожиданно завершился",
 };
@@ -129,8 +132,9 @@ function renderRelease() {
     const freshCount = bundles.filter((bundle) => bundle.status === "fresh").length;
     const staleCount = bundles.filter((bundle) => bundle.status === "stale").length;
     const missingCount = bundles.filter((bundle) => bundle.status === "missing").length;
+    const checked = state.release?.checkedAt ? ` · проверено ${formatTime(state.release.checkedAt)}` : "";
     releaseSummary.textContent = bundles.length
-        ? `${freshCount} актуальных · ${staleCount} устаревших · ${missingCount} отсутствуют`
+        ? `${freshCount} bundle актуальны · ${staleCount} с новыми исходниками · ${missingCount} не собраны${checked}`
         : "Release manifest не загружен.";
 
     releaseBundles.textContent = "";
@@ -151,12 +155,22 @@ function renderRelease() {
         const output = document.createElement("span");
         output.className = "release-path";
         output.textContent = bundle.modifiedAt
-            ? `${bundle.output} · ${formatTime(bundle.modifiedAt)}`
-            : bundle.output;
+            ? `На диске: ${formatTime(bundle.modifiedAt)} · ${bundle.output}`
+            : `На диске: не собран · ${bundle.output}`;
+        const newestInput = document.createElement("span");
+        newestInput.className = "release-input";
+        newestInput.textContent = bundle.newestInput
+            ? `Новый input: ${formatTime(bundle.newestInput.mtimeMs)} · ${bundle.newestInput.path}`
+            : "Новый input: отслеживаемые файлы не найдены";
         const reason = document.createElement("span");
         reason.className = "release-reason";
         reason.textContent = bundle.reason;
-        card.append(head, output, reason);
+        const loadedRevision = document.createElement("span");
+        loadedRevision.className = "release-loaded-note";
+        loadedRevision.textContent = bundle.kind === "launcher"
+            ? "SITE LIVE shell во вкладке приходит из памяти dev-server; этот disk bundle относится к static/release запуску."
+            : "Loaded scene revision может оставаться прежней до JS BUNDLE · APPLY/HOLD в открытой вкладке.";
+        card.append(head, output, newestInput, reason, loadedRevision);
         releaseBundles.appendChild(card);
     }
 
@@ -175,7 +189,8 @@ function renderRelease() {
         name.textContent = action.name;
         const meta = document.createElement("small");
         meta.className = "build-action-meta";
-        meta.textContent = `${action.command} · ${FRESHNESS_NAMES[action.freshness] || action.freshness} · ${BUILD_STATUS_NAMES[action.status] || action.status}`;
+        const lastRun = action.finishedAt ? ` · завершена ${formatTime(action.finishedAt)}` : "";
+        meta.textContent = `${action.command} · ${FRESHNESS_NAMES[action.freshness] || action.freshness} · ${BUILD_STATUS_NAMES[action.status] || action.status}${lastRun}`;
         copy.append(name, meta);
 
         const logs = document.createElement("button");
@@ -214,25 +229,28 @@ function renderWatchBuild() {
     copy.className = "watch-build-copy";
     const title = document.createElement("strong");
     title.className = "watch-build-title";
-    title.textContent = "WATCH BUILD · ручная автосборка";
+    title.textContent = "Автосборка выбранной сцены сайта";
     const description = document.createElement("span");
     description.className = "watch-build-description";
     const active = candidates.find((candidate) => candidate.actionId === watch.activeActionId);
-    const lastBuild = watch.lastBuildFinishedAt
-        ? ` · последняя: ${watch.lastBuildStatus === "success" ? "успешно" : "ошибка"} ${formatTime(watch.lastBuildFinishedAt)}`
+    const selected = candidates.find((candidate) => candidate.actionId === state.selectedWatchActionId);
+    const displayed = active || selected;
+    const lastBuild = displayed?.lastBuildFinishedAt
+        ? ` · последняя для ${displayed.name}: ${displayed.lastBuildStatus === "success" ? "успешно" : "ошибка"} ${formatTime(displayed.lastBuildFinishedAt)}`
         : "";
-    description.textContent = `${WATCH_BUILD_STATUS_NAMES[watch.status] || watch.status} · один project watcher · debounce ${watch.debounceMs || 0} ms${active ? ` · ${active.name}` : ""}${lastBuild}`;
+    const output = displayed?.output ? ` · output ${displayed.output}` : "";
+    description.textContent = `${WATCH_BUILD_STATUS_NAMES[watch.status] || watch.status} · один выбранный compiler · debounce ${watch.debounceMs || 0} ms${displayed ? ` · ${displayed.name}` : ""}${output}${lastBuild}`;
     copy.append(title, description);
 
     const controls = document.createElement("div");
     controls.className = "watch-build-actions";
     const select = document.createElement("select");
     select.className = "watch-build-select";
-    select.setAttribute("aria-label", "Проект для WATCH BUILD");
+    select.setAttribute("aria-label", "Сцена для автоматической сборки bundle");
     for (const candidate of candidates) {
         const option = document.createElement("option");
         option.value = candidate.actionId;
-        option.textContent = candidate.name;
+        option.textContent = candidate.output ? `${candidate.name} → ${candidate.output}` : candidate.name;
         option.selected = candidate.actionId === state.selectedWatchActionId;
         select.appendChild(option);
     }
@@ -247,12 +265,12 @@ function renderWatchBuild() {
     activate.type = "button";
     const selectedIsActive = Boolean(watch.pid && watch.activeActionId === state.selectedWatchActionId);
     activate.textContent = selectedIsActive
-        ? "Watcher активен"
+        ? "Автосборка активна"
         : watch.pid
             ? "Переключить"
             : watch.status === "exited"
                 ? "Запустить снова"
-                : "Запустить watcher";
+                : "Запустить автосборку";
     activate.disabled = !state.selectedWatchActionId || selectedIsActive || Boolean(watch.busy) || Boolean(state.release?.activeActionId);
     activate.addEventListener("click", activateWatchBuild);
 
@@ -281,8 +299,8 @@ function findSelectedLogSource() {
     if (state.selectedTargetId === "watch-build") {
         return {
             source: {
-                name: "WATCH BUILD",
-                command: state.watchBuild?.command || "ручной project watcher",
+                name: "Автосборка выбранной сцены сайта",
+                command: state.watchBuild?.command || "выбранный project bundle compiler",
                 logs: state.watchBuild?.logs || [],
             },
             logKey: "watch-build",
@@ -340,18 +358,32 @@ function renderConsole() {
     consoleOutput.scrollTop = consoleOutput.scrollHeight;
 }
 
+function getEffectiveTargetStatus(target) {
+    const owners = state.portOwners.get(target.id) || [];
+    return !target.pid && owners.length && target.status === "stopped" ? "external" : target.status;
+}
+
 function render() {
-    const running = state.targets.filter((target) => ["starting", "running", "error"].includes(target.status)).length;
+    const managed = state.targets.filter((target) => Boolean(target.pid)).length;
     const blocked = state.targets.filter((target) => target.status === "port-blocked").length;
     const external = state.targets.filter((target) => !target.pid && (state.portOwners.get(target.id) || []).length).length;
-    summary.textContent = `${running} управляемых · ${external} внешних · ${state.targets.length} зарегистрировано${blocked ? ` · ${blocked} конфликтов портов` : ""}`;
+    const bundleCompilers = Number(Boolean(state.watchBuild?.pid)) + Number(Boolean(state.release?.activeActionId));
+    const activeProcessGroups = managed + external + bundleCompilers;
+    const stopped = state.targets.filter((target) => getEffectiveTargetStatus(target) === "stopped").length;
+    summary.textContent = `Активно process-групп: ${activeProcessGroups} · dev-target ${managed + external} (${managed} управляемых, ${external} внешних) · bundle-компиляторов ${bundleCompilers}${blocked ? ` · ${blocked} конфликтов портов` : ""}`;
+    targetsSummary.textContent = `${state.targets.length - stopped} требуют внимания · ${stopped} остановлены · ${state.targets.length} зарегистрировано`;
+    stoppedTargetsToggle.hidden = stopped === 0;
+    stoppedTargetsToggle.textContent = state.showStoppedTargets
+        ? `Скрыть остановленные (${stopped})`
+        : `Показать остановленные (${stopped})`;
     renderNetworkAccess();
     renderRelease();
     targetRoot.textContent = "";
 
     for (const target of state.targets) {
         const owners = state.portOwners.get(target.id) || [];
-        const effectiveStatus = !target.pid && owners.length && target.status === "stopped" ? "external" : target.status;
+        const effectiveStatus = getEffectiveTargetStatus(target);
+        if (effectiveStatus === "stopped" && !state.showStoppedTargets) continue;
         const card = template.content.firstElementChild.cloneNode(true);
         card.dataset.targetId = target.id;
         card.classList.add(`status-${effectiveStatus}`);
@@ -431,8 +463,8 @@ async function activateWatchBuild() {
     if (!candidate) return;
     const switching = state.watchBuild?.activeActionId && state.watchBuild.activeActionId !== actionId;
     const prompt = switching
-        ? `Переключить WATCH BUILD на ${candidate.name}?\n\nТекущий watcher будет чисто остановлен. Одноразовые release-сборки во время watcher недоступны.`
-        : `Запустить WATCH BUILD для ${candidate.name}?\n\nОн не стартует автоматически вместе с Dev Control. Одновременно будет работать только этот project watcher.`;
+        ? `Переключить автосборку на ${candidate.name}?\n\nТекущий compiler будет чисто остановлен. Одноразовые release-сборки во время автосборки недоступны.`
+        : `Запустить автосборку ${candidate.name} в ${candidate.output}?\n\nОна не стартует автоматически вместе с Dev Control. Одновременно работает только один выбранный project compiler.`;
     if (!window.confirm(prompt)) return;
     state.selectedTargetId = "watch-build";
     try {
@@ -446,7 +478,7 @@ async function activateWatchBuild() {
 }
 
 async function stopWatchBuild() {
-    if (!window.confirm("Остановить активный WATCH BUILD?\n\nУже собранный bundle останется на диске.")) return;
+    if (!window.confirm("Остановить автосборку выбранной сцены?\n\nУже собранный bundle останется на диске.")) return;
     state.selectedTargetId = "watch-build";
     try {
         await request("/api/watch-build/stop", { method: "POST", body: "{}" });
@@ -497,8 +529,12 @@ async function freePort(target) {
 }
 
 document.getElementById("refresh-ports").addEventListener("click", refreshPorts);
+stoppedTargetsToggle.addEventListener("click", () => {
+    state.showStoppedTargets = !state.showStoppedTargets;
+    render();
+});
 document.getElementById("stop-all").addEventListener("click", async () => {
-    if (!window.confirm("Остановить все dev-target и активный WATCH BUILD?\n\nУже запущенная одноразовая release-сборка не прерывается.")) return;
+    if (!window.confirm("Остановить все dev-target и активную автосборку сцены?\n\nУже запущенная одноразовая release-сборка не прерывается.")) return;
     await request("/api/managed/stop-all", { method: "POST", body: "{}" });
     await loadState();
     await refreshPorts();
@@ -509,7 +545,7 @@ document.getElementById("free-all").addEventListener("click", async () => {
     const details = occupied.length
         ? `\n\nБудут завершены listeners:\n${occupied.flatMap((row) => row.owners.map((owner) => `${row.targetId}:${row.port} — ${owner.description}`)).join("\n")}`
         : "\n\nЗарегистрированные порты уже свободны.";
-    if (!window.confirm(`Остановить dev-target/WATCH BUILD и освободить все порты Soulmine?${details}`)) return;
+    if (!window.confirm(`Остановить dev-target/автосборку и освободить все порты Soulmine?${details}`)) return;
     await request("/api/ports/free-all", { method: "POST", body: "{}" });
     await loadState();
     await refreshPorts();

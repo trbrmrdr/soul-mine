@@ -136,6 +136,30 @@ test("legacy can_fly мигрирует без сброса canonical partial ap
     explicit.air_capability = "POWERED_FLIGHT";
     applyHeroMotionConfig(explicit, { landing: { assist_h: 0.7 } });
     assert.equal(explicit.air_capability, "POWERED_FLIGHT");
+    assert.equal(explicit.landing.height_range.max, 0.7);
+});
+
+test("legacy landing heights мигрируют в один canonical interval", () => {
+    const conf = createHeroMotionDefaultConfig();
+    applyHeroMotionConfig(conf, {
+        animation: {
+            land_height: 0.19,
+            vertical_pose: { x_ground_h: 0.38 },
+        },
+        landing: { assist_h: 0.46 },
+    });
+    normalizeHeroMotionConfigInPlace(conf);
+
+    assert.deepEqual(conf.landing.height_range, { min: 0.19, max: 0.46 });
+    assert.equal("land_height" in conf.animation, false);
+    assert.equal("x_ground_h" in conf.animation.vertical_pose, false);
+    assert.equal("assist_h" in conf.landing, false);
+
+    applyHeroMotionConfig(conf, {
+        landing: { height_range: { min: 0.21, max: 0.52 } },
+    });
+    normalizeHeroMotionConfigInPlace(conf);
+    assert.deepEqual(conf.landing.height_range, { min: 0.21, max: 0.52 });
 });
 
 test("legacy Forward speed range мигрирует к скорости конкретного персонажа", () => {

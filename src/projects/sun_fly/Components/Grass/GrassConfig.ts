@@ -79,6 +79,8 @@ export type GrassLodTransitionConfig = {
 
 export type GrassIslandSurfaceConfig = {
     enabled: boolean;
+    use_density_map: boolean;
+    interaction_enabled: boolean;
     density_scale: number;
     edge_inset: number;
     max_instances: number;
@@ -179,6 +181,8 @@ const DEFAULT_WIND: GrassWindConfig = {
 
 const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
     enabled: false,
+    use_density_map: false,
+    interaction_enabled: false,
     density_scale: 0.35,
     edge_inset: 0.1,
     max_instances: 40_000,
@@ -482,6 +486,8 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     } as GrassCameraTilesConfig;
     tree.island_surface = {
         enabled: islandSurfaceRaw.enabled === true,
+        use_density_map: islandSurfaceRaw.use_density_map === true,
+        interaction_enabled: islandSurfaceRaw.interaction_enabled === true,
         density_scale: Math.max(0, Math.min(
             2,
             Number.isFinite(Number(islandSurfaceRaw.density_scale))

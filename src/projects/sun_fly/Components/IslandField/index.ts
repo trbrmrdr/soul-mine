@@ -31,6 +31,7 @@ export {
     createIslandFieldRecordShape,
     getIslandFieldBoundaryRadiusAtAngle,
     getIslandFieldHorizontalExtent,
+    getIslandFieldSurfaceBounds,
     hashIslandFieldCell,
     islandFieldRecordKey,
     sampleIslandFieldSurface,
@@ -39,6 +40,7 @@ export {
 export type {
     IslandFieldGeometryBuildResult,
     IslandFieldRecordShape,
+    IslandFieldSurfaceBounds,
     IslandFieldSurfaceSample,
 } from "./IslandFieldGenerator";
 export {

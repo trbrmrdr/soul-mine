@@ -740,6 +740,32 @@ export class BaseApp {
     }
 
     /**
+     * Завершается только после полного следующего draw. Launcher регистрирует
+     * ожидание до снятия pause-lease, чтобы frozen B не исчез раньше live B.
+     */
+    waitForNextRenderFrame(): Promise<void> {
+        if (this._disposed) {
+            return Promise.reject(new Error("BaseApp disposed before next render frame"));
+        }
+
+        return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            this.queueAfterNextRenderFrame(
+                () => {
+                    if (settled) return;
+                    settled = true;
+                    resolve();
+                },
+                () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(new Error("BaseApp disposed before next render frame"));
+                },
+            );
+        });
+    }
+
+    /**
      * Копирует результат следующего законченного render-кадра и только затем
      * останавливает сцену. Полученный release возобновляет её после всех lease.
      */

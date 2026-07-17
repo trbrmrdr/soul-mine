@@ -119,6 +119,7 @@ const LINKED_NUMBER_CLASS = "tp-linked-number";
 const LINKED_NUMBER_ACTIVE_CLASS = "tp-linked-number-active";
 const LINKED_NUMBER_FLASH_CLASS = "tp-linked-number-flash";
 const NUMBER_LINK_TOOLS_CLASS = "tp-number-link-tools";
+const INTERVAL_ENDPOINT_REFERENCES = new WeakMap<object, Set<InputBindingApi<unknown, number>>>();
 const DEBUG_LEGEND_ACTIVE_CLASS = "tp-debug-legend-active";
 const DEBUG_HEADER_LEGEND_CLASS = "tp-debug-header-legend";
 const DEBUG_HEADER_LEGEND_OPEN_CLASS = "tp-debug-header-legend-open";
@@ -668,6 +669,11 @@ function ensureDescModuleStyle() {
     font: 800 9px/14px monospace;
     cursor: pointer;
     opacity: 0.62;
+}
+.tp-number-link-action.tp-interval-endpoint-source {
+    width: 30px;
+    padding: 0 2px;
+    font-size: 8px;
 }
 .tp-number-link-action:hover,
 .tp-number-link-action:focus-visible {
@@ -1468,8 +1474,8 @@ export type LinkedNumberBindingControl = {
     isLinked: () => boolean;
 };
 
-function revealTweakpaneBinding(
-    binding: InputBindingApi<unknown, number>,
+function revealTweakpaneBinding<ExternalValue>(
+    binding: InputBindingApi<unknown, ExternalValue>,
     ancestors: readonly FolderApi[],
 ) {
     const targetEl = binding.element;
@@ -1562,6 +1568,103 @@ export function linkTweakpaneNumberReference({
 
     referenceBinding.refresh();
     sourceBinding.refresh();
+}
+
+export type TweakpaneIntervalValue = {
+    min: number;
+    max: number;
+};
+
+export type TweakpaneIntervalEndpointReferenceControl = {
+    refresh: () => void;
+};
+
+/**
+ * Projects one endpoint of a canonical interval into another folder. The
+ * numeric projection edits the same interval object, shows which endpoint it
+ * owns and links back to the canonical interval without mirror config or
+ * polling.
+ */
+export function linkTweakpaneIntervalEndpointReference({
+    referenceBinding,
+    sourceBinding,
+    rangeModel,
+    endpoint,
+    sourceAncestors = [],
+    sourceTooltip = "Open source interval",
+    onChange,
+}: {
+    referenceBinding: InputBindingApi<unknown, number>;
+    sourceBinding: InputBindingApi<unknown, TweakpaneIntervalValue>;
+    rangeModel: TweakpaneIntervalValue;
+    endpoint: keyof TweakpaneIntervalValue;
+    sourceAncestors?: FolderApi[];
+    sourceTooltip?: string;
+    onChange?: () => void;
+}): TweakpaneIntervalEndpointReferenceControl {
+    ensureDescModuleStyle();
+    const referenceEl = referenceBinding.element;
+    const otherEndpoint = endpoint === "min" ? "max" : "min";
+    let references = INTERVAL_ENDPOINT_REFERENCES.get(sourceBinding);
+    const registerSourceRefresh = references == null;
+    if (!references) {
+        references = new Set();
+        INTERVAL_ENDPOINT_REFERENCES.set(sourceBinding, references);
+    }
+    references.add(referenceBinding);
+    const refreshReferences = () => {
+        references?.forEach((binding) => binding.refresh());
+    };
+
+    const refresh = () => {
+        refreshReferences();
+        sourceBinding.refresh();
+    };
+
+    if (registerSourceRefresh) {
+        sourceBinding.on("change", refreshReferences);
+    }
+    referenceBinding.on("change", () => {
+        const value = Number(rangeModel[endpoint]);
+        const otherValue = Number(rangeModel[otherEndpoint]);
+        if (Number.isFinite(value) && Number.isFinite(otherValue)) {
+            rangeModel[endpoint] = endpoint === "min"
+                ? Math.min(value, otherValue)
+                : Math.max(value, otherValue);
+        }
+        onChange?.();
+        refresh();
+    });
+
+    if (typeof document !== "undefined" && referenceEl instanceof HTMLElement) {
+        referenceEl.classList.add(LINKED_NUMBER_CLASS, LINKED_NUMBER_ACTIVE_CLASS);
+        const labelEl = referenceEl.querySelector<HTMLElement>(".tp-lblv_l");
+        if (labelEl) {
+            labelEl.querySelector(`.${NUMBER_LINK_TOOLS_CLASS}`)?.remove();
+            const toolsEl = document.createElement("span");
+            toolsEl.className = NUMBER_LINK_TOOLS_CLASS;
+            const sourceButton = document.createElement("button");
+            sourceButton.type = "button";
+            sourceButton.className = "tp-number-link-action tp-number-link-source tp-interval-endpoint-source";
+            sourceButton.title = sourceTooltip;
+            sourceButton.setAttribute("aria-label", sourceTooltip);
+            sourceButton.textContent = `${endpoint}↗`;
+            const stop = (event: Event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            sourceButton.addEventListener("pointerdown", stop);
+            sourceButton.addEventListener("click", (event) => {
+                stop(event);
+                revealTweakpaneBinding(sourceBinding, sourceAncestors);
+            });
+            toolsEl.appendChild(sourceButton);
+            labelEl.appendChild(toolsEl);
+        }
+    }
+
+    refresh();
+    return { refresh };
 }
 
 /**

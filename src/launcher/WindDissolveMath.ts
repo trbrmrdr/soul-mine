@@ -1,4 +1,4 @@
-export type WindDissolveMode = "out" | "old-to-new";
+export type WindDissolveMode = "out" | "old-to-new" | "in";
 
 export type WindDissolveConfig = {
     lifetimeMs: number;
@@ -101,6 +101,14 @@ export function resolveWindDissolveTimeline(
     }
 
     const paintProgress = smootherstepWindDissolve(progress);
+    if (mode === "in") {
+        return {
+            progress,
+            oldDissolve: 1,
+            newReveal: paintProgress,
+        };
+    }
+
     return {
         progress,
         oldDissolve: paintProgress,

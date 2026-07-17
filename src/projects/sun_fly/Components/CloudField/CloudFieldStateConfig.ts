@@ -1,10 +1,14 @@
-export type CloudFieldStateDebugView = "final" | "coverage" | "cloud_type";
+export type CloudFieldStateDebugView = "final" | "coverage" | "cloud_type" | "obstacles";
 
 export type CloudFieldStateConfig = {
     enabled: boolean;
     resolution: number;
     update_hz: number;
     refill_speed: number;
+    island_obstacles_enabled: boolean;
+    island_obstacle_limit: number;
+    island_obstacle_padding: number;
+    island_obstacle_strength: number;
     debug_view: CloudFieldStateDebugView;
     debug_map_enabled: boolean;
     debug_map_size: number;
@@ -16,6 +20,10 @@ export function createCloudFieldStateConfig(): CloudFieldStateConfig {
         resolution: 256,
         update_hz: 20,
         refill_speed: 0.045,
+        island_obstacles_enabled: false,
+        island_obstacle_limit: 8,
+        island_obstacle_padding: 0.35,
+        island_obstacle_strength: 1,
         debug_view: "final",
         debug_map_enabled: false,
         debug_map_size: 184,
@@ -49,7 +57,23 @@ export function normalizeCloudFieldStateConfig(
         resolution: normalizeResolution(raw.resolution),
         update_hz: clamp(readNumber(raw.update_hz, defaults.update_hz), 5, 60),
         refill_speed: clamp(readNumber(raw.refill_speed, defaults.refill_speed), 0, 1),
-        debug_view: debugView === "coverage" || debugView === "cloud_type"
+        island_obstacles_enabled: raw.island_obstacles_enabled === true,
+        island_obstacle_limit: clamp(
+            Math.round(readNumber(raw.island_obstacle_limit, defaults.island_obstacle_limit)),
+            1,
+            8,
+        ),
+        island_obstacle_padding: clamp(
+            readNumber(raw.island_obstacle_padding, defaults.island_obstacle_padding),
+            0.05,
+            1.5,
+        ),
+        island_obstacle_strength: clamp(
+            readNumber(raw.island_obstacle_strength, defaults.island_obstacle_strength),
+            0,
+            1,
+        ),
+        debug_view: debugView === "coverage" || debugView === "cloud_type" || debugView === "obstacles"
             ? debugView
             : "final",
         debug_map_enabled: raw.debug_map_enabled === true,

@@ -127,6 +127,27 @@ function applyFadeCurve(value: number, curve: TreeFadeCurve) {
     return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
+/** Shared presentation policy for ground and IslandField tree adapters. */
+export function resolveTreeRuntimeScale(
+    id: number,
+    speciesId: string,
+    preset: TreeSpeciesCalibration | undefined,
+    config: WorldVisualLabConfig["trees"],
+) {
+    const catalog = getTreeSpeciesCatalogItem(speciesId);
+    const metersPerUnit = Math.max(0.001, config.calibration.meters_per_world_unit);
+    if (!config.use_species_scale || !preset) {
+        return catalog.provider === "seedthree"
+            ? config.scale / metersPerUnit
+            : config.scale;
+    }
+    const normalizedScale = preset.target_height_m / metersPerUnit / Math.max(0.0001, catalog.nativeHeight);
+    const variationK = stableSpawnRank(id, config.density_seed + 4021);
+    const variation = preset.generation_scale_min
+        + (preset.generation_scale_max - preset.generation_scale_min) * variationK;
+    return normalizedScale * preset.individual_scale * variation * config.scale;
+}
+
 function createLowPolyTreeGeometry() {
     const trunk = new CylinderGeometry(0.09, 0.15, 0.36, 5, 1, false);
     trunk.translate(0, 0.18, 0);
@@ -298,6 +319,15 @@ export class TreeChunkLodRenderer extends Group {
         worldField: WorldField,
     ) {
         return this._sampleDistributionDensity(fieldX, fieldZ, chunkSize, config, worldField);
+    }
+
+    sampleOwnDensityAtField(
+        fieldX: number,
+        fieldZ: number,
+        chunkSize: number,
+        config: WorldVisualLabConfig["trees"],
+    ) {
+        return this._density.sample(fieldX, fieldZ, chunkSize, config);
     }
 
     getDebugChunks(): TreeLodDebugChunk[] {
@@ -718,20 +748,7 @@ export class TreeChunkLodRenderer extends Group {
         preset: TreeSpeciesCalibration | undefined,
         config: WorldVisualLabConfig["trees"],
     ) {
-        const catalog = getTreeSpeciesCatalogItem(speciesId);
-        const metersPerUnit = Math.max(0.001, config.calibration.meters_per_world_unit);
-        // SeedThree's generator is authored in meters. Even with the optional
-        // per-species calibration disabled, keep it physically proportional to
-        // the 0.1 m hero/world scale instead of treating one meter as one unit.
-        if (!config.use_species_scale || !preset) {
-            return catalog.provider === "seedthree"
-                ? config.scale / metersPerUnit
-                : config.scale;
-        }
-        const normalizedScale = preset.target_height_m / metersPerUnit / Math.max(0.0001, catalog.nativeHeight);
-        const variationK = stableSpawnRank(id, config.density_seed + 4021);
-        const variation = preset.generation_scale_min + (preset.generation_scale_max - preset.generation_scale_min) * variationK;
-        return normalizedScale * preset.individual_scale * variation * config.scale;
+        return resolveTreeRuntimeScale(id, speciesId, preset, config);
     }
 
     private _usesFullRepresentation(band: TreeLodBand, config: WorldVisualLabConfig["trees"]) {

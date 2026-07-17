@@ -68,6 +68,10 @@ test("WATCH BUILD не стартует при создании контролл
     assert.equal(harness.spawnCalls.length, 0);
     assert.equal(state.status, "stopped");
     assert.deepEqual(state.candidates.map((candidate) => candidate.actionId), ["sun-fly", "corn-flight"]);
+    assert.deepEqual(state.candidates.map((candidate) => candidate.output), [
+        "public/projects/sun-fly/sun-fly.js",
+        "public/projects/corn-flight/corn-flight.js",
+    ]);
 });
 
 test("WATCH BUILD отклоняет launcher и произвольный action вне жёсткого whitelist", async () => {
@@ -114,9 +118,21 @@ test("WATCH BUILD чисто переключает единственный inc
 
     await controller.activate("corn-flight");
     assert.equal(harness.children.length, 2);
-    assert.equal(controller.createState().activeActionId, "corn-flight");
+    let switchedState = controller.createState();
+    assert.equal(switchedState.activeActionId, "corn-flight");
+    assert.equal(switchedState.buildCount, 0, "новая сцена не наследует счётчик предыдущего watcher");
+    assert.equal(switchedState.candidates.find((candidate) => candidate.actionId === "sun-fly").buildCount, 3);
+    assert.equal(switchedState.candidates.find((candidate) => candidate.actionId === "corn-flight").buildCount, 0);
     assert.equal(harness.maxAlive, 1, "новый watcher стартует только после close предыдущего");
     assert.deepEqual(harness.signals.map((entry) => entry.signal), ["SIGTERM"]);
+
+    emitWorkerEvent(harness.children[1], "ready");
+    emitWorkerEvent(harness.children[1], "build-start");
+    emitWorkerEvent(harness.children[1], "build-success");
+    switchedState = controller.createState();
+    assert.equal(switchedState.lastBuildActionId, "corn-flight");
+    assert.equal(switchedState.candidates.find((candidate) => candidate.actionId === "sun-fly").buildCount, 3);
+    assert.equal(switchedState.candidates.find((candidate) => candidate.actionId === "corn-flight").buildCount, 1);
 
     await controller.stop();
     assert.equal(controller.createState().status, "stopped");

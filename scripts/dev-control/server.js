@@ -586,6 +586,6 @@ server.listen(CONTROL_PORT, CONTROL_BIND_HOST, () => {
     } else {
         process.stdout.write("Soulmine Dev Control LAN: приватный IPv4-адрес не найден.\n");
     }
-    process.stdout.write(`Manifest: ${targets.length} target(s), ${releaseBuildManifest.actions.length} release action(s), ${watchBuildController.projects.length} WATCH BUILD candidate(s), PID ${process.pid}\n`);
+    process.stdout.write(`Manifest: ${targets.length} target(s), ${releaseBuildManifest.actions.length} release action(s), ${watchBuildController.projects.length} scene autobuild candidate(s), PID ${process.pid}\n`);
     openDashboard();
 });

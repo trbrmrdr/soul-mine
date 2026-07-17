@@ -107,15 +107,38 @@ export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug view",
-        desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, cloud_type — вариацию типа облачной области синим. Interaction-каналов и следа героя больше нет.",
+        desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, cloud_type — тип синим, obstacles — фактическую production occupancy оранжевым. След героя здесь не хранится.",
     },
     {
         name: "debug map",
-        desc: "Debug map рисуется напрямую из GPU State Field без readback: зелёный показывает coverage, синий — cloud type; белый сектор — камера, голубой — герой/движение, жёлтый вектор — ветер. Размер, zoom и центр задаёт общий Debug Map Dock.",
+        desc: "Debug map рисуется напрямую из GPU State Field без readback: зелёный показывает coverage, синий — cloud type, оранжевый — Island occupancy; белый сектор — камера, голубой — герой/движение, жёлтый вектор — ветер. Размер, zoom и центр задаёт общий Debug Map Dock.",
     },
     {
         name: "camera-centered guard band",
         desc: "Rolling State Field центрируется по активной render-камере, покрывает весь far distance с запасом и смешивается со stable density в защитной полосе; пунктирная граница карты не должна попадать в кадр.",
+    },
+];
+
+export const CLOUD_FIELD_STATE_ISLAND_FLOW_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "island flow",
+        label: "Обтекание островов",
+        desc: "Opt-in 2.5D adapter читает ближайшие production records IslandField, пересекающие cloud slab, вырезает coverage внутри shell-проекции и отклоняет advection без второй texture или нового render-pass.",
+    },
+    {
+        name: "island cap",
+        label: "Лимит препятствий",
+        desc: "Ограничивает постоянный shader-loop значением 1–8; сначала выбираются ближайшие к окну State Field острова.",
+    },
+    {
+        name: "flow padding",
+        label: "Полоса обтекания",
+        desc: "Расширяет внешнюю полосу тангенциального отклонения относительно канонического footprint острова.",
+    },
+    {
+        name: "flow strength",
+        label: "Сила обтекания",
+        desc: "Управляет вычитанием cloud coverage и силой поворота потока; при нуле adapter не меняет State Field.",
     },
 ];
 
@@ -250,6 +273,10 @@ export const CLOUD_FIELD_STATE_MONITORS: MonitorListItem[] = [
     { key: "state_update_ms", label: "update ms", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "state_update_ms", label: "update graph", view: "graph", min: 0, max: 2 },
     { key: "state_memory_kib", label: "memory KiB", format: (v: number) => Number(v || 0).toFixed(0) },
+];
+
+export const CLOUD_FIELD_STATE_ISLAND_FLOW_MONITORS: MonitorListItem[] = [
+    { key: "state_obstacles", label: "submitted obstacles", format: (v: number) => Number(v || 0).toFixed(0) },
 ];
 
 export const CLOUD_FIELD_SCREEN_MONITORS: MonitorListItem[] = [

@@ -37,14 +37,24 @@
                     <h2 id="release-title">Сборки главного сайта</h2>
                     <p id="release-summary" class="release-summary">Проверяю release-файлы и исходники…</p>
                 </div>
-                <p class="release-note">Одноразовые сборки обновляют файлы, но не запускают и не перезапускают dev-серверы.</p>
+                <p class="release-note">Здесь показаны release bundle на диске. SITE LIVE получает shell из памяти dev-server, а loaded scene revision применяет новый disk bundle отдельно через JS BUNDLE · APPLY/HOLD.</p>
             </div>
             <div id="release-bundles" class="release-bundles"></div>
             <div id="watch-build-control" class="watch-build-control"></div>
             <div id="build-actions" class="build-actions"></div>
         </section>
         <section id="port-report" class="port-report" hidden></section>
-        <section id="targets" class="target-grid" aria-live="polite"></section>
+        <section class="targets-panel" aria-labelledby="targets-title">
+            <div class="targets-head">
+                <div>
+                    <p class="eyebrow">DEV TARGETS</p>
+                    <h2 id="targets-title">Серверы и лаборатории</h2>
+                    <p id="targets-summary" class="targets-summary">Проверяю активные процессы…</p>
+                </div>
+                <button id="toggle-stopped" class="button secondary small" type="button">Показать остановленные</button>
+            </div>
+            <div id="targets" class="target-grid" aria-live="polite"></div>
+        </section>
         <section class="console-panel">
             <div class="console-head">
                 <div>

@@ -9,6 +9,7 @@ import {
     addLabeledSectionBlade,
     linkTweakpaneNumberBindings,
     linkTweakpaneNumberReference,
+    linkTweakpaneIntervalEndpointReference,
     CustomBezierControl,
     DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -32,8 +33,13 @@ import {
     HERO_MOTION_AUTOMATIC_LANDING_INFO,
     HERO_MOTION_BOOST_INFO,
     HERO_MOTION_BOOST_MONITORS,
+    createHeroMotionCameraDefaultInfo,
     HERO_MOTION_CAMERA_CONTROL_INFO,
     HERO_MOTION_CAMERA_CONTROL_MONITORS,
+    HERO_MOTION_CAMERA_DIRECTIONAL_INFO,
+    HERO_MOTION_CAMERA_DIRECTIONAL_MONITORS,
+    HERO_MOTION_CAMERA_LEGACY_INFO,
+    HERO_MOTION_CAMERA_LEGACY_MONITORS,
     HERO_MOTION_CAPABILITY_INFO,
     HERO_MOTION_CRUISE_INFO,
     HERO_MOTION_CRUISE_MONITORS,
@@ -82,12 +88,13 @@ import { HeroMotionConfig } from "./HeroMotionTypes";
 
 type HeroMotionGuiRuntime = Record<string, any>;
 type HeroMotionNumberBinding = Parameters<typeof linkTweakpaneNumberReference>[0]["sourceBinding"];
+type HeroMotionIntervalBinding = Parameters<typeof linkTweakpaneIntervalEndpointReference>[0]["sourceBinding"];
 
 type ProceduralPoseSourceBindings = {
     alignHeightBinding: HeroMotionNumberBinding;
     alignHeightAncestors: FolderApi[];
-    landHeightBinding: HeroMotionNumberBinding;
-    landHeightAncestors: FolderApi[];
+    landingHeightRangeBinding: HeroMotionIntervalBinding;
+    landingHeightRangeAncestors: FolderApi[];
 };
 
 type InitHeroMotionGuiArgs = {
@@ -287,6 +294,8 @@ export function initHeroMotionGui({
         "Reset Capability",
     );
 
+    const cameraControlDefaults = createHeroMotionDefaultConfig().motion.control;
+    const cameraDefaultInfo = createHeroMotionCameraDefaultInfo(cameraControlDefaults);
     const cameraControlFolder = motionFolder.addFolder({
         title: "Camera control",
         expanded: false,
@@ -306,6 +315,23 @@ export function initHeroMotionGui({
             "Directional": "DIRECTIONAL",
         },
     }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: cameraControlFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: HERO_MOTION_CAMERA_CONTROL_MONITORS,
+        items: [...HERO_MOTION_CAMERA_CONTROL_INFO, cameraDefaultInfo.control],
+        lazyMonitors: true,
+    });
+    addReset(
+        cameraControlFolder,
+        conf.motion.control as unknown as Record<string, any>,
+        () => ({
+            mode: cameraControlDefaults.mode,
+            camera_3d_model: cameraControlDefaults.camera_3d_model,
+        }),
+        "Reset Camera control mode and model",
+    );
 
     const cameraControlLegacyFolder = cameraControlFolder.addFolder({
         title: "Legacy Camera 3D",
@@ -329,6 +355,24 @@ export function initHeroMotionGui({
         max: 2,
         step: 0.001,
     }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: cameraControlLegacyFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: HERO_MOTION_CAMERA_LEGACY_MONITORS,
+        items: [...HERO_MOTION_CAMERA_LEGACY_INFO, cameraDefaultInfo.legacy],
+        lazyMonitors: true,
+    });
+    addReset(
+        cameraControlLegacyFolder,
+        conf.motion.control as unknown as Record<string, any>,
+        () => ({
+            vertical_deadzone: cameraControlDefaults.vertical_deadzone,
+            vertical_power: cameraControlDefaults.vertical_power,
+            vertical_t: cameraControlDefaults.vertical_t,
+        }),
+        "Reset Legacy Camera 3D",
+    );
 
     const cameraControlDirectionalFolder = cameraControlFolder.addFolder({
         title: "Directional Camera 3D",
@@ -369,17 +413,22 @@ export function initHeroMotionGui({
         onChange,
     });
     addConfigDescriptionList({
-        folder: cameraControlFolder,
+        folder: cameraControlDirectionalFolder,
         expanded: false,
         model: speedInfoRuntime,
-        monitors: HERO_MOTION_CAMERA_CONTROL_MONITORS,
-        items: HERO_MOTION_CAMERA_CONTROL_INFO,
+        monitors: HERO_MOTION_CAMERA_DIRECTIONAL_MONITORS,
+        items: [...HERO_MOTION_CAMERA_DIRECTIONAL_INFO, cameraDefaultInfo.directional],
+        lazyMonitors: true,
     });
     addReset(
-        cameraControlFolder,
-        conf.motion.control as unknown as Record<string, any>,
-        () => createHeroMotionDefaultConfig().motion.control as unknown as Record<string, any>,
-        "Reset Camera control",
+        cameraControlDirectionalFolder,
+        directional as unknown as Record<string, any>,
+        () => cameraControlDefaults.directional as unknown as Record<string, any>,
+        "Reset Directional Camera 3D",
+        () => {
+            onChange();
+            cameraDirectionalCurveControl.sync();
+        },
     );
     const motionCurveControls: CustomBezierControl[] = [cameraDirectionalCurveControl];
     const flightCycleFolder = motionFolder.addFolder({
@@ -625,6 +674,15 @@ export function initHeroMotionGui({
         title: "Automatic Landing",
         expanded: false,
     });
+    addSection(landingFolder, "Height window");
+    const landingHeightRangeBinding = landingFolder.addInput(conf.landing, "height_range", {
+        label: "height_range",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    });
+    landingHeightRangeBinding.on("change", onChange);
+
     addSection(automaticLandingFolder, "Completion thresholds");
     automaticLandingFolder.addInput(conf.animation, "idle_speed", {
         label: "idle_speed",
@@ -632,11 +690,24 @@ export function initHeroMotionGui({
         max: 6,
         step: 0.001,
     }).on("change", onChange);
-    const landHeightBinding = automaticLandingFolder.addInput(conf.animation, "land_height", {
-        label: "land_h",
-        min: 0,
-        max: 1,
-        step: 0.001,
+    const automaticLandHeightReferenceBinding = automaticLandingFolder.addInput(
+        conf.landing.height_range,
+        "min",
+        {
+            label: "land_h",
+            min: 0,
+            max: 5,
+            step: 0.001,
+        },
+    );
+    const automaticLandHeightReference = linkTweakpaneIntervalEndpointReference({
+        referenceBinding: automaticLandHeightReferenceBinding,
+        sourceBinding: landingHeightRangeBinding,
+        rangeModel: conf.landing.height_range,
+        endpoint: "min",
+        sourceAncestors: [motionFolder, flightCycleFolder, landingFolder],
+        sourceTooltip: "Open Landing Assist / height_range min",
+        onChange,
     });
 
     const proceduralPoseGui = initProceduralPoseGUI(
@@ -647,8 +718,8 @@ export function initHeroMotionGui({
         {
             alignHeightBinding,
             alignHeightAncestors: [motionFolder, capabilityFolder],
-            landHeightBinding,
-            landHeightAncestors: [motionFolder, flightCycleFolder, automaticLandingFolder],
+            landingHeightRangeBinding,
+            landingHeightRangeAncestors: [motionFolder, flightCycleFolder, landingFolder],
         },
         proceduralPoseFolder,
     );
@@ -1045,7 +1116,7 @@ export function initHeroMotionGui({
         () => createHeroMotionDefaultConfig().fall as unknown as Record<string, any>,
         "Reset Dive",
     );
-    landingFolder.addInput(conf.landing, "assist_h", { label: "assist_h", min: 0, max: 5, step: 0.01 }).on("change", onChange);
+    addSection(landingFolder, "Descent force");
     landingFolder.addInput(conf.landing, "down_acc", { label: "down_acc", min: 0, max: 10, step: 0.01 }).on("change", onChange);
     addConfigDescriptionList({
         folder: landingFolder,
@@ -1060,11 +1131,16 @@ export function initHeroMotionGui({
         () => {
             const defaults = createHeroMotionDefaultConfig().landing;
             return {
-                assist_h: defaults.assist_h,
+                height_range: defaults.height_range,
                 down_acc: defaults.down_acc,
             };
         },
         "Reset Landing assist",
+        () => {
+            onChange();
+            automaticLandHeightReference.refresh();
+            proceduralPoseGui.landingHeightReferences.forEach((reference) => reference.refresh());
+        },
     );
 
     addSection(automaticLandingFolder, "Prediction");
@@ -1103,7 +1179,6 @@ export function initHeroMotionGui({
             return {
                 animation: {
                     idle_speed: defaults.animation.idle_speed,
-                    land_height: defaults.animation.land_height,
                     auto_landing: defaults.animation.auto_landing,
                 },
                 landing: {
@@ -1217,10 +1292,10 @@ function initProceduralPoseGUI(
         title: "Surface guards",
         expanded: true,
     });
-    const landHeightReferenceBinding = surfaceGuardsFolder.addInput(conf.animation, "land_height", {
+    const landHeightReferenceBinding = surfaceGuardsFolder.addInput(conf.landing.height_range, "min", {
         label: "land_h",
         min: 0,
-        max: 1,
+        max: 5,
         step: 0.001,
     });
     const alignHeightReferenceBinding = surfaceGuardsFolder.addInput(conf.surface, "align_h", {
@@ -1229,11 +1304,13 @@ function initProceduralPoseGUI(
         max: 8,
         step: 0.001,
     });
-    linkTweakpaneNumberReference({
+    const poseLandHeightReference = linkTweakpaneIntervalEndpointReference({
         referenceBinding: landHeightReferenceBinding,
-        sourceBinding: sourceBindings.landHeightBinding,
-        sourceAncestors: sourceBindings.landHeightAncestors,
-        sourceTooltip: "Open Automatic Landing / land_h",
+        sourceBinding: sourceBindings.landingHeightRangeBinding,
+        rangeModel: conf.landing.height_range,
+        endpoint: "min",
+        sourceAncestors: sourceBindings.landingHeightRangeAncestors,
+        sourceTooltip: "Open Landing Assist / height_range min",
         onChange,
     });
     linkTweakpaneNumberReference({
@@ -1471,12 +1548,9 @@ function initProceduralPoseGUI(
     );
 
     const reverseFolder = poseFolder.addFolder({
-        title: "Reverse brake",
+        title: "Reverse Brake Pose",
         expanded: false,
     });
-    reverseFolder.addInput(reverseBrake, "enable", {
-        label: "enable",
-    }).on("change", onChange);
     addConfigEnableBinding({
         folder: reverseFolder,
         model: reverseBrake as unknown as Record<string, any>,
@@ -1513,7 +1587,7 @@ function initProceduralPoseGUI(
         reverseFolder,
         reverseBrake as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().animation.reverse_brake as unknown as Record<string, any>,
-        "Reset Reverse brake",
+        "Reset Reverse Brake Pose",
     );
 
     const verticalFolder = poseFolder.addFolder({
@@ -1560,12 +1634,21 @@ function initProceduralPoseGUI(
         onChange,
     }));
     addSection(verticalFolder, "Ground safety");
-    verticalFolder.addInput(verticalPose, "x_ground_h", {
-        label: "x_ground_h",
+    const pitchGroundHeightReferenceBinding = verticalFolder.addInput(conf.landing.height_range, "max", {
+        label: "height_max",
         min: 0,
-        max: 3,
+        max: 5,
         step: 0.001,
-    }).on("change", onChange);
+    });
+    const poseGroundHeightReference = linkTweakpaneIntervalEndpointReference({
+        referenceBinding: pitchGroundHeightReferenceBinding,
+        sourceBinding: sourceBindings.landingHeightRangeBinding,
+        rangeModel: conf.landing.height_range,
+        endpoint: "max",
+        sourceAncestors: sourceBindings.landingHeightRangeAncestors,
+        sourceTooltip: "Open Landing Assist / height_range max",
+        onChange,
+    });
     addSection(verticalFolder, "Response timing");
     verticalFolder.addInput(verticalPose, "x_in", {
         label: "x_in",
@@ -1621,6 +1704,7 @@ function initProceduralPoseGUI(
 
     return {
         controls,
+        landingHeightReferences: [poseLandHeightReference, poseGroundHeightReference],
         reverseBrakeFolder: reverseFolder,
         poseFolder,
         headingBankFolder: horizontalFolder,

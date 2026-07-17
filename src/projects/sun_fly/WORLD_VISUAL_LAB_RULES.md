@@ -76,7 +76,7 @@
 - Tree asset provider не владеет чанками, density, Hero или WorldField. `Soulmine` и `SeedThree baked` являются источниками ассетов внутри единственного `TreeChunkLodRenderer`; второй streaming-runtime запрещён.
 - SeedThree source по умолчанию выключен. Пока он выключен, запрещены manifest/GLB/texture fetch, parse queue и GPU-ресурсы. При выключении сначала освобождаются scene clones/pools, затем provider abort/dispose очищает свои geometry/material/texture caches.
 - Все upstream-ресурсы доступны только через dev manifest и read-only dev URL без копирования в `public`. Каталог не означает preload: image/GLB загружается только по demand. Release pack создаётся отдельной явной запеканкой из выбранных видов и хранит MIT provenance.
-- Morph biome фильтрует допустимую tree palette, а существующие Tree Density и Ground Height Mask определяют spatial placement. Смена provider/biome/palette сохраняет `(chunkX, chunkZ, slot, seed)` и XZ-позицию; меняется только visual binding.
+- Morph biome фильтрует допустимую tree palette, а существующие Tree Density и Ground Height Mask определяют spatial placement. Смена biome/palette или revision включённого provider сохраняет `(chunkX, chunkZ, slot, seed)` и XZ-позицию; меняется только visual binding через asset crossfade. Явный `SeedThree Off` — lifecycle-исключение: его clones/pools освобождаются до dispose принадлежащих provider GPU-ресурсов и не могут оставаться retiring-ссылками.
 - SeedThree foliage/stem wind является consumer `WorldWind.consumers.trees`; отдельный wind owner и дублирующий direction/speed config внутри Trees запрещены. При mode `off` shader получает нулевой вектор.
 - Деревья остаются `surface_shell`: Y не добавляется в record identity. Opt-in Vertical LOD использует высоту render-camera над реальной sampled surface, общий Schmitt hysteresis и выбирает более дешёвый из горизонтального и вертикального tier. Полёт только по Y не входит в layout key.
 - Tree fade задаётся явными секундами `fade_in_s/fade_out_s/lod_crossfade_s` и curve `linear/smoothstep/smootherstep`. Визуальный scale вычисляется из этого progress, а не из frame-dependent hardcoded speed.
@@ -88,7 +88,31 @@
 - Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
 - Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
 - `lod_debug` показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points только в 3D. `lod_map_debug` независимо показывает те же retained records на общей DebugMapDock-карте. Яркость означает текущий fade, серый candidate — waiting asset. 3D-флаг принадлежит `Chunks / Trees`, 2D-флаг — owner GUI Trees и `Quick Control / DBG / Trees`; включение одного не меняет другой.
-- Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry`, но показывает только Ground mask, Count и Scale. LOD/fade и spatial debug принадлежат `Chunks / Trees`; runtime-статистика чанков/ассетов/Fade в Quick Panel не показывается.
+- Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry` и показывает Ground mask, Count, Scale и один opt-in `Trees on Islands`. Island density/cap, LOD/fade и spatial debug остаются в canonical Trees/Chunks GUI; runtime-статистика в Quick Panel не дублируется.
+
+## Trees on IslandField
+
+- `trees.island_surface` является opt-in adapter внутри единственного владельца
+  `WorldVisualLab / Trees`. Он не создаёт вторую tree-grid, provider, density map,
+  material registry или wind owner.
+- Источником XYZ residency, active-camera frustum, Near/Mid/Far, preload и
+  `renderFade/renderScale/lodProgress` являются только production records
+  `IslandField`. Видимость или материал MorphMesh не участвуют.
+- Корни семплируются на аналитическом верху shell. Опциональная плотность читает
+  тот же `TreeDensityField` в canonical layout coordinates; Ground Height Mask
+  наземной поверхности к островам не применяется.
+- Постоянные island-tree roots имеют отдельный малый `max_instances` cap.
+  Приоритет идёт camera-visible Near → Mid → Far; preload запрашивает species
+  asset, но не создаёт hidden clone. LOD/asset crossfade временно держит не более
+  двух GLTF на root, поэтому transient ceiling submitted clones равен
+  `2 × max_instances`; `instances`, `submitted` и `transitions` считаются
+  отдельно. Общие модели, PBR materials и `WorldWind` uniforms переиспользуются.
+- При `island_surface.enabled=false`, выключенном master Trees либо dispose все
+  island records, clones и локальный pool освобождаются немедленно. Наземный
+  `TreeChunkLodRenderer` и общий Asset Registry при этом не пересобираются.
+- Individual tree colliders и authored biome/object editor в этот adapter не
+  входят. Непроходимость острова обеспечивает закрытое analytic solid field
+  IslandField; отдельная collision-grid деревьев запрещена без измеренной нужды.
 
 ## GUI
 

@@ -77,8 +77,14 @@
   дополнительный below-cull применяется только когда камера гарантированно ниже
   нижней границы, чтобы не срезать силуэт сбоку.
 - Цвета, blade size, текстура и World Wind uniforms общие с наземной Grass.
-  Interaction/Pressure Pulse/Island Influence atlas для island roots принудительно
-  выключен до появления 3D atlas с Y и record identity.
+- `use_density_map` читает тот же production Grass Density sampler в canonical
+  `record.localX/Z + root.localX/Z`. Вторая texture и зависимость от MorphMesh
+  visibility запрещены; выключенный consumer сохраняет прежнюю uniform раскладку.
+- `interaction_enabled` использует только record-local direct contact верхней shell.
+  Он переиспользует Hero Actor/Grass Interaction radius, softness, pressure и tilt,
+  обновляет draw-uniforms без geometry rebuild и не хранит persistent trail.
+  Общий Interaction/Pressure Pulse atlas остаётся выключен: у XZ-atlas нет Y и
+  record identity, поэтому он смешивал бы вертикально сложенные острова.
 - При `island_surface.enabled=false` renderer, material, blade templates и все
   island instance buffers освобождаются; отдельный update loop не остаётся.
 

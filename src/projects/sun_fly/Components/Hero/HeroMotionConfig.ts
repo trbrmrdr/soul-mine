@@ -199,7 +199,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         animation: {
             idle_speed: 0.18,
-            land_height: 0.12,
             auto_landing: {
                 predict_t: { min: 0, max: 2.4 },
             },
@@ -253,7 +252,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 x_speed_range: { min: 0.08, max: 0.905 },
                 x_in: 0.031,
                 x_out: 0.3,
-                x_ground_h: 0.42,
                 x_curve: cloneCurve(CURVE_PRESETS.linear),
                 x_curve_preset: "linear",
             },
@@ -282,7 +280,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             air_lift_release_curve_preset: "linear",
         },
         landing: {
-            assist_h: 0.42,
+            height_range: { min: 0.12, max: 0.42 },
             down_acc: 0.55,
             anti_bounce_t: 0.45,
         },
@@ -606,8 +604,10 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.animation.idle_speed != null) {
             conf.animation.idle_speed = Number(source.animation.idle_speed);
         }
+        // Legacy save migration: landing height now belongs to one canonical
+        // Landing interval instead of Animation.
         if (source.animation.land_height != null) {
-            conf.animation.land_height = Number(source.animation.land_height);
+            conf.landing.height_range.min = Number(source.animation.land_height);
         }
         if (source.animation.auto_landing && typeof source.animation.auto_landing === "object") {
             const autoLanding = source.animation.auto_landing;
@@ -765,8 +765,10 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (verticalPose.x_out != null) {
                 conf.animation.vertical_pose.x_out = Number(verticalPose.x_out);
             }
+            // Legacy save migration. Landing Assist remains the preferred old
+            // owner when both max-height keys are present.
             if (verticalPose.x_ground_h != null) {
-                conf.animation.vertical_pose.x_ground_h = Number(verticalPose.x_ground_h);
+                conf.landing.height_range.max = Number(verticalPose.x_ground_h);
             }
             if (verticalPose.x_curve != null) {
                 conf.animation.vertical_pose.x_curve = curveFromUnknown(
@@ -890,7 +892,12 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
 
     if (source?.landing && typeof source.landing === "object") {
-        if (source.landing.assist_h != null) conf.landing.assist_h = Number(source.landing.assist_h);
+        if (source.landing.assist_h != null) {
+            conf.landing.height_range.max = Number(source.landing.assist_h);
+        }
+        if (source.landing.height_range != null) {
+            applyRangeSource(conf.landing.height_range, source.landing.height_range);
+        }
         if (source.landing.down_acc != null) conf.landing.down_acc = Number(source.landing.down_acc);
         if (source.landing.anti_bounce_t != null) conf.landing.anti_bounce_t = Number(source.landing.anti_bounce_t);
     }
@@ -1156,7 +1163,12 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.move.acc_time = Math.max(0.001, readNumber(conf.move.acc_time, 0.35));
     conf.move.dec_time = Math.max(0.001, readNumber(conf.move.dec_time, 0.55));
     conf.animation.idle_speed = Math.max(0, readNumber(conf.animation?.idle_speed, 0.18));
-    conf.animation.land_height = Math.max(0, readNumber(conf.animation?.land_height, 0.12));
+    conf.landing = conf.landing ?? createHeroMotionDefaultConfig().landing;
+    const landingHeightRange = conf.landing.height_range ?? { min: 0.12, max: 0.42 };
+    const normalizedLandingHeightRange = normalizeRange(landingHeightRange, 0.12, 0.42, 0, 5);
+    landingHeightRange.min = normalizedLandingHeightRange.min;
+    landingHeightRange.max = normalizedLandingHeightRange.max;
+    conf.landing.height_range = landingHeightRange;
     conf.motion.cruise.base_speed = Math.max(conf.animation.idle_speed, conf.motion.cruise.base_speed);
     conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, conf.motion.cruise.max_speed);
     conf.animation.auto_landing = conf.animation.auto_landing ?? {
@@ -1236,7 +1248,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         x_speed_range: { min: 0.08, max: 0.905 },
         x_in: 0.031,
         x_out: 0.3,
-        x_ground_h: 0.42,
         x_curve: cloneCurve(CURVE_PRESETS.linear),
         x_curve_preset: "linear",
     };
@@ -1246,10 +1257,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.animation.vertical_pose.x_speed_range = normalizeRange(conf.animation.vertical_pose.x_speed_range, 0.08, 0.905, 0, 8);
     conf.animation.vertical_pose.x_in = Math.max(0.001, readNumber(conf.animation.vertical_pose.x_in, 0.031));
     conf.animation.vertical_pose.x_out = Math.max(0.001, readNumber(conf.animation.vertical_pose.x_out, 0.3));
-    conf.animation.vertical_pose.x_ground_h = Math.max(
-        conf.animation.land_height,
-        readNumber(conf.animation.vertical_pose.x_ground_h, 0.42),
-    );
     normalizeCurveConfig(conf.animation.vertical_pose as unknown as Record<string, any>, "x_curve", "x_curve_preset", CURVE_PRESETS.linear);
 
     conf.jump.jump_1_h = Math.max(0, readNumber(conf.jump.jump_1_h, 0.9));
@@ -1277,8 +1284,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         CURVE_PRESETS.linear,
     );
 
-    conf.landing = conf.landing ?? createHeroMotionDefaultConfig().landing;
-    conf.landing.assist_h = Math.max(0, readNumber(conf.landing.assist_h, 0.42));
     conf.landing.down_acc = Math.max(0, readNumber(conf.landing.down_acc, 0.55));
     conf.landing.anti_bounce_t = Math.max(0, readNumber(conf.landing.anti_bounce_t, 0.45));
 

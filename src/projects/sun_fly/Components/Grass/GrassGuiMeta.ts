@@ -397,6 +397,16 @@ export const GRASS_ISLAND_SURFACE_INFO: ConfigDescriptionItem[] = [
         desc: "Множитель Near/Mid/Far candidate budget на площадь конкретного острова. Корни используют стабильную последовательность, поэтому изменение LOD не пересеивает всю поверхность.",
     },
     {
+        name: "island_use_density_map",
+        label: "Общая карта плотности",
+        desc: "До создания island instance buffers прореживает корни той же production Grass Density Map. Настройки карты и seed остаются только в Grass / Density Map; отдельная island texture не создаётся.",
+    },
+    {
+        name: "island_interaction_enabled",
+        label: "Прямой контакт",
+        desc: "Сгибает траву только на ближайшей верхней оболочке текущей XYZ-записи. Контакт использует размеры и силу Grass Interaction, но не читает общий XZ trail-atlas, поэтому острова друг над другом не влияют друг на друга.",
+    },
+    {
         name: "island_edge_inset",
         label: "Отступ от края",
         desc: "Не размещает корни у самого силуэта. Увеличивай, если высокая трава визуально проходит сквозь боковую оболочку при взгляде снизу.",
@@ -412,7 +422,7 @@ export const GRASS_ISLAND_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "interaction contract",
-        desc: "Текущие 2D Interaction/Pulse atlas намеренно отключены: у них нет высоты и record key, поэтому они одновременно сгибали бы траву на нескольких островах с одинаковыми XZ.",
+        desc: "2D trail/pulse atlas намеренно остаётся отключён: у него нет высоты и record key. Direct Contact — лёгкая реакция текущего кадра без сохраняемого следа; persistent island trail потребует отдельной bounded record-keyed памяти.",
     },
 ];
 

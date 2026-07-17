@@ -423,7 +423,10 @@ export class HeroProceduralPose {
                 : pose.x_down * v01;
 
             if (verticalSignal < 0) {
-                const groundH = Math.max(landHeight + 0.0001, pose.x_ground_h);
+                const groundH = Math.max(
+                    landHeight + 0.0001,
+                    conf.landing.height_range.max,
+                );
                 groundFactor = this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (groundH - landHeight));
                 target *= groundFactor;
             }

@@ -78,6 +78,8 @@ import {
     CLOUD_FIELD_SUN_COLORS_INFO,
     CLOUD_FIELD_AURORA_INFO,
     CLOUD_FIELD_STATE_INFO,
+    CLOUD_FIELD_STATE_ISLAND_FLOW_INFO,
+    CLOUD_FIELD_STATE_ISLAND_FLOW_MONITORS,
     CLOUD_FIELD_STATE_MONITORS,
     CLOUD_FIELD_STATE_PRESET_INFO,
     CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS,
@@ -190,6 +192,7 @@ type CloudScreenRuntimeState = {
     stateUpdates?: number;
     stateUpdateMs?: number;
     stateMemoryKiB?: number;
+    stateObstacleCount?: number;
     islandRequested?: boolean;
     islandMaskAvailable?: boolean;
     islandDepthCapSafe?: boolean;
@@ -252,6 +255,7 @@ export class CloudField extends Group {
         hour: 12,
     };
     private _volumeExperimentRuntimeEnabled = false;
+    private _stateObstacleApplyTimer: ReturnType<typeof setTimeout> | null = null;
 
     private readonly _runtime = {
         screen_pass_enabled: false,
@@ -268,6 +272,7 @@ export class CloudField extends Group {
         state_updates: 0,
         state_update_ms: 0,
         state_memory_kib: 0,
+        state_obstacles: 0,
         island_requested: false,
         island_mask_ready: false,
         island_depth_safe: false,
@@ -658,8 +663,10 @@ export class CloudField extends Group {
         const skyExperimentalFolders: any[] = [];
         const skyManualMixInputs: any[] = [];
         const syncStateGui = () => {
-            const disabled = !this.config.state_field.enabled
-                || this.config.screen_mode === "source_reference";
+            // Header Off stops the runtime but deliberately keeps its parameters
+            // editable, so an experimental profile can be prepared before it is
+            // enabled. Reference mode is the only unavailable owner state.
+            const disabled = this.config.screen_mode === "source_reference";
             stateGuiItems.forEach((api) => {
                 api.disabled = disabled;
             });
@@ -714,9 +721,29 @@ export class CloudField extends Group {
             });
         };
         const onStateChange = () => {
+            if (this._stateObstacleApplyTimer !== null) {
+                clearTimeout(this._stateObstacleApplyTimer);
+                this._stateObstacleApplyTimer = null;
+            }
             onChange();
             syncStateGui();
             (cloudFolder as any).refresh?.();
+        };
+        const scheduleStateObstacleChange = (event?: { last?: boolean }) => {
+            if (this._stateObstacleApplyTimer !== null) {
+                clearTimeout(this._stateObstacleApplyTimer);
+                this._stateObstacleApplyTimer = null;
+            }
+            if (event?.last !== false) {
+                onStateChange();
+                return;
+            }
+            // Runtime reads the already-mutated config for immediate uniform
+            // preview; persistence/normalization is committed once after drag.
+            this._stateObstacleApplyTimer = setTimeout(() => {
+                this._stateObstacleApplyTimer = null;
+                onStateChange();
+            }, 220);
         };
         const applyScreenPreset = (patch: Partial<CloudFieldConfig>) => {
             Object.assign(this.config, patch);
@@ -1950,6 +1977,59 @@ export class CloudField extends Group {
             max: 0.5,
             step: 0.001,
         }).on("change", onStateChange));
+        const stateIslandFlowFolder = stateFolder.addFolder({
+            title: "Island flow obstacles (Острова)",
+            expanded: false,
+        });
+        stateGuiItems.push(stateIslandFlowFolder);
+        addConfigDescriptionList({
+            folder: stateIslandFlowFolder,
+            expanded: false,
+            items: CLOUD_FIELD_STATE_ISLAND_FLOW_INFO,
+            model: this._runtime,
+            monitors: CLOUD_FIELD_STATE_ISLAND_FLOW_MONITORS,
+            lazyMonitors: true,
+        });
+        addConfigResetButton({
+            folder: stateIslandFlowFolder,
+            target: this.config.state_field as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createCloudFieldStateConfig();
+                return {
+                    island_obstacles_enabled: defaults.island_obstacles_enabled,
+                    island_obstacle_limit: defaults.island_obstacle_limit,
+                    island_obstacle_padding: defaults.island_obstacle_padding,
+                    island_obstacle_strength: defaults.island_obstacle_strength,
+                };
+            },
+            tooltip: "Reset Island flow obstacles",
+            onReset: onStateChange,
+        });
+        addConfigEnableBinding({
+            folder: stateIslandFlowFolder,
+            model: this.config.state_field as unknown as Record<string, any>,
+            key: "island_obstacles_enabled",
+            onChange: onStateChange,
+            tooltip: "2.5D IslandField occupancy inside the existing State Field",
+        });
+        stateIslandFlowFolder.addInput(this.config.state_field, "island_obstacle_limit", {
+            label: "island cap",
+            min: 1,
+            max: 8,
+            step: 1,
+        }).on("change", scheduleStateObstacleChange);
+        stateIslandFlowFolder.addInput(this.config.state_field, "island_obstacle_padding", {
+            label: "flow padding",
+            min: 0.05,
+            max: 1.5,
+            step: 0.01,
+        }).on("change", scheduleStateObstacleChange);
+        stateIslandFlowFolder.addInput(this.config.state_field, "island_obstacle_strength", {
+            label: "flow strength",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", scheduleStateObstacleChange);
         addLabeledSectionBlade({
             folder: stateFolder,
             title: "Visual check",
@@ -1962,6 +2042,7 @@ export class CloudField extends Group {
                 final: "final",
                 coverage: "coverage",
                 cloud_type: "cloud_type",
+                obstacles: "obstacles",
             },
         }).on("change", onStateChange));
         addLabeledSectionBlade({
@@ -2050,6 +2131,7 @@ export class CloudField extends Group {
         this._runtime.state_updates = state.stateUpdates ?? 0;
         this._runtime.state_update_ms = state.stateUpdateMs ?? 0;
         this._runtime.state_memory_kib = state.stateMemoryKiB ?? 0;
+        this._runtime.state_obstacles = state.stateObstacleCount ?? 0;
         this._runtime.island_requested = state.islandRequested === true;
         this._runtime.island_mask_ready = state.islandMaskAvailable === true;
         this._runtime.island_depth_safe = state.islandDepthCapSafe === true;
@@ -2089,6 +2171,10 @@ export class CloudField extends Group {
     }
 
     dispose() {
+        if (this._stateObstacleApplyTimer !== null) {
+            clearTimeout(this._stateObstacleApplyTimer);
+            this._stateObstacleApplyTimer = null;
+        }
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
         this._configListeners.clear();
         this._disposeBoundsDebug();

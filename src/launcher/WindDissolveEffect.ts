@@ -169,8 +169,10 @@ void main() {
     vec4 result;
     if (uMode < 0.5) {
         result = oldColor * oldMask;
-    } else {
+    } else if (uMode < 1.5) {
         result = mix(oldColor, newColor, newMask);
+    } else {
+        result = newColor * newMask;
     }
 
     float oldEdge = 1.0 - smoothstep(softness, softness * 2.8, abs(field - oldThreshold));
@@ -228,7 +230,7 @@ export class WindDissolveEffect {
         if (!isSnapshotCanvas(prepared.oldSnapshot)) {
             return this._fallback(prepared, "old-snapshot-unavailable");
         }
-        if (mode === "old-to-new" && !isSnapshotCanvas(prepared.newSnapshot)) {
+        if (mode !== "out" && !isSnapshotCanvas(prepared.newSnapshot)) {
             return this._fallback(prepared, "new-snapshot-unavailable");
         }
         if (!this._ensureRuntime()) {
@@ -460,7 +462,7 @@ export class WindDissolveEffect {
     private _prepareTextures(options: PreparedPlayOptions) {
         this._releaseTextures();
         const oldTexture = this._createTexture(options.oldSnapshot);
-        const newTexture = options.mode === "old-to-new" && options.newSnapshot
+        const newTexture = options.mode !== "out" && options.newSnapshot
             ? this._createTexture(options.newSnapshot)
             : null;
         this._oldTexture = oldTexture;
@@ -502,7 +504,7 @@ export class WindDissolveEffect {
         const config = options.config;
         const [directionX, directionY] = windDissolveDirectionVector(config.directionDeg);
         const uniforms = this._material!.uniforms;
-        uniforms.uMode.value = options.mode === "old-to-new" ? 1 : 0;
+        uniforms.uMode.value = options.mode === "old-to-new" ? 1 : options.mode === "in" ? 2 : 0;
         uniforms.uSpeed.value = config.speed;
         uniforms.uNoiseScale.value = config.noiseScale;
         uniforms.uTurbulence.value = config.turbulence;

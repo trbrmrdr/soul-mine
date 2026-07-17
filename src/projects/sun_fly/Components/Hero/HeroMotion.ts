@@ -41,6 +41,7 @@ import {
 } from "./HeroForceStage";
 import {
     rotateVelocityTowardSurfacePath,
+    shouldPlanSurfaceApproach,
     SurfaceApproachPlanner,
 } from "../../Physics/SurfaceApproachPlanner";
 import {
@@ -489,6 +490,7 @@ export class HeroMotion {
     private _nextAirJumpAt = 0;
     private _lastJumpPressTime = -Infinity;
     private _jumpCount = 0;
+    private _forwardTakeoffInputPrev = false;
     private _airMobilityConsumedSinceLanding = false;
     private _runtimeAirCapability: HeroAirCapability | null = null;
     private _locomotionState: HeroMotionLocomotionState = "idle";
@@ -1056,7 +1058,7 @@ export class HeroMotion {
         this._diveHeld = this._landingCommand;
         this._landAssistActive = this._landingCommand
             && this._canPoweredFlight()
-            && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= Math.max(0, this.conf.landing.assist_h);
+            && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= this.conf.landing.height_range.max;
         this._airLiftHeld = this._canPoweredFlight() && inputDir.y > 0.001;
         this._handleJumpInput(inputPulse);
         this._consumeBoostInput(inputPulse, reverseBrakeInput);
@@ -1272,13 +1274,16 @@ export class HeroMotion {
 
     private _updateTerrainApproachPlan(heroPos: Vector3, morphMesh: MorphMesh) {
         const approach = this.conf.motion.glide.terrain_approach;
-        const canPlan = approach.enable
-            && this._canGlide()
-            && !this._isGrounded
-            && this._flightImpulses.length === 0
-            && !this._airLiftActive
-            && !this._airLiftSeedActive
-            && (this._diveHeld || this._verticalVelocity < -0.01);
+        const canPlan = shouldPlanSurfaceApproach({
+            enabled: approach.enable,
+            canGlide: this._canGlide(),
+            explicitLanding: this._landingCommand,
+            grounded: this._isGrounded,
+            hasFlightImpulse: this._flightImpulses.length > 0,
+            airLiftActive: this._airLiftActive || this._airLiftSeedActive,
+            diveHeld: this._diveHeld,
+            verticalVelocity: this._verticalVelocity,
+        });
         const horizontalSpeed = Math.hypot(
             this._appliedMoveVelocity.x,
             this._appliedMoveVelocity.z,
@@ -1785,9 +1790,7 @@ export class HeroMotion {
     }
 
     private _getLandingBrakeHeight() {
-        const landHeight = this._getAnimationLandHeight();
-        const nearGroundH = Math.max(landHeight + 0.05, landHeight * 2.5);
-        return Math.min(Math.max(0, this.conf.landing.assist_h), nearGroundH);
+        return Math.max(0, this.conf.landing.height_range.max);
     }
 
     private _beginStartPhase() {
@@ -1985,12 +1988,7 @@ export class HeroMotion {
         let nextVerticalVelocity = result.verticalVelocity;
         if (!this._isGrounded && this._isLandAssistDescent()) {
             // Дополнительное мягкое снижение у земли без гашения горизонтальной скорости.
-            const approachScale = 1 - Math.max(
-                0,
-                Math.min(1, this._terrainApproachPlanner.state.approachK),
-            );
             nextVerticalVelocity -= Math.max(0, this.conf.landing.down_acc)
-                * approachScale
                 * Math.max(0, delta);
         }
         nextVerticalVelocity = this._applyAirLiftVerticalVelocity(nextVerticalVelocity, delta, result.jumpLiftVelocity);
@@ -2548,13 +2546,15 @@ export class HeroMotion {
 
     private _prepareMovementFrame(inputDir: Vector3, hasShift: boolean) {
         const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
-        const hasHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
+        const forwardTakeoffInput = hasShift && inputDir.z > 0.001;
+        const forwardTakeoffPressed = forwardTakeoffInput && !this._forwardTakeoffInputPrev;
+        this._forwardTakeoffInputPrev = forwardTakeoffInput;
         if (reverseBrakeInput) {
             this._abortStartTakeoffForBrake();
             this._takeoffCruiseActive = false;
         }
         if (
-            hasHorizontalInput
+            forwardTakeoffPressed
             && this._canStartTakeoffFromForward()
         ) {
             this._startTakeoff(Date.now());
@@ -3345,7 +3345,7 @@ export class HeroMotion {
     }
 
     private _getAnimationLandHeight() {
-        return Math.max(0, this._readNumber(this.conf.animation?.land_height, 0.12));
+        return Math.max(0, this._readNumber(this.conf.landing?.height_range?.min, 0.12));
     }
 
     private _getStartTargetSpeed() {
@@ -3470,6 +3470,7 @@ export class HeroMotion {
         this._landingCommand = false;
         this._landAssistActive = false;
         this._landAntiBounceTime = 0;
+        this._forwardTakeoffInputPrev = false;
         this._launchContactLocked = false;
         this._launchSeparated = false;
         this._takeoffCruiseActive = false;

@@ -131,12 +131,58 @@
 - При смене tier Grass временно держит старую и новую blade geometry и использует
   тот же `lodProgress`, что shell. Второй таймер запрещён; старый buffer удаляется
   сразу после завершения общего crossfade.
+- Current/outgoing blade geometry делят один stable `rootRank` комплементарным
+  dither-порогом: одна и та же травинка не должна одновременно писать depth в
+  обоих LOD. Уже созданная трава следует за record до общего `renderFade=0`, в том
+  числе при прямом Far -> outside; новый Preload не создаёт roots/buffers.
+- Если world-edge fade совпал с новым LOD overlap, сначала схлопывается старый LOD
+  уходящей записи, затем bounded pressure-path удаляет лишние старые LOD buffers
+  (Far/offscreen первыми). Фактический `resident_instances` остаётся не выше
+  `2 × max_instances` даже при одновременных streaming-переходах.
 - Верхняя трава скрывается depth закрытой shell. Если камера гарантированно ниже
   нижней границы, целая island-grass запись отключается до draw.
 - Островная трава имеет отдельные `enabled`, `density_scale`, `edge_inset` и
-  `max_instances`; цвет, размер и World Wind переиспользуются из обычной Grass.
+  `max_instances`; цвет, размер, Density Map и World Wind переиспользуются из
+  обычной Grass. Density и direct contact являются отдельными opt-in consumers.
 - Текущий 2D Interaction/Pulse atlas на островной траве выключен: без Y/record key
-  он воздействовал бы на несколько островов с одинаковыми XZ.
+  он воздействовал бы на несколько островов с одинаковыми XZ. Лёгкий контакт
+  вычисляется record-local относительно аналитического верха и не хранит trail.
+
+## Trees on Islands
+
+- Владельцем config, assets, palette, PBR materials, Density Map и WorldWind
+  остаётся `WorldVisualLab / Trees`; IslandField предоставляет только records.
+- `IslandTreeRenderer` наследует XYZ Near/Mid/Far, active-camera frustum,
+  `renderFade/renderScale/lodProgress` и не создаёт вторую chunk/grid систему.
+- Preload не создаёт hidden clones, а только запрашивает нужный species asset.
+  Постоянные roots ограничены отдельным малым `max_instances` budget; один
+  retiring LOD/asset даёт bounded transient ceiling `2 × max_instances` clones.
+- Уже созданные clones следуют за outgoing record до общего `renderFade=0`, в том
+  числе при Far -> Preload/outside. Новый Preload без прежнего runtime record
+  остаётся только asset-demand и не создаёт hidden scene objects.
+- Root sample берётся только с аналитического верха. Ground Height Mask и
+  MorphMesh display/visibility не участвуют; optional Tree Density использует
+  canonical `record.localX/Z + root.localX/Z`.
+- `enabled=false` освобождает records, clones и adapter pool. Общий Asset Registry
+  остаётся у Trees и продолжает обслуживать наземные деревья.
+
+## Cloud flow around islands
+
+- Cloud State Field может opt-in читать до восьми ближайших production
+  Near/Mid/Far records с `renderFade > 0`, пересекающих фактический cloud slab.
+  Уходящий Far -> Preload остаётся obstacle до общего fade=0, а новый Preload
+  начинает с fade=0 и не входит в отбор. Отбор не зависит от `hasMesh`/frustum
+  allocation; IslandField не владеет cloud state.
+- Проекция shell пишет occupancy в уже существующий RGBA8 ping-pong State Field:
+  coverage вычитается внутри эллипса, а внешняя полоса отклоняет advection по
+  касательной. Window reject учитывает и внешний `flow padding`; runtime держит
+  bounded nearest-eight scratch без покадровой сортировки/аллокаций. Вторая
+  texture и дополнительный render-pass запрещены.
+- Это 2.5D visual flow, а не полная volume-fluid collision. Полное обтекание верха,
+  боков и низа потребует отдельной layered/3D SDF архитектуры и не входит в слой.
+- Выключение IslandField/Island obstacle source один раз сбрасывает накопленную
+  State-history, поэтому старые holes не остаются после Off. Пустой текущий slab
+  не считается выключением source и не вызывает покадровые resets.
 
 ## Lifecycle и стоимость выключения
 
@@ -168,9 +214,9 @@
 
 ## Что пока намеренно не входит
 
-- Object/biome scatter adapters.
+- authored object/biome scatter editor и tree colliders.
 - PBR biome/height/density asset maps.
-- WorldWind response, underside debris и cloud envelope.
+- underside debris и полноценная 3D cloud-fluid collision.
 - Worker generation, multi-island Grass batching и authored IslandField Lab.
 - Swept collision для экстремального телепорта и inverted feet attachment.
 - SDF/voxel caves, destruction, water simulation и planets.

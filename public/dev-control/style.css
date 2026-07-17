@@ -41,8 +41,9 @@ main { width: 100%; min-width: 0; padding: 24px clamp(18px, 4vw, 56px) calc(56px
 .release-bundle.status-fresh .release-badge { color: var(--green); }
 .release-bundle.status-stale .release-badge { color: var(--amber); }
 .release-bundle.status-missing .release-badge { color: var(--red); }
-.release-path, .release-reason { display: block; margin-top: 7px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.release-path, .release-input, .release-reason, .release-loaded-note { display: block; margin-top: 7px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .release-reason { color: #bdd0ca; }
+.release-loaded-note { padding-top: 7px; border-top: 1px solid rgba(180, 229, 216, .1); color: #7f9992; }
 .watch-build-control { margin-top: 12px; }
 .watch-build-card { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 14px; padding: 12px; border: 1px solid rgba(130,184,232,.25); border-radius: 11px; background: rgba(28, 52, 70, .22); }
 .watch-build-card.watch-watching { border-color: rgba(124,221,184,.48); background: rgba(25, 62, 49, .24); }
@@ -64,6 +65,9 @@ main { width: 100%; min-width: 0; padding: 24px clamp(18px, 4vw, 56px) calc(56px
 .build-action.job-running { border-color: rgba(232, 197, 111, .55); }
 .build-action.job-error { border-color: rgba(239, 126, 120, .5); }
 .build-action.job-success { border-color: rgba(124, 221, 184, .34); }
+.targets-panel { min-width: 0; margin-top: 18px; }
+.targets-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 12px; }
+.targets-summary { margin-top: 5px; color: var(--muted); font-size: 11px; }
 .target-grid { display: grid; min-width: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 14px; }
 .target-card { min-width: 0; border: 1px solid var(--line); background: var(--panel); border-radius: 16px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
 .target-card.selected { border-color: rgba(124, 221, 184, .55); box-shadow: 0 0 0 1px rgba(124, 221, 184, .18), 0 14px 46px rgba(0,0,0,.28); }
@@ -115,6 +119,8 @@ main { width: 100%; min-width: 0; padding: 24px clamp(18px, 4vw, 56px) calc(56px
     .build-action { flex-basis: 100%; flex-wrap: wrap; }
     .build-action-copy { flex-basis: calc(100% - 8px); }
     .build-action .button { min-height: 40px; flex: 1 1 120px; }
+    .targets-head { align-items: stretch; flex-direction: column; }
+    .targets-head .button { min-height: 40px; }
     .target-grid { grid-template-columns: minmax(0, 1fr); }
     .target-actions .button { flex: 1 1 120px; min-height: 42px; }
     .console-head { align-items: stretch; flex-direction: column; }

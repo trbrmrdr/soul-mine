@@ -7,12 +7,15 @@ import {
     Texture,
     UnsignedByteType,
     Vector2,
+    Vector4,
     WebGLRenderer,
     WebGLRenderTarget,
 } from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass";
 
 import { CloudFieldStateConfig } from "./CloudFieldStateConfig";
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
 const STATE_VERTEX = `
     varying vec2 vUv;
@@ -42,6 +45,11 @@ const STATE_FRAGMENT = `
     uniform float uOpenSky;
     uniform float uSeed;
     uniform float uRefillSpeed;
+    uniform float uObstacleCount;
+    uniform vec4 uObstacles[8];
+    uniform vec4 uObstacleMeta[8];
+    uniform float uObstaclePadding;
+    uniform float uObstacleStrength;
 
     float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -88,9 +96,65 @@ const STATE_FRAGMENT = `
         return vec4(clamp(coverage, 0.0, 1.0), clamp(cloudType, 0.0, 1.0), 0.0, 0.0);
     }
 
+    void resolveIslandObstacles(
+        vec2 fieldPos,
+        inout vec2 advection,
+        out float occupancy,
+        out float flowBand
+    ) {
+        occupancy = 0.0;
+        flowBand = 0.0;
+        for (int i = 0; i < 8; i++) {
+            if (float(i) >= uObstacleCount) continue;
+            vec4 obstacle = uObstacles[i];
+            vec4 meta = uObstacleMeta[i];
+            vec2 radius = max(obstacle.zw, vec2(0.0001));
+            vec2 axis = normalize(meta.xy + vec2(0.000001, 0.0));
+            vec2 side = vec2(-axis.y, axis.x);
+            vec2 delta = fieldPos - obstacle.xy;
+            vec2 local = vec2(dot(delta, axis), dot(delta, side));
+            vec2 ellipse = local / radius;
+            float distanceToCenter = length(ellipse);
+            float presence = clamp(meta.z, 0.0, 1.0);
+            float inside = 1.0 - smoothstep(0.92, 1.04, distanceToCenter);
+            float outer = 1.0 - smoothstep(
+                1.0,
+                1.0 + max(0.01, uObstaclePadding),
+                distanceToCenter
+            );
+            float band = outer * smoothstep(0.72, 1.0, distanceToCenter) * presence;
+            occupancy = max(occupancy, inside * presence);
+            flowBand = max(flowBand, band);
+
+            vec2 gradientLocal = vec2(
+                local.x / max(0.0001, radius.x * radius.x),
+                local.y / max(0.0001, radius.y * radius.y)
+            );
+            vec2 normal = normalize(
+                axis * gradientLocal.x + side * gradientLocal.y + vec2(0.000001, 0.0)
+            );
+            vec2 tangent = vec2(-normal.y, normal.x);
+            if (dot(tangent, advection) < 0.0) tangent = -tangent;
+            vec2 deflected = tangent * length(advection);
+            advection = mix(
+                advection,
+                deflected,
+                clamp(band * uObstacleStrength, 0.0, 1.0)
+            );
+        }
+    }
+
     void main() {
         vec2 fieldPos = uCenter + (vUv - 0.5) * uWorldSize;
         vec2 windDelta = uWindDirection * uWindSpeed * 8.0 * uDelta;
+        float obstacleOccupancy;
+        float obstacleFlowBand;
+        resolveIslandObstacles(
+            fieldPos,
+            windDelta,
+            obstacleOccupancy,
+            obstacleFlowBand
+        );
         vec2 previousUv = (fieldPos - windDelta - uPreviousCenter) / uWorldSize + 0.5;
         bool previousInside = uHasPrevious > 0.5
             && all(greaterThanEqual(previousUv, vec2(0.0)))
@@ -100,7 +164,9 @@ const STATE_FRAGMENT = `
         vec4 state = previousInside ? texture2D(uPrevious, previousUv) : baseState;
         float refill = 1.0 - exp(-max(0.0, uRefillSpeed) * max(0.0, uDelta));
         state.rg = mix(state.rg, baseState.rg, refill);
-        state.ba = vec2(0.0);
+        state.r *= 1.0 - clamp(obstacleOccupancy * uObstacleStrength, 0.0, 1.0);
+        state.b = clamp(obstacleOccupancy * uObstacleStrength, 0.0, 1.0);
+        state.a = clamp(obstacleFlowBand * uObstacleStrength, 0.0, 1.0);
 
         gl_FragColor = clamp(state, 0.0, 1.0);
     }
@@ -119,6 +185,19 @@ export type CloudFieldStateSyncInput = {
     coverage: number;
     openSky: number;
     seed: number;
+    obstacles?: readonly CloudFieldStateObstacle[];
+    /** True while the opt-in IslandField obstacle source itself is active. */
+    islandObstacleSourceActive?: boolean;
+};
+
+export type CloudFieldStateObstacle = {
+    centerX: number;
+    centerZ: number;
+    radiusX: number;
+    radiusZ: number;
+    axisX: number;
+    axisZ: number;
+    fade: number;
 };
 
 export class CloudFieldState {
@@ -160,6 +239,11 @@ export class CloudFieldState {
                 uOpenSky: { value: 0.58 },
                 uSeed: { value: 7 },
                 uRefillSpeed: { value: 0.045 },
+                uObstacleCount: { value: 0 },
+                uObstacles: { value: Array.from({ length: 8 }, () => new Vector4()) },
+                uObstacleMeta: { value: Array.from({ length: 8 }, () => new Vector4(1, 0, 0, 0)) },
+                uObstaclePadding: { value: 0.35 },
+                uObstacleStrength: { value: 0 },
             },
             vertexShader: STATE_VERTEX,
             fragmentShader: STATE_FRAGMENT,
@@ -184,6 +268,10 @@ export class CloudFieldState {
             input.coverage.toFixed(5),
             input.openSky.toFixed(5),
             input.seed.toFixed(4),
+            // Source lifecycle меняет историю один раз; пустой текущий slab не
+            // считается Off. limit/padding остаются live uniforms.
+            input.config.island_obstacles_enabled
+                && input.islandObstacleSourceActive === true ? 1 : 0,
         ].join("|");
         if (this._structuralKey && this._structuralKey !== structuralKey) {
             this.reset();
@@ -208,6 +296,41 @@ export class CloudFieldState {
         uniforms.uOpenSky.value = input.openSky;
         uniforms.uSeed.value = input.seed;
         uniforms.uRefillSpeed.value = input.config.refill_speed;
+        const obstacles = input.config.island_obstacles_enabled
+            ? input.obstacles ?? []
+            : [];
+        const obstacleCount = Math.min(
+            8,
+            input.config.island_obstacle_limit,
+            obstacles.length,
+        );
+        uniforms.uObstacleCount.value = obstacleCount;
+        uniforms.uObstaclePadding.value = input.config.island_obstacle_padding;
+        uniforms.uObstacleStrength.value = input.config.island_obstacles_enabled
+            ? input.config.island_obstacle_strength
+            : 0;
+        const obstacleUniforms = uniforms.uObstacles.value as Vector4[];
+        const obstacleMeta = uniforms.uObstacleMeta.value as Vector4[];
+        for (let index = 0; index < 8; index++) {
+            const obstacle = obstacles[index];
+            if (index < obstacleCount && obstacle) {
+                obstacleUniforms[index].set(
+                    obstacle.centerX,
+                    obstacle.centerZ,
+                    Math.max(0.0001, obstacle.radiusX),
+                    Math.max(0.0001, obstacle.radiusZ),
+                );
+                obstacleMeta[index].set(
+                    obstacle.axisX,
+                    obstacle.axisZ,
+                    clamp01(obstacle.fade),
+                    0,
+                );
+            } else {
+                obstacleUniforms[index].set(0, 0, 0.0001, 0.0001);
+                obstacleMeta[index].set(1, 0, 0, 0);
+            }
+        }
     }
 
     update(renderer: WebGLRenderer): Texture | null {

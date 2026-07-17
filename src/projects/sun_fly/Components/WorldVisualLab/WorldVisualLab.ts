@@ -50,6 +50,7 @@ import { CreatureProfile } from "../Creatures/CreatureProfile";
 import { CreatureProfiles } from "../Creatures/CreatureProfiles";
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import type { IslandField } from "../IslandField/IslandField";
 import TreeObject from "../Three/Three";
 import { WorldField } from "../WorldField/WorldField";
 import {
@@ -64,6 +65,7 @@ import {
 } from "./WorldVisualLabConfig";
 import { TreeCalibrationLab } from "./TreeCalibrationLab";
 import { TreeChunkLodRenderer, TreeLodBand } from "./TreeChunkLodRenderer";
+import { IslandTreeRenderer } from "./IslandTreeRenderer";
 import { TreeAssetRegistry } from "./TreeAssetRegistry";
 import { addSeedThreeResourceCatalogView } from "./SeedThreeTrees/SeedThreeResourceCatalogView";
 import {
@@ -85,6 +87,8 @@ import {
     WORLD_VISUAL_LAB_SELECTED_TREE_INFO,
     WORLD_VISUAL_LAB_SPACE_INFO,
     WORLD_VISUAL_LAB_TREE_INFO,
+    WORLD_VISUAL_LAB_TREE_ISLAND_INFO,
+    WORLD_VISUAL_LAB_TREE_ISLAND_MONITORS,
     WORLD_VISUAL_LAB_TREE_SOURCE_INFO,
     WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO,
     WORLD_VISUAL_LAB_DEBUG_LEGEND,
@@ -160,6 +164,7 @@ export class WorldVisualLab extends Group {
     private _jellyfish: JellyfishInstance[] = [];
     private readonly _treeRoot = new Group();
     private readonly _treeChunkLod = new TreeChunkLodRenderer();
+    private readonly _islandTrees = new IslandTreeRenderer();
     private readonly _treeAssets = new TreeAssetRegistry();
     private readonly _treeCalibrationLab: TreeCalibrationLab;
     private _trees: TreeObject[] = [];
@@ -173,6 +178,8 @@ export class WorldVisualLab extends Group {
     private _jellyfishLayoutKey = "";
     private _treeLayoutKey = "";
     private _treeLodApplyTimer: ReturnType<typeof setTimeout> | null = null;
+    private _islandTreeApplyTimer: ReturnType<typeof setTimeout> | null = null;
+    private _appliedIslandTreeConfig!: WorldVisualLabConfig["trees"]["island_surface"];
     private readonly _jellyfishLoadRequested = new Set<string>();
     private readonly _treeLoadRequested = new Set<string>();
     private _treeProviderKey = "";
@@ -213,6 +220,7 @@ export class WorldVisualLab extends Group {
         this.name = "WorldVisualLab";
         this.worldField = worldField;
         this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
+        this._appliedIslandTreeConfig = { ...this.config.trees.island_surface };
         this._treeCalibrationLab = new TreeCalibrationLab(this.worldField, this.config.trees, this._treeAssets);
         this._syncTreeCalibrationEditor();
         this.visible = this._isRuntimeVisible();
@@ -220,6 +228,7 @@ export class WorldVisualLab extends Group {
         this._treeRoot.name = "world_visual_lab_trees";
         this.add(this._treeRoot);
         this.add(this._treeChunkLod);
+        this.add(this._islandTrees);
         this.add(this._jellyfishRoot);
         this.add(this._treeCalibrationLab);
     }
@@ -263,6 +272,43 @@ export class WorldVisualLab extends Group {
         this._syncVisible();
         if (commit) (WorldVisualLab.guiFolder as any)?.refresh?.();
         syncConfigDebugToggles();
+    }
+
+    applyIslandTreePatch(
+        patch: Partial<WorldVisualLabConfig["trees"]["island_surface"]>,
+        commit = true,
+    ) {
+        if (commit && this._islandTreeApplyTimer !== null) {
+            clearTimeout(this._islandTreeApplyTimer);
+            this._islandTreeApplyTimer = null;
+        }
+        Object.assign(this.config.trees.island_surface, patch);
+        if (commit) {
+            this.saveConfig();
+            Object.assign(this._appliedIslandTreeConfig, this.config.trees.island_surface);
+        }
+        this.visible = this._isRuntimeVisible();
+        if (!this.config.trees.island_surface.enabled) this._islandTrees.clearRuntime(true);
+        if (commit) (WorldVisualLab.guiFolder as any)?.refresh?.();
+        syncConfigDebugToggles();
+    }
+
+    private _scheduleIslandTreeChange(event?: { last?: boolean }) {
+        if (this._islandTreeApplyTimer !== null) {
+            clearTimeout(this._islandTreeApplyTimer);
+            this._islandTreeApplyTimer = null;
+        }
+        if (event?.last !== false) {
+            this.applyIslandTreePatch({});
+            return;
+        }
+        // Tweakpane keeps the draft visible in the canonical config while the
+        // renderer continues using the last applied placement snapshot. Commit
+        // normalization/storage and one retained-record rebuild after the drag.
+        this._islandTreeApplyTimer = setTimeout(() => {
+            this._islandTreeApplyTimer = null;
+            this.applyIslandTreePatch({});
+        }, 220);
     }
 
     forEachTreeDebugPoint(visitor: (x: number, z: number) => void) {
@@ -316,11 +362,13 @@ export class WorldVisualLab extends Group {
         const currentCalibration = this.config.trees.calibration;
         const currentProviders = this.config.trees.providers;
         const currentVerticalLod = this.config.trees.vertical_lod;
+        const currentIslandSurface = this.config.trees.island_surface;
         Object.assign(this.config.trees, next.trees, {
             species: currentSpecies,
             calibration: currentCalibration,
             providers: currentProviders,
             vertical_lod: currentVerticalLod,
+            island_surface: currentIslandSurface,
         });
         Object.keys(next.trees.species).forEach((id) => {
             if (!currentSpecies[id]) currentSpecies[id] = next.trees.species[id];
@@ -329,6 +377,7 @@ export class WorldVisualLab extends Group {
         Object.assign(currentCalibration, next.trees.calibration);
         Object.assign(currentProviders, next.trees.providers);
         Object.assign(currentVerticalLod, next.trees.vertical_lod);
+        Object.assign(currentIslandSurface, next.trees.island_surface);
         this._dropLegacyConfigKeys();
     }
 
@@ -672,6 +721,59 @@ export class WorldVisualLab extends Group {
         });
         this.addTreeChunkLayoutGui(localTreeChunks);
 
+        const islandTreeFolder = treeFolder.addFolder({
+            title: "Island Surface (Острова)",
+            expanded: false,
+        });
+        const islandTreeConfig = this.config.trees.island_surface;
+        const islandTreeChanged = () => this.applyIslandTreePatch({});
+        const islandTreeNumericChanged = (event?: { last?: boolean }) => {
+            this._scheduleIslandTreeChange(event);
+        };
+        addConfigEnableBinding({
+            folder: islandTreeFolder,
+            model: islandTreeConfig as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: islandTreeChanged,
+            tooltip: "Trees on IslandField top shells",
+        });
+        islandTreeFolder.addInput(islandTreeConfig, "use_density_map", {
+            label: "density map",
+        }).on("change", islandTreeChanged);
+        islandTreeFolder.addInput(islandTreeConfig, "density_scale", {
+            label: "density / cell",
+            min: 0,
+            max: 8,
+            step: 0.01,
+        }).on("change", islandTreeNumericChanged);
+        islandTreeFolder.addInput(islandTreeConfig, "edge_inset", {
+            label: "edge inset",
+            min: 0,
+            max: 0.45,
+            step: 0.01,
+        }).on("change", islandTreeNumericChanged);
+        islandTreeFolder.addInput(islandTreeConfig, "max_instances", {
+            label: "max roots",
+            min: 0,
+            max: 512,
+            step: 1,
+        }).on("change", islandTreeNumericChanged);
+        addConfigDescriptionList({
+            folder: islandTreeFolder,
+            expanded: false,
+            items: WORLD_VISUAL_LAB_TREE_ISLAND_INFO,
+            model: this._islandTrees.runtime as unknown as Record<string, any>,
+            monitors: WORLD_VISUAL_LAB_TREE_ISLAND_MONITORS,
+            lazyMonitors: true,
+        });
+        addConfigResetButton({
+            folder: islandTreeFolder,
+            target: islandTreeConfig as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().trees.island_surface as unknown as Record<string, any>,
+            tooltip: "Reset Island Trees",
+            onReset: islandTreeChanged,
+        });
+
         const verticalLodFolder = treeFolder.addFolder({ title: "Vertical LOD (3D Flight)", expanded: false });
         verticalLodFolder.addInput(this.config.trees.vertical_lod, "enabled", { label: "enable" }).on("change", () => onChange());
         verticalLodFolder.addInput(this.config.trees.vertical_lod, "near_end_cells", { label: "Near end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
@@ -887,6 +989,7 @@ export class WorldVisualLab extends Group {
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity, [...treeNavigationAncestors, treeDensityFolder], treeDensityFolder);
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod, treeNavigationAncestors, treeFolder);
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask, [...treeNavigationAncestors, treeGroundMaskFolder], treeGroundMaskBinding);
+        registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.treesIslandSurfaceEnabled, [...treeNavigationAncestors, islandTreeFolder], islandTreeFolder);
 
         return folder;
     }
@@ -914,6 +1017,7 @@ export class WorldVisualLab extends Group {
         heroVelocity: Vector3 | null = null,
         camera: Camera | null = null,
         worldWind: WorldWind | null = null,
+        islandField: IslandField | null = null,
     ) {
         this._syncTreeAssetProviders();
         this._updateTreeWorldWind(elapsed, camera, heroPos, worldWind);
@@ -929,12 +1033,18 @@ export class WorldVisualLab extends Group {
             return;
         }
 
+        const speciesIds = this._resolveTreeSpeciesIds(morphMesh);
+        const islandTreesActive = this.config.trees.enabled
+            && this._appliedIslandTreeConfig.enabled
+            && this._appliedIslandTreeConfig.max_instances > 0
+            && this._appliedIslandTreeConfig.density_scale > 0
+            && islandField?.config.enabled === true;
+        const models = this.config.trees.enabled
+            && (this.config.trees.count > 0 || islandTreesActive)
+            ? this._getTreeModels()
+            : [];
         if (this.config.trees.chunk_lod_enabled) {
             if (this._trees.length > 0) this._disposeTrees();
-            const speciesIds = this._resolveTreeSpeciesIds(morphMesh);
-            const models = this.config.trees.enabled && this.config.trees.count > 0
-                ? this._getTreeModels()
-                : [];
             this._treeChunkLod.update(
                 delta,
                 this.worldField,
@@ -953,7 +1063,7 @@ export class WorldVisualLab extends Group {
                     this.worldField,
                     this.config.trees,
                     [],
-                    this._resolveTreeSpeciesIds(morphMesh),
+                    speciesIds,
                     camera,
                 );
             } else {
@@ -961,6 +1071,38 @@ export class WorldVisualLab extends Group {
             }
             this._ensureTrees(morphMesh);
             this._updateTrees(delta, morphMesh);
+        }
+
+        if (islandTreesActive) {
+            this._islandTrees.update(delta, {
+                islandField,
+                camera,
+                config: this.config.trees,
+                islandConfig: this._appliedIslandTreeConfig,
+                models,
+                speciesIds,
+                densityKey: [
+                    this.config.trees.density_enabled ? 1 : 0,
+                    this.config.trees.density_seed,
+                    this.config.trees.density_scale_ch,
+                    this.config.trees.density_coverage,
+                    this.config.trees.density_softness,
+                    this.worldField.chunkConfig.chunkSize,
+                ].join("|"),
+                sampleDensityAtField: this._appliedIslandTreeConfig.use_density_map
+                    ? (fieldX, fieldZ) => this._treeChunkLod.sampleOwnDensityAtField(
+                        fieldX,
+                        fieldZ,
+                        this.worldField.chunkConfig.chunkSize,
+                        this.config.trees,
+                    )
+                    : null,
+            });
+            this._islandTrees.getDemandedSpeciesIds().forEach(id => this._requestTreeModel(id));
+        } else {
+            // Edge-triggered in clearRuntime(): the disabled baseline must not
+            // allocate density keys/callbacks or walk empty Maps every frame.
+            this._islandTrees.clearRuntime(true);
         }
 
         if (!this.config.enabled && !this._isJellyfishRuntimeEnabled()) {
@@ -1003,6 +1145,10 @@ export class WorldVisualLab extends Group {
             clearTimeout(this._treeLodApplyTimer);
             this._treeLodApplyTimer = null;
         }
+        if (this._islandTreeApplyTimer !== null) {
+            clearTimeout(this._islandTreeApplyTimer);
+            this._islandTreeApplyTimer = null;
+        }
         this._treeQuickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
         this._configListeners.clear();
         this._disposeClouds();
@@ -1010,6 +1156,7 @@ export class WorldVisualLab extends Group {
         this._disposeJellyfish();
         this._disposeTrees();
         this._treeChunkLod.dispose();
+        this._islandTrees.dispose();
         this._treeCalibrationLab.dispose();
         this._treeAssets.dispose();
         this._seedThreeCatalogView?.dispose();
@@ -1027,6 +1174,7 @@ export class WorldVisualLab extends Group {
         this._disposeJellyfish();
         this._disposeTrees();
         this._treeChunkLod.clearRecords(true);
+        this._islandTrees.clearRuntime(true);
         this._treeChunkLod.releaseProvider("seedthree");
         this._treeAssets.configure(false);
         this._treeProviderKey = "";
@@ -1046,6 +1194,9 @@ export class WorldVisualLab extends Group {
         if (!this.config.trees.enabled && !this.config.trees.lod_debug) {
             this._disposeTrees();
             this._treeChunkLod.clearRecords(true);
+        }
+        if (!this.config.trees.enabled || !this.config.trees.island_surface.enabled) {
+            this._islandTrees.clearRuntime(true);
         }
     }
 
@@ -1628,6 +1779,9 @@ export class WorldVisualLab extends Group {
         this._treeRoot.visible = this.config.trees.enabled && !this.config.trees.chunk_lod_enabled;
         this._treeChunkLod.visible = this.config.trees.lod_debug
             || (this.config.trees.enabled && this.config.trees.chunk_lod_enabled);
+        this._islandTrees.visible = this.config.trees.enabled
+            && this.config.trees.island_surface.enabled
+            && this._islandTrees.runtime.records > 0;
         if (this._boundsHelper) this._boundsHelper.visible = (this.config.enabled || this._isJellyfishRuntimeEnabled()) && this.config.debug;
     }
 
@@ -1715,8 +1869,12 @@ export class WorldVisualLab extends Group {
         const key = seedThreeEnabled ? "seedthree:on" : "seedthree:off";
         if (key === this._treeProviderKey) return;
         if (!seedThreeEnabled) {
+            // Explicit provider Off is a hard lifecycle boundary: the registry
+            // disposes GLTF geometry/materials immediately, so island clones
+            // must be released before those shared resources disappear.
             this._treeCalibrationLab.releaseProvider("seedthree");
             this._treeChunkLod.releaseProvider("seedthree");
+            this._islandTrees.clearRuntime(true);
             this._disposeTrees();
         }
         this._treeAssets.configure({ seedThreeEnabled });

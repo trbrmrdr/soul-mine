@@ -27,6 +27,27 @@ export type SurfaceApproachPlanInput = {
     sampler: SurfaceHeightSampler;
 };
 
+export type SurfaceApproachActivationInput = {
+    enabled: boolean;
+    canGlide: boolean;
+    explicitLanding: boolean;
+    grounded: boolean;
+    hasFlightImpulse: boolean;
+    airLiftActive: boolean;
+    diveHeld: boolean;
+    verticalVelocity: number;
+};
+
+export function shouldPlanSurfaceApproach(input: SurfaceApproachActivationInput) {
+    return input.enabled
+        && input.canGlide
+        && !input.explicitLanding
+        && !input.grounded
+        && !input.hasFlightImpulse
+        && !input.airLiftActive
+        && (input.diveHeld || input.verticalVelocity < -0.01);
+}
+
 export type SurfaceApproachPlanState = {
     enabled: boolean;
     active: boolean;

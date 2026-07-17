@@ -255,6 +255,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     spiritPostFxaa: "sunfly.spirit.postprocessing.fxaa",
     spiritPostMotionBlur: "sunfly.spirit.postprocessing.motion_blur",
     treesEnabled: "sunfly.trees.enabled",
+    treesIslandSurfaceEnabled: "sunfly.trees.island_surface.enabled",
     treesCount: "sunfly.trees.count",
     treesScale: "sunfly.trees.scale",
     treesGroundMask: "sunfly.trees.ground_mask",

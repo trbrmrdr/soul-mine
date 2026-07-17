@@ -12,12 +12,14 @@ const WATCH_WORKER_PATH = path.join(__dirname, "watch-build-worker.js");
 const WATCH_BUILD_PROJECTS = Object.freeze({
     "sun-fly": Object.freeze({
         actionId: "sun-fly",
+        bundleId: "sun-fly",
         name: "SunFly release",
         script: "build:sun-fly",
         config: "webpack/webpack.sun-fly-main.js",
     }),
     "corn-flight": Object.freeze({
         actionId: "corn-flight",
+        bundleId: "corn-flight",
         name: "CornFlight release",
         script: "build:corn-flight",
         config: "webpack/webpack.corn-flight-main.js",
@@ -52,7 +54,7 @@ class WatchBuildController {
         onBuildFinished = () => {},
         debounceMs = WATCH_BUILD_DEBOUNCE_MS,
     }) {
-        if (!manifest?.actions) throw new Error("WATCH BUILD: release manifest не передан");
+        if (!manifest?.actions || !manifest?.bundles) throw new Error("WATCH BUILD: release manifest не передан");
         this.root = root;
         this.logStore = logStore;
         this.sessionId = sessionId;
@@ -68,13 +70,29 @@ class WatchBuildController {
         this.stopResolve = null;
 
         const manifestActions = new Map(manifest.actions.map((action) => [action.id, action]));
+        const manifestBundles = new Map(manifest.bundles.map((bundle) => [bundle.id, bundle]));
         this.projects = Object.values(WATCH_BUILD_PROJECTS).map((definition) => {
             const action = manifestActions.get(definition.actionId);
             if (!action || action.script !== definition.script) {
                 throw new Error(`WATCH BUILD: whitelisted action ${definition.actionId}/${definition.script} отсутствует в release manifest`);
             }
-            return { ...definition, name: action.name || definition.name };
+            const bundle = manifestBundles.get(definition.bundleId);
+            if (!bundle || bundle.kind !== "project" || !action.bundleIds.includes(bundle.id)) {
+                throw new Error(`WATCH BUILD: project bundle ${definition.bundleId} не связан с action ${definition.actionId}`);
+            }
+            return {
+                ...definition,
+                name: bundle.name || definition.name,
+                output: bundle.output,
+            };
         });
+        this.buildHistory = new Map(this.projects.map((project) => [project.actionId, {
+            lastBuildStartedAt: null,
+            lastBuildFinishedAt: null,
+            lastBuildStatus: null,
+            buildCount: 0,
+        }]));
+        this.lastBuildActionId = null;
 
         let logs = [];
         if (logStore) {
@@ -108,7 +126,21 @@ class WatchBuildController {
     getBlockingJob() {
         if (!this.operationPromise && !this.runtime.child) return null;
         const project = this.getProject(this.runtime.actionId);
-        return `WATCH BUILD${project ? ` ${project.name}` : " (переключение)"}`;
+        return `Автосборка сцены${project ? ` ${project.name}` : " (переключение)"}`;
+    }
+
+    syncRuntimeBuildHistory(actionId) {
+        const history = this.buildHistory.get(actionId) || {
+            lastBuildStartedAt: null,
+            lastBuildFinishedAt: null,
+            lastBuildStatus: null,
+            buildCount: 0,
+        };
+        this.runtime.lastBuildStartedAt = history.lastBuildStartedAt;
+        this.runtime.lastBuildFinishedAt = history.lastBuildFinishedAt;
+        this.runtime.lastBuildStatus = history.lastBuildStatus;
+        this.runtime.buildCount = history.buildCount;
+        return history;
     }
 
     appendLog(stream, line) {
@@ -133,11 +165,14 @@ class WatchBuildController {
     createState() {
         const project = this.getProject(this.runtime.actionId);
         return {
-            candidates: this.projects.map(({ actionId, name, script }) => ({
+            candidates: this.projects.map(({ actionId, bundleId, name, script, output }) => ({
                 actionId,
+                bundleId,
                 name,
                 script,
+                output,
                 command: `npm run ${script} -- --watch`,
+                ...this.buildHistory.get(actionId),
             })),
             activeActionId: this.runtime.actionId,
             status: this.runtime.status,
@@ -151,6 +186,7 @@ class WatchBuildController {
             lastBuildFinishedAt: this.runtime.lastBuildFinishedAt,
             lastBuildStatus: this.runtime.lastBuildStatus,
             buildCount: this.runtime.buildCount,
+            lastBuildActionId: this.lastBuildActionId,
             exitCode: this.runtime.exitCode,
             signal: this.runtime.signal,
             logs: this.runtime.logs,
@@ -172,22 +208,32 @@ class WatchBuildController {
             this.appendLog("control", `Изменение замечено${event.file ? `: ${event.file}` : ""}; ожидаю debounce.`);
         } else if (event.type === "build-start") {
             this.runtime.status = "building";
-            this.runtime.lastBuildStartedAt = event.at || Date.now();
+            const history = this.syncRuntimeBuildHistory(this.runtime.actionId);
+            history.lastBuildStartedAt = event.at || Date.now();
+            this.lastBuildActionId = this.runtime.actionId;
+            this.syncRuntimeBuildHistory(this.runtime.actionId);
             this.appendLog("control", `Incremental build #${this.runtime.buildCount + 1} начат.`);
         } else if (event.type === "build-success" || event.type === "build-error") {
             const success = event.type === "build-success";
+            const history = this.syncRuntimeBuildHistory(this.runtime.actionId);
             this.runtime.status = success ? "watching" : "error";
-            this.runtime.lastBuildFinishedAt = event.at || Date.now();
-            this.runtime.lastBuildStatus = success ? "success" : "error";
-            this.runtime.buildCount++;
+            history.lastBuildFinishedAt = event.at || Date.now();
+            history.lastBuildStatus = success ? "success" : "error";
+            history.buildCount++;
+            this.lastBuildActionId = this.runtime.actionId;
+            this.syncRuntimeBuildHistory(this.runtime.actionId);
             this.appendLog("control", success
                 ? `Incremental build #${this.runtime.buildCount} завершён успешно.`
                 : `Incremental build #${this.runtime.buildCount} завершён с ошибкой; watcher продолжает работать.`);
             if (success) this.onBuildFinished(this.runtime.actionId);
         } else if (event.type === "fatal") {
+            const history = this.syncRuntimeBuildHistory(this.runtime.actionId);
             this.runtime.status = "error";
-            this.runtime.lastBuildStatus = "error";
-            this.appendLog("stderr", `WATCH BUILD fatal: ${event.message || "неизвестная ошибка"}`);
+            history.lastBuildFinishedAt = event.at || Date.now();
+            history.lastBuildStatus = "error";
+            this.lastBuildActionId = this.runtime.actionId;
+            this.syncRuntimeBuildHistory(this.runtime.actionId);
+            this.appendLog("stderr", `Автосборка fatal: ${event.message || "неизвестная ошибка"}`);
         }
         this.broadcastState();
     }
@@ -224,13 +270,14 @@ class WatchBuildController {
     spawnWatcher(project) {
         this.assertReleaseIdle();
         this.runtime.actionId = project.actionId;
+        this.syncRuntimeBuildHistory(project.actionId);
         this.runtime.status = "starting";
         this.runtime.startedAt = Date.now();
         this.runtime.stoppedAt = null;
         this.runtime.exitCode = null;
         this.runtime.signal = null;
         this.intentionalStop = false;
-        this.appendLog("control", `Ручной запуск WATCH BUILD: npm run ${project.script} -- --watch`);
+        this.appendLog("control", `Ручной запуск автосборки ${project.output}: npm run ${project.script} -- --watch`);
 
         let child;
         try {
@@ -276,8 +323,8 @@ class WatchBuildController {
         this.runtime.stoppedAt = Date.now();
         this.runtime.status = this.intentionalStop ? "stopped" : "exited";
         this.appendLog("control", this.intentionalStop
-            ? "WATCH BUILD остановлен."
-            : `WATCH BUILD неожиданно завершился: code=${code ?? "null"}, signal=${signal ?? "none"}`);
+            ? "Автосборка сцены остановлена."
+            : `Автосборка сцены неожиданно завершилась: code=${code ?? "null"}, signal=${signal ?? "none"}`);
         this.intentionalStop = false;
         const resolve = this.stopResolve;
         this.stopResolve = null;
@@ -294,7 +341,7 @@ class WatchBuildController {
         }
         this.intentionalStop = true;
         this.runtime.status = "stopping";
-        this.appendLog("control", "Останавливаю WATCH BUILD после текущей безопасной точки…");
+        this.appendLog("control", "Останавливаю автосборку после текущей безопасной точки…");
         this.broadcastState();
 
         const closed = new Promise((resolve) => { this.stopResolve = resolve; });
@@ -306,7 +353,7 @@ class WatchBuildController {
         ]);
         if (gracefulTimer) clearTimeout(gracefulTimer);
         if (!graceful && this.runtime.child === child) {
-            this.appendLog("control", "WATCH BUILD не завершился по SIGTERM; отправлен SIGKILL.");
+            this.appendLog("control", "Автосборка не завершилась по SIGTERM; отправлен SIGKILL.");
             this.terminateProcess(child, "SIGKILL");
             let forceTimer = null;
             await Promise.race([
@@ -319,13 +366,13 @@ class WatchBuildController {
             this.runtime.status = "error";
             this.intentionalStop = false;
             this.stopResolve = null;
-            throw createHttpError("WATCH BUILD не подтвердил остановку", 500);
+            throw createHttpError("Автосборка не подтвердила остановку", 500);
         }
         this.runtime.actionId = null;
     }
 
     runExclusive(operation) {
-        if (this.operationPromise) throw createHttpError("WATCH BUILD уже выполняет переключение или остановку", 409);
+        if (this.operationPromise) throw createHttpError("Автосборка уже выполняет переключение или остановку", 409);
         const promise = Promise.resolve().then(operation);
         this.operationPromise = promise;
         return promise.finally(() => {
@@ -336,7 +383,7 @@ class WatchBuildController {
 
     activate(actionId) {
         const project = this.getProject(actionId);
-        if (!project) throw createHttpError(`WATCH BUILD недоступен для action: ${actionId}`, 404);
+        if (!project) throw createHttpError(`Автосборка недоступна для action: ${actionId}`, 404);
         if (this.runtime.child && this.runtime.actionId === actionId && !this.operationPromise) {
             return Promise.resolve(this.createState());
         }

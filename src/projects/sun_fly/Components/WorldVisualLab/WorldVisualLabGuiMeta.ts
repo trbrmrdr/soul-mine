@@ -1,4 +1,8 @@
-import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    ConfigDescriptionItem,
+    DebugLegendItem,
+    MonitorListItem,
+} from "../../../../base/tweakpane/TweakpaneTools";
 import {
     WORLD_VISUAL_LAB_DEBUG_COLORS,
     WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS,
@@ -151,12 +155,40 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
 ];
 
+export const WORLD_VISUAL_LAB_TREE_ISLAND_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Назначение",
+        "Опциональный Trees-owned adapter размещает те же виды деревьев на аналитическом верху IslandField без второй XYZ-сетки.",
+        [
+            "Near/Mid/Far, frustum, preload, fade и scale наследуются от IslandField.",
+            "GLTF, PBR-материалы, палитра, Tree Density Map и WorldWind остаются общими с наземными Trees.",
+            "При выключении island records, clones и локальный pool полностью освобождаются; наземные деревья не пересобираются.",
+        ],
+    ),
+    fieldInfo("enable", "Деревья на островах", "Включает только island placement. Общий Trees Enable остаётся мастер-переключателем всех деревьев."),
+    fieldInfo("density map", "Tree Density Map", "Использует тот же canonical XZ sampler, но не Ground Height Mask поверхности: высокий остров не зависит от visibility MorphMesh."),
+    fieldInfo("density / cell", "Деревьев на ячейку", "Candidate budget умножается на площадь shell в IslandField cells. Stable XYZ identity не меняется при LOD и frustum."),
+    fieldInfo("edge inset", "Отступ от края", "Не ставит корни у боковой оболочки, чтобы стволы и кроны не проходили сквозь силуэт снизу."),
+    fieldInfo("max roots", "Лимит корней", "Жёсткий cap постоянных island-tree roots. При LOD/asset crossfade один root временно держит старую и новую GLTF, поэтому submitted clones ограничены 2× cap; preload только запрашивает assets."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_ISLAND_MONITORS: MonitorListItem[] = [
+    { key: "records", label: "records" },
+    { key: "visible_records", label: "visible records" },
+    { key: "instances", label: "canonical roots" },
+    { key: "visible_instances", label: "submitted clones" },
+    { key: "waiting_assets", label: "waiting assets" },
+    { key: "pooled_models", label: "pool" },
+    { key: "transitions", label: "LOD / asset overlap" },
+    { key: "budget_limited", label: "cap active" },
+];
+
 export const WORLD_VISUAL_LAB_TREE_SOURCE_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Источники деревьев",
         "Оба источника используют один TreeChunkLodRenderer, одну density-карту и одну retained identity. SeedThree является opt-in baked asset provider.",
         [
-            "SeedThree Off: нет manifest, GLB и texture запросов; загруженные provider-ресурсы освобождаются.",
+            "SeedThree Off: нет manifest, GLB и texture запросов; его clones/pools и provider GPU-ресурсы освобождаются сразу, поэтому это явный hard source switch, а не visual crossfade.",
             "Auto связывает palette с текущим Morph biome; Density Map по-прежнему определяет лесные пятна.",
             "Каталог показывает все upstream-файлы постранично и загружает миниатюры только открытой страницы.",
             "WorldWind speed приходит из канонического consumer Trees; отдельного локального wind owner здесь нет.",

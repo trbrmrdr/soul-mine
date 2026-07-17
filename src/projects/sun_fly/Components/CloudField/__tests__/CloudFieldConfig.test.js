@@ -109,6 +109,25 @@ test("Cloud Island distribution имеет собственный height-mask co
     assert.equal(normalized.island_clouds.height_softness, 0.12);
 });
 
+test("Cloud State Island obstacles остаются opt-in и capped", () => {
+    const defaults = createCloudFieldConfig();
+    assert.equal(defaults.state_field.island_obstacles_enabled, false);
+
+    Object.assign(defaults.state_field, {
+        island_obstacles_enabled: true,
+        island_obstacle_limit: 99,
+        island_obstacle_padding: 9,
+        island_obstacle_strength: -1,
+        debug_view: "obstacles",
+    });
+    const normalized = normalizeCloudFieldConfig(defaults);
+    assert.equal(normalized.state_field.island_obstacles_enabled, true);
+    assert.equal(normalized.state_field.island_obstacle_limit, 8);
+    assert.equal(normalized.state_field.island_obstacle_padding, 1.5);
+    assert.equal(normalized.state_field.island_obstacle_strength, 0);
+    assert.equal(normalized.state_field.debug_view, "obstacles");
+});
+
 test("Tapered Island V2 является opt-in и сохраняет V1 для старых save", () => {
     const defaults = createCloudFieldConfig();
     assert.equal(defaults.island_clouds.shape_variant, "cloud_v1");

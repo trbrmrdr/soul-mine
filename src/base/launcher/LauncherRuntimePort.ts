@@ -6,7 +6,10 @@ export type LauncherLoaderConfig = Omit<SoulmineLoaderConfig, "presetTransition"
 
 export type LauncherSceneTransitionConfig = {
     enabled: boolean;
+    outboundMs: number;
     minimumCoverMs: number;
+    inboundMs: number;
+    handoffFadeMs: number;
     snapshotScale: number;
     maxDpr: number;
 };
@@ -41,9 +44,12 @@ export type LauncherProjectBundleStatus =
 export type LauncherTransitionState =
     | "idle"
     | "capturing-old"
+    | "outbound"
     | "loading"
+    | "holding"
     | "capturing-new"
-    | "playing"
+    | "inbound"
+    | "handoff"
     | "preview"
     | "tuning"
     | "error";
@@ -101,6 +107,8 @@ export type LauncherRuntimeSnapshot = {
     transition: {
         state: LauncherTransitionState;
         error: string | null;
+        route: string;
+        lastTiming: string;
     };
     preview: LauncherPreviewRuntime;
 };

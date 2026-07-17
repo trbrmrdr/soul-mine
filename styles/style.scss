@@ -42,7 +42,10 @@ body {
 @import 'loader.scss';
 
 .canvas-container {
-  z-index: -1;
+  // Canvas должен оставаться внутри stacking-контекста проекта. Отрицательный
+  // z-index отправлял SunFly под непрозрачный background body: simulation и HUD
+  // продолжали работать, но после снятия transition snapshot live-кадр был чёрным.
+  z-index: 0;
   width: 100vw;
   height: 100vh;
   position: relative;

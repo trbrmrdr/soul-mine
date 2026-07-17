@@ -19,6 +19,7 @@ require.extensions[".ts"] = (module, filename) => {
 
 const {
     rotateVelocityTowardSurfacePath,
+    shouldPlanSurfaceApproach,
     SurfaceApproachPlanner,
 } = require("../SurfaceApproachPlanner.ts");
 
@@ -62,6 +63,22 @@ test("disabled planner не сэмплирует WorldField", () => {
     assert.equal(sampler.samples, 0);
     assert.equal(state.sampleCount, 0);
     assert.equal(state.approachK, 0);
+});
+
+test("явная посадка имеет приоритет над Terrain Approach", () => {
+    const base = {
+        enabled: true,
+        canGlide: true,
+        explicitLanding: false,
+        grounded: false,
+        hasFlightImpulse: false,
+        airLiftActive: false,
+        diveHeld: false,
+        verticalVelocity: -2,
+    };
+
+    assert.equal(shouldPlanSurfaceApproach(base), true);
+    assert.equal(shouldPlanSurfaceApproach({ ...base, explicitLanding: true }), false);
 });
 
 test("быстрое падение на плоскость находит конфликт и строит flare к горизонту", () => {

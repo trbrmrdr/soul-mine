@@ -197,6 +197,109 @@ test("Island grass polar-area roots всегда набирают count и со�
     renderer.dispose();
 });
 
+test("Island grass compact buffers читают production density до GPU allocation", () => {
+    const renderer = new IslandGrassRenderer({
+        uniforms: {},
+        vertexShader: "void main(){gl_Position=vec4(0.0);}",
+        fragmentShader: "void main(){gl_FragColor=vec4(1.0);}",
+    });
+    renderer._syncBladeGeometries(0.08, 0.7);
+    const record = makeRecord();
+    const empty = renderer._createGeometry(record, "near", 128, 2, 0.1, () => 0);
+    const full = renderer._createGeometry(record, "near", 128, 2, 0.1, () => 1);
+    const halfFar = renderer._createGeometry(record, "far", 64, 2, 0.1, () => 0.5);
+    const halfNear = renderer._createGeometry(record, "near", 128, 2, 0.1, () => 0.5);
+
+    assert.equal(empty.instanceCount, 0);
+    assert.equal(empty.getAttribute("offset").array.length, 0);
+    assert.equal(full.instanceCount, 128);
+    assert.ok(halfFar.instanceCount > 0 && halfFar.instanceCount < 64);
+    assert.deepEqual(
+        Array.from(halfNear.getAttribute("offset").array.slice(
+            0,
+            halfFar.getAttribute("offset").array.length,
+        )),
+        Array.from(halfFar.getAttribute("offset").array),
+    );
+    assert.deepEqual(
+        Array.from(halfNear.getAttribute("rootRank").array.slice(0, halfFar.instanceCount)),
+        Array.from(halfFar.getAttribute("rootRank").array),
+    );
+    assert.ok(Array.from(halfNear.getAttribute("rootRank").array).some(rank => rank > 0.5));
+
+    empty.dispose();
+    full.dispose();
+    halfFar.dispose();
+    halfNear.dispose();
+    renderer.dispose();
+});
+
+test("Island grass contact остаётся record-local и не перестраивает geometry", () => {
+    const renderer = new IslandGrassRenderer({
+        uniforms: {},
+        vertexShader: "void main(){gl_Position=vec4(0.0);}",
+        fragmentShader: "void main(){gl_FragColor=vec4(1.0);}",
+    });
+    const record = makeRecord("contact-record");
+    const islandField = {
+        config: { enabled: true },
+        getCellSize: () => 2,
+        getWorldRootPosition: out => out.set(0, 5, 0),
+        forEachRecord: visitor => visitor(record),
+    };
+    const contactSurface = { radial: 0, inside: false, top: 0, bottom: 0, sideDistance: 0 };
+    sampleIslandFieldSurface(0, 0, record.shape, 2, contactSurface);
+    const input = {
+        islandField,
+        camera: null,
+        config: {
+            enabled: true,
+            use_density_map: false,
+            interaction_enabled: true,
+            density_scale: 0.2,
+            edge_inset: 0.1,
+            max_instances: 50,
+        },
+        nearPerChunk: 100,
+        midPerChunk: 100,
+        farPerChunk: 100,
+        bladeW: 0.08,
+        bladeH: 0.7,
+        heroInteraction: {
+            position: { x: 0, y: 5 + contactSurface.top + 0.1, z: 0 },
+            forward: { x: 1, y: 0, z: 0 },
+            up: { x: 0, y: 1, z: 0 },
+            heightAboveSurface: 0,
+            radius: 0.8,
+            softness: 0.2,
+            pressure: 1,
+        },
+        interaction: {
+            enabled: true,
+            radius: 0.8,
+            softness: 0.2,
+            reactHeight: 1,
+            pressure: 1,
+        },
+    };
+
+    renderer.update(input);
+    const entry = renderer._entries.get(record.key);
+    const geometry = entry.mesh.geometry;
+    assert.equal(entry.mesh.userData.islandGrassInteraction.enabled, true);
+
+    input.heroInteraction.pressure = 0;
+    renderer.update(input);
+    assert.equal(entry.mesh.userData.islandGrassInteraction.enabled, true);
+    assert.equal(entry.mesh.userData.islandGrassInteraction.strength, 0);
+
+    input.heroInteraction.position.x = 100;
+    renderer.update(input);
+    assert.strictEqual(renderer._entries.get(record.key).mesh.geometry, geometry);
+    assert.equal(entry.mesh.userData.islandGrassInteraction.enabled, false);
+    renderer.dispose();
+});
+
 test("Island grass наследует shell LOD crossfade без второго таймера", () => {
     const renderer = new IslandGrassRenderer({
         uniforms: {},
@@ -231,8 +334,25 @@ test("Island grass наследует shell LOD crossfade без второго 
     assert.ok(midEntry?.outgoingMesh);
     assert.notStrictEqual(midEntry.mesh, nearEntry.mesh);
     assert.strictEqual(midEntry.outgoingMesh, nearEntry.mesh);
-    assert.ok(Math.abs(midEntry.mesh.userData.islandGrassFade - record.renderFade * 0.25) < 1e-9);
-    assert.ok(Math.abs(midEntry.outgoingMesh.userData.islandGrassFade - record.renderFade * 0.75) < 1e-9);
+    assert.ok(Math.abs(midEntry.mesh.userData.islandGrassFade - record.renderFade) < 1e-9);
+    assert.ok(Math.abs(midEntry.outgoingMesh.userData.islandGrassFade - record.renderFade) < 1e-9);
+    assert.equal(midEntry.mesh.userData.islandGrassLodRole, 1);
+    assert.equal(midEntry.outgoingMesh.userData.islandGrassLodRole, -1);
+    assert.equal(midEntry.mesh.userData.islandGrassLodProgress, 0.25);
+    assert.equal(midEntry.outgoingMesh.userData.islandGrassLodProgress, 0.25);
+    const ranks = Array.from(midEntry.mesh.geometry.getAttribute("rootRank").array);
+    const currentRoots = ranks.filter(rank => rank <= record.lodProgress).length;
+    const outgoingRoots = ranks.filter(rank => rank > record.lodProgress).length;
+    assert.ok(currentRoots > 0);
+    assert.ok(outgoingRoots > 0);
+    assert.equal(currentRoots + outgoingRoots, ranks.length);
+
+    midEntry.mesh.onBeforeRender();
+    assert.equal(renderer._uniforms.uIslandLodRole.value, 1);
+    assert.equal(renderer._uniforms.uIslandLodProgress.value, 0.25);
+    midEntry.outgoingMesh.onBeforeRender();
+    assert.equal(renderer._uniforms.uIslandLodRole.value, -1);
+    assert.equal(renderer._uniforms.uIslandLodProgress.value, 0.25);
     assert.ok(renderer.monitors.instances <= input.config.max_instances);
     assert.equal(renderer.monitors.resident_instances, 100);
     assert.equal(midEntry.mesh.geometry.instanceCount, 50);
@@ -244,6 +364,163 @@ test("Island grass наследует shell LOD crossfade без второго 
     assert.equal(settledEntry.outgoingMesh, null);
     assert.ok(Math.abs(settledEntry.mesh.userData.islandGrassFade - record.renderFade) < 1e-9);
     renderer.dispose();
+});
+
+test("Island grass Far→Preload держит прежний buffer до общего fade=0", () => {
+    const renderer = new IslandGrassRenderer({
+        uniforms: {},
+        vertexShader: "void main(){gl_Position=vec4(0.0);}",
+        fragmentShader: "void main(){gl_FragColor=vec4(1.0);}",
+    });
+    let record = { ...makeRecord("retiring-record"), tier: "far", renderFade: 1 };
+    const islandField = {
+        config: { enabled: true },
+        getCellSize: () => 2,
+        getWorldRootPosition: out => out.set(0, 0, 0),
+        forEachRecord: visitor => visitor(record),
+    };
+    const input = {
+        islandField,
+        camera: null,
+        config: { enabled: true, density_scale: 0.2, edge_inset: 0.1, max_instances: 50 },
+        nearPerChunk: 100,
+        midPerChunk: 100,
+        farPerChunk: 100,
+        bladeW: 0.08,
+        bladeH: 0.7,
+    };
+
+    renderer.update(input);
+    const activeEntry = renderer._entries.get(record.key);
+    assert.ok(activeEntry);
+
+    record = { ...record, tier: "preload", renderFade: 0.35, visible: true, hasMesh: true };
+    renderer.update(input);
+    const retiringEntry = renderer._entries.get(record.key);
+    assert.strictEqual(retiringEntry, activeEntry);
+    assert.equal(retiringEntry.mesh.userData.islandGrassFade, 0.35);
+    assert.equal(renderer.monitors.instances, 0);
+    assert.equal(renderer.monitors.resident_instances, retiringEntry.instances);
+
+    record = { ...record, renderFade: 0, visible: false, hasMesh: false };
+    renderer.update(input);
+    assert.equal(renderer._entries.has(record.key), false);
+    assert.equal(renderer.monitors.resident_instances, 0);
+    renderer.dispose();
+});
+
+test("уходящий Grass LOD схлопывается до одного mesh и держит transient cap 2x", () => {
+    const renderer = new IslandGrassRenderer({
+        uniforms: {},
+        vertexShader: "void main(){gl_Position=vec4(0.0);}",
+        fragmentShader: "void main(){gl_FragColor=vec4(1.0);}",
+    });
+    let records = [{ ...makeRecord("retiring-lod"), tier: "near", renderFade: 1 }];
+    const islandField = {
+        config: { enabled: true },
+        getCellSize: () => 2,
+        getWorldRootPosition: out => out.set(0, 0, 0),
+        forEachRecord: visitor => records.forEach(visitor),
+    };
+    const input = {
+        islandField,
+        camera: null,
+        config: { enabled: true, density_scale: 0.2, edge_inset: 0.1, max_instances: 50 },
+        nearPerChunk: 100,
+        midPerChunk: 100,
+        farPerChunk: 100,
+        bladeW: 0.08,
+        bladeH: 0.7,
+    };
+
+    renderer.update(input);
+    records = [{ ...records[0], tier: "mid", lodProgress: 0.25 }];
+    renderer.update(input);
+    assert.ok(renderer._entries.get("retiring-lod").outgoingMesh);
+    assert.equal(renderer.monitors.resident_instances, 100);
+
+    records = [
+        {
+            ...records[0],
+            tier: "preload",
+            retained: true,
+            renderFade: 0.4,
+            visible: true,
+            hasMesh: true,
+        },
+        {
+            ...makeRecord("fresh-near"),
+            localX: 12,
+            tier: "near",
+            renderFade: 1,
+        },
+    ];
+    renderer.update(input);
+    const retiring = renderer._entries.get("retiring-lod");
+    assert.ok(retiring);
+    assert.equal(retiring.outgoingMesh, null);
+    assert.equal(retiring.mesh.userData.islandGrassLodRole, -1);
+    assert.equal(retiring.mesh.userData.islandGrassLodProgress, 0.25);
+    assert.ok(renderer.monitors.resident_instances <= input.config.max_instances * 2);
+    assert.equal(renderer.monitors.resident_instances, 100);
+
+    records = [
+        { ...records[0], renderFade: 0.3 },
+        { ...records[1], tier: "mid", lodProgress: 0.25 },
+    ];
+    renderer.update(input);
+    const activeDuringRetirement = renderer._entries.get("fresh-near");
+    assert.ok(activeDuringRetirement);
+    assert.equal(activeDuringRetirement.outgoingMesh, null);
+    assert.ok(renderer.monitors.resident_instances <= input.config.max_instances * 2);
+    assert.equal(renderer.monitors.resident_instances, 100);
+    renderer.dispose();
+});
+
+test("Island grass новый Preload record не создаёт GPU buffer", () => {
+    const renderer = new IslandGrassRenderer({
+        uniforms: {},
+        vertexShader: "void main(){gl_Position=vec4(0.0);}",
+        fragmentShader: "void main(){gl_FragColor=vec4(1.0);}",
+    });
+    const record = {
+        ...makeRecord("preload-only"),
+        tier: "preload",
+        renderFade: 0.5,
+        hasMesh: true,
+    };
+    const islandField = {
+        config: { enabled: true },
+        getCellSize: () => 2,
+        getWorldRootPosition: out => out.set(0, 0, 0),
+        forEachRecord: visitor => visitor(record),
+    };
+
+    renderer.update({
+        islandField,
+        camera: null,
+        config: { enabled: true, density_scale: 1, edge_inset: 0.1, max_instances: 100 },
+        nearPerChunk: 100,
+        midPerChunk: 100,
+        farPerChunk: 100,
+        bladeW: 0.08,
+        bladeH: 0.7,
+    });
+
+    assert.equal(renderer._entries.size, 0);
+    assert.equal(renderer.children.length, 0);
+    assert.equal(renderer.monitors.resident_instances, 0);
+    renderer.dispose();
+});
+
+test("Island grass shader делит current/outgoing roots без overlap", () => {
+    const source = fs.readFileSync(
+        `${__dirname}/../../shaders/grass/vertex.glsl`,
+        "utf8",
+    );
+    assert.match(source, /float islandLodCurrent = step\(rootRank,/);
+    assert.match(source, /lodRootVisibility \*= islandLodCurrent;/);
+    assert.match(source, /lodRootVisibility \*= 1\.0 - islandLodCurrent;/);
 });
 
 test("Island grass detach shared blade attributes before entry disposal", () => {

@@ -12,6 +12,7 @@
 
     if (global.SoulmineLoader) return;
 
+    var pageWasLoaded = document.readyState === "complete";
     var state = {
         activeRequests: new Map(),
         criticalTasks: new Map(),
@@ -19,12 +20,12 @@
         requestSequence: 0,
         requestsStarted: 0,
         requestsFinished: 0,
-        batchStarted: 0,
+        batchStarted: pageWasLoaded ? 0 : 1,
         batchFinished: 0,
         transferredBytes: 0,
         cacheHits: 0,
-        progress: 0.06,
-        pageLoaded: document.readyState === "complete",
+        progress: 0,
+        pageLoaded: pageWasLoaded,
         initialReady: false,
         lastResource: "",
         compactTimer: 0,
@@ -35,7 +36,7 @@
 
     var layer = document.createElement("div");
     layer.id = "soulmine-loader-layer";
-    layer.dataset.state = "loading";
+    layer.dataset.state = "critical";
     layer.dataset.active = "false";
     layer.innerHTML = [
         '<div class="soulmine-loader-card">',
@@ -67,6 +68,9 @@
         var filled = state.progress * 100;
         var empty = Math.max(0.01, 100 - filled);
         progressPath.style.strokeDasharray = filled.toFixed(2) + " " + empty.toFixed(2);
+        progressPath.style.strokeDashoffset = state.progress >= 0.999
+            ? "0"
+            : String(-filled * 0.35);
         progressSvg.setAttribute("aria-valuenow", String(Math.round(state.progress * 100)));
     }
 
@@ -91,13 +95,13 @@
     function renderActiveResources() {
         var names = [];
         state.criticalTasks.forEach(function addCriticalName(value) {
-            names.push(cleanResourceName(value));
+            names.push(cleanResourceName(value.label));
         });
         state.activeRequests.forEach(function addRequestName(value) {
             names.push(cleanResourceName(value));
         });
         state.manualTasks.forEach(function addTaskName(value) {
-            names.push(cleanResourceName(value));
+            names.push(cleanResourceName(value.label));
         });
 
         var uniqueNames = names.filter(function keepUnique(name, index, source) {
@@ -124,7 +128,19 @@
         state.batchFinished = 0;
         state.transferredBytes = 0;
         state.cacheHits = 0;
-        setProgress(0.08, true);
+        setProgress(0, true);
+    }
+
+    function getKnownBatchProgress() {
+        if (state.batchStarted <= 0) return getActiveCount() > 0 ? 0 : 1;
+        var partial = 0;
+        state.criticalTasks.forEach(function addCriticalProgress(task) {
+            partial += clamp(Number(task.progress) || 0, 0, 1);
+        });
+        state.manualTasks.forEach(function addManualProgress(task) {
+            partial += clamp(Number(task.progress) || 0, 0, 1);
+        });
+        return clamp((state.batchFinished + partial) / state.batchStarted, 0, 1);
     }
 
     function hideCompactSoon() {
@@ -170,17 +186,13 @@
             state.compactTimer = 0;
             global.clearTimeout(state.hideTimer);
             state.hideTimer = 0;
-            layer.dataset.state = "loading";
-            var criticalDenominator = Math.max(state.batchStarted, state.criticalTasks.size, 1);
-            var criticalRatio = state.batchFinished / criticalDenominator;
-            setProgress(Math.min(0.94, 0.12 + criticalRatio * 0.78));
+            layer.dataset.state = "critical";
+            setProgress(getKnownBatchProgress());
             return;
         }
 
         if (!state.initialReady) {
-            var initialDenominator = Math.max(state.batchStarted, 1);
-            var initialRatio = state.batchFinished / initialDenominator;
-            setProgress(Math.min(0.9, 0.14 + initialRatio * 0.7));
+            setProgress(getKnownBatchProgress());
             scheduleCompactMode();
             return;
         }
@@ -189,9 +201,7 @@
             global.clearTimeout(state.hideTimer);
             state.hideTimer = 0;
             layer.dataset.state = "compact";
-            var denominator = Math.max(state.batchStarted, active, 1);
-            var requestRatio = state.batchFinished / denominator;
-            setProgress(Math.min(0.96, 0.12 + requestRatio * 0.8));
+            setProgress(getKnownBatchProgress());
         } else {
             hideCompactSoon();
         }
@@ -516,13 +526,19 @@
         );
     }
 
-    function startManualTask(id, label) {
+    function startManualTask(id, label, progress) {
         if (state.initialReady && getActiveCount() === 0) {
             resetBatch();
         }
         var key = String(id || "background");
-        var isNewTask = !state.manualTasks.has(key);
-        state.manualTasks.set(key, label || key);
+        var previous = state.manualTasks.get(key);
+        var isNewTask = !previous;
+        state.manualTasks.set(key, {
+            label: label || (previous && previous.label) || key,
+            progress: Number.isFinite(progress)
+                ? clamp(progress, 0, 1)
+                : (previous && previous.progress) || 0,
+        });
         if (isNewTask) state.batchStarted += 1;
         state.lastResource = label || key;
         updateUi();
@@ -535,14 +551,20 @@
         updateUi();
     }
 
-    function startCriticalTask(id, label) {
+    function startCriticalTask(id, label, progress) {
         if (state.criticalTasks.size === 0 && state.initialReady) {
-            resetBatch();
+            if (getActiveCount() === 0) resetBatch();
             state.initialReady = false;
         }
         var key = String(id || "critical");
-        var isNewTask = !state.criticalTasks.has(key);
-        state.criticalTasks.set(key, label || key);
+        var previous = state.criticalTasks.get(key);
+        var isNewTask = !previous;
+        state.criticalTasks.set(key, {
+            label: label || (previous && previous.label) || key,
+            progress: Number.isFinite(progress)
+                ? clamp(progress, 0, 1)
+                : (previous && previous.progress) || 0,
+        });
         if (isNewTask) state.batchStarted += 1;
         state.lastResource = label || key;
         updateUi();
@@ -562,16 +584,14 @@
     global.SoulmineLoader = {
         criticalStart: startCriticalTask,
         criticalProgress: function criticalProgress(id, label, value) {
-            startCriticalTask(id, label);
-            if (Number.isFinite(value)) setProgress(Math.min(0.94, value));
+            startCriticalTask(id, label, value);
         },
         criticalDone: finishCriticalTask,
         hold: startManualTask,
         release: finishManualTask,
         backgroundStart: startManualTask,
         backgroundProgress: function backgroundProgress(id, label, value) {
-            startManualTask(id, label);
-            if (Number.isFinite(value)) setProgress(Math.min(0.96, value));
+            startManualTask(id, label, value);
         },
         backgroundDone: finishManualTask,
         progress: function progress(value, label) {
@@ -600,6 +620,8 @@
                 cacheStatus: state.cacheStatus,
                 initialReady: state.initialReady,
                 critical: state.criticalTasks.size,
+                progress: state.progress,
+                viewState: layer.dataset.state,
                 release: releasePolicy,
             };
         },
@@ -612,16 +634,10 @@
     registerAssetCache();
     setProgress(state.progress);
 
-    var gentleProgressTimer = global.setInterval(function gentlyAdvanceProgress() {
-        if (state.initialReady && state.pageLoaded) {
-            global.clearInterval(gentleProgressTimer);
-            return;
-        }
-        setProgress(Math.min(0.82, state.progress + Math.max(0.004, (0.82 - state.progress) * 0.035)));
-    }, 320);
-
     global.addEventListener("load", function pageLoadCompleted() {
+        if (state.pageLoaded) return;
         state.pageLoaded = true;
+        state.batchFinished += 1;
         updateUi();
     }, { once: true });
 

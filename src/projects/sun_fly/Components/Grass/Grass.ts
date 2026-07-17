@@ -905,6 +905,8 @@ export default class Grass extends Group {
 						},
 						fields: [
 							{ id: "island_grass_enabled", label: "Enabled (Включено)", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_use_density_map", label: "Grass Density Map (Карта плотности)", model: islandSurface as unknown as Record<string, any>, key: "use_density_map", kind: "boolean", onChange: islandSurfaceStorage },
+							{ id: "island_interaction_enabled", label: "Direct Contact (Контакт)", model: islandSurface as unknown as Record<string, any>, key: "interaction_enabled", kind: "boolean", onChange: islandSurfaceStorage },
 							{ id: "island_density_scale", label: "Density Scale (Плотность)", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
 							{ id: "island_edge_inset", label: "Edge Inset (Отступ от края)", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
 							{ id: "island_max_instances", label: "Max Instances (Лимит)", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
@@ -2352,7 +2354,7 @@ export default class Grass extends Group {
 		// this.updateWeed(morphMesh);
 
 		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
-		this._updateIslandGrass(islandField, camera, zoneBudget);
+		this._updateIslandGrass(islandField, camera, zoneBudget, heroInteraction);
 	}
 
 	private _updateWindUniforms(
@@ -2481,6 +2483,7 @@ export default class Grass extends Group {
 		islandField: IslandField | null,
 		camera: Camera | null,
 		zoneBudget: GrassZoneBudget,
+		heroInteraction: GrassInteractionState | null,
 	) {
 		const config = this._islandSurfaceRuntimeConfig;
 		const active = config.enabled === true
@@ -2511,6 +2514,31 @@ export default class Grass extends Group {
 				: this.config.tree.camera_tiles.mid_per_chunk,
 			bladeW: this.config.tree.w,
 			bladeH: this.config.tree.h,
+			densityKey: [
+				this.config.tree.camera_tiles.density_map.enabled ? 1 : 0,
+				this.config.tree.camera_tiles.density_map.scale_ch,
+				this.config.tree.camera_tiles.density_map.coverage,
+				this.config.tree.camera_tiles.density_map.softness,
+				this.config.tree.camera_tiles.density_map.seed,
+				this.config.tree.camera_tiles.density_map.samples_per_chunk,
+				this._densityMapPeriod,
+			].join("|"),
+			sampleDensityAtField: config.use_density_map
+				? (fieldX, fieldZ) => this.sampleDensityMapAtField(
+					fieldX,
+					fieldZ,
+					zoneBudget.chunkWorld,
+				)
+				: null,
+			heroInteraction,
+			interaction: {
+				enabled: config.interaction_enabled === true
+					&& this.config.tree.interaction.enabled === true,
+				radius: this.config.tree.interaction.radius,
+				softness: this.config.tree.interaction.softness,
+				reactHeight: this.config.tree.interaction.react_height,
+				pressure: this.config.tree.interaction.pressure,
+			},
 		});
 		Object.assign(this._islandGrassMonitor, this._islandGrassRenderer.monitors);
 		this._copyIslandGrassMonitors();

@@ -25,7 +25,7 @@
     "webpackConfig": "webpack/webpack.project-dev.js",
     "storageKey": "Sun-Flay",
     "port": 3379,
-    "openUrls": ["http://localhost:3379/labs/sun-fly/"],
+    "openUrls": ["http://127.0.0.1:3379/labs/sun-fly/"],
     "command": ["npm", "run", "dev:sun-fly"]
   },
   {

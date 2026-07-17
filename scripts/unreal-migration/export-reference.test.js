@@ -46,17 +46,23 @@ test("checked-in Unreal migration references match the browser source", () => {
     assert.match(result.stdout, /OK Assets\/asset-import-manifest-v1\.json/);
 });
 
-test("first typed owner manifest exposes only the proven live path", () => {
+test("typed owner manifest exposes only the proven CloudField live paths", () => {
     const manifest = JSON.parse(
         fs.readFileSync(path.join(migrationRoot, "Config/sunfly-owner-manifest-v1.json"), "utf8"),
     );
     assert.equal(manifest.schema, "soulmine.sunfly.owner-manifest");
     assert.equal(manifest.owners.length, 1);
     assert.equal(manifest.owners[0].ownerId, "sunfly.cloud-field");
-    assert.deepEqual(manifest.owners[0].paths.map((entry) => entry.path), ["/sky_time/hour"]);
+    assert.deepEqual(
+        manifest.owners[0].paths.map((entry) => entry.path),
+        ["/sky_time/hour", "/height"],
+    );
     assert.equal(manifest.owners[0].paths[0].minimum, 0);
     assert.equal(manifest.owners[0].paths[0].maximum, 24);
     assert.equal(manifest.owners[0].paths[0].step, 0.01);
+    assert.equal(manifest.owners[0].paths[1].minimum, 0);
+    assert.equal(manifest.owners[0].paths[1].maximum, 80);
+    assert.equal(manifest.owners[0].paths[1].step, 0.01);
 });
 
 test("migration envelope uses the effective Project Save catalog snapshot", () => {

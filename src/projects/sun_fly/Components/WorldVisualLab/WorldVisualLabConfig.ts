@@ -34,6 +34,14 @@ export type TreeSurfaceVerticalLodConfig = {
     hysteresis_cells: number;
 };
 
+export type TreeIslandSurfaceConfig = {
+    enabled: boolean;
+    use_density_map: boolean;
+    density_scale: number;
+    edge_inset: number;
+    max_instances: number;
+};
+
 export type TreeCalibrationConfig = {
     enabled: boolean;
     layout: TreeCalibrationLayout;
@@ -129,6 +137,7 @@ export type WorldVisualLabConfig = {
     };
     trees: {
         enabled: boolean;
+        island_surface: TreeIslandSurfaceConfig;
         providers: TreeProviderConfig;
         vertical_lod: TreeSurfaceVerticalLodConfig;
         chunk_lod_enabled: boolean;
@@ -277,6 +286,13 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
         },
         trees: {
             enabled: true,
+            island_surface: {
+                enabled: false,
+                use_density_map: true,
+                density_scale: 0.65,
+                edge_inset: 0.18,
+                max_instances: 32,
+            },
             providers: {
                 soulmine: true,
                 seedthree: false,
@@ -354,6 +370,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const jellyfish = (source.jellyfish ?? {}) as any;
     const trees = (source.trees ?? {}) as any;
     const treeProviders = (trees.providers ?? {}) as any;
+    const treeIslandSurface = (trees.island_surface ?? {}) as any;
     const treeVerticalLod = (trees.vertical_lod ?? {}) as any;
     const treeCalibration = (trees.calibration ?? {}) as any;
     const migrateOldTreeDefaults = Number(trees.near_chunks) === 0
@@ -490,6 +507,28 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
         },
         trees: {
             enabled: trees.enabled !== false,
+            island_surface: {
+                enabled: treeIslandSurface.enabled === true,
+                use_density_map: treeIslandSurface.use_density_map !== false,
+                density_scale: clampNumber(
+                    treeIslandSurface.density_scale,
+                    defaults.trees.island_surface.density_scale,
+                    0,
+                    8,
+                ),
+                edge_inset: clampNumber(
+                    treeIslandSurface.edge_inset,
+                    defaults.trees.island_surface.edge_inset,
+                    0,
+                    0.45,
+                ),
+                max_instances: clampInt(
+                    treeIslandSurface.max_instances,
+                    defaults.trees.island_surface.max_instances,
+                    0,
+                    512,
+                ),
+            },
             providers: {
                 soulmine: treeProviders.soulmine !== false,
                 seedthree: treeProviders.seedthree === true,

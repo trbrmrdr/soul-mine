@@ -1,8 +1,10 @@
 # CloudField
 
 `CloudField` — единственный владелец экранных облаков, дневного/ночного неба и
-солнечной траектории SunFly. Система остаётся одним screen-pass и не создаёт
-собственный spatial/chunk runtime поверх `WorldField`.
+солнечной траектории SunFly. Финальная композиция остаётся одним
+`CloudScreenPass`; experimental State Field использует уже существующий bounded
+ping-pong update pass. Island adapter не добавляет texture/pass и не создаёт
+собственный spatial/chunk runtime поверх `WorldField`/`IslandField`.
 
 ## Режимы и возврат к стабильному виду
 
@@ -100,6 +102,32 @@
   Enable/Debug, `DebugLegendItem` с независимыми channel и Reset in-place.
 
 ## Производительность
+
+### Island flow obstacles в State Field
+
+- `state_field.island_obstacles_enabled` — отдельный opt-in consumer production
+  IslandField records. Стабильный screen-pass и прежний State Field полностью
+  сохраняются при Off; переход obstacle source active -> inactive один раз
+  сбрасывает старую rolling history, чтобы временная дырка не оставалась в
+  baseline. Пустой текущий slab не считается выключением source.
+- В существующем RGBA8 ping-pong `R/G` остаются coverage/cloud type, `B` хранит
+  текущую island occupancy, `A` — внешнюю flow-band. Новая texture, CPU readback
+  и дополнительный render-pass запрещены; память State Field не увеличивается.
+- Shader обрабатывает постоянный bounded loop максимум из восьми эллипсов.
+  Consumer читает production Near/Mid/Far records с `renderFade > 0` и уходящий
+  Far -> Preload до общего fade=0; новый Preload начинает с fade=0 и не создаёт
+  obstacle. Отбор не зависит от camera-frustum mesh allocation. Records
+  фильтруются по каноническому vertical shell/cloud slab и State Field window,
+  затем bounded scratch выбирает строго ближайшие к центру окна без покадровой
+  сортировки/GC; `renderScale` участвует в bounds/footprint.
+- IslandField использует unwrapped layout-space, а облака — procedural
+  field-space. Каждый obstacle обязан пройти `layout record → world → field`,
+  иначе WORLD_SCROLL или автономная phase оторвёт cloud gap от видимого shell.
+- Это 2.5D визуальное обтекание: внутри проекции coverage вычитается, во внешней
+  полосе advection отклоняется по касательной. Оно не заменяет 3D SDF/fluid и не
+  обещает отдельное поведение над верхом и под низом острова.
+- Debug view/map читает те же production `B/A` каналы: оранжевый показывает
+  реальную occupancy. Отдельная debug simulation или карта запрещена.
 
 - В experimental path Upper и Island имеют независимые padded world-space AABB.
   Они проверяются по frustum активной игровой камеры; камера внутри bounds всегда

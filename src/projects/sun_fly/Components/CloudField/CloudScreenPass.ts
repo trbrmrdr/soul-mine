@@ -20,13 +20,24 @@ import {
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 
 import { WorldField } from "../WorldField/WorldField";
+import type { IslandField } from "../IslandField/IslandField";
+import type { IslandFieldSurfaceBounds } from "../IslandField/IslandFieldGenerator";
 import {
     CloudFieldConfig,
     CloudFieldScreenMode,
     resolveCloudFieldVerticalBounds,
     type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
-import { CloudFieldState, type CloudFieldStateSyncInput } from "./CloudFieldState";
+import {
+    CloudFieldState,
+    type CloudFieldStateObstacle,
+    type CloudFieldStateSyncInput,
+} from "./CloudFieldState";
+import {
+    projectCloudFieldIslandObstacle,
+    type CloudFieldIslandObstacleCandidate,
+    type CloudFieldIslandObstacleProjection,
+} from "./CloudFieldIslandObstacles";
 import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
 import {
     evaluateCloudFieldSkyTime,
@@ -1983,6 +1994,7 @@ const COMPOSITE_FRAGMENT = `
                 float coverage = smoothstep(0.02, 0.72, state.r);
                 vec3 mapColor = mix(vec3(0.014, 0.024, 0.042), vec3(0.08, 0.62, 0.22), coverage);
                 mapColor = mix(mapColor, vec3(0.12, 0.34, 0.88), state.g * coverage * 0.34);
+                mapColor = mix(mapColor, vec3(1.0, 0.34, 0.06), clamp(state.b, 0.0, 1.0) * 0.9);
 
                 float centerAxes = max(
                     1.0 - smoothstep(0.35, 1.2, abs(mapPx.x - mapSize * 0.5)),
@@ -2043,6 +2055,7 @@ export class CloudScreenPass extends Pass {
     stateUpdates = 0;
     stateUpdateMs = 0;
     stateMemoryKiB = 0;
+    stateObstacleCount = 0;
     externalStarsActive = false;
     cloudStarsActive = false;
     sceneDepthTexture: Texture | null = null;
@@ -2121,6 +2134,53 @@ export class CloudScreenPass extends Pass {
     private readonly _stateHeroMotion = new Vector2();
     private _hasPreviousStateHero = false;
     private readonly _stateWindDirection = new Vector2(1, 0);
+    private readonly _stateObstacles: CloudFieldStateObstacle[] = [];
+    private readonly _islandFieldRootWorld = new Vector3();
+    private readonly _islandObstacleFieldCenter = new Vector2();
+    private readonly _islandObstacleSurfaceBounds: IslandFieldSurfaceBounds = {
+        radiusX: 0,
+        radiusZ: 0,
+        top: 0,
+        bottom: 0,
+    };
+    private readonly _islandObstacleProjection: CloudFieldIslandObstacleProjection = {
+        fieldCenterX: 0,
+        fieldCenterZ: 0,
+        stateCenterX: 0,
+        stateCenterZ: 0,
+        stateHalfWorld: 0,
+        rootWorldY: 0,
+        verticalBottom: 0,
+        verticalTop: 0,
+        cellSize: 1,
+        flowPadding: 0,
+        surfaceBounds: this._islandObstacleSurfaceBounds,
+    };
+    private readonly _islandObstacleCandidateScratch: CloudFieldIslandObstacleCandidate = {
+        centerX: 0,
+        centerZ: 0,
+        radiusX: 0,
+        radiusZ: 0,
+        axisX: 1,
+        axisZ: 0,
+        fade: 0,
+        recordKey: "",
+        tierPriority: 0,
+        distanceSq: 0,
+    };
+    private readonly _islandObstacleCandidatePool: CloudFieldIslandObstacleCandidate[] =
+        Array.from({ length: 8 }, () => ({
+            centerX: 0,
+            centerZ: 0,
+            radiusX: 0,
+            radiusZ: 0,
+            axisX: 1,
+            axisZ: 0,
+            fade: 0,
+            recordKey: "",
+            tierPriority: 0,
+            distanceSq: 0,
+        }));
     private readonly _stateSyncInput: CloudFieldStateSyncInput = {
         config: null as unknown as CloudFieldStateSyncInput["config"],
         time: 0,
@@ -2133,6 +2193,7 @@ export class CloudScreenPass extends Pass {
         coverage: 0.38,
         openSky: 0.58,
         seed: 7,
+        islandObstacleSourceActive: false,
     };
     private readonly _cameraForwardWorld = new Vector3(0, 0, -1);
     private readonly _cameraForwardField = new Vector2(0, -1);
@@ -2464,6 +2525,7 @@ export class CloudScreenPass extends Pass {
         fieldShift: Vector3,
         heroWorldPosition: Vector3 | null = null,
         windOverride: CloudScreenWindOverride | null = null,
+        islandField: IslandField | null = null,
     ) {
         this.activeScale = config.screen_scale;
         this.activeSteps = config.screen_steps;
@@ -2801,6 +2863,16 @@ export class CloudScreenPass extends Pass {
             stateSyncInput.coverage = config.coverage;
             stateSyncInput.openSky = config.screen_open_sky;
             stateSyncInput.seed = config.seed;
+            stateSyncInput.islandObstacleSourceActive =
+                config.state_field.island_obstacles_enabled
+                && config.state_field.island_obstacle_strength > 0
+                && islandField?.config.enabled === true;
+            stateSyncInput.obstacles = this._collectStateIslandObstacles(
+                islandField,
+                stateCenter,
+                stateWorldSize,
+                config,
+            );
             stateField.sync(stateSyncInput);
             (u.uStateCenter.value as Vector2).copy(stateCenter);
             u.uStateWorldSize.value = stateWorldSize;
@@ -2809,6 +2881,8 @@ export class CloudScreenPass extends Pass {
                 ? 1
                 : config.state_field.debug_view === "cloud_type"
                     ? 2
+                    : config.state_field.debug_view === "obstacles"
+                        ? 3
                     : 0;
             const mapCenterX = Number.isFinite(this._debugMapRect.centerFieldX)
                 ? this._debugMapRect.centerFieldX
@@ -2836,9 +2910,11 @@ export class CloudScreenPass extends Pass {
             (compositeUniforms.uHeroMotionField.value as Vector2).copy(this._stateHeroMotion);
             this.stateEnabled = true;
             this.stateWorldSize = stateWorldSize;
+            this.stateObstacleCount = stateSyncInput.obstacles.length;
         } else {
             this._hasPreviousStateHero = false;
             this._stateHeroMotion.set(0, 0);
+            this.stateObstacleCount = 0;
         }
         const sunDayK = skyExperimental ? 1 - nightMix : 1;
         u.uSunGlow.value = config.screen_sun_glow * sunDayK;
@@ -3364,6 +3440,117 @@ export class CloudScreenPass extends Pass {
         this._volumeAppearanceStateMrtMarchQuad = null;
     }
 
+    private _collectStateIslandObstacles(
+        islandField: IslandField | null,
+        center: Vector2,
+        worldSize: number,
+        config: CloudFieldConfig,
+    ) {
+        this._stateObstacles.length = 0;
+        const obstacleConfig = config.state_field;
+        if (!obstacleConfig.island_obstacles_enabled
+            || obstacleConfig.island_obstacle_strength <= 0
+            || !islandField?.config.enabled) {
+            return this._stateObstacles;
+        }
+
+        const limit = Math.max(1, Math.min(8, obstacleConfig.island_obstacle_limit));
+        const halfWorld = Math.max(1, worldSize) * 0.5;
+        const cellSize = islandField.getCellSize();
+        islandField.getWorldRootPosition(this._islandFieldRootWorld);
+        const projection = this._islandObstacleProjection;
+        projection.stateCenterX = center.x;
+        projection.stateCenterZ = center.y;
+        projection.stateHalfWorld = halfWorld;
+        projection.rootWorldY = this._islandFieldRootWorld.y;
+        projection.verticalBottom = this._verticalBounds.bottom;
+        projection.verticalTop = this._verticalBounds.top;
+        projection.cellSize = cellSize;
+        projection.flowPadding = obstacleConfig.island_obstacle_padding;
+        let rankedCount = 0;
+        islandField.forEachRecord(record => {
+            // IslandField records live in the unwrapped layout frame while the
+            // cloud State Field is sampled in the procedural field frame. Go
+            // through world-space so world scroll / autonomous phase cannot
+            // detach the obstacle from the visible shell.
+            const worldX = this._islandFieldRootWorld.x + record.localX;
+            const worldZ = this._islandFieldRootWorld.z + record.localZ;
+            const obstacleFieldCenter = this._worldField?.worldToFieldXZ(
+                worldX,
+                worldZ,
+                this._islandObstacleFieldCenter,
+            ) ?? this._islandObstacleFieldCenter.set(worldX, worldZ);
+            projection.fieldCenterX = obstacleFieldCenter.x;
+            projection.fieldCenterZ = obstacleFieldCenter.y;
+            const candidate = projectCloudFieldIslandObstacle(
+                record,
+                projection,
+                this._islandObstacleCandidateScratch,
+            );
+            if (candidate) {
+                rankedCount = this._insertStateIslandObstacleCandidate(
+                    candidate,
+                    rankedCount,
+                    limit,
+                );
+            }
+        });
+        for (let index = 0; index < rankedCount; index++) {
+            this._stateObstacles.push(this._islandObstacleCandidatePool[index]);
+        }
+        return this._stateObstacles;
+    }
+
+    /** Bounded nearest-eight insertion over reusable objects; no frame-array sort/GC. */
+    private _insertStateIslandObstacleCandidate(
+        candidate: CloudFieldIslandObstacleCandidate,
+        count: number,
+        limit: number,
+    ) {
+        let insertAt = count;
+        for (let index = 0; index < count; index++) {
+            if (this._compareStateIslandObstacle(candidate, this._islandObstacleCandidatePool[index]) < 0) {
+                insertAt = index;
+                break;
+            }
+        }
+        if (insertAt >= limit) return count;
+        const nextCount = Math.min(limit, count + 1);
+        for (let index = nextCount - 1; index > insertAt; index--) {
+            this._copyStateIslandObstacle(
+                this._islandObstacleCandidatePool[index - 1],
+                this._islandObstacleCandidatePool[index],
+            );
+        }
+        this._copyStateIslandObstacle(candidate, this._islandObstacleCandidatePool[insertAt]);
+        return nextCount;
+    }
+
+    private _compareStateIslandObstacle(
+        a: CloudFieldIslandObstacleCandidate,
+        b: CloudFieldIslandObstacleCandidate,
+    ) {
+        if (a.distanceSq !== b.distanceSq) return a.distanceSq - b.distanceSq;
+        if (a.tierPriority !== b.tierPriority) return a.tierPriority - b.tierPriority;
+        return a.recordKey < b.recordKey ? -1 : a.recordKey > b.recordKey ? 1 : 0;
+    }
+
+    private _copyStateIslandObstacle(
+        source: CloudFieldIslandObstacleCandidate,
+        target: CloudFieldIslandObstacleCandidate,
+    ) {
+        target.centerX = source.centerX;
+        target.centerZ = source.centerZ;
+        target.radiusX = source.radiusX;
+        target.radiusZ = source.radiusZ;
+        target.axisX = source.axisX;
+        target.axisZ = source.axisZ;
+        target.fade = source.fade;
+        target.recordKey = source.recordKey;
+        target.tierPriority = source.tierPriority;
+        target.distanceSq = source.distanceSq;
+    }
+
     private _ensureStateField() {
         if (!this._stateField) {
             this._stateField = new CloudFieldState();
@@ -3387,5 +3574,6 @@ export class CloudScreenPass extends Pass {
         this.stateUpdates = 0;
         this.stateUpdateMs = 0;
         this.stateMemoryKiB = 0;
+        this.stateObstacleCount = 0;
     }
 }

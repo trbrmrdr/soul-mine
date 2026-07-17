@@ -59,9 +59,12 @@ function seconds(milliseconds: number) {
 
 export function formatLauncherPreviewTimeline(
     settings: LauncherPreviewSettings,
-    effectMs: number,
-    fadeMs: number,
+    outboundMs: number,
+    minimumCoverMs: number,
+    inboundMs: number,
+    handoffFadeMs: number,
 ) {
-    return `load ${seconds(settings.simulatedLoadMs)} → paint ${seconds(effectMs)} → fade ${seconds(fadeMs)}`;
+    return `out ${seconds(outboundMs)} ∥ load ${seconds(settings.simulatedLoadMs)}`
+        + ` → hold ≥${seconds(minimumCoverMs)}`
+        + ` → in ${seconds(inboundMs)} → live fade ${seconds(handoffFadeMs)}`;
 }
-

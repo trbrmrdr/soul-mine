@@ -8,6 +8,7 @@ import {
     Mesh,
     RawShaderMaterial,
     Sphere,
+    Vector2,
     Vector3,
 } from "three";
 
@@ -23,6 +24,7 @@ import {
 import type { WorldVolumeResidencyTier } from "../WorldWind/WorldVolumeGrid";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
 import type { GrassIslandSurfaceConfig } from "./GrassConfig";
+import type { GrassInteractionState } from "../Hero/HeroMotionTypes";
 
 type IslandGrassBand = "near" | "mid" | "far";
 
@@ -67,6 +69,16 @@ export type IslandGrassUpdateInput = {
     farPerChunk: number;
     bladeW: number;
     bladeH: number;
+    densityKey?: string;
+    sampleDensityAtField?: ((fieldX: number, fieldZ: number) => number) | null;
+    heroInteraction?: GrassInteractionState | null;
+    interaction?: {
+        enabled: boolean;
+        radius: number;
+        softness: number;
+        reactHeight: number;
+        pressure: number;
+    };
 };
 
 const BAND_JOINTS: Record<IslandGrassBand, number> = {
@@ -211,6 +223,13 @@ export class IslandGrassRenderer extends Group {
     private readonly _rootWorld = new Vector3();
     private readonly _rootLocal = new Vector3();
     private readonly _cameraWorld = new Vector3();
+    private readonly _interactionSurface: IslandFieldSurfaceSample = {
+        radial: 0,
+        inside: false,
+        top: 0,
+        bottom: 0,
+        sideDistance: 0,
+    };
     private _bladeKey = "";
 
     constructor(params: IslandGrassRendererParams) {
@@ -230,6 +249,14 @@ export class IslandGrassRenderer extends Group {
             uGrassChunkFade: { value: 1 },
             uGrassSourcePerChunk: { value: 1 },
             uLodPerChunk: { value: new Vector3(1, 1, 1) },
+            uIslandInteractionEnabled: { value: 0 },
+            uIslandInteractionCenter: { value: new Vector2() },
+            uIslandInteractionDirection: { value: new Vector2(0, 1) },
+            uIslandInteractionRadius: { value: 0 },
+            uIslandInteractionSoftness: { value: 0 },
+            uIslandInteractionStrength: { value: 0 },
+            uIslandLodProgress: { value: 1 },
+            uIslandLodRole: { value: 0 },
         };
         this._material = new RawShaderMaterial({
             side: DoubleSide,
@@ -269,9 +296,11 @@ export class IslandGrassRenderer extends Group {
             requested: number;
             layoutKey: string;
         }> = [];
+        const recordsByKey = new Map<string, IslandFieldRecordView>();
         islandField.forEachRecord((record) => {
+            recordsByKey.set(record.key, record);
             const band = tierToBand(record.tier);
-            if (!band || !record.hasMesh) return;
+            if (!band || !record.retained || !record.hasMesh) return;
             const perChunk = band === "near"
                 ? input.nearPerChunk
                 : band === "mid"
@@ -295,6 +324,7 @@ export class IslandGrassRenderer extends Group {
                         band,
                         cellSize,
                         input.config.edge_inset,
+                        input.config.use_density_map ? input.densityKey ?? "density" : "uniform",
                     ),
                 });
             }
@@ -351,39 +381,16 @@ export class IslandGrassRenderer extends Group {
                     cellSize,
                     input.config.edge_inset,
                     layoutKey,
+                    input.config.use_density_map ? input.sampleDensityAtField : null,
                 );
                 entry.outgoingMesh = outgoingMesh;
                 entry.outgoingInstances = outgoingInstances;
                 this._entries.set(record.key, entry);
                 this.monitors.rebuilds++;
             }
-            const hiddenBelow = input.camera
-                ? this._isOccludedFromBelow(record, cellSize)
-                : false;
-            const baseVisible = record.visible && record.renderFade > 0.0001 && !hiddenBelow;
-            const lodProgress = entry.outgoingMesh
-                ? Math.max(0, Math.min(1, record.lodProgress))
-                : 1;
-            this._syncEntryMesh(
-                entry.mesh,
-                record,
-                record.renderFade * lodProgress,
-                baseVisible && lodProgress > 0.0001,
-            );
-            if (entry.outgoingMesh) {
-                const outgoingK = 1 - lodProgress;
-                this._syncEntryMesh(
-                    entry.outgoingMesh,
-                    record,
-                    record.renderFade * outgoingK,
-                    baseVisible && outgoingK > 0.0001,
-                );
-                if (lodProgress >= 0.9999) {
-                    this._disposeEntryMesh(entry.outgoingMesh);
-                    entry.outgoingMesh = null;
-                    entry.outgoingInstances = 0;
-                }
-            }
+            entry.mesh.userData.islandGrassRetiringLodRole = 0;
+            entry.mesh.userData.islandGrassRetiringLodProgress = 1;
+            this._syncEntryForRecord(entry, record, cellSize, input);
             allocatedInstances += entry.allocation;
             actualInstances += entry.instances + entry.outgoingInstances;
             if (entry.mesh.visible) visibleInstances += entry.instances;
@@ -392,7 +399,37 @@ export class IslandGrassRenderer extends Group {
         });
 
         this._entries.forEach((entry) => {
-            if (!desired.has(entry.key)) this._removeEntry(entry);
+            if (desired.has(entry.key)) return;
+            const record = recordsByKey.get(entry.key);
+            const retiringWithShell = record
+                && (!record.retained || tierToBand(record.tier) === null)
+                && record.hasMesh
+                && record.renderFade > 0.0001;
+            if (!retiringWithShell || !record) {
+                this._removeEntry(entry);
+                return;
+            }
+
+            // Preload/outside не создаёт новую запись. Но уже существующая Far
+            // остаётся связана с уходящей shell до нулевого общего presence.
+            this._collapseRetiringLod(entry, record);
+            this._syncRetiringEntryForRecord(entry, record, cellSize, input);
+            actualInstances += entry.instances;
+            if (entry.mesh.visible) visibleInstances += entry.instances;
+            if (entry.mesh.visible) visibleRecords++;
+        });
+        this._enforceTransientInstanceCap(budget, desired);
+        // The pressure path above runs only during overlapping world-edge and
+        // LOD transitions. Recount from submitted instanceCount so monitors are
+        // an exact GPU-side contract rather than an estimate made before trim.
+        actualInstances = 0;
+        visibleInstances = 0;
+        visibleRecords = 0;
+        this._entries.forEach((entry) => {
+            actualInstances += entry.instances + entry.outgoingInstances;
+            if (entry.mesh.visible) visibleInstances += entry.instances;
+            if (entry.outgoingMesh?.visible) visibleInstances += entry.outgoingInstances;
+            if (entry.mesh.visible || entry.outgoingMesh?.visible) visibleRecords++;
         });
         this.monitors.records = this._entries.size;
         this.monitors.visible_records = visibleRecords;
@@ -408,12 +445,14 @@ export class IslandGrassRenderer extends Group {
         band: IslandGrassBand,
         cellSize: number,
         edgeInset: number,
+        densityKey = "uniform",
     ) {
         const shape = record.shape;
         return [
             band,
             Math.max(0, cellSize).toFixed(5),
             edgeInset.toFixed(4),
+            densityKey,
             this._bladeKey,
             shape.radiusXCells.toFixed(5),
             shape.radiusZCells.toFixed(5),
@@ -439,8 +478,16 @@ export class IslandGrassRenderer extends Group {
         cellSize: number,
         edgeInset: number,
         layoutKey: string,
+        sampleDensityAtField: ((fieldX: number, fieldZ: number) => number) | null = null,
     ): IslandGrassEntry {
-        const geometry = this._createGeometry(record, band, count, cellSize, edgeInset);
+        const geometry = this._createGeometry(
+            record,
+            band,
+            count,
+            cellSize,
+            edgeInset,
+            sampleDensityAtField,
+        );
         const mesh = new Mesh(geometry, this._material);
         mesh.name = `IslandGrass:${record.key}:${band}`;
         mesh.frustumCulled = false;
@@ -449,6 +496,33 @@ export class IslandGrassRenderer extends Group {
         mesh.userData.islandGrassFade = record.renderFade;
         mesh.onBeforeRender = () => {
             this._uniforms.uGrassChunkFade.value = Number(mesh.userData.islandGrassFade) || 0;
+            const lodProgress = Number(mesh.userData.islandGrassLodProgress);
+            const lodRole = Number(mesh.userData.islandGrassLodRole);
+            this._uniforms.uIslandLodProgress.value = Number.isFinite(lodProgress)
+                ? Math.max(0, Math.min(1, lodProgress))
+                : 1;
+            this._uniforms.uIslandLodRole.value = Number.isFinite(lodRole) ? lodRole : 0;
+            const interaction = mesh.userData.islandGrassInteraction;
+            const interactionEnabled = interaction?.enabled === true;
+            this._uniforms.uIslandInteractionEnabled.value = interactionEnabled ? 1 : 0;
+            this._uniforms.uIslandInteractionCenter.value.set(
+                Number(interaction?.centerX) || 0,
+                Number(interaction?.centerZ) || 0,
+            );
+            this._uniforms.uIslandInteractionDirection.value.set(
+                Number(interaction?.directionX) || 0,
+                Number(interaction?.directionZ) || 1,
+            );
+            this._uniforms.uIslandInteractionRadius.value = interactionEnabled
+                ? Math.max(0, Number(interaction.radius) || 0)
+                : 0;
+            this._uniforms.uIslandInteractionSoftness.value = interactionEnabled
+                ? Math.max(0, Number(interaction.softness) || 0)
+                : 0;
+            this._uniforms.uIslandInteractionStrength.value = interactionEnabled
+                ? Math.max(0, Number(interaction.strength) || 0)
+                : 0;
+            this._material.uniformsNeedUpdate = true;
         };
         this.add(mesh);
         return {
@@ -469,18 +543,19 @@ export class IslandGrassRenderer extends Group {
         count: number,
         cellSize: number,
         edgeInset: number,
+        sampleDensityAtField: ((fieldX: number, fieldZ: number) => number) | null = null,
     ) {
         const blade = this._bladeGeometries[band]!;
         const geometry = new InstancedBufferGeometry();
         geometry.setIndex(blade.index);
         geometry.attributes.position = blade.attributes.position;
         geometry.attributes.uv = blade.attributes.uv;
-        const offsets = new Float32Array(count * 3);
-        const orientations = new Float32Array(count * 4);
-        const stretches = new Float32Array(count);
-        const sins = new Float32Array(count);
-        const cosines = new Float32Array(count);
-        const ranks = new Float32Array(count);
+        const offsets: number[] = [];
+        const orientations: number[] = [];
+        const stretches: number[] = [];
+        const sins: number[] = [];
+        const cosines: number[] = [];
+        const ranks: number[] = [];
         const seed = Math.floor(hashIslandFieldCell(
             record.cellX,
             record.cellY,
@@ -494,8 +569,8 @@ export class IslandGrassRenderer extends Group {
         const acceptedRadial = Math.max(0.05, 1 - Math.max(0, Math.min(0.45, edgeInset)));
         const shapeCos = Math.cos(record.shape.rotation);
         const shapeSin = Math.sin(record.shape.rotation);
-        for (let accepted = 0; accepted < count; accepted++) {
-            const order = accepted + 0.5;
+        for (let candidate = 0; candidate < count; candidate++) {
+            const order = candidate + 0.5;
             const angle = fract(phaseZ + order * R2_Z) * TAU;
             const radial = Math.sqrt(fract(phaseX + order * R2_X))
                 * acceptedRadial
@@ -507,27 +582,43 @@ export class IslandGrassRenderer extends Group {
             const x = shapeCos * shapeX - shapeSin * shapeZ;
             const z = shapeSin * shapeX + shapeCos * shapeZ;
             sampleIslandFieldSurface(x, z, record.shape, cellSize, surfaceSample);
-            const offset = accepted * 3;
-            offsets[offset] = x;
-            offsets[offset + 1] = surfaceSample.top;
-            offsets[offset + 2] = z;
+            const density = sampleDensityAtField
+                ? Math.max(0, Math.min(1, sampleDensityAtField(record.localX + x, record.localZ + z)))
+                : 1;
+            const densityRank = hashIslandFieldCell(
+                record.cellX,
+                record.cellY,
+                record.cellZ,
+                seed ^ Math.imul(candidate + 1, 0x45d9f3b),
+                307,
+            );
+            if (densityRank > density) continue;
+            const lodRank = hashIslandFieldCell(
+                record.cellX,
+                record.cellY,
+                record.cellZ,
+                seed ^ Math.imul(candidate + 1, 0x27d4eb2d),
+                311,
+            );
+            offsets.push(x, surfaceSample.top, z);
             const angleY = Math.PI - random() * Math.PI * 2;
-            sins[accepted] = Math.sin(angleY * 0.5);
-            cosines[accepted] = Math.cos(angleY * 0.5);
-            orientations[accepted * 4] = 0;
-            orientations[accepted * 4 + 1] = sins[accepted];
-            orientations[accepted * 4 + 2] = 0;
-            orientations[accepted * 4 + 3] = cosines[accepted];
-            stretches[accepted] = random();
-            ranks[accepted] = (accepted + 0.5) / Math.max(1, count);
+            const sin = Math.sin(angleY * 0.5);
+            const cosine = Math.cos(angleY * 0.5);
+            sins.push(sin);
+            cosines.push(cosine);
+            orientations.push(0, sin, 0, cosine);
+            stretches.push(random());
+            // LOD-rank намеренно независим от density acceptance: иначе карта
+            // с density=50% завершала бы переход уже на половине lodProgress.
+            ranks.push(lodRank);
         }
-        geometry.setAttribute("offset", new InstancedBufferAttribute(offsets, 3));
-        geometry.setAttribute("orientation", new InstancedBufferAttribute(orientations, 4));
-        geometry.setAttribute("stretch", new InstancedBufferAttribute(stretches, 1));
-        geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
-        geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(cosines, 1));
-        geometry.setAttribute("rootRank", new InstancedBufferAttribute(ranks, 1));
-        geometry.instanceCount = count;
+        geometry.setAttribute("offset", new InstancedBufferAttribute(new Float32Array(offsets), 3));
+        geometry.setAttribute("orientation", new InstancedBufferAttribute(new Float32Array(orientations), 4));
+        geometry.setAttribute("stretch", new InstancedBufferAttribute(new Float32Array(stretches), 1));
+        geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(new Float32Array(sins), 1));
+        geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(new Float32Array(cosines), 1));
+        geometry.setAttribute("rootRank", new InstancedBufferAttribute(new Float32Array(ranks), 1));
+        geometry.instanceCount = stretches.length;
         const radius = getIslandFieldHorizontalExtent(record.shape, cellSize);
         const depth = (
             record.shape.topReliefCells
@@ -540,6 +631,236 @@ export class IslandGrassRenderer extends Group {
         );
         geometry.boundingSphere = new Sphere(new Vector3(0, -depth * 0.25, 0), Math.hypot(radius, depth));
         return geometry;
+    }
+
+    private _syncEntryInteraction(
+        mesh: Mesh,
+        record: IslandFieldRecordView,
+        cellSize: number,
+        input: IslandGrassUpdateInput,
+    ) {
+        const state = input.heroInteraction;
+        const interaction = input.interaction;
+        const enabled = input.config.interaction_enabled === true
+            && interaction?.enabled === true
+            && state != null
+            && record.visible
+            && record.renderFade > 0.0001;
+        const target = mesh.userData.islandGrassInteraction ??= {};
+        target.enabled = false;
+        if (!enabled || !state) return;
+
+        const renderScale = Math.max(0.0001, record.renderScale || 1);
+        const centerWorldX = this._rootWorld.x + record.localX;
+        const centerWorldY = this._rootWorld.y + record.localY;
+        const centerWorldZ = this._rootWorld.z + record.localZ;
+        const localX = (state.position.x - centerWorldX) / renderScale;
+        const localZ = (state.position.z - centerWorldZ) / renderScale;
+        sampleIslandFieldSurface(
+            localX,
+            localZ,
+            record.shape,
+            cellSize,
+            this._interactionSurface,
+        );
+        if (!this._interactionSurface.inside) return;
+
+        const surfaceWorldY = centerWorldY + this._interactionSurface.top * renderScale;
+        const verticalDistance = state.position.y - surfaceWorldY;
+        const reactHeight = Math.max(
+            0.001,
+            Number(interaction.reactHeight) || 0,
+            Number(state.height) || 0,
+        );
+        const softnessWorld = Math.max(
+            0.001,
+            Number(state.softness) || Number(interaction.softness) || 0.001,
+        );
+        if (verticalDistance < -softnessWorld || verticalDistance > reactHeight + softnessWorld) return;
+        const heightT = Math.max(0, Math.min(1, verticalDistance / reactHeight));
+        const heightStrength = 1 - heightT * heightT * (3 - 2 * heightT);
+        const radiusWorld = Math.max(
+            0.001,
+            Number(interaction.radius) || 0,
+            Number(state.radius) || 0,
+        );
+        const directionX = Number(state.forward.x) || 0;
+        const directionZ = Number(state.forward.z) || 0;
+        const directionLength = Math.hypot(directionX, directionZ);
+        target.enabled = true;
+        target.centerX = localX;
+        target.centerZ = localZ;
+        target.directionX = directionLength > 0.0001 ? directionX / directionLength : 0;
+        target.directionZ = directionLength > 0.0001 ? directionZ / directionLength : 1;
+        target.radius = radiusWorld / renderScale;
+        target.softness = softnessWorld / renderScale;
+        const statePressure = Number(state.pressure);
+        target.strength = Math.max(0, Math.min(
+            2,
+            heightStrength
+                * (Number(interaction.pressure) || 0)
+                * Math.max(0, Number.isFinite(statePressure) ? statePressure : 1),
+        ));
+    }
+
+    private _syncEntryForRecord(
+        entry: IslandGrassEntry,
+        record: IslandFieldRecordView,
+        cellSize: number,
+        input: IslandGrassUpdateInput,
+    ) {
+        const hiddenBelow = input.camera
+            ? this._isOccludedFromBelow(record, cellSize)
+            : false;
+        const baseVisible = record.visible && record.renderFade > 0.0001 && !hiddenBelow;
+        if (!entry.outgoingMesh) {
+            this._syncEntryMesh(entry.mesh, record, record.renderFade, baseVisible, 0, 1);
+            this._syncEntryInteraction(entry.mesh, record, cellSize, input);
+            return;
+        }
+
+        const lodProgress = Math.max(0, Math.min(1, record.lodProgress));
+        this._syncEntryMesh(
+            entry.mesh,
+            record,
+            record.renderFade,
+            baseVisible && lodProgress > 0.0001,
+            1,
+            lodProgress,
+        );
+        this._syncEntryInteraction(entry.mesh, record, cellSize, input);
+        this._syncEntryMesh(
+            entry.outgoingMesh,
+            record,
+            record.renderFade,
+            baseVisible && lodProgress < 0.9999,
+            -1,
+            lodProgress,
+        );
+        this._syncEntryInteraction(entry.outgoingMesh, record, cellSize, input);
+        if (lodProgress >= 0.9999) {
+            this._disposeEntryMesh(entry.outgoingMesh);
+            entry.outgoingMesh = null;
+            entry.outgoingInstances = 0;
+        }
+    }
+
+    /**
+     * World-edge fade may begin during a shell LOD overlap. Keep the visually
+     * dominant half and freeze its complementary root subset; active records can
+     * then use the normal cap without exceeding 2 × max_instances transiently.
+     */
+    private _collapseRetiringLod(
+        entry: IslandGrassEntry,
+        record: IslandFieldRecordView,
+    ) {
+        if (!entry.outgoingMesh) {
+            entry.mesh.userData.islandGrassRetiringLodRole ??= 0;
+            entry.mesh.userData.islandGrassRetiringLodProgress ??= 1;
+            return;
+        }
+        const lodProgress = Math.max(0, Math.min(1, record.lodProgress));
+        if (lodProgress < 0.5) {
+            const currentMesh = entry.mesh;
+            entry.mesh = entry.outgoingMesh;
+            entry.instances = entry.outgoingInstances;
+            entry.outgoingMesh = null;
+            entry.outgoingInstances = 0;
+            this._disposeEntryMesh(currentMesh);
+            entry.mesh.userData.islandGrassRetiringLodRole = -1;
+        } else {
+            this._disposeEntryMesh(entry.outgoingMesh);
+            entry.outgoingMesh = null;
+            entry.outgoingInstances = 0;
+            entry.mesh.userData.islandGrassRetiringLodRole = 1;
+        }
+        entry.mesh.userData.islandGrassRetiringLodProgress = lodProgress;
+    }
+
+    /**
+     * Canonical active roots are capped at max_instances and an outgoing world
+     * set may add one more cap. If a simultaneous active LOD overlap would form
+     * a third set, trim its old buffers (Far/offscreen first). This path is
+     * deterministic and only touches an already transient mesh.
+     */
+    private _enforceTransientInstanceCap(
+        maxInstances: number,
+        desired: ReadonlySet<string>,
+    ) {
+        const hardCap = Math.max(0, Math.floor(maxInstances)) * 2;
+        let resident = 0;
+        this._entries.forEach(entry => {
+            resident += entry.instances + entry.outgoingInstances;
+        });
+        let excess = resident - hardCap;
+        if (excess <= 0) return;
+
+        const overlaps = Array.from(this._entries.values())
+            .filter(entry => entry.outgoingMesh && entry.outgoingInstances > 0)
+            .sort((a, b) => Number(a.outgoingMesh!.visible) - Number(b.outgoingMesh!.visible)
+                || BAND_ORDER[b.band] - BAND_ORDER[a.band]
+                || a.key.localeCompare(b.key));
+        for (const entry of overlaps) {
+            if (excess <= 0 || !entry.outgoingMesh) break;
+            const remove = Math.min(excess, entry.outgoingInstances);
+            const keep = entry.outgoingInstances - remove;
+            excess -= remove;
+            if (keep <= 0) {
+                this._disposeEntryMesh(entry.outgoingMesh);
+                entry.outgoingMesh = null;
+                entry.outgoingInstances = 0;
+                // The target LOD becomes authoritative immediately under
+                // pressure; leaving role=1 would create a one-frame root hole.
+                entry.mesh.userData.islandGrassLodRole = 0;
+                entry.mesh.userData.islandGrassLodProgress = 1;
+            } else {
+                (entry.outgoingMesh.geometry as InstancedBufferGeometry).instanceCount = keep;
+                entry.outgoingInstances = keep;
+            }
+        }
+
+        if (excess <= 0) return;
+        const retiring = Array.from(this._entries.values())
+            .filter(entry => !desired.has(entry.key))
+            .sort((a, b) => Number(a.mesh.visible) - Number(b.mesh.visible)
+                || BAND_ORDER[b.band] - BAND_ORDER[a.band]
+                || a.key.localeCompare(b.key));
+        for (const entry of retiring) {
+            if (excess <= 0) break;
+            const remove = Math.min(excess, entry.instances);
+            const keep = entry.instances - remove;
+            excess -= remove;
+            if (keep <= 0) {
+                this._removeEntry(entry);
+            } else {
+                (entry.mesh.geometry as InstancedBufferGeometry).instanceCount = keep;
+                entry.instances = keep;
+                entry.allocation = Math.min(entry.allocation, keep);
+            }
+        }
+    }
+
+    private _syncRetiringEntryForRecord(
+        entry: IslandGrassEntry,
+        record: IslandFieldRecordView,
+        cellSize: number,
+        input: IslandGrassUpdateInput,
+    ) {
+        const hiddenBelow = input.camera
+            ? this._isOccludedFromBelow(record, cellSize)
+            : false;
+        const baseVisible = record.visible && record.renderFade > 0.0001 && !hiddenBelow;
+        const lodRole = Number(entry.mesh.userData.islandGrassRetiringLodRole) || 0;
+        const lodProgress = Number(entry.mesh.userData.islandGrassRetiringLodProgress);
+        this._syncEntryMesh(
+            entry.mesh,
+            record,
+            record.renderFade,
+            baseVisible,
+            lodRole,
+            Number.isFinite(lodProgress) ? lodProgress : 1,
+        );
+        this._syncEntryInteraction(entry.mesh, record, cellSize, input);
     }
 
     private _isOccludedFromBelow(record: IslandFieldRecordView, cellSize: number) {
@@ -589,10 +910,14 @@ export class IslandGrassRenderer extends Group {
         record: IslandFieldRecordView,
         fade: number,
         visible: boolean,
+        lodRole = 0,
+        lodProgress = 1,
     ) {
         mesh.position.set(record.localX, record.localY, record.localZ);
         mesh.scale.setScalar(record.renderScale);
         mesh.userData.islandGrassFade = fade;
+        mesh.userData.islandGrassLodRole = lodRole;
+        mesh.userData.islandGrassLodProgress = lodProgress;
         mesh.visible = visible;
     }
 

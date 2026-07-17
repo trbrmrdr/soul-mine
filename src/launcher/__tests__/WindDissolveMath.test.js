@@ -78,6 +78,17 @@ test("old-to-new timeline перекрывает две краски и зака
     assert.deepEqual(end, { progress: 1, oldDissolve: 1, newReveal: 1 });
 });
 
+test("in timeline проявляет только новый кадр из полностью закрытого cover", () => {
+    const start = resolveWindDissolveTimeline(0, "in");
+    const middle = resolveWindDissolveTimeline(0.5, "in");
+    const end = resolveWindDissolveTimeline(1, "in");
+
+    assert.deepEqual(start, { progress: 0, oldDissolve: 1, newReveal: 0 });
+    assert.equal(middle.oldDissolve, 1);
+    assert.ok(middle.newReveal > 0 && middle.newReveal < 1);
+    assert.deepEqual(end, { progress: 1, oldDissolve: 1, newReveal: 1 });
+});
+
 test("RAF progress ограничен длительностью и не зависит от количества кадров", () => {
     assert.equal(windDissolveProgressAt(-10, 1000), 0);
     assert.equal(windDissolveProgressAt(250, 1000), 0.25);

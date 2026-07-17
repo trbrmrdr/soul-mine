@@ -147,6 +147,17 @@ export interface IslandFieldSurfaceSample {
     sideDistance: number;
 }
 
+export interface IslandFieldSurfaceBounds {
+    /** Консервативный полуразмер вдоль повёрнутой локальной оси X острова. */
+    radiusX: number;
+    /** Консервативный полуразмер вдоль повёрнутой локальной оси Z острова. */
+    radiusZ: number;
+    /** Верхняя граница поверхности относительно anchor записи. */
+    top: number;
+    /** Нижняя граница поверхности относительно anchor записи. */
+    bottom: number;
+}
+
 export const getIslandFieldBoundaryRadiusAtAngle = (
     angle: number,
     shape: IslandFieldRecordShape,
@@ -164,6 +175,42 @@ export const getIslandFieldBoundaryRadiusAtAngle = (
     );
 };
 
+const getIslandFieldBoundaryMaximum = (shape: IslandFieldRecordShape) => {
+    const smoothness = Math.max(0, Math.min(1, shape.boundarySmoothness ?? 0));
+    const lowFrequency = 1 - smoothness * 0.28;
+    const highFrequency = 1 - smoothness * 0.92;
+    return Math.max(
+        0.55,
+        1 + Math.abs(shape.boundaryIrregularity)
+            * (lowFrequency + 0.42 * highFrequency),
+    );
+};
+
+/**
+ * Дешёвые консервативные bounds из того же аналитического контракта, что читают
+ * render, Grass и collision. Потребители не восстанавливают radius/depth сами.
+ */
+export const getIslandFieldSurfaceBounds = (
+    shape: IslandFieldRecordShape,
+    cellSize: number,
+    out: IslandFieldSurfaceBounds,
+) => {
+    const safeCellSize = Math.max(0.01, Number.isFinite(cellSize) ? cellSize : 1);
+    const boundaryMaximum = getIslandFieldBoundaryMaximum(shape);
+    const topAmplitude = Math.max(0, shape.topReliefCells) * safeCellSize;
+    const edgeDepth = Math.max(0, shape.edgeDepthCells) * safeCellSize;
+    const coreDepth = Math.max(0, shape.coreDepthCells) * safeCellSize;
+    const spireDepth = shape.islandType === "spire" ? coreDepth * 0.45 : 0;
+
+    out.radiusX = Math.max(0.001, shape.radiusXCells * safeCellSize * boundaryMaximum);
+    out.radiusZ = Math.max(0.001, shape.radiusZCells * safeCellSize * boundaryMaximum);
+    // sampleIslandFieldSurface добавляет не более 14% signed-detail, а broad-term
+    // неотрицателен: эта пара консервативно содержит все surface samples.
+    out.top = topAmplitude * 1.14;
+    out.bottom = -(topAmplitude * 0.14 + edgeDepth + coreDepth + spireDepth);
+    return out;
+};
+
 /**
  * Conservative world-space X/Z radius for a rotated irregular island.
  *
@@ -174,14 +221,10 @@ export const getIslandFieldHorizontalExtent = (
     shape: IslandFieldRecordShape,
     cellSize: number,
 ) => {
-    const smoothness = Math.max(0, Math.min(1, shape.boundarySmoothness ?? 0));
-    const lowFrequency = 1 - smoothness * 0.28;
-    const highFrequency = 1 - smoothness * 0.92;
-    const boundaryMaximum = 1 + Math.abs(shape.boundaryIrregularity)
-        * (lowFrequency + 0.42 * highFrequency);
+    const boundaryMaximum = getIslandFieldBoundaryMaximum(shape);
     return Math.max(shape.radiusXCells, shape.radiusZCells)
         * Math.max(0.01, cellSize)
-        * Math.max(0.55, boundaryMaximum);
+        * boundaryMaximum;
 };
 
 /**

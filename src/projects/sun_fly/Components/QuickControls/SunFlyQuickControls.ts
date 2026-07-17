@@ -25,6 +25,7 @@ import {
     ISLAND_FIELD_ROOT_INFO,
 } from "../IslandField/IslandFieldGuiMeta";
 import { GRASS_ISLAND_SURFACE_INFO } from "../Grass/GrassGuiMeta";
+import { WORLD_VISUAL_LAB_TREE_ISLAND_INFO } from "../WorldVisualLab/WorldVisualLabGuiMeta";
 import { GRASS_TRAIL_LIMITS } from "../Grass/GrassTrailConfig";
 import type {
     MorphMeshQuickDisplayMode,
@@ -1171,6 +1172,15 @@ export class SunFlyQuickControls {
             this._addToggle("Trees", state.trees.enabled, (value) => this._registry.setTrees({ enabled: value }), {
                 settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,
             });
+            this._addToggle(
+                "Trees on Islands",
+                state.trees.islandSurfaceEnabled,
+                (value) => this._registry.setIslandTrees({ enabled: value }),
+                {
+                    title: infoDescription(WORLD_VISUAL_LAB_TREE_ISLAND_INFO, "enable"),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.treesIslandSurfaceEnabled,
+                },
+            );
             this._addSegments<"off" | "replace" | "multiply">("Ground mask", state.trees.groundMaskMode, [
                 ["off", "Off"], ["replace", "Height"], ["multiply", "Height×Density"],
             ], (value) => this._registry.setTrees({ ground_mask_mode: value }), SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask);

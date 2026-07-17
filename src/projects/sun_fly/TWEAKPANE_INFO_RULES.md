@@ -621,6 +621,44 @@ addTweakpaneFolderLink({
 
 Linked number применяется для координации длительностей, порогов или масштабов, но не подменяет контракт между runtime-системами. Если значения принадлежат разной физике и не должны совпадать, они остаются независимыми без link-state.
 
+## 6.6 Canonical interval и ссылки на его границы
+
+Если два числа описывают левую и правую границы одного физического окна, они хранятся одним canonical interval `{ min, max }`. Два отдельных scalar-поля для такого окна запрещены: иначе одно из них неизбежно превращается в скрытый ограничитель другого.
+
+Обязательный контракт:
+- interval имеет одного component owner, одно место сохранения и один основной range input;
+- runtime читает `min` и `max` только из этого interval, без второго clamp на значение из другой группы;
+- `min <= max` обеспечивается самим interval и нормализацией config;
+- если другой группе нужна одна граница, она показывает numeric reference на тот же объект через `linkTweakpaneIntervalEndpointReference(...)`, а не создаёт копию;
+- ссылка визуально помечается `min↗` или `max↗`, раскрывает canonical Folder, прокручивает к interval и подсвечивает его;
+- изменение reference редактирует ту же границу и обновляет canonical range по событию; monitor, timer, observer и per-frame sync запрещены;
+- reset принадлежит владельцу interval. Reset зависимой группы не должен незаметно сбрасывать canonical границу;
+- старые раздельные ключи допускаются только как входы миграции save и не записываются обратно в актуальный config.
+
+Пример:
+```ts
+const heightRangeBinding = landingFolder.addInput(config.landing, "height_range", {
+    min: 0,
+    max: 5,
+    step: 0.001,
+});
+const minReference = animationFolder.addInput(config.landing.height_range, "min", {
+    label: "land_h",
+    min: 0,
+    max: 5,
+    step: 0.001,
+});
+linkTweakpaneIntervalEndpointReference({
+    referenceBinding: minReference,
+    sourceBinding: heightRangeBinding,
+    rangeModel: config.landing.height_range,
+    endpoint: "min",
+    sourceAncestors: [motionFolder, landingFolder],
+});
+```
+
+Если числа относятся к разной физике и лишь иногда должны совпадать, объединять их в interval нельзя. Для них остаются независимые owners и явный persisted link-state из раздела 6.5.
+
 ## 7. Что значит “дешёвый debug”
 
 Debug считается дешёвым, если:

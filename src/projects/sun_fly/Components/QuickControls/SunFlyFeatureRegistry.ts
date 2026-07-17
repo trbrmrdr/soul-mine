@@ -303,6 +303,7 @@ export type SunFlyFeatureSnapshot = {
     };
     trees: {
         enabled: boolean;
+        islandSurfaceEnabled: boolean;
         count: number;
         scale: number;
         groundMaskMode: "off" | "replace" | "multiply";
@@ -724,6 +725,7 @@ export class SunFlyFeatureRegistry {
             },
             trees: {
                 enabled: trees?.enabled === true,
+                islandSurfaceEnabled: trees?.island_surface.enabled === true,
                 count: trees?.count ?? 0,
                 scale: trees?.scale ?? 1,
                 groundMaskMode: trees?.ground_mask_mode ?? "off",
@@ -1252,6 +1254,14 @@ export class SunFlyFeatureRegistry {
 
     setTrees(patch: Parameters<WorldVisualLab["applyQuickTreePatch"]>[0], commit = true) {
         this._sources.worldVisualLab()?.applyQuickTreePatch(patch, commit);
+        if (commit) this._changed();
+    }
+
+    setIslandTrees(
+        patch: Parameters<WorldVisualLab["applyIslandTreePatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.worldVisualLab()?.applyIslandTreePatch(patch, commit);
         if (commit) this._changed();
     }
 

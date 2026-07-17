@@ -84,6 +84,16 @@ uniform float uWindBendStrength;
 uniform float uWindWaveScale;
 uniform vec2 uWindDirection;
 uniform float uWindPhase;
+#ifdef ISLAND_SURFACE
+uniform float uIslandInteractionEnabled;
+uniform vec2 uIslandInteractionCenter;
+uniform vec2 uIslandInteractionDirection;
+uniform float uIslandInteractionRadius;
+uniform float uIslandInteractionSoftness;
+uniform float uIslandInteractionStrength;
+uniform float uIslandLodProgress;
+uniform float uIslandLodRole;
+#endif
 
 const float PI = 3.14159265358979323846;
 
@@ -454,6 +464,17 @@ void main() {
         }
         vLodVisibility = lodRootVisibility;
     }
+#ifdef ISLAND_SURFACE
+    // Текущий и уходящий LOD делят стабильные roots строго комплементарно.
+    // Поэтому совпадающие prefix-травинки никогда не пишут depth одновременно.
+    float islandLodCurrent = step(rootRank, clamp(uIslandLodProgress, 0.0, 1.0));
+    if (uIslandLodRole > 0.5) {
+        lodRootVisibility *= islandLodCurrent;
+    } else if (uIslandLodRole < -0.5) {
+        lodRootVisibility *= 1.0 - islandLodCurrent;
+    }
+    vLodVisibility = lodRootVisibility;
+#endif
 #endif
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
     bladeLocal *= groundHeightMask;
@@ -479,6 +500,50 @@ void main() {
     vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;
+
+#ifdef ISLAND_SURFACE
+    // The ground trail atlas is intentionally not sampled here: it has no Y or
+    // record identity and would bend vertically stacked islands together.
+    // Instead each IslandField draw receives one record-local hero contact.
+    if(uIslandInteractionEnabled > 0.5) {
+        vec2 contactDelta = tileLocalRoot - uIslandInteractionCenter;
+        float contactDistance = length(contactDelta);
+        float contactRadius = max(0.0001, uIslandInteractionRadius);
+        float contactSoftness = max(0.0001, uIslandInteractionSoftness);
+        float contactMask = 1.0 - smoothstep(
+            max(0.0, contactRadius - contactSoftness),
+            contactRadius + contactSoftness,
+            contactDistance
+        );
+        vec2 radialDir = contactDistance > 0.0001
+            ? contactDelta / contactDistance
+            : vec2(0.0, 1.0);
+        vec2 motionDir = length(uIslandInteractionDirection) > 0.0001
+            ? normalize(uIslandInteractionDirection)
+            : radialDir;
+        vec2 contactDir = normalize(mix(radialDir, motionDir, 0.65));
+        float bladeHeight = max(0.0001, _h * (1.0 + stretch));
+        float heightFactor = clamp(bladeHeight / max(0.0001, _h * 1.35), 0.12, 1.0);
+        float bendAngle = min(1.45, uInteractionMaxTilt * heightFactor);
+        vec3 bendAxis = vec3(contactDir.y, 0.0, -contactDir.x);
+        float bendAxisLength = length(bendAxis);
+        float contactStrength = clamp(
+            contactMask * uIslandInteractionStrength,
+            0.0,
+            1.0
+        );
+        if(bendAxisLength > 0.0001 && bendAngle > 0.0001) {
+            bendAxis /= bendAxisLength;
+            vec4 contactQuat = normalize(vec4(
+                bendAxis * sin(bendAngle * 0.5),
+                cos(bendAngle * 0.5)
+            ));
+            trailPosition = rotateVectorByQuaternion(restPosition, contactQuat);
+            finalBladePosition = mix(windPosition, trailPosition, contactStrength);
+            vInteractionStrength = contactStrength;
+        }
+    }
+#endif
 
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);

@@ -90,7 +90,8 @@
 - [x] Tree calibration slice: comparison grid и per-species physical scale presets.
 - [x] Tree distribution slice: deterministic `WorldField` chunk records, единый count budget, clear radius и CPU density sampler с live-regeneration по layout key.
 - [x] Tree LOD runtime slice: окна 3×3/5×5/7×7/9×9, retained records, невидимый Preload, time-based fade-out вышедших чанков, настоящая статичная GLTF в Mid/Far, optional legacy proxy, 2D map debug и 3D ground chunk/candidate debug, независимый от загрузки GLTF.
-- [x] Tree edge appearance slice: удалена видимая preload-заглушка; поздняя загрузка вида больше не пересобирает лес, а прикрепляется к стабильной identity с asset fade; curve и времена появления/ухода/LOD доступны в canonical GUI и Quick Control TRE.
+- [x] Tree edge appearance slice: удалена видимая preload-заглушка; поздняя загрузка вида больше не пересобирает лес, а прикрепляется к стабильной identity с asset fade; curve и времена появления/ухода/LOD доступны только в canonical GUI, а Quick TRE ведёт к нему.
+- [x] Island Trees slice: opt-in adapter использует XYZ records/fade/frustum IslandField, общий Tree Density/GLTF/PBR/WorldWind и отдельный bounded root budget без второй grid/provider системы; Quick TRE содержит только Enable и переход в canonical Island Surface GUI.
 - [x] Tree distance slice: Near/Mid/Far расширены до радиуса 40, WorldField data window — до 97×97 с texture-budget guard; пустые Tree cells больше не создают тысячи пустых Groups, а runtime-статистика удалена из компактного TRE Quick Panel.
 - [ ] Tree asset LOD slice: заменить статичный full-geometry Mid fallback на отдельные упрощённые GLTF/SeedThree LOD1/LOD2 assets и художественные impostor textures.
 
@@ -101,6 +102,17 @@
 - [ ] Проверка 3: `Threes -> fade_ch/root_y` работает плавно; `World Visual Lab -> Jellyfish` включается, скейлится на границе `fade_ch`, `opacity/alpha/depth_w/glass` меняют вид без сильного мигания, а медузы остаются над землей.
 
 ## Последняя реализация
+
+Дата: 2026-07-17
+
+- Island ecosystem:
+  - Trees получили отдельный opt-in `island_surface`, аналитические roots на верхней shell и Near/Mid/Far placement из IslandField;
+  - Preload только подготавливает species assets; выключение освобождает records/clones/pool, не перестраивая наземный лес;
+  - canonical GUI содержит density/cap и lazy runtime monitors; Quick TRE только включает consumer и ведёт к владельцу настроек;
+  - `max_instances` ограничивает постоянные roots, а LOD/asset crossfade имеет явный transient ceiling 2×.
+- Ручная проверка ещё требуется: отсутствие pop на Far→Preload, поздняя замена asset, alignment с движущимся IslandField и освобождение при Off.
+
+## Предыдущая реализация
 
 Дата: 2026-07-06
 
@@ -115,7 +127,7 @@
 - Проверка:
   - `npm run build` прошёл успешно.
 
-## Предыдущая реализация
+## Более ранняя реализация
 
 Дата: 2026-04-29
 

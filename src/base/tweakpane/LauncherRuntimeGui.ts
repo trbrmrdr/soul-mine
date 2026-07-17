@@ -16,6 +16,8 @@ import {
     BASE_LOADER_INFO,
     BASE_PROJECT_TRANSITION_FIELDS,
     BASE_PROJECT_TRANSITION_INFO,
+    BASE_SITE_TRANSITION_FIELDS,
+    BASE_SITE_TRANSITION_INFO,
     BASE_WIND_DISSOLVE_FIELDS,
     BASE_WIND_DISSOLVE_INFO,
     BASE_TRANSITION_PREVIEW_FIELDS,
@@ -37,6 +39,17 @@ type ListOption<T> = { text: string; value: T };
 type ExplicitListHandle<T> = {
     api: any;
     sync: (value: T) => void;
+};
+
+type SiteTransitionTiming = {
+    outboundMs: number;
+    inboundMs: number;
+    handoffFadeMs: number;
+};
+
+type SiteTransitionTelemetry = {
+    route?: string;
+    lastTiming?: string;
 };
 
 function addExplicitListBlade<T>({
@@ -75,6 +88,21 @@ function shortRevision(value: string | null | undefined) {
         : `${normalized.slice(0, 13)}…${normalized.slice(-12)}`;
 }
 
+function formatPreviewSlot(slot: LauncherRuntimeSnapshot["preview"]["source"]) {
+    if (!slot) return "—";
+    const captured = new Date(slot.capturedAt);
+    const timestamp = Number.isFinite(captured.getTime())
+        ? captured.toLocaleTimeString("ru-RU", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            fractionalSecondDigits: 3,
+            hour12: false,
+        } as Intl.DateTimeFormatOptions)
+        : "time unavailable";
+    return `${slot.projectName} · ${timestamp}`;
+}
+
 function getProjectSourceDataset(snapshot: LauncherRuntimeSnapshot) {
     if (snapshot.project.status === "JS NEW") return "new";
     if (snapshot.project.status === "JS ERROR") return "error";
@@ -97,6 +125,23 @@ function headerProjectLabel(snapshot: LauncherRuntimeSnapshot) {
     return "BUNDLE";
 }
 
+function resolveSiteTransitionTiming(config: LauncherGlobalConfig): SiteTransitionTiming {
+    const sceneTransition = config.sceneTransition as LauncherGlobalConfig["sceneTransition"]
+        & Partial<SiteTransitionTiming>;
+    const legacyLifetime = config.loader.transition.windDissolve.lifetimeMs;
+    return {
+        outboundMs: Number.isFinite(sceneTransition.outboundMs)
+            ? Number(sceneTransition.outboundMs)
+            : legacyLifetime,
+        inboundMs: Number.isFinite(sceneTransition.inboundMs)
+            ? Number(sceneTransition.inboundMs)
+            : legacyLifetime,
+        handoffFadeMs: Number.isFinite(sceneTransition.handoffFadeMs)
+            ? Number(sceneTransition.handoffFadeMs)
+            : config.loader.transition.fadeDurationMs,
+    };
+}
+
 export default class LauncherRuntimeGui {
     private readonly _loaderUi = {
         profile: "auto",
@@ -105,15 +150,23 @@ export default class LauncherRuntimeGui {
         backgroundBackdropOpacity: 0.01,
         criticalMinimumVisibleMs: 0,
         releaseCriticalMinimumVisibleMs: 520,
+        fadeDurationMs: 420,
+        fadeEasing: "cubic-bezier(0.22, 0.82, 0.24, 1)",
     };
     private readonly _transitionUi = {
         enabled: true,
         mode: "wind-dissolve",
-        fadeDurationMs: 420,
-        fadeEasing: "cubic-bezier(0.22, 0.82, 0.24, 1)",
+        outboundMs: 1400,
         minimumCoverMs: 140,
+        inboundMs: 1400,
+        handoffFadeMs: 420,
         snapshotScale: 0.75,
         maxDpr: 1.25,
+    };
+    private readonly _transitionTelemetryUi = {
+        phase: "IDLE",
+        route: "—",
+        lastTiming: "—",
     };
     private readonly _windUi = {
         enabled: true,
@@ -211,6 +264,8 @@ export default class LauncherRuntimeGui {
                     backgroundBackdropOpacity: defaults.loader.backgroundBackdropOpacity,
                     criticalMinimumVisibleMs: defaults.loader.criticalMinimumVisibleMs,
                     releaseCriticalMinimumVisibleMs: defaults.loader.releaseCriticalMinimumVisibleMs,
+                    fadeDurationMs: defaults.loader.transition.fadeDurationMs,
+                    fadeEasing: defaults.loader.transition.fadeEasing,
                 };
             },
             tooltip: "Reset all Launcher Runtime · SITE settings",
@@ -329,12 +384,27 @@ export default class LauncherRuntimeGui {
         const backgroundBackdrop = folder.addInput(this._loaderUi, "backgroundBackdropOpacity", {
             label: "backgroundBackdropOpacity", min: 0, max: 1, step: 0.01,
         }).on("change", () => this.saveLoaderConfig());
+
+        addConfigSectionBlade({
+            folder,
+            title: "LOADER FADE · SITE",
+            accent: LAUNCHER_RUNTIME_SITE_ACCENT,
+            tooltip: "Duration относится к loader-overlay; easing остаётся общей CSS-кривой Fade и handoff.",
+        });
+        const loaderFadeDuration = folder.addInput(this._loaderUi, "fadeDurationMs", {
+            label: "fadeDurationMs", min: 0, max: 10000, step: 10,
+        }).on("change", () => this.saveLoaderConfig());
+        const loaderFadeEasing = folder.addInput(this._loaderUi, "fadeEasing", {
+            label: "fadeEasing",
+        }).on("change", () => this.saveLoaderConfig());
         this._refreshables.push(
             criticalBackdrop,
             releaseBackdrop,
             backgroundBackdrop,
             criticalMinimum,
             releaseMinimum,
+            loaderFadeDuration,
+            loaderFadeEasing,
         );
 
         addConfigDescriptionList({ folder, items: BASE_LOADER_INFO });
@@ -348,6 +418,8 @@ export default class LauncherRuntimeGui {
                 { api: backgroundBackdrop, ...BASE_LOADER_FIELDS.backgroundBackdropOpacity },
                 { api: criticalMinimum, ...BASE_LOADER_FIELDS.criticalMinimumVisibleMs },
                 { api: releaseMinimum, ...BASE_LOADER_FIELDS.releaseCriticalMinimumVisibleMs },
+                { api: loaderFadeDuration, ...BASE_LOADER_FIELDS.fadeDurationMs },
+                { api: loaderFadeEasing, ...BASE_LOADER_FIELDS.fadeEasing },
             ],
         });
         addConfigResetButton({
@@ -362,6 +434,8 @@ export default class LauncherRuntimeGui {
                     backgroundBackdropOpacity: loader.backgroundBackdropOpacity,
                     criticalMinimumVisibleMs: loader.criticalMinimumVisibleMs,
                     releaseCriticalMinimumVisibleMs: loader.releaseCriticalMinimumVisibleMs,
+                    fadeDurationMs: loader.transition.fadeDurationMs,
+                    fadeEasing: loader.transition.fadeEasing,
                 };
             },
             tooltip: "Reset Loader · SITE",
@@ -389,21 +463,82 @@ export default class LauncherRuntimeGui {
                 this.saveTransitionConfig();
             },
         });
-        const duration = folder.addInput(this._transitionUi, "fadeDurationMs", {
-            label: "fadeDurationMs", min: 0, max: 10000, step: 10,
+        const timingFolder = folder.addFolder({ title: "Timing · SITE", expanded: true });
+        timingFolder.element.classList.add("soulmine-site-scope");
+        decorateTweakpaneFolder(timingFolder, LAUNCHER_RUNTIME_SITE_ACCENT);
+        const outbound = timingFolder.addInput(this._transitionUi, "outboundMs", {
+            label: "outboundMs", min: 16, max: 30000, step: 10,
         }).on("change", () => this.saveTransitionConfig());
-        const easing = folder.addInput(this._transitionUi, "fadeEasing", { label: "fadeEasing" })
-            .on("change", () => this.saveTransitionConfig());
-        const minimumCover = folder.addInput(this._transitionUi, "minimumCoverMs", {
+        const minimumCover = timingFolder.addInput(this._transitionUi, "minimumCoverMs", {
             label: "minimumCoverMs", min: 0, max: 10000, step: 10,
         }).on("change", () => this.saveTransitionConfig());
+        const inbound = timingFolder.addInput(this._transitionUi, "inboundMs", {
+            label: "inboundMs", min: 16, max: 30000, step: 10,
+        }).on("change", () => this.saveTransitionConfig());
+        const handoffFade = timingFolder.addInput(this._transitionUi, "handoffFadeMs", {
+            label: "handoffFadeMs", min: 0, max: 10000, step: 10,
+        }).on("change", () => this.saveTransitionConfig());
+
+        addConfigSectionBlade({
+            folder: timingFolder,
+            title: "REAL RUN · TELEMETRY",
+            accent: "#3ddc97",
+            tooltip: "Фактический маршрут последней реальной смены проекта.",
+        });
+        const phase = timingFolder.addInput(this._transitionTelemetryUi, "phase", { label: "phase" });
+        const route = timingFolder.addInput(this._transitionTelemetryUi, "route", { label: "route" });
+        const lastTiming = timingFolder.addInput(this._transitionTelemetryUi, "lastTiming", {
+            label: "last real",
+        });
+        [phase, route, lastTiming].forEach((input) => {
+            input.disabled = true;
+        });
+        this._refreshables.push(outbound, minimumCover, inbound, handoffFade, phase, route, lastTiming);
+
+        addConfigDescriptionList({ folder: timingFolder, items: BASE_SITE_TRANSITION_INFO });
+        addConfigFieldHelpOverlay({
+            folder: timingFolder,
+            title: "Фазовый тайминг SITE-перехода",
+            fields: [
+                { api: outbound, ...BASE_SITE_TRANSITION_FIELDS.outboundMs },
+                { api: minimumCover, ...BASE_SITE_TRANSITION_FIELDS.minimumCoverMs },
+                { api: inbound, ...BASE_SITE_TRANSITION_FIELDS.inboundMs },
+                { api: handoffFade, ...BASE_SITE_TRANSITION_FIELDS.handoffFadeMs },
+                { api: phase, ...BASE_SITE_TRANSITION_FIELDS.phase },
+                { api: route, ...BASE_SITE_TRANSITION_FIELDS.route },
+                { api: lastTiming, ...BASE_SITE_TRANSITION_FIELDS.lastTiming },
+            ],
+        });
+        addConfigResetButton({
+            folder: timingFolder,
+            target: this._transitionUi as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createLauncherGlobalConfig();
+                const timing = resolveSiteTransitionTiming(defaults);
+                return {
+                    outboundMs: timing.outboundMs,
+                    minimumCoverMs: defaults.sceneTransition.minimumCoverMs,
+                    inboundMs: timing.inboundMs,
+                    handoffFadeMs: timing.handoffFadeMs,
+                };
+            },
+            tooltip: "Reset Timing · SITE",
+            onReset: () => this.saveTransitionConfig(),
+        });
+
+        addConfigSectionBlade({
+            folder,
+            title: "CAPTURE · SITE",
+            accent: LAUNCHER_RUNTIME_SITE_ACCENT,
+            tooltip: "Стоимость переходных snapshot; выбор содержания кадра настраивается отдельно.",
+        });
         const snapshotScale = folder.addInput(this._transitionUi, "snapshotScale", {
             label: "snapshotScale", min: 0.25, max: 1, step: 0.05,
         }).on("change", () => this.saveTransitionConfig());
         const maxDpr = folder.addInput(this._transitionUi, "maxDpr", {
             label: "maxDpr", min: 0.5, max: 3, step: 0.05,
         }).on("change", () => this.saveTransitionConfig());
-        this._refreshables.push(enabled, duration, easing, minimumCover, snapshotScale, maxDpr);
+        this._refreshables.push(enabled, snapshotScale, maxDpr);
 
         addConfigDescriptionList({ folder, items: BASE_PROJECT_TRANSITION_INFO });
         addConfigFieldHelpOverlay({
@@ -412,9 +547,6 @@ export default class LauncherRuntimeGui {
             fields: [
                 { api: enabled, ...BASE_PROJECT_TRANSITION_FIELDS.enabled },
                 { api: this._transitionModeList.api, ...BASE_PROJECT_TRANSITION_FIELDS.mode },
-                { api: duration, ...BASE_PROJECT_TRANSITION_FIELDS.fadeDurationMs },
-                { api: easing, ...BASE_PROJECT_TRANSITION_FIELDS.fadeEasing },
-                { api: minimumCover, ...BASE_PROJECT_TRANSITION_FIELDS.minimumCoverMs },
                 { api: snapshotScale, ...BASE_PROJECT_TRANSITION_FIELDS.snapshotScale },
                 { api: maxDpr, ...BASE_PROJECT_TRANSITION_FIELDS.maxDpr },
             ],
@@ -424,12 +556,14 @@ export default class LauncherRuntimeGui {
             target: this._transitionUi as unknown as Record<string, any>,
             getDefaults: () => {
                 const defaults = createLauncherGlobalConfig();
+                const timing = resolveSiteTransitionTiming(defaults);
                 return {
                     enabled: defaults.sceneTransition.enabled,
                     mode: defaults.loader.transition.mode,
-                    fadeDurationMs: defaults.loader.transition.fadeDurationMs,
-                    fadeEasing: defaults.loader.transition.fadeEasing,
+                    outboundMs: timing.outboundMs,
                     minimumCoverMs: defaults.sceneTransition.minimumCoverMs,
+                    inboundMs: timing.inboundMs,
+                    handoffFadeMs: timing.handoffFadeMs,
                     snapshotScale: defaults.sceneTransition.snapshotScale,
                     maxDpr: defaults.sceneTransition.maxDpr,
                 };
@@ -468,9 +602,6 @@ export default class LauncherRuntimeGui {
         }).on("change", () => this.saveTransitionConfig());
         const color = folder.addInput(this._windUi, "color", { label: "color" })
             .on("change", () => this.saveTransitionConfig());
-        const lifetime = folder.addInput(this._windUi, "lifetimeMs", {
-            label: "lifetimeMs", min: 16, max: 30000, step: 10,
-        }).on("change", () => this.saveTransitionConfig());
         this._refreshables.push(
             enabled,
             speed,
@@ -480,7 +611,6 @@ export default class LauncherRuntimeGui {
             smear,
             edgeSoftness,
             color,
-            lifetime,
         );
         addConfigDescriptionList({ folder, items: BASE_WIND_DISSOLVE_INFO });
         addConfigFieldHelpOverlay({
@@ -495,7 +625,6 @@ export default class LauncherRuntimeGui {
                 { api: smear, ...BASE_WIND_DISSOLVE_FIELDS.smear },
                 { api: edgeSoftness, ...BASE_WIND_DISSOLVE_FIELDS.edgeSoftness },
                 { api: color, ...BASE_WIND_DISSOLVE_FIELDS.color },
-                { api: lifetime, ...BASE_WIND_DISSOLVE_FIELDS.lifetimeMs },
             ],
         });
         addConfigResetButton({
@@ -514,7 +643,7 @@ export default class LauncherRuntimeGui {
 
         this._previewPresetList = addExplicitListBlade({
             folder,
-            label: "load timing",
+            label: "preview load",
             value: this._previewUi.loadPreset,
             options: [
                 { text: "Fast · 1 s", value: "fast" },
@@ -528,7 +657,7 @@ export default class LauncherRuntimeGui {
             },
         });
         const customTiming = folder.addInput(this._previewUi, "simulatedLoadMs", {
-            label: "custom load ms", min: 0, max: 15000, step: 100,
+            label: "preview load ms", min: 0, max: 15000, step: 100,
         }).on("change", () => {
             this._previewUi.loadPreset = "custom";
             this._port.updatePreviewSettings({
@@ -563,8 +692,8 @@ export default class LauncherRuntimeGui {
         const captureA = folder.addButton({ title: "1 · Capture source A" });
         captureA.element.title = "Сохранить стабильный кадр текущего проекта как A в памяти сессии.";
         captureA.on("click", () => this.runAction("capture source A", () => this._port.capturePreviewSource()));
-        const captureB = folder.addButton({ title: "2 · Capture B and play A → B" });
-        captureB.element.title = "Сохранить текущий проект как B и сразу проиграть переход из A.";
+        const captureB = folder.addButton({ title: "2 · Refresh B and play A → B" });
+        captureB.element.title = "Обновить B текущим стабильным кадром и сразу проиграть переход из сохранённого A.";
         captureB.on("click", () => this.runAction(
             "capture B and play",
             () => this._port.capturePreviewTargetAndPlay(),
@@ -687,6 +816,10 @@ export default class LauncherRuntimeGui {
                 backgroundBackdropOpacity: this._loaderUi.backgroundBackdropOpacity,
                 criticalMinimumVisibleMs: this._loaderUi.criticalMinimumVisibleMs,
                 releaseCriticalMinimumVisibleMs: this._loaderUi.releaseCriticalMinimumVisibleMs,
+                transition: {
+                    fadeDurationMs: this._loaderUi.fadeDurationMs,
+                    fadeEasing: this._loaderUi.fadeEasing,
+                },
             },
         });
     }
@@ -696,14 +829,15 @@ export default class LauncherRuntimeGui {
             loader: {
                 transition: {
                     mode: this._transitionUi.mode as any,
-                    fadeDurationMs: this._transitionUi.fadeDurationMs,
-                    fadeEasing: this._transitionUi.fadeEasing,
                     windDissolve: { ...this._windUi },
                 },
             },
             sceneTransition: {
                 enabled: this._transitionUi.enabled,
+                outboundMs: this._transitionUi.outboundMs,
                 minimumCoverMs: this._transitionUi.minimumCoverMs,
+                inboundMs: this._transitionUi.inboundMs,
+                handoffFadeMs: this._transitionUi.handoffFadeMs,
                 snapshotScale: this._transitionUi.snapshotScale,
                 maxDpr: this._transitionUi.maxDpr,
             },
@@ -725,11 +859,15 @@ export default class LauncherRuntimeGui {
         this._loaderUi.backgroundBackdropOpacity = loader.backgroundBackdropOpacity;
         this._loaderUi.criticalMinimumVisibleMs = loader.criticalMinimumVisibleMs;
         this._loaderUi.releaseCriticalMinimumVisibleMs = loader.releaseCriticalMinimumVisibleMs;
+        this._loaderUi.fadeDurationMs = loader.transition.fadeDurationMs;
+        this._loaderUi.fadeEasing = loader.transition.fadeEasing;
+        const timing = resolveSiteTransitionTiming(config);
         this._transitionUi.enabled = config.sceneTransition.enabled;
         this._transitionUi.mode = loader.transition.mode;
-        this._transitionUi.fadeDurationMs = loader.transition.fadeDurationMs;
-        this._transitionUi.fadeEasing = loader.transition.fadeEasing;
+        this._transitionUi.outboundMs = timing.outboundMs;
         this._transitionUi.minimumCoverMs = config.sceneTransition.minimumCoverMs;
+        this._transitionUi.inboundMs = timing.inboundMs;
+        this._transitionUi.handoffFadeMs = timing.handoffFadeMs;
         this._transitionUi.snapshotScale = config.sceneTransition.snapshotScale;
         this._transitionUi.maxDpr = config.sceneTransition.maxDpr;
         Object.assign(this._windUi, loader.transition.windDissolve);
@@ -752,11 +890,16 @@ export default class LauncherRuntimeGui {
         this._previewUi.autoReplay = snapshot.preview.settings.autoReplay;
         this._previewUi.state = snapshot.preview.state.toUpperCase();
         this._previewUi.adapterStatus = snapshot.preview.adapterStatus;
-        this._previewUi.source = snapshot.preview.source?.projectName || "—";
-        this._previewUi.target = snapshot.preview.target?.projectName || "—";
+        this._previewUi.source = formatPreviewSlot(snapshot.preview.source);
+        this._previewUi.target = formatPreviewSlot(snapshot.preview.target);
         this._previewUi.timeline = snapshot.preview.timeline || "—";
         this._previewUi.lastTiming = snapshot.preview.lastTiming || "—";
         this._previewUi.error = snapshot.preview.error || "—";
+        const telemetry = snapshot.transition as LauncherRuntimeSnapshot["transition"]
+            & SiteTransitionTelemetry;
+        this._transitionTelemetryUi.phase = snapshot.transition.state.toUpperCase();
+        this._transitionTelemetryUi.route = telemetry.route || "—";
+        this._transitionTelemetryUi.lastTiming = telemetry.lastTiming || "—";
     }
 
     private refresh() {
