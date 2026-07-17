@@ -42,7 +42,8 @@ uniform float uInteractionPulseEnabled;
 uniform float uInteractionPulseTravelTime;
 uniform float uInteractionPulseFadeTime;
 uniform float uInteractionPulseSoftness;
-uniform float uInteractionPulseThreshold;
+uniform float uInteractionPulsePressureMin;
+uniform float uInteractionPulsePressureMax;
 uniform float uInteractionPulseSpreadEnabled;
 uniform sampler2D uInteractionPulseSpreadMap;
 uniform float uInteractionPulseSpreadFadeTime;
@@ -565,24 +566,20 @@ void main() {
         float interactionMixLinear = interactionInside
             ? clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0)
             : 0.0;
-        float interactionMixCenter = interactionInside
-            ? clamp(interactionBendFromState(interactionStateCenter, uInteractionCloseTime), 0.0, 1.0)
-            : 0.0;
 
         if(uInteractionPulseEnabled > 0.5 || uInteractionPulseSpreadEnabled > 0.5) {
             float pulsePeak = clamp(interactionStateCenter.z, 0.0, 1.0);
             float pulseAge = max(0.0, interactionStateCenter.w);
-            float pulseThreshold = clamp(uInteractionPulseThreshold, 0.0, 0.98);
+            float pulsePressureMin = clamp(uInteractionPulsePressureMin, 0.0, 1.0);
+            float pulsePressureMax = max(
+                pulsePressureMin + 0.0001,
+                clamp(uInteractionPulsePressureMax, 0.0, 1.0)
+            );
             float travelTime = max(0.01, uInteractionPulseTravelTime);
             float pulseSoftness = max(0.001, uInteractionPulseSoftness);
             if(uInteractionPulseEnabled > 0.5) {
-                float pulseActivation = smoothstep(
-                    pulseThreshold,
-                    min(1.0, pulseThreshold + 0.12),
-                    pulsePeak
-                );
-                float contactFill = smoothstep(pulseThreshold, 1.0, pulsePeak);
-                float travelK = clamp(contactFill + pulseAge / travelTime, 0.0, 1.0);
+                float pressureK = smoothstep(pulsePressureMin, pulsePressureMax, pulsePeak);
+                float travelK = clamp(pressureK + pulseAge / travelTime, 0.0, 1.0);
                 float pulseFront = 1.0 - travelK;
                 float verticalFill = smoothstep(
                     pulseFront - pulseSoftness,
@@ -596,7 +593,7 @@ void main() {
                         travelTime + uInteractionPulseFadeTime,
                         pulseAge
                     );
-                vInteractionPulse = verticalFill * pulseFade * pulseActivation;
+                vInteractionPulse = verticalFill * pulseFade * pressureK;
             }
 
             if(uInteractionPulseSpreadEnabled > 0.5) {
@@ -630,8 +627,10 @@ void main() {
                 }
             }
         }
-        float tailSampleBlend = smoothstep(0.015, 0.08, interactionMixLinear);
-        float interactionMixK = mix(interactionMixCenter, interactionMixLinear, tailSampleBlend);
+        // Strength must stay linearly filtered through the entire fade. Sampling
+        // strength at the texel center makes the last part of a trail disappear
+        // one atlas cell at a time, even though the stored age fades smoothly.
+        float interactionMixK = interactionMixLinear;
 
         vec2 linearDir = interactionDirLen > 0.0001
             ? interactionDirVec / interactionDirLen

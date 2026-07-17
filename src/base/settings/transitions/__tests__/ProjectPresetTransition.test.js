@@ -17,6 +17,7 @@ require.extensions[".ts"] = (module, filename) => {
 };
 
 const {
+    createProjectPresetTransitionConfig,
     ProjectPresetTransition,
     RuntimeConfigRegistry,
     interpolateLinearRgb,
@@ -38,6 +39,7 @@ function createHarness({
     config = {},
     confirm = true,
     commitSnapshot = null,
+    setWorkingCopyCaptureSuspended = null,
 }) {
     const commits = [];
     const reloads = [];
@@ -60,6 +62,7 @@ function createHarness({
         commitSnapshot: (id, value) => commitSnapshot
             ? commitSnapshot(id, value)
             : commits.push({ id, value }),
+        setWorkingCopyCaptureSuspended: setWorkingCopyCaptureSuspended ?? undefined,
         reloadTarget: (id) => reloads.push(id),
         confirmLiveLoad: (...args) => typeof confirm === "function" ? confirm(...args) : confirm,
     });
@@ -186,7 +189,7 @@ test("frame apply имеет две фазы и стабильный priority or
     ]);
 });
 
-test("coverage: auto и live отказываются без скрытого reload или partial apply", () => {
+test("неизвестный legacy owner пропускается, а зарегистрированный owner применяется live", () => {
     const registered = { value: 0 };
     const registry = new RuntimeConfigRegistry();
     registry.register({
@@ -205,10 +208,15 @@ test("coverage: auto и live отказываются без скрытого re
         config: { loadMode: "auto" },
     });
     const autoResult = auto.transition.request("next");
-    assert.equal(autoResult.action, "refused");
+    assert.equal(autoResult.action, "started");
     assert.deepEqual(auto.reloads, []);
-    assert.equal(registered.value, 0);
+    assert.equal(autoResult.coverage.unsupported, 0);
+    assert.equal(autoResult.coverage.ignored, 1);
+    auto.transition.update(1);
+    assert.equal(registered.value, 1);
+    assert.equal(auto.commits[0].value.missing, undefined);
 
+    registered.value = 0;
     const live = createHarness({
         registry,
         current,
@@ -216,19 +224,23 @@ test("coverage: auto и live отказываются без скрытого re
         config: { loadMode: "live" },
     });
     const liveResult = live.transition.request("next");
-    assert.equal(liveResult.action, "refused");
+    assert.equal(liveResult.action, "started");
     assert.equal(live.reloads.length, 0);
-    assert.equal(registered.value, 0);
-    assert.match(liveResult.reason, /unsupported/i);
+    live.transition.update(1);
+    assert.equal(registered.value, 1);
 
-    const explicitReload = createHarness({
+    registered.value = 0;
+    const legacyReload = createHarness({
         registry,
         current,
         targets: { next: desired },
         config: { loadMode: "reload" },
     });
-    assert.equal(explicitReload.transition.request("next").action, "reload");
-    assert.deepEqual(explicitReload.reloads, ["next"]);
+    assert.equal(createProjectPresetTransitionConfig({ loadMode: "reload" }).loadMode, "auto");
+    assert.equal(legacyReload.transition.request("next").action, "started");
+    legacyReload.transition.update(1);
+    assert.equal(registered.value, 1);
+    assert.deepEqual(legacyReload.reloads, []);
 });
 
 test("save delta сохраняет runtime drift одинаковых полей и не вызывает auto reload", () => {
@@ -261,7 +273,7 @@ test("save delta сохраняет runtime drift одинаковых поле�
     assert.deepEqual(JSON.parse(harness.commits[0].value.missing), { normalized: true });
 });
 
-test("save delta всё ещё отказывает, если target действительно меняет owner без adapter", () => {
+test("save delta удаляет устаревший owner без adapter", () => {
     const target = { value: 0 };
     const registry = new RuntimeConfigRegistry();
     registry.register({
@@ -280,9 +292,14 @@ test("save delta всё ещё отказывает, если target дейст�
         config: { loadMode: "auto" },
     });
 
-    assert.equal(harness.transition.request("next").action, "refused");
+    const result = harness.transition.request("next");
+    assert.equal(result.action, "started");
+    assert.equal(result.coverage.unsupported, 0);
+    assert.equal(result.coverage.ignored, 1);
+    harness.transition.update(1);
     assert.deepEqual(harness.reloads, []);
-    assert.equal(target.value, 0);
+    assert.equal(target.value, 1);
+    assert.equal(harness.commits[0].value.missing, undefined);
 });
 
 test("ошибка apply откатывает все owner in-place и ничего не сохраняет", () => {
@@ -315,6 +332,103 @@ test("ошибка apply откатывает все owner in-place и ниче�
     assert.equal(a.nested.value, 0);
     assert.equal(b.value, 0);
     assert.equal(commits.length, 0);
+    assert.match(transition.runtime.error, /Runtime owner b apply failed/);
+});
+
+test("неполная runtime-схема отказывается до мутаций, если normalize не восстановил поле", () => {
+    const target = { nested: { enabled: true } };
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { "nested.enabled": "discrete" },
+    });
+    const current = snapshot({ owner: target });
+    const desired = snapshot({ owner: { nested: {} } });
+    const harness = createHarness({ registry, current, targets: { next: desired } });
+
+    const result = harness.transition.request("next");
+    assert.equal(result.action, "refused");
+    assert.equal(result.coverage.unsupported, 1);
+    assert.deepEqual(target, { nested: { enabled: true } });
+    assert.equal(harness.commits.length, 0);
+});
+
+test("programmatic refreshGui не считается ручной правкой и не отменяет save", () => {
+    const target = { value: 0 };
+    const registry = new RuntimeConfigRegistry();
+    const refreshResults = [];
+    let transition;
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { value: "continuous" },
+        refreshGui: () => refreshResults.push(transition.notifyManualEdit()),
+    });
+    const current = snapshot({ owner: target });
+    const desired = snapshot({ owner: { value: 10 } });
+    const harness = createHarness({ registry, current, targets: { next: desired } });
+    transition = harness.transition;
+
+    assert.equal(transition.request("next").action, "started");
+    transition.update(1);
+    assert.equal(transition.runtime.state, "completed");
+    assert.deepEqual(refreshResults, [false]);
+    assert.equal(target.value, 10);
+    assert.equal(harness.commits.length, 1);
+});
+
+test("programmatic owner apply не считается ручной правкой и не отменяет save", () => {
+    const target = { value: 0 };
+    const registry = new RuntimeConfigRegistry();
+    const applyResults = [];
+    let transition;
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { value: "continuous" },
+        apply: () => applyResults.push(transition.notifyManualEdit()),
+    });
+    const current = snapshot({ owner: target });
+    const desired = snapshot({ owner: { value: 10 } });
+    const harness = createHarness({ registry, current, targets: { next: desired } });
+    transition = harness.transition;
+
+    assert.equal(transition.request("next").action, "started");
+    transition.update(1);
+    assert.equal(transition.runtime.state, "completed");
+    assert.deepEqual(applyResults, [false]);
+    assert.equal(target.value, 10);
+    assert.equal(harness.commits.length, 1);
+});
+
+test("прямая ручная правка во время перехода применяет manualEditPolicy", () => {
+    const target = { value: 0 };
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { value: "continuous" },
+    });
+    const current = snapshot({ owner: target });
+    const desired = snapshot({ owner: { value: 10 } });
+    const harness = createHarness({
+        registry,
+        current,
+        targets: { next: desired },
+        config: { manualEditPolicy: "accept-current" },
+    });
+
+    harness.transition.request("next");
+    harness.transition.update(0.4);
+    assert.equal(harness.transition.notifyManualEdit(), true);
+    assert.equal(harness.transition.runtime.state, "idle");
+    assert.equal(harness.commits.length, 1);
+    assert.equal(harness.commits[0].id, null);
 });
 
 test("cancel policies: rollback восстанавливает source, accept-current пишет один working snapshot", () => {
@@ -425,8 +539,7 @@ test("unsupported retarget не меняет старый transition, а valid r
             first: snapshot({ owner: { value: 10 } }),
             candidate: snapshot({ owner: { value: 20 } }),
             unsupported: snapshot({
-                owner: { value: 20 },
-                missing: { enabled: true },
+                owner: { value: "invalid-continuous-number" },
             }),
         },
         confirm: () => {
@@ -454,6 +567,55 @@ test("unsupported retarget не меняет старый transition, а valid r
 
     harness.transition.update(0.1);
     assert.ok(target.value > beforeValue);
+});
+
+test("working-copy capture guard балансируется на retarget, dispose и prepare failure", () => {
+    const target = { value: 0 };
+    const registry = new RuntimeConfigRegistry();
+    registry.register({
+        id: "owner",
+        storageKey: "owner",
+        target,
+        capabilities: { value: "continuous" },
+    });
+    const guard = [];
+    const harness = createHarness({
+        registry,
+        current: snapshot({ owner: { value: 0 } }),
+        targets: {
+            first: snapshot({ owner: { value: 10 } }),
+            second: snapshot({ owner: { value: 20 } }),
+        },
+        setWorkingCopyCaptureSuspended: (suspended) => guard.push(suspended),
+    });
+
+    assert.equal(harness.transition.request("first").action, "started");
+    assert.deepEqual(guard, [true]);
+    assert.equal(harness.transition.request("second").action, "started");
+    assert.deepEqual(guard, [true, false, true]);
+    harness.transition.dispose();
+    assert.deepEqual(guard, [true, false, true, false]);
+
+    const failingTarget = { value: 0 };
+    const failingRegistry = new RuntimeConfigRegistry();
+    failingRegistry.register({
+        id: "failing-owner",
+        storageKey: "owner",
+        target: failingTarget,
+        capabilities: { value: "continuous" },
+        prepare: () => { throw new Error("prepare guard probe"); },
+    });
+    const failingGuard = [];
+    const failingHarness = createHarness({
+        registry: failingRegistry,
+        current: snapshot({ owner: { value: 0 } }),
+        targets: { next: snapshot({ owner: { value: 1 } }) },
+        setWorkingCopyCaptureSuspended: (suspended) => failingGuard.push(suspended),
+    });
+    assert.equal(failingHarness.transition.request("missing").action, "refused");
+    assert.deepEqual(failingGuard, []);
+    assert.equal(failingHarness.transition.request("next").action, "refused");
+    assert.deepEqual(failingGuard, [true, false]);
 });
 
 test("prepare-owner, который мутировал config и бросил, входит в reverse rollback", () => {

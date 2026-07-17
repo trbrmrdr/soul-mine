@@ -298,8 +298,15 @@ export class BirdPerformanceDetails {
                 source: "source",
             },
         }).on("change", applyPreset);
-        folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird materials" });
+        const enabledBinding = folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает расширенную настройку материалов птицы",
+            sourceBinding: enabledBinding,
+        });
 
         const environmentFolder = folder.addFolder({
             title: "Environment",
@@ -312,8 +319,15 @@ export class BirdPerformanceDetails {
             tooltip: "Reset Environment defaults",
             onReset: resetGroupAndRefresh,
         });
-        environmentFolder.addInput(this.config.environment, "enabled", { label: "env" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder: environmentFolder, model: this.config.environment as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Environment" });
+        const environmentEnabledBinding = environmentFolder.addInput(this.config.environment, "enabled", { label: "env" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder: environmentFolder,
+            model: this.config.environment as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает отражение и освещение окружения в материалах птицы",
+            sourceBinding: environmentEnabledBinding,
+        });
         environmentFolder.addInput(this.config.environment, "intensity", {
             label: "intensity",
             min: 0,
@@ -332,8 +346,15 @@ export class BirdPerformanceDetails {
             tooltip: "Reset Eyes defaults",
             onReset: resetGroupAndRefresh,
         });
-        eyesFolder.addInput(this.config.eyes, "enabled", { label: "eyes" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder: eyesFolder, model: this.config.eyes as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Eyes" });
+        const eyesEnabledBinding = eyesFolder.addInput(this.config.eyes, "enabled", { label: "eyes" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder: eyesFolder,
+            model: this.config.eyes as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает специальные материалы глаз, линз и век птицы",
+            sourceBinding: eyesEnabledBinding,
+        });
         eyesFolder.addInput(this.config.eyes, "lens", { label: "lens" }).on("change", saveAndRefresh);
         eyesFolder.addInput(this.config.eyes, "eyelids", { label: "eyelids" }).on("change", saveAndRefresh);
         eyesFolder.addInput(this.config.eyes, "lensOpacity", {
@@ -381,8 +402,15 @@ export class BirdPerformanceDetails {
             tooltip: "Reset Feathers defaults",
             onReset: resetGroupAndRefresh,
         });
-        feathersFolder.addInput(this.config.feathers, "enabled", { label: "feathers" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder: feathersFolder, model: this.config.feathers as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Feathers" });
+        const feathersEnabledBinding = feathersFolder.addInput(this.config.feathers, "enabled", { label: "feathers" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder: feathersFolder,
+            model: this.config.feathers as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает расширенный шейдинг и карты перьев птицы",
+            sourceBinding: feathersEnabledBinding,
+        });
         feathersFolder.addInput(this.config.feathers, "alphaTest", {
             label: "cutout",
             min: 0.05,
@@ -496,8 +524,15 @@ export class BirdPerformanceDetails {
             tooltip: "Reset Detail Maps defaults",
             onReset: resetGroupAndRefresh,
         });
-        detailMapsFolder.addInput(this.config.detailMaps, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder: detailMapsFolder, model: this.config.detailMaps as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Detail Maps" });
+        const detailMapsEnabledBinding = detailMapsFolder.addInput(this.config.detailMaps, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder: detailMapsFolder,
+            model: this.config.detailMaps as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает дополнительные bump и subsurface-карты птицы",
+            sourceBinding: detailMapsEnabledBinding,
+        });
         detailMapsFolder.addInput(this.config.detailMaps, "bump", { label: "uv1 bump" }).on("change", saveAndRefresh);
         detailMapsFolder.addInput(this.config.detailMaps, "subsur", { label: "uv2 subsur" }).on("change", saveAndRefresh);
         detailMapsFolder.addInput(this.config.detailMaps, "bodyBumpScale", {
@@ -551,8 +586,15 @@ export class BirdPerformanceDetails {
             tooltip: "Reset Beak / Legs defaults",
             onReset: resetGroupAndRefresh,
         });
-        hardPartsFolder.addInput(this.config.hardParts, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder: hardPartsFolder, model: this.config.hardParts as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Beak and Legs" });
+        const hardPartsEnabledBinding = hardPartsFolder.addInput(this.config.hardParts, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({
+            folder: hardPartsFolder,
+            model: this.config.hardParts as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveAndRefresh,
+            tooltip: "Включает отдельную настройку материалов клюва и лап птицы",
+            sourceBinding: hardPartsEnabledBinding,
+        });
         hardPartsFolder.addInput(this.config.hardParts, "debugMap", {
             label: "debug",
             options: {

@@ -69,6 +69,8 @@ Double Jump. После release обычная Character physics продолж�
 - [x] `Terrain Approach` прогнозирует будущее пересечение с surface clearance и
   поворачивает только self-velocity Hero без position correction и без изменения
   её длины; финальный contact по-прежнему решает `ArcadeFlowResponse`.
+- [x] Forecast отделён от guidance: локальный `D` показывает траекторию всегда,
+  а сила разрешена только для ручного быстрого Dive и уступает посадке/Jump/Air Lift.
 
 ## Закрытый этап: перенос импульса на перегибе
 
@@ -117,18 +119,24 @@ Double Jump. После release обычная Character physics продолж�
 
 ## Следующие решения после A/B
 
-1. [ ] Решить, нужен ли базовой `BOUNDARY_ONLY` касательный перенос
+1. [ ] До подключения закрытых островов в прогноз пути ввести общий read-only
+   `FlightPathQuery` с boundary point, normal и velocity; не сводить side/bottom
+   границы острова к `sampleHeightWorld`.
+2. [ ] Постоянную помощь маршрута мира оформить отдельным `Navigation Guidance`,
+   не расширять активацию ручного `Terrain Approach` через AutoMotion.
+
+3. [ ] Решить, нужен ли базовой `BOUNDARY_ONLY` касательный перенос
    gravity/friction из Near Field. Если нужен — добавить его один раз в
    canonical field response до capture-gate, а не в Hero.
-2. [ ] Нормализовать `Capture enter/full speed` относительно canonical Cruise
+4. [ ] Нормализовать `Capture enter/full speed` относительно canonical Cruise
    Speed только после визуальной настройки; текущий crest fix пороги не меняет.
-3. [ ] После стабилизации выбрать судьбу `NEAR_FIELD` и compatibility
+5. [ ] После стабилизации выбрать судьбу `NEAR_FIELD` и compatibility
    `ContactSolver`: оставить диагностическим fallback или удалить вместе с
    legacy migration.
-4. [ ] Расширить тот же response на signed/two-sided field без второго solver-а.
-5. [ ] Подключать будущие air/space/volume fields через `FieldSample` и тот же
+6. [ ] Расширить тот же response на signed/two-sided field без второго solver-а.
+7. [ ] Подключать будущие air/space/volume fields через `FieldSample` и тот же
    pipeline тела.
-6. [ ] Добавить `FieldParticleDebugRenderer` как отдельный render-object,
+8. [ ] Добавить `FieldParticleDebugRenderer` как отдельный render-object,
    читающий готовые physics facts и не пересчитывающий физику.
 
 ## Запрещённые обходы

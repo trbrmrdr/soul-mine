@@ -486,8 +486,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         folder,
         model: config as unknown as Record<string, any>,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.folder,
+        tooltip: "Включает общий runtime World Wind и его потребителей",
         onChange: () => notifyChange("enabled.header"),
+        sourceBinding: enabledBinding,
     });
     addConfigResetButton({
         folder,
@@ -538,13 +539,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     const gustFolder = folder.addFolder({ title: WORLD_WIND_GUI.gust, expanded: false });
     decorateTweakpaneFolder(gustFolder, "#ffd166");
-    addBinding(gustFolder, config.gust, "enabled", { label: "enabled" }, "gust.enabled");
+    const gustEnabledBinding = addBinding(gustFolder, config.gust, "enabled", { label: "enabled" }, "gust.enabled");
     addConfigEnableBinding({
         folder: gustFolder,
         model: config.gust,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.gust,
+        tooltip: "Включает импульсные порывы общего ветра",
         onChange: () => notifyChange("gust.enabled.header"),
+        sourceBinding: gustEnabledBinding,
     });
     addConfigDescriptionList({ folder: gustFolder, expanded: false, items: [...WORLD_WIND_GUST_INFO] });
     addConfigResetButton({
@@ -563,13 +565,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     const noiseFolder = folder.addFolder({ title: WORLD_WIND_GUI.noise, expanded: false });
     decorateTweakpaneFolder(noiseFolder, "#c792ff");
-    addBinding(noiseFolder, config.noise, "enabled", { label: "enabled" }, "noise.enabled");
+    const noiseEnabledBinding = addBinding(noiseFolder, config.noise, "enabled", { label: "enabled" }, "noise.enabled");
     addConfigEnableBinding({
         folder: noiseFolder,
         model: config.noise,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.noise,
+        tooltip: "Включает объёмный шум скорости World Wind",
         onChange: () => notifyChange("noise.enabled.header"),
+        sourceBinding: noiseEnabledBinding,
     });
     addConfigDescriptionList({ folder: noiseFolder, expanded: false, items: [...WORLD_WIND_NOISE_INFO] });
     addConfigResetButton({
@@ -590,13 +593,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     const densityFolder = folder.addFolder({ title: WORLD_WIND_GUI.density, expanded: false });
     decorateTweakpaneFolder(densityFolder, "#70e39a");
-    addBinding(densityFolder, config.density, "enabled", { label: "enabled" }, "density.enabled");
+    const densityEnabledBinding = addBinding(densityFolder, config.density, "enabled", { label: "enabled" }, "density.enabled");
     addConfigEnableBinding({
         folder: densityFolder,
         model: config.density,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.density,
+        tooltip: "Включает пространственное поле плотности ветра",
         onChange: () => notifyChange("density.enabled.header"),
+        sourceBinding: densityEnabledBinding,
     });
     addConfigDescriptionList({ folder: densityFolder, expanded: false, items: [...WORLD_WIND_DENSITY_INFO] });
     addConfigResetButton({
@@ -660,8 +664,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         folder: verticalProfilesFolder,
         model: config.vertical_profiles,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.verticalProfiles,
+        tooltip: "Включает вертикальные профили ветра для земли, воздуха и облаков",
         onChange: () => notifyChange("vertical_profiles.enabled.header"),
+        sourceBinding: verticalProfilesEnabledBinding,
     });
     addConfigDescriptionList({
         folder: verticalProfilesFolder,
@@ -896,8 +901,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         folder: visualizationFolder,
         model: config.visualization,
         key: "enabled",
-        tooltip: WORLD_WIND_GUI.visualization,
+        tooltip: "Создаёт или освобождает частицы визуализации World Wind",
         onChange: () => notifyChange("visualization.enabled.header"),
+        sourceBinding: visualizationEnabledBinding,
     });
     addConfigDescriptionList({ folder: visualizationFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_ROOT_INFO] });
     addConfigResetButton({
@@ -1183,8 +1189,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             folder: regionFolder,
             model: region as unknown as Record<string, any>,
             key: "enabled",
-            tooltip: REGION_TITLES[id],
+            tooltip: `Включает регион ветра «${REGION_TITLES[id]}»`,
             onChange: () => notifyChange(`region_grid.regions.${id}.enabled.header`),
+            sourceBinding: enabled,
         });
         addConfigDescriptionList({
             folder: regionFolder,

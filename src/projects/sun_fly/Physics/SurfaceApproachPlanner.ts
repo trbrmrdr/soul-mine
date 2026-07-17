@@ -10,8 +10,9 @@ export type SurfaceHeightSampler = {
 };
 
 export type SurfaceApproachPlanInput = {
-    enabled: boolean;
-    active: boolean;
+    forecastEnabled: boolean;
+    guidanceEnabled: boolean;
+    guidanceBlockReason: SurfaceApproachBlockReason;
     position: Vector3;
     selfHorizontalVelocity: Vector3;
     relativeHorizontalVelocity: Vector3;
@@ -30,27 +31,58 @@ export type SurfaceApproachPlanInput = {
 export type SurfaceApproachActivationInput = {
     enabled: boolean;
     canGlide: boolean;
-    explicitLanding: boolean;
+    landingAssistActive: boolean;
     grounded: boolean;
     hasFlightImpulse: boolean;
     airLiftActive: boolean;
+    manualDiveHeld: boolean;
     diveHeld: boolean;
     verticalVelocity: number;
+    speed: number;
+    minSpeed: number;
 };
 
-export function shouldPlanSurfaceApproach(input: SurfaceApproachActivationInput) {
-    return input.enabled
-        && input.canGlide
-        && !input.explicitLanding
-        && !input.grounded
-        && !input.hasFlightImpulse
-        && !input.airLiftActive
-        && (input.diveHeld || input.verticalVelocity < -0.01);
+export type SurfaceApproachBlockReason =
+    | "none"
+    | "disabled"
+    | "capability"
+    | "grounded"
+    | "landing"
+    | "flight_impulse"
+    | "air_lift"
+    | "auto_input"
+    | "manual_dive"
+    | "descent"
+    | "speed"
+    | "no_conflict"
+    | "waiting"
+    | "release";
+
+export function getSurfaceApproachBlockReason(
+    input: SurfaceApproachActivationInput,
+): SurfaceApproachBlockReason {
+    if (!input.enabled) return "disabled";
+    if (!input.canGlide) return "capability";
+    if (input.grounded) return "grounded";
+    if (input.landingAssistActive) return "landing";
+    if (input.hasFlightImpulse) return "flight_impulse";
+    if (input.airLiftActive) return "air_lift";
+    if (!input.manualDiveHeld) return input.diveHeld ? "auto_input" : "manual_dive";
+    if (!input.diveHeld) return "manual_dive";
+    if (input.verticalVelocity >= -EPSILON) return "descent";
+    if (input.speed < Math.max(EPSILON, input.minSpeed)) return "speed";
+    return "none";
+}
+
+export function shouldApplySurfaceApproach(input: SurfaceApproachActivationInput) {
+    return getSurfaceApproachBlockReason(input) === "none";
 }
 
 export type SurfaceApproachPlanState = {
-    enabled: boolean;
+    forecastActive: boolean;
+    guidanceEligible: boolean;
     active: boolean;
+    blockReason: SurfaceApproachBlockReason;
     conflict: boolean;
     unavoidable: boolean;
     approachK: number;
@@ -61,6 +93,11 @@ export type SurfaceApproachPlanState = {
     turnRadius: number;
     conflictTime: number;
     pullStartTime: number;
+    horizonTime: number;
+    sampleTimeStep: number;
+    turnTime: number;
+    leadTime: number;
+    requiredCurveStrength: number;
     currentAngle: number;
     targetAngle: number;
     terrainAngle: number;
@@ -83,8 +120,10 @@ const createPointBuffer = () => Array.from(
 
 export function createSurfaceApproachPlanState(): SurfaceApproachPlanState {
     return {
-        enabled: false,
+        forecastActive: false,
+        guidanceEligible: false,
         active: false,
+        blockReason: "disabled",
         conflict: false,
         unavoidable: false,
         approachK: 0,
@@ -95,6 +134,11 @@ export function createSurfaceApproachPlanState(): SurfaceApproachPlanState {
         turnRadius: 0,
         conflictTime: Infinity,
         pullStartTime: Infinity,
+        horizonTime: 0,
+        sampleTimeStep: 0,
+        turnTime: 0,
+        leadTime: 0,
+        requiredCurveStrength: 0,
         currentAngle: 0,
         targetAngle: 0,
         terrainAngle: 0,
@@ -181,8 +225,10 @@ export class SurfaceApproachPlanner {
 
     reset() {
         const state = this.state;
-        state.enabled = false;
+        state.forecastActive = false;
+        state.guidanceEligible = false;
         state.active = false;
+        state.blockReason = "disabled";
         state.conflict = false;
         state.unavoidable = false;
         state.approachK = 0;
@@ -193,6 +239,11 @@ export class SurfaceApproachPlanner {
         state.turnRadius = 0;
         state.conflictTime = Infinity;
         state.pullStartTime = Infinity;
+        state.horizonTime = 0;
+        state.sampleTimeStep = 0;
+        state.turnTime = 0;
+        state.leadTime = 0;
+        state.requiredCurveStrength = 0;
         state.currentAngle = 0;
         state.targetAngle = 0;
         state.terrainAngle = 0;
@@ -202,13 +253,15 @@ export class SurfaceApproachPlanner {
 
     update(input: SurfaceApproachPlanInput) {
         const state = this.state;
-        if (!input.enabled || !input.active) {
+        if (!input.forecastEnabled) {
             this.reset();
-            state.enabled = input.enabled === true;
+            state.blockReason = input.guidanceBlockReason;
             return state;
         }
 
-        state.enabled = true;
+        state.forecastActive = true;
+        state.guidanceEligible = input.guidanceEnabled;
+        state.blockReason = input.guidanceBlockReason;
         const selfHorizontalSpeed = Math.hypot(
             input.selfHorizontalVelocity.x,
             input.selfHorizontalVelocity.z,
@@ -228,8 +281,18 @@ export class SurfaceApproachPlanner {
         state.turnRadius = speed > EPSILON ? speed * speed / curveStrength : 0;
 
         if (speed <= EPSILON) {
-            this._releaseApproach(delta);
-            state.sampleCount = 0;
+            this._stopGuidance();
+            state.sampleCount = 1;
+            state.horizonTime = 0;
+            state.sampleTimeStep = 0;
+            state.freePath[0].copy(input.position);
+            state.plannedPath[0].copy(input.position);
+            const terrainHeight = input.sampler.sampleHeightWorld(input.position);
+            state.terrainPath[0].set(input.position.x, terrainHeight, input.position.z);
+            state.clearancePath[0].set(input.position.x, terrainHeight + clearance, input.position.z);
+            state.minFreeClearance = input.position.y - terrainHeight - clearance;
+            state.minPlannedClearance = state.minFreeClearance;
+            if (state.blockReason === "none") state.blockReason = "speed";
             return state;
         }
 
@@ -247,12 +310,19 @@ export class SurfaceApproachPlanner {
         const stepTime = horizon / Math.max(1, sampleCount - 1);
 
         state.sampleCount = sampleCount;
+        state.horizonTime = horizon;
+        state.sampleTimeStep = stepTime;
         state.conflict = false;
         state.unavoidable = false;
         state.conflictIndex = -1;
         state.pullStartIndex = -1;
         state.conflictTime = Infinity;
         state.pullStartTime = Infinity;
+        state.turnTime = 0;
+        state.leadTime = 0;
+        state.requiredCurveStrength = 0;
+        state.targetAngle = state.currentAngle;
+        state.terrainAngle = 0;
         state.minFreeClearance = Infinity;
         state.minPlannedClearance = Infinity;
 
@@ -286,7 +356,12 @@ export class SurfaceApproachPlanner {
         }
 
         if (!state.conflict) {
-            this._releaseApproach(delta);
+            if (input.guidanceEnabled) {
+                this._releaseGuidance(delta);
+                state.blockReason = state.active ? "release" : "no_conflict";
+            } else {
+                this._stopGuidance();
+            }
             for (let i = 0; i < sampleCount; i++) {
                 state.plannedPath[i].copy(state.freePath[i]);
             }
@@ -332,6 +407,11 @@ export class SurfaceApproachPlanner {
             0.12,
             Math.min(0.7, turnTime * 0.25 + clearance / Math.max(0.1, speed)),
         );
+        state.turnTime = turnTime;
+        state.leadTime = leadTime;
+        state.requiredCurveStrength = state.conflictTime > EPSILON
+            ? turnAngle * speed / state.conflictTime
+            : curveStrength;
         const turnReserve = state.conflictTime - turnTime;
         state.pullStartTime = Math.max(0, turnReserve - leadTime);
         state.pullStartIndex = Math.max(
@@ -340,12 +420,17 @@ export class SurfaceApproachPlanner {
         );
         state.pullStartPoint.copy(state.freePath[state.pullStartIndex]);
 
-        const rawApproachK = 1 - smoothstep01(turnReserve / leadTime);
-        const responseTime = rawApproachK > state.approachK ? 0.055 : 0.22;
-        const blend = 1 - Math.exp(-delta / Math.max(0.001, responseTime));
-        state.approachK += (rawApproachK - state.approachK) * clamp01(blend);
-        if (state.approachK < 0.0001 && rawApproachK <= 0) state.approachK = 0;
-        state.active = state.approachK > 0.0001;
+        if (input.guidanceEnabled) {
+            const rawApproachK = 1 - smoothstep01(turnReserve / leadTime);
+            const responseTime = rawApproachK > state.approachK ? 0.055 : 0.22;
+            const blend = 1 - Math.exp(-delta / Math.max(0.001, responseTime));
+            state.approachK += (rawApproachK - state.approachK) * clamp01(blend);
+            if (state.approachK < 0.0001 && rawApproachK <= 0) state.approachK = 0;
+            state.active = state.approachK > 0.0001;
+            state.blockReason = state.active ? "none" : "waiting";
+        } else {
+            this._stopGuidance();
+        }
 
         this._writeTurnCenter(input.position);
         this._buildPlannedPath(input, stepTime, sampleCount);
@@ -441,20 +526,17 @@ export class SurfaceApproachPlanner {
         }
     }
 
-    private _releaseApproach(delta: number) {
+    private _releaseGuidance(delta: number) {
         const state = this.state;
         const blend = 1 - Math.exp(-Math.max(0, delta) / 0.22);
         state.approachK += (0 - state.approachK) * clamp01(blend);
         if (state.approachK < 0.0001) state.approachK = 0;
         state.active = state.approachK > 0;
-        state.conflict = false;
-        state.unavoidable = false;
-        state.conflictIndex = -1;
-        state.pullStartIndex = -1;
-        state.conflictTime = Infinity;
-        state.pullStartTime = Infinity;
-        state.targetAngle = state.currentAngle;
-        state.terrainAngle = 0;
-        state.turnRadius = state.speed > EPSILON ? state.turnRadius : 0;
+    }
+
+    private _stopGuidance() {
+        const state = this.state;
+        state.approachK = 0;
+        state.active = false;
     }
 }

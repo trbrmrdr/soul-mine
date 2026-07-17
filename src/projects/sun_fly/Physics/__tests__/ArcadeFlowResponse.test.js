@@ -58,6 +58,7 @@ function createConfig() {
             inertia_t: 0.4,
         },
         capture: {
+            enabled: true,
             enter_speed: 1,
             full_speed: 2,
             capture_t: 0.01,
@@ -74,6 +75,7 @@ function createConfig() {
             escape_down_k: 0,
         },
         surface: {
+            enabled: true,
             follow_k: 1,
             follow_t: 0.05,
             follow_acc_max: 20,
@@ -701,6 +703,69 @@ test("CAPTURED_FLOW сохраняет speed capture, support, follow и flow dr
     assert.ok(debug.support_acc > 0);
     assert.ok(velocity.y > -2);
     assert.ok(velocity.x < 3);
+});
+
+test("выключенный Capture оставляет collider без скрытой реакции поля", () => {
+    const config = createConfig();
+    config.capture.enabled = false;
+    const position = new Vector3(0, 0.01, 0);
+    const velocity = new Vector3(3, -0.02, 0);
+    const field = createField({ phi: 0.01, boundaryW: 1 });
+    const response = createNearFieldResponseState();
+    const debug = createArcadeFlowResponseDebugState();
+    debug.capture_w = 1;
+
+    solveArcadeFlowResponse(
+        position,
+        velocity,
+        field,
+        0.1,
+        config,
+        response,
+        debug,
+        velocity.clone(),
+        "CAPTURED_FLOW",
+    );
+
+    assert.equal(debug.capture_w, 0);
+    assert.equal(debug.active, false);
+    assert.equal(debug.support_acc, 0);
+    assert.equal(debug.layer_acc, 0);
+    assert.equal(debug.follow_acc, 0);
+    assert.equal(response.support_w, 0);
+    assert.equal(response.in_contact, true);
+    assert.ok(response.boundary_acc.y > 0);
+    assert.equal(response.grounded, true);
+});
+
+test("выключенный Surface Follow сохраняет Capture, но убирает follow, slope и flow drag", () => {
+    const config = createConfig();
+    config.surface.enabled = false;
+    const position = new Vector3(0, 0.5, 0);
+    const velocity = new Vector3(3, -2, 0);
+    const field = createField({
+        normal: new Vector3(0.4, 0.8, 0).normalize(),
+    });
+    const response = createNearFieldResponseState();
+    const debug = createArcadeFlowResponseDebugState();
+
+    solveArcadeFlowResponse(
+        position,
+        velocity,
+        field,
+        0.1,
+        config,
+        response,
+        debug,
+        velocity.clone(),
+        "CAPTURED_FLOW",
+    );
+
+    assert.ok(debug.capture_w > 0.99);
+    assert.ok(debug.support_acc > 0);
+    assert.equal(debug.follow_acc, 0);
+    assert.equal(debug.slope_acc.lengthSq(), 0);
+    assert.equal(velocity.x, 3);
 });
 
 test("capture smoothing сохраняет тот же elapsed time при substeps", () => {

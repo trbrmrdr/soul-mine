@@ -2,6 +2,7 @@ import type { Pane } from "tweakpane";
 
 export type TweakpanePaneHeaderActionTone = "default" | "active" | "danger" | "success";
 export type TweakpanePaneHeaderActionPlacement = "left" | "right";
+export type TweakpanePaneHeaderActionMarker = "none" | "local";
 
 type DynamicValue<T> = T | (() => T);
 
@@ -20,6 +21,7 @@ export type TweakpanePaneHeaderActionOptions = {
     tone?: DynamicValue<TweakpanePaneHeaderActionTone>;
     pressed?: () => boolean | null;
     pending?: () => boolean;
+    marker?: DynamicValue<TweakpanePaneHeaderActionMarker>;
     placement?: TweakpanePaneHeaderActionPlacement;
     order?: number;
     wide?: boolean;
@@ -131,6 +133,18 @@ function ensureStyle() {
     border-radius: 50%;
     background: #facc15;
     box-shadow: 0 0 0 1px var(--tp-base-background-color, #202020);
+}
+.${BUTTON_CLASS}[data-marker="local"]::before {
+    content: "";
+    position: absolute;
+    bottom: -1px;
+    left: -1px;
+    width: 5px;
+    height: 5px;
+    border-radius: 1px;
+    background: #38bdf8;
+    box-shadow: 0 0 0 1px var(--tp-base-background-color, #202020);
+    transform: rotate(45deg);
 }
 `;
     document.head.appendChild(style);
@@ -253,6 +267,7 @@ export function addTweakpanePaneHeaderAction(
         button.setAttribute("aria-label", tooltip);
         button.dataset.tone = tone;
         button.dataset.pending = options.pending?.() === true ? "true" : "false";
+        button.dataset.marker = options.marker ? readDynamic(options.marker) : "none";
         if (typeof pressed === "boolean") button.setAttribute("aria-pressed", String(pressed));
         else button.removeAttribute("aria-pressed");
         scheduleLayout(state);

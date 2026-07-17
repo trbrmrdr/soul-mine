@@ -25,6 +25,7 @@ import AppInputRouter, {
     AppInputSnapshot,
     AppInputSourceHandle,
 } from "../../../../base/input/AppInputRouter";
+import type { Keyboard, KeyboardKeySnapshot } from "../../../../base/Keyboard";
 
 export const HERO_INPUT_ACTIONS = {
     primary: "sunfly.hero.primary",
@@ -85,6 +86,9 @@ export class BaseHero extends Group {
     private _externalMoveActive = false;
     private _inputRouter: AppInputRouter | null = null;
     private _ownsInputRouter = false;
+    private _releaseInputReset: (() => void) | null = null;
+    private _keyboard: Keyboard | null = null;
+    private _releaseKeyboardInput: (() => void) | null = null;
     private readonly _externalInputSources = new Map<string, AppInputSourceHandle>();
     private _lastRouterPrimaryPressId = 0;
     private _lastRouterDivePressId = 0;
@@ -161,8 +165,12 @@ export class BaseHero extends Group {
         this._lookPointerId = null;
     };
 
-    private readonly _onInputVisibilityChange = () => {
-        if (document.visibilityState !== "visible") this._resetPointerInput();
+    private readonly _resetLegacyInput = () => {
+        this._keys.length = 0;
+        this.hasShift = false;
+        this._dir.set(0, 0, 0);
+        this._dir_s.set(-1, -1, -1);
+        this._resetPointerInput();
     };
 
     private readonly _onContextMenu = (event: Event) => {
@@ -175,11 +183,18 @@ export class BaseHero extends Group {
         super();
     }
 
-    protected initInput(canvas: HTMLElement, camera: PerspectiveCamera, inputRouter: AppInputRouter | null = null) {
+    protected initInput(
+        canvas: HTMLElement,
+        camera: PerspectiveCamera,
+        inputRouter: AppInputRouter | null = null,
+        keyboard: Keyboard | null = null,
+    ) {
         this.canvas = canvas;
         this.camera = camera;
         this._inputRouter = inputRouter ?? new AppInputRouter();
         this._ownsInputRouter = inputRouter == null;
+        this._keyboard = keyboard;
+        this._releaseInputReset = this._inputRouter.subscribeReset(this._resetLegacyInput);
         this.bindInput();
     }
 
@@ -259,33 +274,43 @@ export class BaseHero extends Group {
         if (this._isInputBound) return;
         this._isInputBound = true;
 
-        document.addEventListener("keydown", this.onKeyDown);
-        document.addEventListener("keyup", this.onKeyUp);
+        if (this._keyboard) {
+            this._hydrateKeyboardInput(this._keyboard);
+            this._releaseKeyboardInput = this._keyboard.subscribeInput({
+                onKeyDown: this.onKeyDown,
+                onKeyUp: this.onKeyUp,
+                onReset: this._resetLegacyInput,
+            });
+        } else {
+            document.addEventListener("keydown", this.onKeyDown);
+            document.addEventListener("keyup", this.onKeyUp);
+        }
         document.addEventListener("contextmenu", this._onContextMenu);
 
         window.addEventListener("pointermove", this._onWindowPointerMove);
         window.addEventListener("pointerdown", this._onWindowPointerDown);
         window.addEventListener("pointerup", this._onWindowPointerUp);
         window.addEventListener("pointercancel", this._onWindowPointerCancel);
-        window.addEventListener("blur", this._resetPointerInput);
-        document.addEventListener("visibilitychange", this._onInputVisibilityChange);
     }
 
     protected unbindInput() {
         if (!this._isInputBound) return;
         this._isInputBound = false;
 
-        document.removeEventListener("keydown", this.onKeyDown);
-        document.removeEventListener("keyup", this.onKeyUp);
+        if (this._keyboard) {
+            this._releaseKeyboardInput?.();
+            this._releaseKeyboardInput = null;
+        } else {
+            document.removeEventListener("keydown", this.onKeyDown);
+            document.removeEventListener("keyup", this.onKeyUp);
+        }
         document.removeEventListener("contextmenu", this._onContextMenu);
 
         window.removeEventListener("pointermove", this._onWindowPointerMove);
         window.removeEventListener("pointerdown", this._onWindowPointerDown);
         window.removeEventListener("pointerup", this._onWindowPointerUp);
         window.removeEventListener("pointercancel", this._onWindowPointerCancel);
-        window.removeEventListener("blur", this._resetPointerInput);
-        document.removeEventListener("visibilitychange", this._onInputVisibilityChange);
-        this._resetPointerInput();
+        this._resetLegacyInput();
     }
 
     dispose() {
@@ -293,8 +318,62 @@ export class BaseHero extends Group {
         this.unbindInput();
         this._externalInputSources.forEach((source) => source.dispose());
         this._externalInputSources.clear();
+        this._releaseInputReset?.();
+        this._releaseInputReset = null;
         if (this._ownsInputRouter) this._inputRouter?.dispose();
         this._inputRouter = null;
+        this._keyboard = null;
+    }
+
+    private _hydrateKeyboardInput(keyboard: Keyboard) {
+        const now = Date.now();
+        const left = keyboard.getKeySnapshot("ArrowLeft").held || keyboard.getKeySnapshot("KeyA").held;
+        const right = keyboard.getKeySnapshot("ArrowRight").held || keyboard.getKeySnapshot("KeyD").held;
+        const forward = keyboard.getKeySnapshot("ArrowUp").held || keyboard.getKeySnapshot("KeyW").held;
+        const backward = keyboard.getKeySnapshot("ArrowDown").held || keyboard.getKeySnapshot("KeyS").held;
+        const lift = keyboard.getKeySnapshot("Space");
+        const diveLeft = keyboard.getKeySnapshot("ControlLeft");
+        const diveRight = keyboard.getKeySnapshot("ControlRight");
+        const dive = diveLeft.held || diveRight.held ? (diveLeft.held ? diveLeft : diveRight) : this._newerKey(diveLeft, diveRight);
+        const shiftLeft = keyboard.getKeySnapshot("ShiftLeft");
+        const shiftRight = keyboard.getKeySnapshot("ShiftRight");
+
+        this._dir.x = left === right ? 0 : left ? -1 : 1;
+        this._dir.z = forward === backward ? 0 : forward ? 1 : -1;
+        this._dir.y = lift.held === dive.held ? 0 : lift.held ? 1 : -1;
+        this.hasShift = shiftLeft.held || shiftRight.held;
+        if (this._dir.x !== 0) this._dir_s.x = now;
+        if (this._dir.z !== 0) this._dir_s.z = now;
+
+        // A short press may happen while the project loader is still creating
+        // Hero. Preserve that edge once instead of requiring a second press.
+        if (this._shouldReplayStartupPress(lift, now)) {
+            this._inputPulseState.takeoffPressId += 1;
+            this._inputPulseState.takeoffPressTime = lift.pressedAt;
+            this._inputPulseState.takeoffPressWithShift = lift.shiftKey || this.hasShift;
+        }
+        if (this._shouldReplayStartupPress(dive, now)) {
+            this._inputPulseState.divePressId += 1;
+            this._inputPulseState.divePressTime = dive.pressedAt;
+            this._inputPulseState.divePressWithShift = dive.shiftKey || this.hasShift;
+        }
+
+        const forwardPress = this._newerKey(
+            keyboard.getKeySnapshot("ArrowUp"),
+            keyboard.getKeySnapshot("KeyW"),
+        );
+        if (this._shouldReplayStartupPress(forwardPress, now)) {
+            this._inputPulseState.forwardPressId += 1;
+            this._inputPulseState.forwardPressTime = forwardPress.pressedAt;
+        }
+    }
+
+    private _shouldReplayStartupPress(key: KeyboardKeySnapshot, now: number) {
+        return key.pressId > 0 && (key.held || now - key.pressedAt <= 750);
+    }
+
+    private _newerKey(a: KeyboardKeySnapshot, b: KeyboardKeySnapshot) {
+        return a.pressedAt >= b.pressedAt ? a : b;
     }
 
     protected _disposeObjectTree(obj: Object3D | null, removeFromParent = true) {
@@ -560,8 +639,6 @@ export class BaseHero extends Group {
     };
 
     protected onKeyUp = (event: KeyboardEvent) => {
-        if (this._shouldIgnoreKeyEvent(event.target)) return;
-
         switch (event.code) {
             case "ArrowUp":
             case "KeyW":

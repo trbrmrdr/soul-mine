@@ -83,7 +83,9 @@ test("Grass normalize сохраняет ссылки вложенных Interac
     assert.equal(island.debug_map_enabled, true);
     assert.equal(island.radius, 12.5);
     assert.equal(islandChannels.passable, false);
-    assert.equal(interaction.atlas_update_mode, "full_atlas");
+    assert.equal(interaction.atlas_update_mode, "dirty_chunks");
+    assert.equal("mode" in interaction, false);
+    assert.equal("auto_actor" in interaction, false);
 });
 
 test("Grass normalize сохраняет A/B режим Dirty Chunks", () => {
@@ -93,6 +95,24 @@ test("Grass normalize сохраняет A/B режим Dirty Chunks", () => {
     const normalized = normalizeGrassConfig(config);
 
     assert.equal(normalized.tree.interaction.atlas_update_mode, "dirty_chunks");
+});
+
+test("legacy Grass speed и pulse threshold мигрируют в canonical intervals", () => {
+    const config = createGrassConfigDefaults();
+    delete config.tree.interaction.speed_range;
+    config.tree.interaction.speed_start = 0.35;
+    config.tree.interaction.speed_end = 2.4;
+    delete config.tree.interaction.pulse.pressure_range;
+    config.tree.interaction.pulse.threshold = 0.17;
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.deepEqual(normalized.tree.interaction.speed_range, { min: 0.35, max: 2.4 });
+    assert.equal(normalized.tree.interaction.pulse.pressure_range.min, 0.17);
+    assert.ok(Math.abs(normalized.tree.interaction.pulse.pressure_range.max - 0.29) < 1e-9);
+    assert.equal("speed_start" in normalized.tree.interaction, false);
+    assert.equal("speed_end" in normalized.tree.interaction, false);
+    assert.equal("threshold" in normalized.tree.interaction.pulse, false);
 });
 
 test("Grass Island Surface ограничивает отдельный budget", () => {

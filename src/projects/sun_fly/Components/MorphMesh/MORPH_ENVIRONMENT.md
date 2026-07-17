@@ -94,6 +94,11 @@ GUI намеренно разделён по ответственности, н�
   MorphMesh сохраняет и восстанавливает прежнее состояние `renderer.shadowMap`.
   Поверхность и opt-in scatter подключены к теням; у scatter cast shadows имеет
   отдельный выключенный по умолчанию флаг.
+- Обычный depth-only proxy поверхности и её `customDepthMaterial` используют
+  собственные depth shader/uniform wrappers. Они не разделяют физические
+  light/shadow uniforms с цветным материалом: при включении `World Shadows` или
+  live-смене Project Save depth-pass не должен запрашивать ещё не заполненный
+  `directionalLightShadows` и останавливать первый кадр.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
 `schema_version: 6`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 

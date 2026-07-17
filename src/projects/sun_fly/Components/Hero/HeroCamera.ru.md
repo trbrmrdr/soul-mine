@@ -73,9 +73,10 @@ offset-ами, collision и debug. Размер модели получает ч
 телепорте, явной смене runtime-mode или загрузке профиля, которая действительно
 меняет логический anchor.
 
-Procedural Pose `Forward` и `Pitch` изменяют только transform визуальной модели.
-Они не добавляются в `posHero`, camera socket, Focus Spring или Operator Spring:
-иначе камера начинает догонять собственную анимацию и создаёт микрорывки.
+Procedural Pose `Heading & Bank` и `Vertical speed → Pitch` изменяют только
+transform визуальной модели. Они не добавляются в `posHero`, camera socket,
+Focus Spring или Operator Spring: иначе камера начинает догонять собственную
+анимацию и создаёт микрорывки.
 
 `HeroCamera` активируется синхронно в `Hero.init`. Для нового или разреженного
 save `Camera.enable=true`; сохранённое явное значение пользователя сохраняется.
@@ -245,6 +246,10 @@ pipeline и при bypass синхронизирует их state со вход�
 - External включает Ride от внешнего поля;
 - одинаковый offset применяется к operator и focus;
 - выключенные оба канала немедленно сбрасывают общий offset и velocity/state.
+- каналы взаимоисключающие: подтверждённые Dive или естественный Fall имеют
+  приоритет над остаточным Lift, а завершившийся подъём не удерживается одним
+  visual release-сигналом; Return включается только когда нового активного
+  вертикального состояния нет.
 
 Один input-intent не двигает камеру: например, заблокированный поверхностью
 `Ctrl` без фактического снижения персонажа не опускает камеру.
@@ -264,6 +269,19 @@ Collision выполняется после Operator Spring. `collision.strategy
 Operator Spring. Пользовательский `radius_min` ограничивает zoom, но не мешает
 collision временно сократить плечо. Actor Exclusion остаётся жёсткой границей
 camera endpoint и не позволяет safety-точке войти в измеренный объём модели.
+
+Для `RIDER_HYBRID` raw endpoint ниже heightfield считается причиной collision,
+а не готовой точкой после вертикального clamp. Solver сначала ищет lift с той
+же длиной плеча, затем pull-in; итоговый endpoint обязан оставаться не ниже
+`surface height + collision margin`. Поэтому восстановление не компенсирует
+сначала подземную глубину, а затем дополнительный подъём Hybrid.
+
+Полный `raySamples` применяется к direct-проверке и финальной проверке найденной
+точки. Внутренний поиск lift/pull использует ограниченную coarse-сетку и не
+вычисляет normal для каждой точки луча; если coarse-поиск пропустил тонкое
+препятствие, выполняется bounded full-resolution fallback. Это сохраняет safety,
+но не позволяет первому constrained-кадру у земли заблокировать input длинным
+синхронным перебором.
 
 Collision не переписывает `yaw`, `pitch`, `radius`, focus spring, operator
 spring, transform или физику персонажа. Финальная ground/Actor Exclusion

@@ -1,8 +1,10 @@
 import { options } from "../options";
-import { WorldField } from "../Components/WorldField/WorldField";
+import type { WorldField } from "../Components/WorldField/WorldField";
 
 export type FieldDebugConfig = {
-    enable: boolean;
+    chunk_enable: boolean;
+    surface_enable: boolean;
+    vectors_enable: boolean;
     focus_enable: boolean;
     focus_layer: boolean;
     focus_vectors: boolean;
@@ -48,7 +50,9 @@ export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConf
         Math.floor(Number(morphSurfaceStored?.surface?.centerResolution) || Number(worldField.chunkConfig.chunkResolution) || 32),
     );
     return normalizeFieldDebugConfig(worldField, {
-        enable: false,
+        chunk_enable: false,
+        surface_enable: false,
+        vectors_enable: false,
         focus_enable: false,
         focus_layer: true,
         focus_vectors: true,
@@ -98,10 +102,19 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
     const legacyCubeResolution = Number.isFinite(Number(stored.cube_resolution))
         ? Number(stored.cube_resolution)
         : 4;
+    const hasLegacyMaster = typeof stored.enable === "boolean";
+    const legacyMasterEnabled = stored.enable === true;
+    const readDebugGroup = (key: string, legacyDefault: boolean) => {
+        if (hasLegacyMaster && !legacyMasterEnabled) return false;
+        if (typeof stored[key] === "boolean") return stored[key] === true;
+        return legacyMasterEnabled && legacyDefault;
+    };
 
     return normalizeFieldDebugConfig(worldField, {
-        enable: stored.enable === true,
-        focus_enable: stored.focus_enable === true,
+        chunk_enable: readDebugGroup("chunk_enable", true),
+        surface_enable: readDebugGroup("surface_enable", true),
+        vectors_enable: readDebugGroup("vectors_enable", true),
+        focus_enable: readDebugGroup("focus_enable", false),
         focus_layer: stored.focus_layer !== false,
         focus_vectors: stored.focus_vectors !== false,
         focus_hero_vectors: stored.focus_hero_vectors !== false,
@@ -178,7 +191,9 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
 }
 
 export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldDebugConfig): FieldDebugConfig {
-    source.enable = source.enable === true;
+    source.chunk_enable = source.chunk_enable === true;
+    source.surface_enable = source.surface_enable === true;
+    source.vectors_enable = source.vectors_enable === true;
     source.focus_enable = source.focus_enable === true;
     source.focus_layer = source.focus_layer !== false;
     source.focus_vectors = source.focus_vectors !== false;

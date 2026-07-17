@@ -38,8 +38,9 @@
 - `../../base/input/INPUT_CONTROLS_RULES.ru.md` - общий контракт Keyboard/Touch/XR router, единого игрового HUD и переиспользуемого touch-интерфейса.
 - `PHYSICS_FIELD_ARCHITECTURE.md` - поле, near-field response, debug/render поля.
 - `PHYSICS_FIELD_TASKS.md` - живой чеклист physics/debug задач.
-- `GRASS_TRAIL_RULES.md` - правила trail/history слоя травы.
-- `Components/Grass/GRASS_ROOT_DISTRIBUTION_RULES.md` - production roots, Density/Ground masks, Wind Glow и Pressure Pulse / Island Spread.
+- `GRASS_TRAIL_RULES.md` - contact producer, trail/history, timings, bend и seed-контракт травы.
+- `Components/Grass/GRASS_ROOT_DISTRIBUTION_RULES.md` - production roots, Density/Ground masks, LOD и streaming.
+- `Components/Grass/GRASS_RENDER_EFFECTS_RULES.md` - Blade Renderer, Outline, Grass Wind и порядок цветовых надстроек.
 - `WORLD_VISUAL_LAB_RULES.md` - короткие правила экспериментального visual lab.
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
@@ -62,6 +63,7 @@
 - Главный runtime должен оставаться модульным: каждый слой можно выключить или перенести в другой проект.
 - Мир основан на едином `WorldField`: поверхность, герой, трава, частицы, деревья и debug должны читать общий источник.
 - В режиме `WORLD_SCROLL` двигается мир относительно героя, а не каждый слой по собственной схеме.
+- Канонические группы движения расположены на верхнем уровне в порядке `Space Field → Travel Mode → Hero`: Travel Mode стыкует мир и персонажа, но не создаёт второй config или физику.
 - Поверхность является частным случаем поля, а не отдельной физикой.
 - Контакт героя с землёй должен сходиться к near-field response, а не к отдельному solver-режиму.
 - Debug должен показывать реальные данные системы, а не удобную альтернативную картинку.
@@ -76,7 +78,7 @@
 
 ## GUI, config и Tweakpane
 
-- SunFly перечисляет два активных top-level варианта из `saves`: `last.json` является default, `variant.json` — второй вариант; legacy `new.json` сохранён, но явно не входит в активный каталог. `hero_spirit_config_v5` удаляется единым prepare при Load и Export.
+- SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order: сейчас `01 = last.json` (default), `02 = variant.03.json`, `03 = variant.json`. Вложенный `archive` не входит в активный каталог. `hero_spirit_config_v5` является полноценным runtime owner Project Save; если ключ отсутствует в старом варианте, prepare подставляет `createHeroSpiritConfig()`. Выбор `01/02/03` всегда применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
 
 - Общие `Loader & transitions`, source/reload control и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. В multisite loader/scene transition использует глобальный `SITE` config launcher, а `presetTransition` остаётся project config. Собственные или корневые копии запрещены.
 - Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — source-state, `FPS` и `↺`. Standalone показывает `AUTO/LOCKED`, multisite отдельно показывает `SITE LIVE` и `JS BUNDLE` с `APPLY/HOLD`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.

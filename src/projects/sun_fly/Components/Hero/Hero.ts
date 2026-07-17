@@ -60,8 +60,15 @@ import AppInputRouter from "../../../../base/input/AppInputRouter";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import TouchControls from "../../../../base/input/TouchControls";
 import type TouchControlsSettings from "../../../../base/input/TouchControlsConfig";
+import type { Keyboard } from "../../../../base/Keyboard";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
+
+export type HeroGuiLayout = {
+    spaceFieldFolder?: FolderApi;
+    travelModeFolder?: FolderApi;
+    onResetTravel?: () => void;
+};
 
 const HERO_FLIGHT_CONTROL_MODES: readonly HeroFlightControlMode[] = [
     "CAMERA_LEVEL",
@@ -143,11 +150,12 @@ export class Hero extends BaseHero {
         canvas: HTMLElement,
         camera: PerspectiveCamera,
         inputRouter: AppInputRouter | null = null,
+        keyboard: Keyboard | null = null,
         gameHud: GameHudRoot | null = null,
         touchControlsSettings: TouchControlsSettings | null = null,
     ) {
         this.parent = group;
-        this.initInput(canvas, camera, inputRouter);
+        this.initInput(canvas, camera, inputRouter, keyboard);
         if (gameHud && inputRouter) {
             this._heroMotionHud = new HeroMotionHud(gameHud);
             this._touchControls = new TouchControls({
@@ -460,7 +468,15 @@ export class Hero extends BaseHero {
         return this._isLightDebugExpanded();
     }
 
-    initGUI() {
+    initGUI(layout: HeroGuiLayout = {}) {
+        const spaceFieldFolder = layout.spaceFieldFolder ?? options.gui.addFolder({
+            title: "Space Field",
+            expanded: false,
+        });
+        const worldModeFolder = layout.travelModeFolder ?? options.gui.addFolder({
+            title: "Travel Mode",
+            expanded: false,
+        });
         Hero.guiFolder = options.gui.addFolder({
             title: "Hero",
             expanded: false
@@ -520,14 +536,6 @@ export class Hero extends BaseHero {
             title: "Character motion",
             expanded: false,
         });
-        const worldModeFolder = Hero.guiFolder.addFolder({
-            title: "Travel Mode",
-            expanded: false,
-        });
-        const spaceFieldFolder = options.gui.addFolder({
-            title: "Space field",
-            expanded: false,
-        });
         const motionGui = this._heroMotion.initGUI(
             Hero.guiFolder,
             worldModeFolder,
@@ -538,6 +546,11 @@ export class Hero extends BaseHero {
         this._legacyContactOffsetBinding = motionGui.interactionOffsetBinding;
         this._syncLegacyContactOffsetAvailability();
         this.initCharacterMotionGUI(motionGui);
+        if (layout.onResetTravel) {
+            worldModeFolder.addButton({
+                title: "Reset position (Сбросить позицию)",
+            }).on("click", layout.onResetTravel);
+        }
         this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
@@ -551,13 +564,14 @@ export class Hero extends BaseHero {
             this._initLight();
         };
         const lightEnabledBinding = this._lightFolder.addInput(this.light_param, 'enable').on('change', onLightChange);
-        addConfigEnableBinding({
-            folder: this._lightFolder,
-            model: this.light_param as unknown as Record<string, any>,
-            key: "enable",
-            onChange: onLightChange,
-            tooltip: "Local Light legacy",
-        });
+		addConfigEnableBinding({
+			folder: this._lightFolder,
+			model: this.light_param as unknown as Record<string, any>,
+			key: "enable",
+			onChange: onLightChange,
+			tooltip: "Включает legacy-источник света, привязанный к Hero",
+			sourceBinding: lightEnabledBinding,
+		});
         this._disposeLightQuickControlTarget?.();
         this._disposeLightQuickControlTarget = registerSunFlyQuickControlTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.heroLocalLight,
@@ -1092,10 +1106,17 @@ export class Hero extends BaseHero {
     }
 
     applyRuntimeCameraConfig() {
-        this._heroCamera.refresh({
-            save: false,
+        this._heroCamera.applyRuntimeConfig({
             resetCollision: false,
         });
+    }
+
+    applyRuntimeMotionConfig() {
+        this._heroMotion.applyRuntimeConfig();
+    }
+
+    applyRuntimeAutoMotionConfig() {
+        this._heroAutoMotion.applyRuntimeConfig();
     }
 
     syncRuntimeCameraOrbitConfig() {
@@ -1140,10 +1161,11 @@ export class Hero extends BaseHero {
         this._syncHeroCameraRemoteControl();
 
         const manualInputDir = this.getFrameInputDir();
+        const manualHasShift = this.getFrameHasShift();
         const autoMotionFrame = this._heroAutoMotion.update({
             delta,
             manualInputDir,
-            manualHasShift: this.getFrameHasShift(),
+            manualHasShift,
             heroMotionConfig: this.confHero,
             heightAboveSurface: this._heroMotion.getAnimationRuntime().height,
         });
@@ -1152,13 +1174,20 @@ export class Hero extends BaseHero {
         }
 
         const inputDir = autoMotionFrame.active ? autoMotionFrame.inputDir : manualInputDir;
-        const hasShift = autoMotionFrame.active ? autoMotionFrame.hasShift : this.getFrameHasShift();
+        const hasShift = autoMotionFrame.active ? autoMotionFrame.hasShift : manualHasShift;
+        const manualInputActive = manualInputDir.lengthSq() > 0.0000001;
+        const manualInputApplied = !autoMotionFrame.active || this._heroAutoMotion.conf.mix_manual === true;
+        const inputSource = autoMotionFrame.active
+            ? manualInputApplied && manualInputActive ? "MIXED" : "AUTO"
+            : manualInputActive ? "MANUAL" : "NONE";
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
             morphMesh,
             controlFrame: this._getFlightControlFrame(),
             delta,
             inputDir,
+            manualDiveHeld: manualInputApplied && manualInputDir.y < -0.001,
+            inputSource,
             hasShift,
             inputPulse: this.getInputPulseState(),
         });
@@ -1186,7 +1215,6 @@ export class Hero extends BaseHero {
         this._heroModel.setMotionYaw(modelPose.yaw);
         this._heroModel.setMotionBank(modelPose.bank);
         this._heroModel.setMotionPitch(modelPose.pitch);
-        this._heroModel.setMotionForwardOffset(modelPose.forwardOffset);
         this._syncCameraActorBounds();
 
         const focus = this._getFocusPoint();

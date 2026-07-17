@@ -650,6 +650,18 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             ? interactionPulseIsland.debug_channels
             : { ...nextInteraction.pulse.island.debug_channels }
     );
+    const interactionSpeedRange = (
+        interaction.speed_range && typeof interaction.speed_range === "object"
+            ? interaction.speed_range
+            : { ...nextInteraction.speed_range }
+    );
+    const interactionPulsePressureRange = (
+        interactionPulse.pressure_range && typeof interactionPulse.pressure_range === "object"
+            ? interactionPulse.pressure_range
+            : { ...nextInteraction.pulse.pressure_range }
+    );
+    Object.assign(interactionSpeedRange, nextInteraction.speed_range);
+    Object.assign(interactionPulsePressureRange, nextInteraction.pulse.pressure_range);
     Object.assign(interactionApplication, nextInteraction.application);
     Object.assign(interactionPreview, nextInteraction.preview);
     Object.assign(interactionPulseDebugChannels, nextInteraction.pulse.debug_channels);
@@ -657,12 +669,22 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     Object.assign(interactionPulseIsland, nextInteraction.pulse.island);
     interactionPulseIsland.debug_channels = interactionPulseIslandDebugChannels;
     Object.assign(interactionPulse, nextInteraction.pulse);
+    interactionPulse.pressure_range = interactionPulsePressureRange;
     interactionPulse.debug_channels = interactionPulseDebugChannels;
     interactionPulse.island = interactionPulseIsland;
     Object.assign(interaction, nextInteraction);
+    interaction.speed_range = interactionSpeedRange;
     interaction.pulse = interactionPulse;
     interaction.application = interactionApplication;
     interaction.preview = interactionPreview;
+    delete (interaction as Record<string, unknown>).mode;
+    delete (interaction as Record<string, unknown>).auto_actor;
+    delete (interaction as Record<string, unknown>).autoActor;
+    delete (interaction as Record<string, unknown>).speed_start;
+    delete (interaction as Record<string, unknown>).speed_end;
+    delete (interaction as Record<string, unknown>).speedStart;
+    delete (interaction as Record<string, unknown>).speedEnd;
+    delete (interactionPulse as unknown as Record<string, unknown>).threshold;
     tree.interaction = interaction;
 
     return {

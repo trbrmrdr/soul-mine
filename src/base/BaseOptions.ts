@@ -11,12 +11,16 @@ import {
     registerTweakpanePane,
     unregisterTweakpanePane,
 } from "./tweakpane/TweakpaneTools";
-import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
+import ProjectSettingsManager, {
+    type ProjectSaveSlotStatesListener,
+    type ProjectSettingsHost,
+} from "./settings/ProjectSettingsManager";
 import type {
     ProjectSaveCatalog,
     ProjectSaveSnapshot,
     ProjectSaveSnapshotPrepare,
 } from "./settings/ProjectSaveCatalog";
+import { isProjectSaveServiceKey } from "./settings/ProjectSaveCatalog";
 import inputExclusionRegistry from "./input/InputExclusionRegistry";
 import {
     normalizeTouchControlsConfig,
@@ -45,6 +49,8 @@ export default class BaseOptions {
     static projectSaveDirectoryPath: string | null = null;
     static projectSaveSnapshotPrepare: ProjectSaveSnapshotPrepare | null = null;
     static projectStorageNamespaces: string[] = [];
+    static _projectSaveWorkingCopyCaptureEnabled = false;
+    static _projectSaveWorkingCopyCaptureSuspendDepth = 0;
 
     static hasDebug = false
     static hasLocal = location.host.includes("localhost")
@@ -273,10 +279,6 @@ export default class BaseOptions {
         return ProjectSettingsManager.restoreProjectDefaults(this.getProjectSettingsHost());
     }
 
-    static loadProjectSave(saveId: string) {
-        return ProjectSettingsManager.loadProjectSave(this.getProjectSettingsHost(), saveId);
-    }
-
     static getProjectSaveSnapshot(saveId: string) {
         return ProjectSettingsManager.getProjectSaveSnapshot(this.getProjectSettingsHost(), saveId);
     }
@@ -293,11 +295,37 @@ export default class BaseOptions {
         return ProjectSettingsManager.getAppliedProjectSaveId(this.getProjectSettingsHost());
     }
 
+    static captureAppliedProjectSaveWorkingCopy() {
+        if (this._projectSaveWorkingCopyCaptureSuspendDepth > 0) return false;
+        return ProjectSettingsManager.captureAppliedProjectSaveWorkingCopy(
+            this.getProjectSettingsHost(),
+        );
+    }
+
+    static setProjectSaveWorkingCopyCaptureSuspended(suspended: boolean) {
+        this._projectSaveWorkingCopyCaptureSuspendDepth = suspended
+            ? this._projectSaveWorkingCopyCaptureSuspendDepth + 1
+            : Math.max(0, this._projectSaveWorkingCopyCaptureSuspendDepth - 1);
+    }
+
+    static getProjectSaveSlotStates() {
+        return ProjectSettingsManager.getProjectSaveSlotStates(this.getProjectSettingsHost());
+    }
+
+    static subscribeProjectSaveSlotStates(listener: ProjectSaveSlotStatesListener) {
+        return ProjectSettingsManager.subscribeProjectSaveSlotStates(
+            this.getProjectSettingsHost(),
+            listener,
+        );
+    }
+
     static deleteSiteData() {
         return ProjectSettingsManager.deleteSiteData();
     }
 
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
+        this._projectSaveWorkingCopyCaptureEnabled = false;
+        this._projectSaveWorkingCopyCaptureSuspendDepth = 0;
         this.disposeGui();
         ProjectSettingsManager.registerNamespaces(this.getProjectStorageNamespaces());
         const hasProjectStorage = this.Get("base", null) != null;
@@ -359,6 +387,15 @@ export default class BaseOptions {
             // setDebugMode();
         } else {
             this.setDebugMode(false, true);
+        }
+        this._projectSaveWorkingCopyCaptureEnabled = true;
+        try {
+            ProjectSettingsManager.captureAppliedProjectSaveWorkingCopy(
+                this.getProjectSettingsHost(),
+                { assumeClean: shouldResetProject },
+            );
+        } catch (error) {
+            console.warn("[ProjectSettings] Cannot initialize Project Save working copy", error);
         }
         return this;
     }
@@ -491,7 +528,16 @@ export default class BaseOptions {
     }
 
     static Set(key, val: any, global = false) {
-        return SS.Set(key, val, global ? null : this.getStorageMainKey(key))
+        const result = SS.Set(key, val, global ? null : this.getStorageMainKey(key));
+        if (
+            !global
+            && this._projectSaveWorkingCopyCaptureEnabled
+            && this._projectSaveWorkingCopyCaptureSuspendDepth === 0
+            && !isProjectSaveServiceKey(String(key || ""))
+        ) {
+            ProjectSettingsManager.notifyProjectSaveStorageMutation(this.getProjectSettingsHost());
+        }
+        return result;
     }
     static Get(key, val: any, global = false) {
         return SS.Get(key, val, global ? null : this.getStorageMainKey(key))
@@ -501,6 +547,12 @@ export default class BaseOptions {
     }
     static writeLocalStorage(data) {
         SS.writeLocalStorage(data, this.mainKey);
+        if (
+            this._projectSaveWorkingCopyCaptureEnabled
+            && this._projectSaveWorkingCopyCaptureSuspendDepth === 0
+        ) {
+            ProjectSettingsManager.notifyProjectSaveStorageMutation(this.getProjectSettingsHost());
+        }
     }
     static getSaves() {
         return ProjectSettingsManager.getCurrentProjectSaveSnapshot(this.getProjectSettingsHost());

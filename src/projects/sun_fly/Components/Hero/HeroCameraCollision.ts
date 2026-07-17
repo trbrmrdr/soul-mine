@@ -12,6 +12,9 @@ import type {
     HeroCameraConfig,
 } from "./HeroCameraConfig";
 
+const HYBRID_SEARCH_SAMPLE_LIMIT = 8;
+const HYBRID_SEARCH_ITERATION_LIMIT = 8;
+
 export function getActiveHeroCameraCollisionStrategy(
     enabled: boolean,
     strategy: HeroCameraCollisionStrategy,
@@ -78,6 +81,7 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpRayLiftTest = new Vector3();
     private readonly _tmpHybridCandidate = new Vector3();
     private readonly _tmpHybridTest = new Vector3();
+    private readonly _tmpHybridFullSafe = new Vector3();
     private readonly _tmpHybridDirection = new Vector3();
     private readonly _tmpActorDelta = new Vector3();
     // Скратч короткоживущий: полностью потребляется до любого вложенного вызова
@@ -115,7 +119,6 @@ export class HeroCameraCollisionSolver {
         drag_k: 0,
         friction_k: 0,
     };
-    private readonly _surfaceBoundary = createSurfaceBoundarySample();
     private readonly _rayBoundary = createSurfaceBoundarySample();
 
     constructor(
@@ -238,11 +241,11 @@ export class HeroCameraCollisionSolver {
     }
 
     getGroundMinY(mesh: MorphMesh, cameraPos: Vector3) {
-        return this._sampleBoundary(mesh, cameraPos, this._surfaceBoundary).margin_y;
+        return mesh.worldField.sampleHeightWorld(cameraPos) + this.getCollisionMargin();
     }
 
     getSurfaceY(mesh: MorphMesh, cameraPos: Vector3) {
-        return this._sampleBoundary(mesh, cameraPos, this._surfaceBoundary).field.boundary_point.y;
+        return mesh.worldField.sampleHeightWorld(cameraPos);
     }
 
     getCollisionMargin() {
@@ -367,14 +370,14 @@ export class HeroCameraCollisionSolver {
         actorRadiusXZ: number,
         actorRadiusY: number,
     ) {
-        let groundClamp = false;
-        if (this._conf.collision.surface_enable) {
-            const minY = this.getGroundMinY(mesh, candidate);
-            if (candidate.y < minY) {
-                candidate.y = minY;
-                groundClamp = true;
-            }
-        }
+        // Подземный endpoint является причиной collision, а не готовой
+        // позицией камеры. Если здесь вертикально clamp-ить raw candidate,
+        // Hybrid может принять его как safe и на следующем кадре снова начать
+        // расчёт из точки под землёй. Это переключает constrained/free и даёт
+        // дрожание. Оставляем candidate на исходном плече: следующая стадия
+        // найдёт lift с сохранённым radius либо безопасный pull-in.
+        let groundClamp = this._conf.collision.surface_enable
+            && !this._isHybridEndpointSafe(mesh, candidate);
         const actorConstrained = this._projectActorExclusion(
             candidate,
             actorCenter,
@@ -382,11 +385,7 @@ export class HeroCameraCollisionSolver {
             actorRadiusY,
         );
         if (this._conf.collision.surface_enable) {
-            const minY = this.getGroundMinY(mesh, candidate);
-            if (candidate.y < minY) {
-                candidate.y = minY;
-                groundClamp = true;
-            }
+            groundClamp = !this._isHybridEndpointSafe(mesh, candidate) || groundClamp;
         }
         return { groundClamp, actorConstrained };
     }
@@ -416,7 +415,9 @@ export class HeroCameraCollisionSolver {
         const highPitch = this._confConst.pitchMax;
         if (highPitch <= startPitch + 0.000001) return false;
 
-        const isSafeAtPitch = (pitch: number, target: Vector3) => {
+        const fullRaySamples = this._getConfiguredRaySamples();
+        const searchRaySamples = Math.min(fullRaySamples, HYBRID_SEARCH_SAMPLE_LIMIT);
+        const isSafeAtPitch = (pitch: number, target: Vector3, raySamples: number) => {
             this.calcOrbitCameraPos(orbitFocus, pitch, yaw, radius, target);
             this._prepareHybridCandidate(
                 mesh,
@@ -427,21 +428,37 @@ export class HeroCameraCollisionSolver {
                 actorRadiusY,
             );
             return this._isHybridEndpointSafe(mesh, target)
-                && (!this._conf.collision.ray_enable || !this._findRayBlock(mesh, visibilityFocus, target, false));
+                && (!this._conf.collision.ray_enable
+                    || !this._findRayBlock(mesh, visibilityFocus, target, false, raySamples));
         };
 
-        if (!isSafeAtPitch(highPitch, out)) return false;
+        // The highest pitch is the guaranteed full-resolution fallback. The
+        // internal search can then use a bounded probe budget without ever
+        // returning a point that skipped a thin obstacle.
+        if (!isSafeAtPitch(highPitch, out, fullRaySamples)) return false;
+        this._tmpHybridFullSafe.copy(out);
 
         let low = startPitch;
         let high = highPitch;
-        for (let i = 0; i < this._confConst.collisionSolveIterations; i++) {
+        const iterations = Math.min(
+            this._confConst.collisionSolveIterations,
+            HYBRID_SEARCH_ITERATION_LIMIT,
+        );
+        for (let i = 0; i < iterations; i++) {
             const mid = (low + high) * 0.5;
-            if (isSafeAtPitch(mid, this._tmpHybridTest)) {
+            if (isSafeAtPitch(mid, this._tmpHybridTest, searchRaySamples)) {
                 high = mid;
                 out.copy(this._tmpHybridTest);
             } else {
                 low = mid;
             }
+        }
+
+        if (
+            this._conf.collision.ray_enable
+            && this._findRayBlock(mesh, visibilityFocus, out, false, fullRaySamples)
+        ) {
+            out.copy(this._tmpHybridFullSafe);
         }
         return true;
     }
@@ -456,6 +473,62 @@ export class HeroCameraCollisionSolver {
         actorRadiusY: number,
         out: Vector3,
     ) {
+        const fullRaySamples = this._getConfiguredRaySamples();
+        const searchRaySamples = Math.min(fullRaySamples, HYBRID_SEARCH_SAMPLE_LIMIT);
+        const iterations = Math.min(
+            this._confConst.collisionSolveIterations,
+            HYBRID_SEARCH_ITERATION_LIMIT,
+        );
+        const found = this._searchHybridPullTarget(
+            mesh,
+            orbitFocus,
+            visibilityFocus,
+            desiredCameraPos,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+            searchRaySamples,
+            HYBRID_SEARCH_SAMPLE_LIMIT,
+            iterations,
+            out,
+        );
+        if (!found) return false;
+
+        const fullRayBlocked = this._conf.collision.ray_enable
+            && !!this._findRayBlock(mesh, visibilityFocus, out, false, fullRaySamples);
+        if (!fullRayBlocked && this._isHybridEndpointSafe(mesh, out)) return true;
+
+        // Rare fallback for a thin obstacle missed by the coarse search. It
+        // still has a bounded number of radius probes, but every probe uses
+        // the user's full ray resolution.
+        return this._searchHybridPullTarget(
+            mesh,
+            orbitFocus,
+            visibilityFocus,
+            desiredCameraPos,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+            fullRaySamples,
+            HYBRID_SEARCH_SAMPLE_LIMIT,
+            iterations,
+            out,
+        );
+    }
+
+    private _searchHybridPullTarget(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        visibilityFocus: Vector3,
+        desiredCameraPos: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+        raySamples: number,
+        steps: number,
+        iterations: number,
+        out: Vector3,
+    ) {
         const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
         const desiredRadius = toCamera.length();
         if (desiredRadius <= 0.000001) return false;
@@ -465,11 +538,11 @@ export class HeroCameraCollisionSolver {
         // имеет право стать короче, пока camera endpoint остаётся снаружи
         // Actor Exclusion. Иначе RIDER_HYBRID не может обойти препятствие рядом
         // с героем и ошибочно переходит в fallback.
-        const steps = Math.max(8, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
         let lastBlockedRadius = desiredRadius;
 
-        for (let i = 1; i <= steps; i++) {
-            const radius = desiredRadius * (1 - i / steps);
+        const safeSteps = Math.max(2, Math.round(steps));
+        for (let i = 1; i <= safeSteps; i++) {
+            const radius = desiredRadius * (1 - i / safeSteps);
             if (!this._isHybridPullRadiusSafe(
                 mesh,
                 orbitFocus,
@@ -480,6 +553,7 @@ export class HeroCameraCollisionSolver {
                 actorRadiusXZ,
                 actorRadiusY,
                 this._tmpHybridTest,
+                raySamples,
             )) {
                 lastBlockedRadius = radius;
                 continue;
@@ -488,7 +562,7 @@ export class HeroCameraCollisionSolver {
             out.copy(this._tmpHybridTest);
             let safeRadius = radius;
             let blockedRadius = lastBlockedRadius;
-            for (let j = 0; j < this._confConst.collisionSolveIterations; j++) {
+            for (let j = 0; j < iterations; j++) {
                 const midRadius = (safeRadius + blockedRadius) * 0.5;
                 if (this._isHybridPullRadiusSafe(
                     mesh,
@@ -500,6 +574,7 @@ export class HeroCameraCollisionSolver {
                     actorRadiusXZ,
                     actorRadiusY,
                     this._tmpHybridTest,
+                    raySamples,
                 )) {
                     safeRadius = midRadius;
                     out.copy(this._tmpHybridTest);
@@ -522,6 +597,7 @@ export class HeroCameraCollisionSolver {
         actorRadiusXZ: number,
         actorRadiusY: number,
         out: Vector3,
+        raySamples: number,
     ) {
         out.copy(orbitFocus).addScaledVector(armDirection, Math.max(0, radius));
         this._projectActorExclusion(
@@ -535,14 +611,17 @@ export class HeroCameraCollisionSolver {
         // endpoint в далёкую точку над горой и снова изменил бы композицию.
         if (!this._isHybridEndpointSafe(mesh, out)) return false;
         const rayBlocked = this._conf.collision.ray_enable
-            && !!this._findRayBlock(mesh, visibilityFocus, out, false);
+            && !!this._findRayBlock(mesh, visibilityFocus, out, false, raySamples);
         return !rayBlocked;
     }
 
     private _isHybridEndpointSafe(mesh: MorphMesh, point: Vector3) {
         if (!this._conf.collision.surface_enable) return true;
-        const boundary = this._sampleBoundary(mesh, point, this._surfaceBoundary);
-        return this._getPullInProbeDepth(boundary, point) <= this._getRayHitSlack();
+        // Финальный Hybrid endpoint использует тот же вертикальный контракт,
+        // что render safety: heightfield + collision margin. Ray slack нужен
+        // для поиска пересечения луча, но не должен разрешать endpoint даже
+        // немного ниже этой границы.
+        return point.y + 0.000001 >= this.getGroundMinY(mesh, point);
     }
 
     private _projectActorExclusion(
@@ -871,11 +950,16 @@ export class HeroCameraCollisionSolver {
         focus: Vector3,
         desiredCameraPos: Vector3,
         captureSamples: boolean,
+        sampleLimit?: number,
     ): HeroCameraRayBlockInfo | null {
         const rayLength = focus.distanceTo(desiredCameraPos);
         if (rayLength <= 0.000001) return null;
 
-        const samples = Math.max(2, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
+        const configuredSamples = this._getConfiguredRaySamples();
+        const samples = Math.max(2, Math.min(
+            configuredSamples,
+            Math.round(this._readNumber(sampleLimit, configuredSamples)),
+        ));
         // Socket может быть ближе collision margin к поверхности. Игнорируем
         // только короткий участок у pivot, но не пользовательский radius_min:
         // zoom bounds не должны скрывать препятствие от collision solver-а.
@@ -887,8 +971,10 @@ export class HeroCameraCollisionSolver {
         for (let i = 1; i <= samples; i++) {
             const t = minT + (1 - minT) * (i / samples);
             this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, t);
-            const boundary = this._sampleBoundary(mesh, this._tmpCollisionPoint, this._rayBoundary);
-            const groundY = boundary.field.boundary_point.y;
+            // A ray block only needs terrain height. Sampling a full boundary
+            // also computes a normal (three extra height reads and temporary
+            // vectors), which multiplied the Rider Hybrid startup cost.
+            const groundY = mesh.worldField.sampleHeightWorld(this._tmpCollisionPoint);
             const depth = groundY - this._tmpCollisionPoint.y;
             const blocksRay = depth > hitEpsilon;
 
@@ -914,6 +1000,10 @@ export class HeroCameraCollisionSolver {
         }
 
         return null;
+    }
+
+    private _getConfiguredRaySamples() {
+        return Math.max(2, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
     }
 
     private _resolveRayLiftTarget(
@@ -1031,7 +1121,7 @@ export class HeroCameraCollisionSolver {
         return MathUtils.clamp(margin * 0.04, 0.0005, Math.max(0.0005, Math.min(0.012, margin * 0.5)));
     }
 
-    private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out = this._surfaceBoundary) {
+    private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out: SurfaceBoundarySample) {
         this._surfaceProfile.field_h = Math.max(this.getCollisionMargin(), 0.0001);
         this._surfaceProfile.near_h = this._surfaceProfile.field_h;
         return sampleSurfaceBoundary(

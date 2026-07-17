@@ -18,6 +18,7 @@ export {
 } from "./TweakpanePaneHeaderActions";
 export type {
     TweakpanePaneHeaderActionHandle,
+    TweakpanePaneHeaderActionMarker,
     TweakpanePaneHeaderActionOptions,
     TweakpanePaneHeaderActionPlacement,
     TweakpanePaneHeaderActionTone,
@@ -130,6 +131,7 @@ const ENABLE_INLINE_TOGGLE_ACTIVE_CLASS = "tp-enable-inline-toggle-active";
 const ENABLE_INLINE_TOGGLE_MIXED_CLASS = "tp-enable-inline-toggle-mixed";
 const ENABLE_FOLDER_ACTIVE_CLASS = "tp-enable-folder-active";
 const ENABLE_FOLDER_MIXED_CLASS = "tp-enable-folder-mixed";
+const ENABLE_SOURCE_BINDING_CLASS = "tp-enable-source-binding";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -333,26 +335,29 @@ function ensureDescModuleStyle() {
 .tp-enable-inline-toggle {
     position: absolute;
     top: 3px;
-    right: 18px;
+    left: 3px;
     z-index: 3;
-    width: 18px;
+    width: 20px;
     height: 18px;
     padding: 0;
-    border: 0;
+    border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
     border-radius: 999px;
-    background: transparent;
+    background: color-mix(in srgb, currentColor 6%, transparent);
     color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
     font-size: 12px;
     font-weight: 800;
-    line-height: 18px;
+    line-height: 16px;
     text-align: center;
     cursor: pointer;
-    opacity: 0.72;
+    opacity: 0.88;
     transition:
         opacity 0.15s ease,
         background-color 0.15s ease,
         color 0.15s ease,
         box-shadow 0.15s ease;
+}
+.tp-enable-source-binding {
+    display: none !important;
 }
 .tp-enable-folder-active > .tp-fldv_b {
     background: color-mix(in srgb, #2dd4a7 12%, var(--tp-container-background-color, transparent));
@@ -715,8 +720,8 @@ function getFolderRootElement(folder: FolderApi) {
 function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
     if (!rootEl) return;
     const directButton = (className: string) => findDirectChildByClass<HTMLElement>(rootEl, className);
+    const enableControl = directButton(ENABLE_INLINE_TOGGLE_CLASS);
     const controls = [
-        directButton(ENABLE_INLINE_TOGGLE_CLASS),
         directButton(DESC_INLINE_TOGGLE_CLASS),
         directButton(DEBUG_INLINE_TOGGLE_CLASS),
         directButton(RESET_INLINE_TOGGLE_CLASS),
@@ -735,6 +740,8 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
 
     const titleEl = rootEl.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
     if (titleEl) {
+        const hasVisibleEnable = enableControl != null && enableControl.style.display !== "none";
+        titleEl.style.paddingLeft = hasVisibleEnable ? "26px" : "";
         titleEl.style.paddingRight = controls.length > 0 ? `${right + 4}px` : "";
     }
 }
@@ -2124,6 +2131,15 @@ export type ConfigEnableContract = {
     setEnabled: (enabled: boolean) => void;
 };
 
+export type ConfigEnableControl = {
+    readonly element: HTMLButtonElement;
+    sync: () => void;
+};
+
+type ConfigEnableSourceBinding = {
+    readonly element: HTMLElement;
+};
+
 type EnableToggleBinding = ConfigEnableContract & {
     folder: FolderApi;
     sourceEl: HTMLElement;
@@ -2143,6 +2159,11 @@ const ENABLE_HIERARCHY_NODES = new WeakMap<HTMLElement, EnableHierarchyNode>();
 const ENABLE_HIERARCHY_NODE_SET = new Set<EnableHierarchyNode>();
 const ENABLE_CHANGE_SYNC_FOLDERS = new WeakSet<object>();
 const ENABLE_SYNC_LISTENERS = new Set<() => void>();
+const ENABLE_PROMOTED_TARGETS = new WeakMap<HTMLElement, HTMLButtonElement>();
+
+export function resolveConfigEnableTargetElement(element: HTMLElement) {
+    return ENABLE_PROMOTED_TARGETS.get(element) ?? element;
+}
 
 function ensureEnableHierarchyNode(rootEl: HTMLElement): EnableHierarchyNode {
     const existing = ENABLE_HIERARCHY_NODES.get(rootEl);
@@ -2240,8 +2261,8 @@ function syncEnableHierarchyNode(node: EnableHierarchyNode) {
     toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
     toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
     toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
-    const stateLabel = state === "mixed" ? "partially enabled" : state === "on" ? "enabled" : "disabled";
-    toggleEl.title = `${ownTooltip ?? "Nested systems"} (${enabledCount}/${totalCount}, ${stateLabel})`;
+    const stateLabel = state === "mixed" ? "частично включено" : state === "on" ? "включено" : "выключено";
+    toggleEl.title = `${ownTooltip ?? "Вложенные системы"} (${enabledCount}/${totalCount}, ${stateLabel})`;
     toggleEl.setAttribute("aria-label", toggleEl.title);
     layoutFolderHeaderTools(node.rootEl);
 }
@@ -2366,7 +2387,8 @@ export function addConfigEnableToggle({
     getState,
     getCount,
     setEnabled,
-    tooltip = "Enable runtime system",
+    tooltip = "Включает runtime-систему",
+    sourceBinding,
 }: {
     folder: FolderApi;
     getEnabled: () => boolean;
@@ -2374,11 +2396,12 @@ export function addConfigEnableToggle({
     getCount?: () => { enabled: number; total: number };
     setEnabled: (enabled: boolean) => void;
     tooltip?: string;
-}) {
+    sourceBinding?: ConfigEnableSourceBinding;
+}): ConfigEnableControl | null {
     ensureDescModuleStyle();
-    if (typeof document === "undefined") return false;
+    if (typeof document === "undefined") return null;
     const rootEl = getFolderRootElement(folder);
-    if (!rootEl || !getFolderHeaderButton(folder)) return false;
+    if (!rootEl || !getFolderHeaderButton(folder)) return null;
 
     const node = ensureEnableHierarchyNode(rootEl);
     node.own = [];
@@ -2395,7 +2418,20 @@ export function addConfigEnableToggle({
     if (readEnableBinding(binding)) node.restoreSnapshot.add(binding);
     ensureEnableFolderChangeSync(folder);
     activateEnableHierarchy(node);
-    return true;
+    const toggleEl = node.toggleEl;
+    if (!toggleEl) return null;
+    if (sourceBinding?.element instanceof HTMLElement) {
+        sourceBinding.element.classList.add(ENABLE_SOURCE_BINDING_CLASS);
+        sourceBinding.element.setAttribute("aria-hidden", "true");
+        ENABLE_PROMOTED_TARGETS.set(sourceBinding.element, toggleEl);
+    }
+    return {
+        element: toggleEl,
+        sync: () => {
+            syncEnableHierarchyNode(node);
+            syncEnableHierarchyAncestors(node.parent);
+        },
+    };
 }
 
 export function addConfigEnableBinding({
@@ -2404,12 +2440,14 @@ export function addConfigEnableBinding({
     key,
     onChange,
     tooltip,
+    sourceBinding,
 }: {
     folder: FolderApi;
     model: Record<string, any>;
     key: string;
     onChange: () => void;
     tooltip?: string;
+    sourceBinding?: ConfigEnableSourceBinding;
 }) {
     return addConfigEnableToggle({
         folder,
@@ -2419,12 +2457,13 @@ export function addConfigEnableBinding({
             onChange();
         },
         tooltip,
+        sourceBinding,
     });
 }
 
 type TweakpaneContractAuditEntry = {
     folder: string;
-    issue: "enable" | "reset" | "field-help";
+    issue: "enable" | "enable-duplicate" | "reset" | "field-help";
     detail: string;
 };
 
@@ -2452,6 +2491,7 @@ function getDirectFolderInputs(folderEl: HTMLElement) {
     return Array.from(content.children).filter((child): child is HTMLElement => (
         child instanceof HTMLElement
         && child.classList.contains("tp-lblv")
+        && !child.classList.contains(ENABLE_SOURCE_BINDING_CLASS)
         && !child.classList.contains("tp-section-blade-hide-label")
         && !child.classList.contains("tp-desc-hide-label")
         && !child.querySelector(":scope > .tp-lblv_v input[readonly]")
@@ -2500,8 +2540,12 @@ export function auditTweakpanePaneContracts(pane: Pane) {
         const hasEditableInputs = directInputs.some((inputEl) => !inputEl.querySelector(".tp-mllv"));
         const enableLabels = labels.filter((label) => /(^|\s|\()enabled?(\)|\s|$)/i.test(label));
 
-        if (enableLabels.length > 0 && !folderEl.classList.contains(ENABLE_INLINE_PARENT_CLASS)) {
-            entries.push({ folder: title, issue: "enable", detail: enableLabels.join(", ") });
+        if (enableLabels.length > 0) {
+            entries.push({
+                folder: title,
+                issue: folderEl.classList.contains(ENABLE_INLINE_PARENT_CLASS) ? "enable-duplicate" : "enable",
+                detail: enableLabels.join(", "),
+            });
         }
         if (hasEditableInputs && !folderEl.classList.contains(RESET_INLINE_PARENT_CLASS)) {
             entries.push({ folder: title, issue: "reset", detail: "editable inputs without local reset" });

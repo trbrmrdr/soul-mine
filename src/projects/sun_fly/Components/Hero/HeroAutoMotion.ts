@@ -212,12 +212,13 @@ export class HeroAutoMotion {
         };
 
         const enabledBinding = folder.addInput(this.conf, "enabled", { label: "enabled" }).on("change", onChange);
-        addConfigEnableBinding({
-            folder,
-            model: this.conf as unknown as Record<string, any>,
-            key: "enabled",
-            onChange,
-            tooltip: "Auto Motion debug input",
+		addConfigEnableBinding({
+			folder,
+			model: this.conf as unknown as Record<string, any>,
+			key: "enabled",
+			onChange,
+			tooltip: "Включает виртуальный ввод Auto Motion для автоматического движения Hero",
+			sourceBinding: enabledBinding,
         });
         folder.addInput(this.conf, "mix_manual", { label: "mix_manual" }).on("change", onChange);
         folder.addInput(this.conf, "takeoff_on_enable", { label: "takeoff" }).on("change", onChange);
@@ -290,12 +291,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         const forwardBinding = forwardFolder.addInput(this.conf.forward, "enabled", { label: "enabled" }).on("change", onChange);
-        addConfigEnableBinding({
+		addConfigEnableBinding({
             folder: forwardFolder,
             model: this.conf.forward as unknown as Record<string, any>,
             key: "enabled",
             onChange,
-            tooltip: "Auto Motion Forward",
+			tooltip: "Включает автоматическую подачу движения вперёд",
+			sourceBinding: forwardBinding,
         });
         (forwardFolder as any).addInput(this.conf.forward, "ramp_t", {
             label: "ramp_t",
@@ -357,12 +359,13 @@ export class HeroAutoMotion {
             expanded: false,
         });
         const sequenceBinding = sequenceFolder.addInput(this.conf.sequence, "enabled", { label: "enabled" }).on("change", onChange);
-        addConfigEnableBinding({
+		addConfigEnableBinding({
             folder: sequenceFolder,
             model: this.conf.sequence as unknown as Record<string, any>,
             key: "enabled",
             onChange,
-            tooltip: "Auto Motion Sequence",
+			tooltip: "Включает повторяемый сценарий виртуального ввода",
+			sourceBinding: sequenceBinding,
         });
         sequenceFolder.addInput(this.conf.sequence, "loop", { label: "loop" }).on("change", onChange);
         sequenceFolder.addInput(this.conf.sequence, "cycle_t", { label: "cycle_t", min: 0.25, max: 30, step: 0.01 }).on("change", onChange);
@@ -410,12 +413,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         const verticalBinding = sequenceVerticalFolder.addInput(vertical, "enabled", { label: "enabled" }).on("change", onChange);
-        addConfigEnableBinding({
+		addConfigEnableBinding({
             folder: sequenceVerticalFolder,
             model: vertical as unknown as Record<string, any>,
             key: "enabled",
             onChange,
-            tooltip: "Auto Motion Vertical",
+			tooltip: "Включает вертикальные команды jump, double jump и dive сценария",
+			sourceBinding: verticalBinding,
         });
         const jumpBinding = sequenceVerticalFolder.addInput(vertical, "jump_enabled", { label: "jump" }).on("change", onChange);
         (sequenceVerticalFolder as any).addInput(vertical, "jump_hold", {
@@ -489,12 +493,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         const horizontalBinding = sequenceHorizontalFolder.addInput(horizontal, "enabled", { label: "enabled" }).on("change", onChange);
-        addConfigEnableBinding({
+		addConfigEnableBinding({
             folder: sequenceHorizontalFolder,
             model: horizontal as unknown as Record<string, any>,
             key: "enabled",
             onChange,
-            tooltip: "Auto Motion Horizontal",
+			tooltip: "Включает горизонтальные команды left и right сценария",
+			sourceBinding: horizontalBinding,
         });
         sequenceHorizontalFolder.addInput(horizontal, "left_enabled", { label: "left" }).on("change", onChange);
         (sequenceHorizontalFolder as any).addInput(horizontal, "left_hold", {
@@ -632,8 +637,12 @@ export class HeroAutoMotion {
         return this._frame;
     }
 
-    refresh(save = true) {
+    applyRuntimeConfig() {
         this._normalizeConfigInPlace();
+    }
+
+    refresh(save = true) {
+        this.applyRuntimeConfig();
         this._forwardCurveControl?.sync();
         this._sequenceVerticalCurveControl?.sync();
         this._sequenceHorizontalCurveControl?.sync();

@@ -19,7 +19,9 @@ require.extensions[".ts"] = (module, filename) => {
 const {
     advanceDebugMapCenter,
     clampDebugMapZoom,
+    debugMapSliderToZoom,
     debugMapScreenDeltaToField,
+    debugMapZoomToSlider,
     isDebugMapViewportInsideCache,
     resolveDebugMapViewportCrop,
     resolveDebugMapWorldSize,
@@ -51,6 +53,15 @@ test("zoom ограничен и меняет единый world span", () => {
     assert.equal(resolveDebugMapWorldSize(100, 0.5, 5), 200);
     assert.equal(resolveDebugMapWorldSize(100, 64, 5, 0.4), 1.5625);
     assert.equal(resolveDebugMapWorldSize(10, 64, 5, 0.4), 0.4);
+});
+
+test("zoom slider распределяет весь диапазон пропорционально", () => {
+    assert.equal(debugMapZoomToSlider(0.25), 0);
+    assert.equal(debugMapZoomToSlider(64), 1);
+    assert.ok(Math.abs(debugMapZoomToSlider(4) - 0.5) < 1e-12);
+    assert.ok(Math.abs(debugMapSliderToZoom(0.5) - 4) < 1e-12);
+    assert.equal(debugMapSliderToZoom(-1), 0.25);
+    assert.equal(debugMapSliderToZoom(2), 64);
 });
 
 test("screen drag переводится в XZ мира с инверсией экранной Y", () => {

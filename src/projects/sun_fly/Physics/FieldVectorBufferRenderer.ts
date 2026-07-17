@@ -15,7 +15,7 @@ import { FieldDebugLayoutState } from "./FieldDebugLayout";
 import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 import { FieldFocusVectorHistoryEntry } from "./FieldFocusHistoryVolume";
 import { FieldNodeSample, FieldNodeVolume } from "./FieldNodeVolume";
-import { HeroMotionDebugVector } from "../Components/Hero/HeroMotionTypes";
+import type { SpaceFieldDebugVector } from "./SpaceFieldContracts";
 
 export type FieldVectorBufferConfig = {
     point_size: number;
@@ -45,7 +45,7 @@ export type FieldVectorBufferConfig = {
     focus_sector_y: number;
     focus_sector_z: number;
     focus_sector_history?: FieldFocusVectorHistoryEntry[];
-    hero_vectors: HeroMotionDebugVector[];
+    hero_vectors: SpaceFieldDebugVector[];
 };
 
 const _outsideColor = new Color(FIELD_DEBUG_COLORS.nodeOutside);

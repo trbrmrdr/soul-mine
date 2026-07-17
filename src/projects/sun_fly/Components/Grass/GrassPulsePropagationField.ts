@@ -8,6 +8,7 @@ import {
     Texture,
 } from "three";
 import type { GrassPulseSeedBuffer } from "./GrassInteractionField";
+import { evaluateGrassPressure } from "./GrassInteractionMath";
 import type { GrassInteractionIslandSpreadConfig } from "./GrassTrailConfig";
 
 export type GrassPulsePropagationUpdateInput = {
@@ -18,7 +19,8 @@ export type GrassPulsePropagationUpdateInput = {
     chunkSize: number;
     samplesPerChunk: number;
     maskKey: string;
-    pulseThreshold: number;
+    pulsePressureMin: number;
+    pulsePressureMax: number;
     pulseTravelTime: number;
     pulseSoftness: number;
     seeds: GrassPulseSeedBuffer;
@@ -580,6 +582,12 @@ export class GrassPulsePropagationField {
             if (age > SOURCE_FRESH_TIME) continue;
             const index = this._resolveSeedIndex(Number(values[offset]) || 0, Number(values[offset + 1]) || 0);
             if (index < 0 || this._sourceMark[index] === this._sourceMarkTick) continue;
+            const peak = clamp01(Number(values[offset + 2]) || 0);
+            const strength = evaluateGrassPressure(peak, {
+                min: input.pulsePressureMin,
+                max: input.pulsePressureMax,
+            });
+            if (strength <= 0) continue;
             this._sourceMark[index] = this._sourceMarkTick;
             hasFreshSeed = true;
             seedCells++;
@@ -593,9 +601,6 @@ export class GrassPulsePropagationField {
                 this._sourceSessionActive = true;
             }
             this._lastFreshSeedTime = this._lastElapsed;
-            const peak = clamp01(Number(values[offset + 2]) || 0);
-            const threshold = clamp01(input.pulseThreshold);
-            const strength = Math.max(0.05, smoothstep01(threshold, 1, peak));
             this._queueEvent(
                 index,
                 this._lastElapsed,
@@ -721,22 +726,10 @@ export class GrassPulsePropagationField {
     private _resolveSeedIndex(fieldX: number, fieldZ: number) {
         const direct = this._fieldToIndex(fieldX, fieldZ);
         if (direct < 0) return -1;
-        if (this._mask[direct] > 0) return direct;
-        const baseX = direct % this._resolution;
-        const baseZ = Math.floor(direct / this._resolution);
-        for (let radius = 1; radius <= 2; radius++) {
-            for (let dz = -radius; dz <= radius; dz++) {
-                for (let dx = -radius; dx <= radius; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
-                    const x = baseX + dx;
-                    const z = baseZ + dz;
-                    if (x < 0 || x >= this._resolution || z < 0 || z >= this._resolution) continue;
-                    const index = z * this._resolution + x;
-                    if (this._mask[index] > 0) return index;
-                }
-            }
-        }
-        return -1;
+        // A contact may start Island Influence only in the density cell it
+        // actually touched. Snapping a seed to a nearby passable cell lights a
+        // new island before the actor reaches it, especially at high speed.
+        return this._mask[direct] > 0 ? direct : -1;
     }
 
     private _fieldToIndex(fieldX: number, fieldZ: number) {

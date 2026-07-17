@@ -1,5 +1,10 @@
 export type ProjectSaveSnapshot = Record<string, string>;
 
+/** Служебная локальная карта рабочих копий физических Project Save. */
+export const PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY = "__project_save_working_slots_v1__";
+/** Persisted active slot; sessionStorage remains only a same-tab fast cache. */
+export const PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY = "__project_save_active_slot_v1__";
+
 export type ProjectSavePrepareContext = {
     direction: "load" | "export";
     saveId: string | null;
@@ -86,6 +91,8 @@ const SERVICE_KEY_SUFFIXES = [
     "__release_settings_revision__",
     "__tweakpane_ui_state__",
     "__tweakpane_pane_width__",
+    PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY,
+    PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY,
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -459,12 +466,14 @@ export function patchProjectSaveSnapshotTransaction({
     knownNamespaces,
     snapshot,
     releaseSettingsRevision,
+    serviceValues,
 }: {
     storage: ProjectSaveStorage;
     namespace: string;
     knownNamespaces: readonly string[];
     snapshot: ProjectSaveSnapshot | null;
     releaseSettingsRevision?: string | null;
+    serviceValues?: Readonly<Record<string, string | null>>;
 }): ProjectSaveStorageTransaction {
     const before = snapshotOwnedProjectStorage(storage, namespace, knownNamespaces);
     const prefix = `${namespace}-`;
@@ -480,6 +489,17 @@ export function patchProjectSaveSnapshotTransaction({
     });
     if (releaseSettingsRevision) {
         desired.set(`${prefix}__release_settings_revision__`, releaseSettingsRevision);
+    }
+    if (serviceValues) {
+        Object.keys(serviceValues).sort(naturalCompare).forEach((relativeKey) => {
+            if (!isProjectSaveServiceKey(relativeKey)) {
+                throw new Error(`Project Save service override uses a non-service key: ${relativeKey}`);
+            }
+            const fullKey = `${prefix}${relativeKey}`;
+            const value = serviceValues[relativeKey];
+            if (value == null) desired.delete(fullKey);
+            else desired.set(fullKey, value);
+        });
     }
 
     const writtenKeys: string[] = [];

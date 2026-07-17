@@ -50,3 +50,18 @@ test("composition pan соблюдает приоритет источников
     assert.equal(frame.lookYawDelta, 0.5);
     assert.equal(frame.lookSourceId, "touch");
 });
+
+test("общий reset уведомляет legacy input и отписка прекращает уведомления", () => {
+    const router = new AppInputRouter();
+    let resetCount = 0;
+    const release = router.subscribeReset(() => {
+        resetCount += 1;
+    });
+
+    router.resetAll();
+    assert.equal(resetCount, 1);
+
+    release();
+    router.resetAll();
+    assert.equal(resetCount, 1);
+});

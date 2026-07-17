@@ -18,8 +18,9 @@ require.extensions[".ts"] = (module, filename) => {
 };
 
 const {
+    getSurfaceApproachBlockReason,
     rotateVelocityTowardSurfacePath,
-    shouldPlanSurfaceApproach,
+    shouldApplySurfaceApproach,
     SurfaceApproachPlanner,
 } = require("../SurfaceApproachPlanner.ts");
 
@@ -36,8 +37,9 @@ function plan(overrides = {}) {
     const sampler = overrides.sampler ?? flat;
     if ("samples" in sampler) sampler.samples = 0;
     const state = planner.update({
-        enabled: true,
-        active: true,
+        forecastEnabled: true,
+        guidanceEnabled: true,
+        guidanceBlockReason: "none",
         position: new Vector3(0, 10, 0),
         selfHorizontalVelocity: new Vector3(0, 0, 20),
         relativeHorizontalVelocity: new Vector3(0, 0, 20),
@@ -58,27 +60,68 @@ function plan(overrides = {}) {
 
 test("disabled planner не сэмплирует WorldField", () => {
     const sampler = { samples: 0, sampleHeightWorld() { this.samples += 1; return 0; } };
-    const { state } = plan({ enabled: false, sampler });
+    const { state } = plan({ forecastEnabled: false, guidanceEnabled: false, guidanceBlockReason: "disabled", sampler });
 
     assert.equal(sampler.samples, 0);
     assert.equal(state.sampleCount, 0);
     assert.equal(state.approachK, 0);
 });
 
-test("явная посадка имеет приоритет над Terrain Approach", () => {
+test("guidance включается только от ручного Dive и уступает посадке", () => {
     const base = {
         enabled: true,
         canGlide: true,
-        explicitLanding: false,
+        landingAssistActive: false,
         grounded: false,
         hasFlightImpulse: false,
         airLiftActive: false,
-        diveHeld: false,
+        manualDiveHeld: true,
+        diveHeld: true,
         verticalVelocity: -2,
+        speed: 4,
+        minSpeed: 1,
     };
 
-    assert.equal(shouldPlanSurfaceApproach(base), true);
-    assert.equal(shouldPlanSurfaceApproach({ ...base, explicitLanding: true }), false);
+    assert.equal(shouldApplySurfaceApproach(base), true);
+    assert.equal(getSurfaceApproachBlockReason({ ...base, verticalVelocity: 0.1 }), "descent");
+    assert.equal(shouldApplySurfaceApproach({ ...base, landingAssistActive: true }), false);
+    assert.equal(getSurfaceApproachBlockReason({ ...base, landingAssistActive: true }), "landing");
+});
+
+test("естественное и автоматическое снижение не включают guidance", () => {
+    const base = {
+        enabled: true,
+        canGlide: true,
+        landingAssistActive: false,
+        grounded: false,
+        hasFlightImpulse: false,
+        airLiftActive: false,
+        manualDiveHeld: false,
+        diveHeld: false,
+        verticalVelocity: -2,
+        speed: 8,
+        minSpeed: 1,
+    };
+
+    assert.equal(shouldApplySurfaceApproach(base), false);
+    assert.equal(getSurfaceApproachBlockReason(base), "manual_dive");
+    assert.equal(getSurfaceApproachBlockReason({ ...base, diveHeld: true }), "auto_input");
+});
+
+test("debug-прогноз строится без применения guidance", () => {
+    const { state, sampler } = plan({
+        guidanceEnabled: false,
+        guidanceBlockReason: "manual_dive",
+    });
+
+    assert.ok(sampler.samples > 0);
+    assert.equal(state.forecastActive, true);
+    assert.equal(state.guidanceEligible, false);
+    assert.equal(state.active, false);
+    assert.equal(state.approachK, 0);
+    assert.ok(state.sampleCount > 1);
+    assert.ok(state.sampleTimeStep > 0);
+    assert.equal(state.conflict, true);
 });
 
 test("быстрое падение на плоскость находит конфликт и строит flare к горизонту", () => {

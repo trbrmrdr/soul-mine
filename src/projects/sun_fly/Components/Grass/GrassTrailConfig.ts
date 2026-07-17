@@ -1,7 +1,10 @@
 import { normalizeChSize } from "../../config";
+import type { GrassNumericInterval } from "./GrassInteractionMath";
+export type { GrassNumericInterval } from "./GrassInteractionMath";
 
 export type GrassTrailPreviewConfig = {
     enabled: boolean;
+    contact_enabled: boolean;
     height: number;
     opacity: number;
     mode: GrassTrailPreviewMode;
@@ -47,13 +50,12 @@ export type GrassInteractionPulseConfig = {
     travel_time: number;
     fade_time: number;
     softness: number;
-    threshold: number;
+    pressure_range: GrassNumericInterval;
     debug_map_enabled: boolean;
     debug_channels: GrassInteractionPulseDebugChannels;
     island: GrassInteractionIslandSpreadConfig;
 };
 
-export type GrassTrailInteractionMode = "legacy" | "actor";
 export type GrassTrailAtlasUpdateMode = "full_atlas" | "dirty_chunks";
 
 export type GrassTrailPreviewMode =
@@ -67,14 +69,12 @@ export type GrassTrailPreviewMode =
 
 export type GrassTrailConfig = {
     enabled: boolean;
-    mode: GrassTrailInteractionMode;
     atlas_update_mode: GrassTrailAtlasUpdateMode;
     ch_size: number;
     resolution: number;
     radius: number;
     softness: number;
     scatter: number;
-    auto_actor: boolean;
     actor_radius_scale: number;
     actor_height_scale: number;
     actor_pressure_gain: number;
@@ -88,8 +88,7 @@ export type GrassTrailConfig = {
     open: number;
     turn: number;
     close: number;
-    speed_start: number;
-    speed_end: number;
+    speed_range: GrassNumericInterval;
     pulse: GrassInteractionPulseConfig;
     application: GrassTrailApplicationConfig;
     preview: GrassTrailPreviewConfig;
@@ -117,7 +116,7 @@ export const GRASS_TRAIL_LIMITS = {
     pulseTravel: { min: 0.05, max: 4.0, step: 0.01 },
     pulseFade: { min: 0.0, max: 6.0, step: 0.01 },
     pulseSoftness: { min: 0.005, max: 0.5, step: 0.005 },
-    pulseThreshold: { min: 0.0, max: 1.0, step: 0.005 },
+    pulsePressure: { min: 0.0, max: 1.0, step: 0.005 },
     islandRadius: { min: 0.25, max: 40.0, step: 0.05 },
     islandSpeed: { min: 0.1, max: 20.0, step: 0.05 },
     islandLife: { min: 0.1, max: 12.0, step: 0.05 },
@@ -131,14 +130,12 @@ export const GRASS_TRAIL_LIMITS = {
 
 export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     enabled: true,
-    mode: "legacy",
-    atlas_update_mode: "full_atlas",
+    atlas_update_mode: "dirty_chunks",
     ch_size: 3,
     resolution: 256,
     radius: 0.8,
     softness: 0.2,
     scatter: 0.12,
-    auto_actor: false,
     actor_radius_scale: 1.0,
     actor_height_scale: 1.0,
     actor_pressure_gain: 1.0,
@@ -152,8 +149,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     open: 0.18,
     turn: 0.42,
     close: 3.5,
-    speed_start: 0.2,
-    speed_end: 1.2,
+    speed_range: { min: 0.2, max: 1.2 },
     pulse: {
         enabled: false,
         color: "#c34bff",
@@ -161,7 +157,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         travel_time: 0.55,
         fade_time: 0.85,
         softness: 0.1,
-        threshold: 0.08,
+        pressure_range: { min: 0.08, max: 0.2 },
         debug_map_enabled: false,
         debug_channels: {
             trail: true,
@@ -194,6 +190,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     },
     preview: {
         enabled: false,
+        contact_enabled: false,
         height: 1.25,
         opacity: 0.92,
         mode: "applied",
@@ -212,6 +209,20 @@ const asRecord = (value: unknown): Record<string, unknown> => {
     return value as Record<string, unknown>;
 };
 
+const readInterval = (
+    value: unknown,
+    fallback: GrassNumericInterval,
+    minLimit: number,
+    maxLimit: number,
+    legacyMin?: unknown,
+    legacyMax?: unknown,
+): GrassNumericInterval => {
+    const raw = asRecord(value);
+    const min = clampNumber(raw.min ?? legacyMin, fallback.min, minLimit, maxLimit);
+    const max = clampNumber(raw.max ?? legacyMax, fallback.max, minLimit, maxLimit);
+    return min <= max ? { min, max } : { min: max, max: min };
+};
+
 const PREVIEW_MODES: GrassTrailPreviewMode[] = [
     "applied",
     "direction",
@@ -221,12 +232,6 @@ const PREVIEW_MODES: GrassTrailPreviewMode[] = [
     "time_left",
     "raw",
 ];
-
-const readInteractionMode = (value: unknown, fallback: GrassTrailInteractionMode): GrassTrailInteractionMode => {
-    return value === "actor" || value === "legacy"
-        ? value
-        : fallback;
-};
 
 const readAtlasUpdateMode = (value: unknown, fallback: GrassTrailAtlasUpdateMode): GrassTrailAtlasUpdateMode => {
     return value === "dirty_chunks" || value === "full_atlas"
@@ -244,8 +249,14 @@ export class GrassTrailConfigModel {
     static createDefaults(): GrassTrailConfig {
         return {
             ...GRASS_TRAIL_DEFAULTS,
+            speed_range: {
+                ...GRASS_TRAIL_DEFAULTS.speed_range,
+            },
             pulse: {
                 ...GRASS_TRAIL_DEFAULTS.pulse,
+                pressure_range: {
+                    ...GRASS_TRAIL_DEFAULTS.pulse.pressure_range,
+                },
                 debug_channels: {
                     ...GRASS_TRAIL_DEFAULTS.pulse.debug_channels,
                 },
@@ -274,14 +285,15 @@ export class GrassTrailConfigModel {
         const islandDebugRaw = asRecord(islandRaw.debug_channels);
         const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
-        const mode = readInteractionMode(
-            raw.mode,
-            raw.auto_actor === true || raw.autoActor === true ? "actor" : defaults.mode,
+        const legacyPulseThreshold = clampNumber(
+            pulseRaw.threshold,
+            defaults.pulse.pressure_range.min,
+            GRASS_TRAIL_LIMITS.pulsePressure.min,
+            GRASS_TRAIL_LIMITS.pulsePressure.max,
         );
 
         return {
             enabled: raw.enabled !== false,
-            mode,
             atlas_update_mode: readAtlasUpdateMode(
                 raw.atlas_update_mode ?? raw.atlasUpdateMode,
                 defaults.atlas_update_mode,
@@ -294,7 +306,6 @@ export class GrassTrailConfigModel {
             radius: clampNumber(raw.radius, defaults.radius, GRASS_TRAIL_LIMITS.radius.min, GRASS_TRAIL_LIMITS.radius.max),
             softness: clampNumber(raw.softness, defaults.softness, GRASS_TRAIL_LIMITS.softness.min, GRASS_TRAIL_LIMITS.softness.max),
             scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
-            auto_actor: mode === "actor",
             actor_radius_scale: clampNumber(raw.actor_radius_scale ?? raw.actorRadiusScale, defaults.actor_radius_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
             actor_height_scale: clampNumber(raw.actor_height_scale ?? raw.actorHeightScale, defaults.actor_height_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
             actor_pressure_gain: clampNumber(raw.actor_pressure_gain ?? raw.actorPressureGain, defaults.actor_pressure_gain, GRASS_TRAIL_LIMITS.actorPressure.min, GRASS_TRAIL_LIMITS.actorPressure.max),
@@ -308,8 +319,14 @@ export class GrassTrailConfigModel {
             open: clampNumber(raw.open, defaults.open, GRASS_TRAIL_LIMITS.open.min, GRASS_TRAIL_LIMITS.open.max),
             turn: clampNumber(raw.turn ?? raw.turnTime, defaults.turn, GRASS_TRAIL_LIMITS.turn.min, GRASS_TRAIL_LIMITS.turn.max),
             close: clampNumber(raw.close, defaults.close, GRASS_TRAIL_LIMITS.close.min, GRASS_TRAIL_LIMITS.close.max),
-            speed_start: clampNumber(raw.speed_start ?? raw.speedStart, defaults.speed_start, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
-            speed_end: clampNumber(raw.speed_end ?? raw.speedEnd, defaults.speed_end, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
+            speed_range: readInterval(
+                raw.speed_range,
+                defaults.speed_range,
+                GRASS_TRAIL_LIMITS.speed.min,
+                GRASS_TRAIL_LIMITS.speed.max,
+                raw.speed_start ?? raw.speedStart,
+                raw.speed_end ?? raw.speedEnd,
+            ),
             pulse: {
                 enabled: pulseRaw.enabled === true,
                 color: typeof pulseRaw.color === "string" ? pulseRaw.color : defaults.pulse.color,
@@ -317,7 +334,14 @@ export class GrassTrailConfigModel {
                 travel_time: clampNumber(pulseRaw.travel_time, defaults.pulse.travel_time, GRASS_TRAIL_LIMITS.pulseTravel.min, GRASS_TRAIL_LIMITS.pulseTravel.max),
                 fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
                 softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
-                threshold: clampNumber(pulseRaw.threshold, defaults.pulse.threshold, GRASS_TRAIL_LIMITS.pulseThreshold.min, GRASS_TRAIL_LIMITS.pulseThreshold.max),
+                pressure_range: readInterval(
+                    pulseRaw.pressure_range,
+                    defaults.pulse.pressure_range,
+                    GRASS_TRAIL_LIMITS.pulsePressure.min,
+                    GRASS_TRAIL_LIMITS.pulsePressure.max,
+                    legacyPulseThreshold,
+                    Math.min(1, legacyPulseThreshold + 0.12),
+                ),
                 debug_map_enabled: pulseRaw.debug_map_enabled === true,
                 debug_channels: {
                     trail: pulseDebugRaw.trail !== false,
@@ -350,6 +374,7 @@ export class GrassTrailConfigModel {
             },
             preview: {
                 enabled: previewRaw.enabled === true || raw.preview === true,
+                contact_enabled: previewRaw.contact_enabled === true,
                 height: clampNumber(previewRaw.height ?? raw.previewHeight, defaults.preview.height, GRASS_TRAIL_LIMITS.previewHeight.min, GRASS_TRAIL_LIMITS.previewHeight.max),
                 opacity: clampNumber(previewRaw.opacity ?? raw.previewOpacity, defaults.preview.opacity, GRASS_TRAIL_LIMITS.previewOpacity.min, GRASS_TRAIL_LIMITS.previewOpacity.max),
                 mode: readPreviewMode(previewRaw.mode ?? raw.previewMode, defaults.preview.mode),

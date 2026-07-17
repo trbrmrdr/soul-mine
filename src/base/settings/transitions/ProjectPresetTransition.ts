@@ -31,7 +31,6 @@ export type ProjectPresetTransitionState =
 export type ProjectPresetTransitionRoute =
     | "idle"
     | "live"
-    | "reload"
     | "refused"
     | "completed";
 
@@ -69,7 +68,7 @@ export type ProjectPresetTransitionRuntime = {
 };
 
 export type ProjectPresetTransitionRequestResult = {
-    action: "started" | "reload" | "refused" | "cancelled";
+    action: "started" | "refused" | "cancelled";
     coverage: RuntimeConfigCoverageReport | null;
     reason: string;
 };
@@ -81,7 +80,7 @@ export type ProjectPresetTransitionHost = {
     getAppliedSnapshot?: () => ProjectSaveSnapshot | null;
     loadTargetSnapshot: (saveId: string) => ProjectSaveSnapshot | null;
     commitSnapshot: (saveId: string | null, snapshot: ProjectSaveSnapshot) => void;
-    reloadTarget: (saveId: string) => unknown;
+    setWorkingCopyCaptureSuspended?: (suspended: boolean) => void;
     confirmLiveLoad?: (saveId: string, coverage: RuntimeConfigCoverageReport) => boolean;
     onRuntimeChange?: (runtime: ProjectPresetTransitionRuntime) => void;
 };
@@ -131,6 +130,22 @@ function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error);
 }
 
+function runtimeOwnerError(
+    stage: "prepare" | "apply" | "commit",
+    ownerId: string,
+    error: unknown,
+    changedPaths: string[] = [],
+) {
+    const pathDetails = changedPaths.length > 0
+        ? ` [${changedPaths.join(", ")}]`
+        : "";
+    const wrapped = new Error(
+        `Runtime owner ${ownerId} ${stage} failed${pathDetails}: ${errorMessage(error)}`,
+    );
+    (wrapped as Error & { cause?: unknown }).cause = error;
+    return wrapped;
+}
+
 function emptyCoverage(reason: string): RuntimeConfigCoverageReport {
     return {
         liveReady: false,
@@ -145,7 +160,7 @@ function emptyCoverage(reason: string): RuntimeConfigCoverageReport {
             capability: "unsupported",
             reason,
         }],
-        summary: `Reload required · ${reason}`,
+        summary: `Live unavailable · ${reason}`,
     };
 }
 
@@ -164,11 +179,12 @@ export class ProjectPresetTransition {
     private _plan: RuntimeConfigTransitionPlan | null = null;
     private _elapsedMs = 0;
     private _guiRefreshElapsedMs = 0;
-    private _refreshingGui = false;
+    private _programmaticChangeDepth = 0;
     private _activeTimingConfig: ProjectPresetTransitionConfig | null = null;
     private _lastContext = new Map<string, RuntimeConfigAdapterContext>();
     private _definitionTargetSnapshot: ProjectSaveSnapshot | null = null;
     private _startedAtMs = 0;
+    private _workingCopyCaptureSuspended = false;
 
     constructor(private readonly _host: ProjectPresetTransitionHost) { }
 
@@ -195,23 +211,6 @@ export class ProjectPresetTransition {
         }
 
         const config = createProjectPresetTransitionConfig(this._host.getConfig());
-        if (config.loadMode === "reload") {
-            if (activePlan) this._handoffActive(config.retargetPolicy);
-            this._startedAtMs = requestStartedAt;
-            this.runtime.diagnostics = createEmptyDiagnostics();
-            this.runtime.activeTarget = targetId;
-            this.runtime.route = "reload";
-            this.runtime.fallbackReason = "Preset transition mode = reload";
-            this.runtime.coverage = "Reload mode";
-            this.runtime.diagnostics.totalMs = nowMs() - requestStartedAt;
-            this._emitRuntime();
-            this._host.reloadTarget(targetId);
-            return {
-                action: "reload",
-                coverage: null,
-                reason: this.runtime.fallbackReason,
-            };
-        }
 
         let targetSnapshot: ProjectSaveSnapshot | null;
         let sourceSnapshot: ProjectSaveSnapshot;
@@ -356,7 +355,9 @@ export class ProjectPresetTransition {
             );
             const transitionComplete = linearProgress >= 1 && !this._hasPendingRebuilds(this._plan);
             this._applyFrame(changes, linearProgress, progress, transitionComplete);
-            this._refreshGuiIfDue(config, transitionComplete);
+            // Commit ниже делает один итоговый GUI refresh. Второй refresh в
+            // том же кадре заметно фризит большие Tweakpane-панели.
+            if (!transitionComplete) this._refreshGuiIfDue(config, false);
             const frameMs = nowMs() - frameStartedAt;
             this.runtime.diagnostics.lastFrameMs = frameMs;
             this.runtime.diagnostics.maxFrameMs = Math.max(
@@ -366,13 +367,14 @@ export class ProjectPresetTransition {
             this._emitRuntime();
             if (transitionComplete) this._commit();
         } catch (error) {
+            console.error("[PresetTransition] Live transition failed", error);
             this._rollback(`Live transition failed: ${errorMessage(error)}`);
         }
         return this.runtime;
     }
 
     notifyManualEdit() {
-        if (!this.isActive || this._refreshingGui) return false;
+        if (!this.isActive || this._programmaticChangeDepth > 0) return false;
         const config = createProjectPresetTransitionConfig(this._host.getConfig());
         this.cancel(
             config.manualEditPolicy === "rollback" ? "rollback" : "accept-current",
@@ -397,11 +399,17 @@ export class ProjectPresetTransition {
                     return true;
                 }
             }
-            this._refreshAllGui(plan);
+            try {
+                this._refreshAllGui(plan);
+            } catch (error) {
+                this._rollback(`Accept-current GUI refresh failed: ${errorMessage(error)}`);
+                return true;
+            }
             this._plan = null;
             this._activeTimingConfig = null;
             this._definitionTargetSnapshot = null;
             this._lastContext.clear();
+            this._setWorkingCopyCaptureSuspended(false);
             this.runtime.state = "idle";
             this.runtime.route = "idle";
             this.runtime.fallbackReason = "Переход отменён; текущее смешанное состояние принято";
@@ -415,6 +423,7 @@ export class ProjectPresetTransition {
         this._activeTimingConfig = null;
         this._definitionTargetSnapshot = null;
         this._lastContext.clear();
+        this._setWorkingCopyCaptureSuspended(false);
         this.runtime.state = "idle";
         this.runtime.route = "idle";
     }
@@ -424,6 +433,7 @@ export class ProjectPresetTransition {
         config: ProjectPresetTransitionConfig,
         definitionTargetSnapshot: ProjectSaveSnapshot,
     ): ProjectPresetTransitionRequestResult {
+        this._setWorkingCopyCaptureSuspended(true);
         this.runtime.activeTarget = plan.saveId;
         this.runtime.coverage = plan.coverage.summary;
         this.runtime.fallbackReason = "";
@@ -447,7 +457,11 @@ export class ProjectPresetTransition {
                 const context = this._context(owner, 0, 0, [], false, false, false);
                 prepared.push(owner);
                 const ownerStartedAt = nowMs();
-                owner.adapter.prepare?.(context);
+                try {
+                    this._withProgrammaticChangesSuppressed(() => owner.adapter.prepare?.(context));
+                } catch (error) {
+                    throw runtimeOwnerError("prepare", owner.adapter.id, error);
+                }
                 this._recordCost(`prepare:${owner.adapter.id}`, nowMs() - ownerStartedAt);
             });
             this.runtime.diagnostics.prepareMs = nowMs() - prepareStartedAt;
@@ -569,7 +583,11 @@ export class ProjectPresetTransition {
             );
             this._lastContext.set(owner.adapter.id, context);
             const ownerStartedAt = nowMs();
-            owner.adapter.apply?.(context);
+            try {
+                this._withProgrammaticChangesSuppressed(() => owner.adapter.apply?.(context));
+            } catch (error) {
+                throw runtimeOwnerError("apply", owner.adapter.id, error, paths);
+            }
             const elapsed = nowMs() - ownerStartedAt;
             this.runtime.diagnostics.applyMs += elapsed;
             this._recordCost(`apply:${owner.adapter.id}`, elapsed);
@@ -579,18 +597,25 @@ export class ProjectPresetTransition {
     private _handoffActive(policy: "rollback" | "from-current") {
         const plan = this._plan;
         if (!plan || !this.isActive) return;
-        if (policy === "rollback") this._restoreOwners(plan);
-        this._plan = null;
-        this._activeTimingConfig = null;
-        this._definitionTargetSnapshot = null;
-        this._lastContext.clear();
-        this._elapsedMs = 0;
-        this._guiRefreshElapsedMs = 0;
+        try {
+            if (policy === "rollback") this._restoreOwners(plan);
+        } finally {
+            this._plan = null;
+            this._activeTimingConfig = null;
+            this._definitionTargetSnapshot = null;
+            this._lastContext.clear();
+            this._elapsedMs = 0;
+            this._guiRefreshElapsedMs = 0;
+            this._setWorkingCopyCaptureSuspended(false);
+        }
     }
 
     private _commit() {
         const plan = this._plan;
-        if (!plan) return;
+        if (!plan) {
+            this._setWorkingCopyCaptureSuspended(false);
+            return;
+        }
         this.runtime.state = "committing";
         this._emitRuntime();
         try {
@@ -600,7 +625,16 @@ export class ProjectPresetTransition {
                 const context = this._lastContext.get(owner.adapter.id)
                     ?? this._context(owner, 1, 1, [], false, false, true);
                 const ownerStartedAt = nowMs();
-                owner.adapter.commit?.({ ...context, final: true, linearProgress: 1, progress: 1 });
+                try {
+                    this._withProgrammaticChangesSuppressed(() => owner.adapter.commit?.({
+                            ...context,
+                            final: true,
+                            linearProgress: 1,
+                            progress: 1,
+                        }));
+                } catch (error) {
+                    throw runtimeOwnerError("commit", owner.adapter.id, error, context.changedPaths);
+                }
                 this._recordCost(`commit:${owner.adapter.id}`, nowMs() - ownerStartedAt);
             });
             const snapshot = this._host.registry.createSnapshotFromRuntime(plan);
@@ -617,31 +651,38 @@ export class ProjectPresetTransition {
             this._activeTimingConfig = null;
             this._definitionTargetSnapshot = null;
             this._lastContext.clear();
+            this._setWorkingCopyCaptureSuspended(false);
             this._emitRuntime();
         } catch (error) {
+            console.error("[PresetTransition] Commit failed", error);
             this._rollback(`Commit failed: ${errorMessage(error)}`);
         }
     }
 
     private _rollback(reason: string, failed = true) {
         const plan = this._plan;
-        if (!plan) return;
-        this._restoreOwners(plan);
-        try {
-            this._refreshAllGui(plan);
-        } catch (refreshError) {
-            console.error("[PresetTransition] Rollback GUI refresh failed", refreshError);
+        if (!plan) {
+            this._setWorkingCopyCaptureSuspended(false);
+            return;
         }
-        this._plan = null;
-        this._activeTimingConfig = null;
-        this._definitionTargetSnapshot = null;
-        this._lastContext.clear();
-        this.runtime.progress = 0;
-        this.runtime.error = failed ? reason : "";
-        this.runtime.fallbackReason = reason;
-        this.runtime.state = failed ? "failed" : "idle";
-        this.runtime.route = failed ? "refused" : "idle";
-        this._emitRuntime();
+        try {
+            this._restoreOwners(plan);
+            this._refreshAllGui(plan);
+        } catch (rollbackError) {
+            console.error("[PresetTransition] Rollback restore/GUI failed", rollbackError);
+        } finally {
+            this._plan = null;
+            this._activeTimingConfig = null;
+            this._definitionTargetSnapshot = null;
+            this._lastContext.clear();
+            this.runtime.progress = 0;
+            this.runtime.error = failed ? reason : "";
+            this.runtime.fallbackReason = reason;
+            this.runtime.state = failed ? "failed" : "idle";
+            this.runtime.route = failed ? "refused" : "idle";
+            this._setWorkingCopyCaptureSuspended(false);
+            this._emitRuntime();
+        }
     }
 
     private _restoreOwners(plan: RuntimeConfigTransitionPlan) {
@@ -652,8 +693,10 @@ export class ProjectPresetTransition {
             if (owner.operations.length === 0) return;
             const context = this._context(owner, 0, 0, [], false, false, false);
             try {
-                if (owner.adapter.rollback) owner.adapter.rollback(context);
-                else owner.adapter.apply?.(context);
+                this._withProgrammaticChangesSuppressed(() => {
+                    if (owner.adapter.rollback) owner.adapter.rollback(context);
+                    else owner.adapter.apply?.(context);
+                });
             } catch (rollbackError) {
                 console.error(
                     `[PresetTransition] Rollback callback failed for ${owner.adapter.id}`,
@@ -694,8 +737,7 @@ export class ProjectPresetTransition {
     }
 
     private _refreshAllGui(plan: RuntimeConfigTransitionPlan) {
-        this._refreshingGui = true;
-        try {
+        this._withProgrammaticChangesSuppressed(() => {
             const callbacks = new Set<() => void>();
             plan.owners.forEach((owner) => {
                 if (owner.adapter.refreshGui) callbacks.add(owner.adapter.refreshGui);
@@ -707,15 +749,29 @@ export class ProjectPresetTransition {
                 this.runtime.diagnostics.guiMs += elapsed;
                 this._recordCost("gui:refresh", elapsed);
             });
+        });
+    }
+
+    private _withProgrammaticChangesSuppressed<T>(action: () => T): T {
+        this._programmaticChangeDepth += 1;
+        try {
+            return action();
         } finally {
-            this._refreshingGui = false;
+            this._programmaticChangeDepth -= 1;
         }
+    }
+
+    private _setWorkingCopyCaptureSuspended(suspended: boolean) {
+        if (this._workingCopyCaptureSuspended === suspended) return;
+        this._host.setWorkingCopyCaptureSuspended?.(suspended);
+        this._workingCopyCaptureSuspended = suspended;
     }
 
     private _refuse(
         coverage: RuntimeConfigCoverageReport | null,
         reason: string,
     ): ProjectPresetTransitionRequestResult {
+        this._setWorkingCopyCaptureSuspended(false);
         this.runtime.state = "failed";
         this.runtime.route = "refused";
         this.runtime.coverage = coverage?.summary ?? "Live unavailable";
@@ -733,6 +789,7 @@ export class ProjectPresetTransition {
         this._plan = null;
         this._activeTimingConfig = null;
         this._definitionTargetSnapshot = null;
+        this._setWorkingCopyCaptureSuspended(false);
         this.runtime.state = "failed";
         this.runtime.route = "refused";
         this.runtime.coverage = coverage?.summary ?? "Validation failed";

@@ -1,6 +1,6 @@
 import { Vector3 } from "three";
 
-import { HeroMotionDebugVector } from "../Components/Hero/HeroMotionTypes";
+import type { SpaceFieldDebugVector } from "./SpaceFieldContracts";
 
 type FocusHistoryVector = {
     key: string;
@@ -50,7 +50,7 @@ export class FieldFocusHistoryVolume {
         sector_z: number;
         layer_a: number;
         layer_b: number;
-        hero_vectors: HeroMotionDebugVector[];
+        hero_vectors: SpaceFieldDebugVector[];
     }) {
         if (!args.enabled) {
             this.clear();

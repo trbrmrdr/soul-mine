@@ -22,6 +22,27 @@ export const GRASS_PULSE_CONTACT_DEBUG_COLORS = {
     output: [202, 72, 255] as const,
 };
 
+export const GRASS_INTERACTION_CONTACT_DEBUG_COLORS = {
+    core: "#24d7ff",
+    soft: "#ffb746",
+    actor: "#ffffff",
+    reach: "#ca48ff",
+    contact: "#ff4d4f",
+    forward: "#35d05b",
+    height: "#9b7bff",
+    pressureBack: "#4b5057",
+    pressure: "#ff5f7a",
+} as const;
+
+export const GRASS_INTERACTION_CONTACT_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    { id: "grass_contact_core", label: "Core", description: "Полная область записи contact footprint.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.core, shape: "volume" },
+    { id: "grass_contact_soft", label: "Soft edge", description: "Внешняя граница мягкости contact stamp.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.soft, shape: "volume" },
+    { id: "grass_contact_actor", label: "Actor", description: "Радиус Hero Actor Profile и текущая высота низа actor над землёй.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.actor, shape: "line" },
+    { id: "grass_contact_reach", label: "Height reach", description: "World-space объём, внутри которого высота героя может записывать pressure.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.reach, shape: "volume" },
+    { id: "grass_contact_forward", label: "Forward", description: "Направление, которое записывается в trail.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.forward, shape: "line" },
+    { id: "grass_contact_pressure_gauge", label: "Pressure", description: "Текущий stamp force; две засечки показывают начало и полную силу цветовой реакции.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.pressure, shape: "line" },
+];
+
 export const GRASS_INTERACTION_PULSE_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     { id: "grass_contact_trail", label: "Trail", description: "Production trail-memory и фактическая сила применения изгиба.", color: "#2d8fff", shape: "area" },
     { id: "grass_contact_pressure", label: "Pressure", description: "Сохранённый peak давления в production trail atlas.", color: "#ffb746", shape: "area" },
@@ -65,7 +86,7 @@ export const GRASS_GUI = {
     folder: "Grass",
     accent: "#65d67f",
     enabled: "enabled",
-    bladeRenderFolder: "Blade Render",
+    bladeRenderFolder: "Blade Renderer",
     surfaceLayoutFolder: "Surface Layout",
     renderWindow: "render window",
     centerWindow: "center window",
@@ -95,6 +116,7 @@ export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
 export const GRASS_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     { name: "fill", desc: "Если включено, трава красится градиентом bottom -> top. Если выключено, берётся исходная цветная текстура." },
     { name: "bottom / top", desc: "Нижний и верхний цвета градиентной заливки травы." },
+    { name: "Outline", fieldHelp: false, desc: "Outline является альтернативным типом Blade Renderer. Пока он включён, fill/bottom/top сохраняются, но блокируются как неактивные." },
 ];
 
 export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
@@ -105,10 +127,11 @@ export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
-    { name: "Outline", desc: "Альтернативный режим рендера травинки: вместо полной заливки виден контур по alpha-маске." },
     { name: "Ambient Pulse (Legacy)", desc: "Самостоятельная декоративная цветовая волна. Она не является контактом с ветром и использует собственное непрерывное время." },
     { name: "Wind Glow", desc: "Подсветка реальной фазы ветрового изгиба: фронт волны красит кончики в down_color, обратный склон — в up_color." },
-    { name: "Pressure Pulse", desc: "Контактная цветовая заливка находится в Interaction и читает уже существующую карту давления. Геометрию и Wind Particles она не меняет." },
+    { name: "Pressure Pulse", desc: "Локальная контактная заливка читает production trail/pressure, но меняет только цвет травинки." },
+    { name: "Island Influence", desc: "Распространяет тот же контактный цвет только по связной Density × Ground Mask. Локальный и островной каналы объединяются как bounded union, а не складываются выше 1." },
+    { name: "mix order", fieldHelp: false, desc: "Сначала к Blade Renderer подмешивается Ambient, затем Wind Glow через screen, затем общий Pressure + Island через один screen. Каждый слой ограничен 0..1, поэтому одинаковые цвета не создают бесконечное накопление." },
 ];
 
 export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
@@ -137,7 +160,7 @@ export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
     { name: "travel", desc: "Время, за которое заливка проходит от кончика к основанию после выхода травинки из контакта." },
     { name: "fade", desc: "Собственное время затухания после завершения прохода. Оно не зависит от долгого close у bend trail." },
     { name: "soft", desc: "Мягкость вертикальной границы заливки вдоль стебля." },
-    { name: "threshold", desc: "Минимальная сохранённая сила давления, при которой травинка запускает цветовой импульс." },
+    { name: "pressure", desc: "Интервал силы: min начинает цветовую реакцию, max даёт полную. Он одинаково управляет локальным Pulse и силой seed для Island Influence." },
     { name: "D", desc: "Включает карту Contact Trail в общем Debug Map Dock. Цветовые строки легенды независимо скрывают trail, pressure, fresh seed и фактический output." },
     { name: "pressure contract", fieldHelp: false, desc: "Рост сохранённого pressure ведёт заливку от кончика вниз уже во время контакта. После выхода из контакта age завершает проход и запускает собственное затухание." },
 ];
@@ -145,6 +168,7 @@ export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
 export const GRASS_INTERACTION_PULSE_MONITORS: MonitorListItem[] = [
     { key: "pulse_enabled", label: "enabled", view: "graph", min: 0, max: 1 },
     { key: "pulse_peak", label: "source peak", view: "graph", min: 0, max: 1 },
+    { key: "pulse_pressure_k", label: "pressure k", view: "graph", min: 0, max: 1 },
     { key: "pulse_age", label: "source age", view: "graph", min: 0, max: 4 },
     { key: "pulse_fill", label: "fill", view: "graph", min: 0, max: 1 },
     { key: "pulse_output", label: "output", view: "graph", min: 0, max: 1 },
@@ -180,19 +204,22 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
 export const GRASS_INTERACTION_INFO = {
     root: [
         { name: "enable", desc: "Включает trail-memory и применение следа к траве." },
-        { name: "mode", desc: "legacy использует Contact Footprint напрямую. actor добавляет к нему размеры и pressure из Hero Actor Profile; сама папка Contact Footprint остаётся активной в обоих режимах." },
+        { name: "contract", desc: "Grass всегда читает Hero Actor Profile, когда герой публикует размеры контакта. Для других actors без профиля автоматически остаётся базовый Contact Footprint; отдельного Legacy mode больше нет." },
     ] as ConfigDescriptionItem[],
     space: [
-        { name: "dirty chunks", desc: "OFF использует стабильный Full Atlas. ON включает экспериментальную CPU-оптимизацию Dirty Chunks с тем же RGBA-результатом; в Three r169 GPU upload DataTexture пока остаётся полным." },
+        { name: "dirty chunks", desc: "ON — production default и обновляет только активные trail-чанки на CPU. OFF оставляет Full Atlas для A/B-проверки того же RGBA-результата; в Three r169 GPU upload DataTexture пока остаётся полным." },
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
-    shape: [
-        { name: "Contact Footprint", desc: "Общая форма записи следа. В actor mode min_radius, min_edge и min_reach_h задают нижнюю границу, а Hero Actor Profile может сделать контакт больше." },
-        { name: "min_radius / min_edge / scatter", desc: "Минимальный радиус, мягкость края и шум контактной маски. Они работают и в legacy, и в actor mode." },
-        { name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
-        { name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
-        { name: "min_reach_h", desc: "Минимальная высота входа pressure. На этой высоте сила 0, у поверхности сила 1; Actor Auto масштабирует итоговую высоту." },
+	shape: [
+		{ name: "Contact Footprint", desc: "Общая форма записи следа. min_radius, min_edge и min_reach_h задают нижнюю границу, а Hero Actor Profile может сделать контакт больше." },
+		{ name: "min_radius / min_edge / scatter", desc: "Минимальный радиус, мягкость края и стабильная вариация контактной маски." },
+		{ name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
+		{ name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
+		{ name: "min_reach_h", desc: "Минимальная высота входа pressure. На этой высоте сила 0, у поверхности сила 1; масштаб Actor применяется до сравнения с этой нижней границей." },
+		{ name: "pressure", desc: "Базовая сила записи trail-memory. Итоговый stamp дополнительно учитывает высоту контакта и Actor pressure_k; world-debug показывает уже рассчитанный результат." },
+		{ name: "max_tilt", desc: "Максимальный угол итоговой примятой позы травинки. Он не меняет trail-memory, radius или pressure, а только визуальное применение сохранённого следа." },
+		{ name: "D", desc: "Рисует в мире core/soft границы, actor radius, высоту реакции, направление trail и шкалу текущего pressure с min/max засечками." },
     ] as ConfigDescriptionItem[],
     actor: [
         { name: "Actor Auto", desc: "Автонастройка от Hero Actor Profile. Размеры героя объединяются с нижними границами Contact Footprint, поэтому малый actor-collider не выключает видимое пригибание травы." },
@@ -200,17 +227,15 @@ export const GRASS_INTERACTION_INFO = {
         { name: "pressure_k / edge_k", desc: "Глобальный gain силы и мягкости края записи. Обычно достаточно трогать только эти четыре actor-поля." },
         { name: "resolved", desc: "resolved_* и overlap ниже показывают реальные значения, которыми этот кадр пишет trail." },
     ] as ConfigDescriptionItem[],
-    response: [
-        { name: "pressure", desc: "Сила записи trail в память. Работает вместе с линейным height-factor и повторным проходом." },
-        { name: "open / turn / close", desc: "Скорость входа силы, мягкость разворота направления и время отпускания trail." },
-        { name: "spd_from / spd_to", desc: "Порог скорости, по которому считается speed_k = smoothstep(spd_from, spd_to, speed). Именно speed_k смешивает classic и split-вариации." },
+	response: [
+		{ name: "open", desc: "Время мягкого набора новой силы. Больше значение медленнее пригибает новую траву, но не продлевает уже записанный след." },
+		{ name: "turn", desc: "Время разворота сохранённого направления при смене движения или повороте на месте." },
+		{ name: "close", desc: "Время визуального восстановления после последнего касания. Cleanup получает внутренний хвост и не обрывает последний texel одновременно с fade." },
+		{ name: "speed", desc: "Интервал скорости, по которому считается speed_k = smoothstep(min, max, speed). Именно speed_k смешивает classic и split-вариации." },
     ] as ConfigDescriptionItem[],
-    application: [
-        { name: "tilt", desc: "Максимальный угол отклонения травы от trail-поля. Не пишет след, только применяет его к траве." },
-        { name: "mix_dbg / mix / trail_only", desc: "Позволяет вручную смотреть pure trail-pose и процент применения без ветровой анимации." },
-    ] as ConfigDescriptionItem[],
-    debug: [
-        { name: "D", desc: "Включает 3D preview-plane, реальные границы trail-чанков и height meter. Contact/Island D включают соответствующие 2D-карты в общем Debug Map Dock." },
+	debug: [
+		{ name: "D", desc: "Включает существующий 3D preview-plane, реальные границы trail-чанков и height meter. Contact Footprint D и 2D Contact/Island карты остаются независимыми." },
+		{ name: "mix_dbg / mix / trail_only", desc: "Debug-only override: фиксирует процент применения и позволяет смотреть чистую trail-позу без ветра. Эти поля не меняют записанную карту." },
         { name: "plane_h", desc: "Высота debug-plane над поверхностью. Увеличивай, если плоскость пересекается с рельефом." },
         { name: "opacity", desc: "Прозрачность debug-plane." },
         { name: "view", desc: "applied показывает реальную силу влияния на траву; direction — направление; stored/age/time_left/raw нужны для диагностики trail-memory." },

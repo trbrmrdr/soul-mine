@@ -146,6 +146,12 @@ function validateCapability(
     from: unknown,
     to: unknown,
 ) {
+    if (from === undefined || to === undefined) {
+        return {
+            kind: "unsupported" as const,
+            reason: "Runtime schema field отсутствует; adapter.normalize должен восстановить полную схему",
+        };
+    }
     if (capability.kind === "continuous") {
         return Number.isFinite(Number(from)) && Number.isFinite(Number(to))
             ? capability
@@ -163,8 +169,22 @@ function validateCapability(
 function reportSummary(covered: number, ignored: number, unsupported: number) {
     const total = covered + ignored + unsupported;
     if (total === 0) return "Нет отличий";
+    if (unsupported === 0 && ignored > 0) {
+        return `Live ready · ${covered}/${total} · ${ignored} legacy skipped`;
+    }
     if (unsupported === 0) return `Live ready · ${covered}/${total}`;
-    return `Reload required · ${unsupported} unsupported · ${covered}/${total} covered`;
+    return `Live unavailable · ${unsupported} unsupported · ${covered}/${total} covered`;
+}
+
+function normalizeSnapshotOwner(
+    adapter: RuntimeConfigAdapter,
+    value: unknown,
+    fallback: unknown,
+) {
+    const normalized = adapter.normalize
+        ? adapter.normalize(cloneConfigValue(value))
+        : value;
+    return cloneConfigValue(normalized === undefined ? fallback : normalized);
 }
 
 export class RuntimeConfigRegistry {
@@ -258,13 +278,8 @@ export class RuntimeConfigRegistry {
                 : sourceRaw;
             if (definitionSourceRaw === targetRaw) return;
             if (this._ignoredStorageKeys.has(storageKey)) {
-                items.push({
-                    ownerId: null,
-                    storageKey,
-                    path: "*",
-                    capability: "ignored",
-                    reason: "Storage key исключён из live transition",
-                });
+                // Framework-owned keys (например global Base/loader) остаются
+                // текущими по явному контракту и не являются legacy warning.
                 return;
             }
 
@@ -274,9 +289,13 @@ export class RuntimeConfigRegistry {
                     ownerId: null,
                     storageKey,
                     path: "*",
-                    capability: "unsupported",
-                    reason: "Runtime owner не зарегистрирован",
+                    capability: "ignored",
+                    reason: "Устаревший storage key пропущен: runtime owner не зарегистрирован",
                 });
+                // Не переносим неизвестное значение из старого save и удаляем
+                // его из normalized working snapshot. Если это актуальная
+                // система, она обязана зарегистрировать runtime owner.
+                delete effectiveTargetSnapshot[storageKey];
                 return;
             }
 
@@ -286,25 +305,20 @@ export class RuntimeConfigRegistry {
                     : (adapter.capture?.() ?? adapter.target),
             );
             const rollback = cloneConfigValue(captured);
-            let target = parseSnapshotConfig(targetSnapshot, storageKey);
-            if (target === undefined) {
-                items.push({
-                    ownerId: adapter.id,
-                    storageKey,
-                    path: "*",
-                    capability: "unsupported",
-                    reason: "Target snapshot удаляет config owner",
-                });
-                return;
-            }
-            target = cloneConfigValue(adapter.normalize?.(cloneConfigValue(target)) ?? target);
+            // Старый save может не содержать owner целиком. normalize(undefined)
+            // восстанавливает актуальную схему; без normalize используем live
+            // runtime как безопасный default.
+            let target = normalizeSnapshotOwner(
+                adapter,
+                parseSnapshotConfig(targetSnapshot, storageKey),
+                captured,
+            );
             if (definitionSourceSnapshot) {
-                let definitionSource = parseSnapshotConfig(definitionSourceSnapshot, storageKey);
-                if (definitionSource !== undefined) {
-                    definitionSource = cloneConfigValue(
-                        adapter.normalize?.(cloneConfigValue(definitionSource)) ?? definitionSource,
-                    );
-                }
+                const definitionSource = normalizeSnapshotOwner(
+                    adapter,
+                    parseSnapshotConfig(definitionSourceSnapshot, storageKey),
+                    captured,
+                );
                 const scopedTarget = cloneConfigValue(captured);
                 collectChangedConfigPaths(definitionSource, target).forEach((path) => {
                     setConfigValueAtPath(
@@ -321,7 +335,21 @@ export class RuntimeConfigRegistry {
                 const from = getConfigValueAtPath(captured, path);
                 const to = getConfigValueAtPath(target, path);
                 const declared = this.resolveCapability(adapter, path);
-                const capability = validateCapability(declared, from, to);
+                const validated = validateCapability(declared, from, to);
+                // Explicitly unsupported legacy fields are intentionally not
+                // applied. The current runtime/default value remains active.
+                // Type/schema errors discovered by validation stay fatal.
+                const capability: RuntimeFieldCapability = (
+                    declared.kind === "unsupported" && validated.kind === "unsupported"
+                ) ? {
+                    kind: "ignored",
+                    reason: declared.reason || "Устаревшее runtime-поле пропущено",
+                } : validated;
+                if (capability.kind === "ignored") {
+                    // The normalized committed snapshot must contain the live
+                    // default, not the unsupported value from the old save.
+                    setConfigValueAtPath(target, path, cloneConfigValue(from));
+                }
                 const pathText = configPathToString(path) || "*";
                 items.push({
                     ownerId: adapter.id,
@@ -343,8 +371,8 @@ export class RuntimeConfigRegistry {
                         : null,
                 });
             });
-            if (paths.length > 0) {
-                effectiveTargetSnapshot[storageKey] = JSON.stringify(target);
+            effectiveTargetSnapshot[storageKey] = JSON.stringify(target);
+            if (operations.length > 0) {
                 owners.push({ adapter, source: captured, target, rollback, operations });
             }
         });

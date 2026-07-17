@@ -233,6 +233,12 @@ export class HeroCameraVerticalRig {
         // Гэп фокуса — только диагностика, в расчёте target не участвует.
         const debugFocusGapY = Math.max(0, rawY - visualFocusY);
 
+        const diveK = MathUtils.clamp(motionState?.diveK ?? 0, 0, 1);
+        const verticalIntent = motionState?.verticalIntent ?? 0;
+        const diveIntentActive = diveK > 0.05 || verticalIntent < -0.05;
+        const downVelocity = Math.max(0, -(motionState?.resolvedVelocity.y ?? 0));
+        const resolvedFallActive = downVelocity > 0.05;
+
         // Lift: только явные подъёмные факты (jump/double jump/air lift).
         const liftVelocity = Math.max(
             0,
@@ -240,21 +246,20 @@ export class HeroCameraVerticalRig {
             motionState?.airLiftSignalVelocity ?? 0,
             motionState?.selfVelocity.y ?? 0,
         );
-        const liftPhaseActive = layers.controlled && (
-            jumpK > 0.0001
-            || (motionState?.jumpEventAge ?? Infinity) <= 0.05
-        );
+        const liftPhaseActive = layers.controlled
+            && !diveIntentActive
+            && !resolvedFallActive
+            && liftVelocity > 0.0001
+            && (
+                jumpK > 0.0001
+                || (motionState?.jumpEventAge ?? Infinity) <= 0.05
+            );
 
         // Dive: явное пике, ПОДТВЕРЖДЁННОЕ фактическим снижением (resolved vy).
         // Интент один канал не активирует: при заблокированном поверхностью
         // Ctrl (vy≈0) камера не опускается. Обычный пост-jump спуск сюда
         // по-прежнему не попадает — нужен интент (это был «клевок»).
-        const diveK = MathUtils.clamp(motionState?.diveK ?? 0, 0, 1);
-        const verticalIntent = motionState?.verticalIntent ?? 0;
-        const diveIntentActive = diveK > 0.05 || verticalIntent < -0.05;
-        const downVelocity = Math.max(0, -(motionState?.resolvedVelocity.y ?? 0));
         const divePhaseActive = layers.controlled
-            && !liftPhaseActive
             && diveIntentActive
             && downVelocity > 0.05;
 

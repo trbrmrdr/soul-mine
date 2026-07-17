@@ -21,7 +21,9 @@ varying float vColorFade;
 varying float vVisualAlpha;
 
 #include <common>
+#ifndef HERO_SPIRIT_UNLIT_COLOR_PASS
 #include <shadowmap_pars_vertex>
+#endif
 
 vec2 spiritSurfaceUv(float seed) {
     float count = max(1.0, surfaceCount);
@@ -78,5 +80,7 @@ void main() {
         * legacyLifeScale
         * step(0.000001, vVisualAlpha);
     gl_Position = projectionMatrix * mvPosition;
+#ifndef HERO_SPIRIT_UNLIT_COLOR_PASS
     #include <shadowmap_vertex>
+#endif
 }

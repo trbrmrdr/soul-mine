@@ -263,6 +263,18 @@ export class MorphMesh extends THREE.Group {
         this.saveConfig();
     }
 
+    applyRuntimeMaterialConfig() {
+        this._normalizeShaderConfigInPlace();
+        this._materialConfigDirty = true;
+        this._ensureSurfaceLayout();
+        if (this._surfaceMaterials.length > 0) {
+            this._applyShaderConfigToMaterials();
+        }
+        this._setMeshesVisible(this.config.enable);
+        this.syncFieldState();
+        this._syncLodDebug();
+    }
+
     applyQuickLegacyMaterialPatch(patch: {
         diffuse?: string;
         roughness?: number;
@@ -772,10 +784,13 @@ export class MorphMesh extends THREE.Group {
         sectorMesh.receiveShadow = false;
 
         // Прозрачная цветная поверхность не пишет depth. Отдельный дешёвый
-        // depth-only proxy использует ту же displaced vertex geometry/uniforms,
-        // поэтому screen-space небо получает корректную пространственную маску,
-        // а alpha-смешивание MorphMesh остаётся прежним.
-        const depthMaterial = this._createSurfaceDepthMaterial(material);
+        // depth-only proxy использует ту же геометрию и общие uniforms поля,
+        // но собственный depth shader: screen-space небо получает корректную
+        // пространственную маску, а alpha-смешивание MorphMesh остаётся прежним.
+        const depthMaterial = this._createSurfaceDepthMaterial(
+            geometry.normalStep.clone(),
+            fieldOffset,
+        );
         const depthMesh = new Mesh(geometry, depthMaterial);
         depthMesh.name = "MorphMeshDepthProxy";
         depthMesh.position.copy(sectorMesh.position);
@@ -1058,25 +1073,15 @@ vec2 getSurfaceNormalStep() {
         return material;
     }
 
-    private _createSurfaceDepthMaterial(source: ShaderMaterial) {
-        const material = new ShaderMaterial({
-            uniforms: source.uniforms,
-            defines: { ...(source.defines ?? {}) },
-            vertexShader: source.vertexShader,
-            fragmentShader: `
-void main() {
-    gl_FragColor = vec4(0.0);
-}
-`,
-            side: source.side,
-            wireframe: source.wireframe,
-            transparent: false,
-            depthTest: true,
-            depthWrite: true,
-            colorWrite: false,
-            toneMapped: false,
-        });
+    private _createSurfaceDepthMaterial(normalSampleStep: Vector2, meshFieldOffset: Vector2) {
+        // Обычный depth-proxy рисуется раньше освещённой поверхности. Он не должен
+        // переиспользовать physical shader или light-uniform wrappers: при новом
+        // DirectionalLight с тенью proxy иначе запросит directionalLightShadows
+        // раньше, чем WebGLLights успеет заполнить этот массив.
+        const material = this._createSurfaceShadowMaterial(normalSampleStep, meshFieldOffset);
         material.name = "MorphMeshSurfaceDepthProxy";
+        material.colorWrite = false;
+        material.toneMapped = false;
         return material;
     }
 
@@ -2385,16 +2390,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 target,
             }));
         };
-        addConfigEnableToggle({
-            folder: folderWaver,
-            getEnabled: () => this.config.enable === true,
-            setEnabled: (enabled) => {
-                this.config.enable = enabled;
-                this.applyEnabledChange();
-            },
-            tooltip: "MorphMesh",
-        });
-
         const updateMaterialOnly = () => {
             this._normalizeShaderConfigInPlace();
             this._materialConfigDirty = true;
@@ -2417,6 +2412,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         // Часто используемые controls всегда находятся в первых строках.
         const morphEnabledBinding = folderWaver.addInput(this.config, "enable", { label: "MorphMesh enabled" })
             .on("change", () => this.applyEnabledChange());
+        addConfigEnableToggle({
+            folder: folderWaver,
+            getEnabled: () => this.config.enable === true,
+            setEnabled: (enabled) => {
+                this.config.enable = enabled;
+                this.applyEnabledChange();
+            },
+            tooltip: "Создаёт или освобождает поверхность MorphMesh",
+            sourceBinding: morphEnabledBinding,
+        });
         const displayBinding = folderWaver.addInput(this.config.shaderMat, 'display', {
             label: "display type",
             options: {
@@ -2489,15 +2494,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "Surface Generation & Materials",
             expanded: false,
         });
-        addConfigEnableToggle({
-            folder: environmentFolder,
-            getEnabled: () => this.config.environment.enabled === true,
-            setEnabled: (enabled) => {
-                this.config.environment.enabled = enabled;
-                this._applyEnvironmentMasterChange();
-            },
-            tooltip: "MorphMesh environment",
-        });
         addConfigResetButton({
             folder: environmentFolder,
             target: this.config.environment as unknown as Record<string, any>,
@@ -2507,6 +2503,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
         const environmentEnabledBinding = environmentFolder.addInput(this.config.environment, "enabled", { label: "enable" })
             .on("change", () => this._applyEnvironmentMasterChange());
+        addConfigEnableToggle({
+            folder: environmentFolder,
+            getEnabled: () => this.config.environment.enabled === true,
+            setEnabled: (enabled) => {
+                this.config.environment.enabled = enabled;
+                this._applyEnvironmentMasterChange();
+            },
+            tooltip: "Включает генерацию рельефа, материалов и объектов окружения MorphMesh",
+            sourceBinding: environmentEnabledBinding,
+        });
 
         const scaleParent = context.worldSystemsFolder ?? environmentFolder;
         const scaleFolder = scaleParent.addFolder({
@@ -2532,15 +2538,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         const terrain = this.config.environment.terrain;
         const terrainFolder = environmentFolder.addFolder({ title: "Terrain height", expanded: false });
-        addConfigEnableToggle({
-            folder: terrainFolder,
-            getEnabled: () => terrain.enabled === true,
-            setEnabled: (enabled) => {
-                terrain.enabled = enabled;
-                this._applyEnvironmentConfig();
-            },
-            tooltip: "Terrain height",
-        });
         addConfigResetButton({
             folder: terrainFolder,
             target: terrain as unknown as Record<string, any>,
@@ -2549,6 +2546,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Reset layered terrain",
         });
         const terrainEnabledBinding = terrainFolder.addInput(terrain, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: terrainFolder,
+            getEnabled: () => terrain.enabled === true,
+            setEnabled: (enabled) => {
+                terrain.enabled = enabled;
+                this._applyEnvironmentConfig();
+            },
+            tooltip: "Включает слоистое изменение высоты поверхности",
+            sourceBinding: terrainEnabledBinding,
+        });
         terrainFolder.addInput(terrain, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         const terrainBlendBinding = terrainFolder.addInput(terrain, "blend", { label: "legacy / layered", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "warp_scale", { label: "warp scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
@@ -2605,16 +2612,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         terrainMaterialFolder.addInput(terrainMaterial, "normal_strength", { label: "normal strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "roughness_floor", { label: "roughness floor", min: 0.5, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         const materialAlphaFolder = terrainMaterialFolder.addFolder({ title: "Terrain alpha", expanded: false });
-        addConfigEnableToggle({
-            folder: materialAlphaFolder,
-            getEnabled: () => terrainMaterial.alpha_enabled === true,
-            setEnabled: (enabled) => {
-                terrainMaterial.alpha_enabled = enabled;
-                this._applyEnvironmentConfig();
-                syncTerrainAlphaBindings();
-            },
-            tooltip: "Terrain material alpha mask",
-        });
         addConfigResetButton({
             folder: materialAlphaFolder,
             target: terrainMaterial as unknown as Record<string, any>,
@@ -2640,6 +2637,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Reset terrain alpha mask",
         });
         const alphaEnabledBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_enabled", { label: "enable alpha mask" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: materialAlphaFolder,
+            getEnabled: () => terrainMaterial.alpha_enabled === true,
+            setEnabled: (enabled) => {
+                terrainMaterial.alpha_enabled = enabled;
+                this._applyEnvironmentConfig();
+                syncTerrainAlphaBindings();
+            },
+            tooltip: "Включает alpha-маску материала поверхности",
+            sourceBinding: alphaEnabledBinding,
+        });
         const alphaModeBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_mode", { label: "alpha mode", options: { Masked: "masked", "Soft preview": "soft" } }).on("change", () => this._applyEnvironmentConfig());
         const alphaSourceBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_source", { label: "alpha source", options: { Height: "height", Ground: "ground", Transition: "transition", Rock: "rock" } }).on("change", () => this._applyEnvironmentConfig());
         const alphaInvertBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_invert", { label: "invert alpha" }).on("change", () => this._applyEnvironmentConfig());
@@ -2701,15 +2709,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const scatterAncestors = context.surfaceContentFolder
             ? [...(context.surfaceContentAncestors ?? rootAncestors), scatterFolder]
             : [folderWaver, environmentFolder, scatterFolder];
-        addConfigEnableToggle({
-            folder: scatterFolder,
-            getEnabled: () => scatter.enabled === true,
-            setEnabled: (enabled) => {
-                scatter.enabled = enabled;
-                this._applyEnvironmentConfig();
-            },
-            tooltip: "Surface objects",
-        });
         addConfigResetButton({
             folder: scatterFolder,
             target: scatter as unknown as Record<string, any>,
@@ -2736,6 +2735,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
         const scatterEnabledBinding = scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: scatterFolder,
+            getEnabled: () => scatter.enabled === true,
+            setEnabled: (enabled) => {
+                scatter.enabled = enabled;
+                this._applyEnvironmentConfig();
+            },
+            tooltip: "Создаёт или освобождает камни, кусты и покров на поверхности",
+            sourceBinding: scatterEnabledBinding,
+        });
         addConfigDebugToggle({
             folder: scatterFolder,
             model: scatter as unknown as Record<string, any>,
@@ -2819,15 +2828,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "Surface Legacy Wind",
             expanded: false,
         });
-        addConfigEnableToggle({
-            folder: windFolder,
-            getEnabled: () => wind.enabled === true,
-            setEnabled: (enabled) => {
-                wind.enabled = enabled;
-                this._applyEnvironmentConfig();
-            },
-            tooltip: "Environment wind",
-        });
         addConfigResetButton({
             folder: windFolder,
             target: wind as unknown as Record<string, any>,
@@ -2835,7 +2835,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset environment wind",
         });
-        windFolder.addInput(wind, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        const windEnabledBinding = windFolder.addInput(wind, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: windFolder,
+            getEnabled: () => wind.enabled === true,
+            setEnabled: (enabled) => {
+                wind.enabled = enabled;
+                this._applyEnvironmentConfig();
+            },
+            tooltip: "Включает сохранённый локальный legacy-ветер поверхности",
+            sourceBinding: windEnabledBinding,
+        });
         windFolder.addInput(wind, "sync_grass", { label: "sync grass" }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "direction", { label: "direction °", min: -180, max: 180, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "speed", { label: "speed", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
@@ -2850,15 +2860,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "World Shadows",
             expanded: false,
         });
-        addConfigEnableToggle({
-            folder: sunFolder,
-            getEnabled: () => shadows.enabled === true,
-            setEnabled: (enabled) => {
-                shadows.enabled = enabled;
-                this._applyEnvironmentConfig();
-            },
-            tooltip: "World directional shadows",
-        });
         addConfigResetButton({
             folder: sunFolder,
             target: shadows as unknown as Record<string, any>,
@@ -2870,7 +2871,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             },
             tooltip: "Reset world shadows",
         });
-        sunFolder.addInput(shadows, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        const shadowsEnabledBinding = sunFolder.addInput(shadows, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: sunFolder,
+            getEnabled: () => shadows.enabled === true,
+            setEnabled: (enabled) => {
+                shadows.enabled = enabled;
+                this._applyEnvironmentConfig();
+            },
+            tooltip: "Включает направленные тени мира",
+            sourceBinding: shadowsEnabledBinding,
+        });
         sunFolder.addInput(sun, "helpers", { label: "shadow camera helper" }).on("change", () => this._applyEnvironmentConfig());
         sunFolder.addInput(shadows, "map_size", { label: "map size", options: { "512": 512, "1024": 1024, "2048": 2048, "4096": 4096 } }).on("change", () => this._applyEnvironmentConfig());
         sunFolder.addInput(shadows, "radius", { label: "radius", min: 4, max: 250, step: 1 }).on("change", () => this._applyEnvironmentConfig());

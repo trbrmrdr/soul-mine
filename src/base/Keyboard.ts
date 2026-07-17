@@ -5,6 +5,26 @@ import BaseOptions from "./BaseOptions";
 function hasKeys(keys: Set<string>, keysCode: string[]) {
     return keysCode.every(key => keys.has(key));
 }
+
+export type KeyboardKeySnapshot = {
+    held: boolean;
+    pressId: number;
+    pressedAt: number;
+    shiftKey: boolean;
+};
+
+export type KeyboardInputListener = {
+    onKeyDown?: (event: KeyboardEvent) => void;
+    onKeyUp?: (event: KeyboardEvent) => void;
+    onReset?: () => void;
+};
+
+type KeyboardPressState = {
+    pressId: number;
+    pressedAt: number;
+    shiftKey: boolean;
+};
+
 export class Keyboard {
 
     reload = false;
@@ -20,8 +40,6 @@ export class Keyboard {
         document.addEventListener('keydown', this.onKeyDown);
         document.addEventListener('keyup', this.onKeyUp);
         document.addEventListener("mousemove", this.mouseMove);
-        document.addEventListener("visibilitychange", this.onVisibilityChange);
-        window.addEventListener("blur", this.resetInputState);
 
     }
 
@@ -29,14 +47,31 @@ export class Keyboard {
         document.removeEventListener('keydown', this.onKeyDown);
         document.removeEventListener('keyup', this.onKeyUp);
         document.removeEventListener("mousemove", this.mouseMove);
-        document.removeEventListener("visibilitychange", this.onVisibilityChange);
-        window.removeEventListener("blur", this.resetInputState);
+        this.resetInputState();
+        this._inputListeners.clear();
         this.controls?.dispose();
     }
 
     _keys = new Set<string>();
+    private readonly _pressState = new Map<string, KeyboardPressState>();
+    private readonly _inputListeners = new Set<KeyboardInputListener>();
     private _controlStateCache: ControlCameraStateCache = {};
     static hasShift = false;
+
+    subscribeInput(listener: KeyboardInputListener) {
+        this._inputListeners.add(listener);
+        return () => this._inputListeners.delete(listener);
+    }
+
+    getKeySnapshot(code: string): KeyboardKeySnapshot {
+        const press = this._pressState.get(code);
+        return {
+            held: this._keys.has(code),
+            pressId: press?.pressId ?? 0,
+            pressedAt: press?.pressedAt ?? -Infinity,
+            shiftKey: press?.shiftKey ?? false,
+        };
+    }
 
     private _shouldIgnoreKeyEvent(target: EventTarget | null) {
         const el = target instanceof HTMLElement ? target : null;
@@ -55,19 +90,24 @@ export class Keyboard {
 
     resetInputState = () => {
         this._keys.clear();
+        this._pressState.clear();
         Keyboard.hasShift = false;
         this.stopMove();
         this.forceUpdate = true;
-    }
-
-    onVisibilityChange = () => {
-        if (document.visibilityState !== "visible") {
-            this.resetInputState();
-        }
+        this._inputListeners.forEach((listener) => listener.onReset?.());
     }
 
     onKeyDown = (event: KeyboardEvent) => {
         if (this._shouldIgnoreKeyEvent(event.target)) return;
+        if (event.code === 'Space' && event.cancelable) event.preventDefault();
+        if (!event.repeat) {
+            const previous = this._pressState.get(event.code);
+            this._pressState.set(event.code, {
+                pressId: (previous?.pressId ?? 0) + 1,
+                pressedAt: Date.now(),
+                shiftKey: event.shiftKey || Keyboard.hasShift,
+            });
+        }
         // console.log(event.code)
 
         switch (event.code) {
@@ -107,6 +147,7 @@ export class Keyboard {
         }
 
         this._keys.add(event.code);
+        this._inputListeners.forEach((listener) => listener.onKeyDown?.(event));
 
         if (!event.repeat && event.code === 'KeyC' && (event.ctrlKey /* || event.metaKey */)) {
             event.preventDefault();
@@ -138,8 +179,6 @@ export class Keyboard {
 
     }
     onKeyUp = (event: KeyboardEvent) => {
-        if (this._shouldIgnoreKeyEvent(event.target)) return;
-
         switch (event.code) {
             case 'ArrowUp':
             case 'KeyW':
@@ -180,6 +219,7 @@ export class Keyboard {
         // }
 
         this._keys.delete(event.code);
+        this._inputListeners.forEach((listener) => listener.onKeyUp?.(event));
         // console.log(this._keys, "up")
     };
 
@@ -198,7 +238,11 @@ export class Keyboard {
         }
         this._cEnable = value
         if (!value) {
-            this.resetInputState();
+            // Camera ownership may switch on the same frame as a gameplay
+            // keydown. Stop only the development camera; physical key state
+            // remains available to the project-level consumer.
+            this.stopMove();
+            this.forceUpdate = true;
         }
         if (this.controls)
             this.controls.enabled = value;

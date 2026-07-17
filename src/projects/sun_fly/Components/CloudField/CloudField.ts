@@ -398,6 +398,10 @@ export class CloudField extends Group {
         this._applyConfig(true, true);
     }
 
+    applyRuntimeConfig() {
+        this._applyConfig(false, false);
+    }
+
     subscribeConfig(listener: () => void) {
         this._configListeners.add(listener);
         return () => this._configListeners.delete(listener);
@@ -569,14 +573,6 @@ export class CloudField extends Group {
             expanded: false,
         });
         const onChange = () => this.applyGuiConfig();
-        addConfigEnableBinding({
-            folder,
-            model: this.config as unknown as Record<string, any>,
-            key: "enabled",
-            onChange,
-            tooltip: "CloudField",
-        });
-
         const cloudFolder = folder;
         // Основные режимы: world_clouds - игровой (сцена видна, облака композитятся поверх),
         // reference_1_1 - locked эталон ShaderToy (fullscreen).
@@ -612,7 +608,15 @@ export class CloudField extends Group {
                 },
             },
         });
-        cloudFolder.addInput(this.config, "enabled", { label: CLOUD_FIELD_GUI.enabled }).on("change", onChange);
+        const cloudEnabledBinding = cloudFolder.addInput(this.config, "enabled", { label: CLOUD_FIELD_GUI.enabled }).on("change", onChange);
+        addConfigEnableBinding({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Создаёт или освобождает основной runtime CloudField",
+            sourceBinding: cloudEnabledBinding,
+        });
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
@@ -903,7 +907,7 @@ export class CloudField extends Group {
             model: this.config.volume_appearance as unknown as Record<string, any>,
             key: "experimental_enabled",
             onChange: () => onVolumeEnabledChange(),
-            tooltip: "Experimental CloudField volume model",
+            tooltip: "Включает экспериментальную объёмную модель облаков CloudField",
         });
 
         const appearanceFolder = volumeAppearanceFolder.addFolder({
@@ -1070,7 +1074,7 @@ export class CloudField extends Group {
                 onVolumeAppearanceChange();
                 (appearanceFolder as any).refresh?.();
             },
-            tooltip: "Island cloud shader safety gate",
+            tooltip: "Разрешает экспериментальный объём облаков над островами",
         });
         islandFolder.addInput(this.config.island_clouds, "mode", {
             label: "mode",
@@ -1509,7 +1513,7 @@ export class CloudField extends Group {
             model: this.config.sky as unknown as Record<string, any>,
             key: "experimental_enabled",
             onChange: onSkyChange,
-            tooltip: "Experimental sky timeline",
+            tooltip: "Разрешает экспериментальную систему неба, которой управляет SkyTimeState",
         });
         skyTimeFolder.addButton({ title: "test day" }).on("click", () => {
             Object.assign(this.config, {
@@ -1576,7 +1580,7 @@ export class CloudField extends Group {
             (cloudFolder as any).refresh?.();
         });
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "enabled", {
-            label: "timeline enabled",
+            label: "timeline playback",
         }).on("change", onSkyChange));
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "play", {
             label: "play",
@@ -1772,7 +1776,7 @@ export class CloudField extends Group {
             model: this.config.sky as unknown as Record<string, any>,
             key: "enabled",
             onChange: onSkyChange,
-            tooltip: "CloudField sky",
+            tooltip: "Включает переходы дневного и ночного неба внутри CloudField",
         });
         skyFolder.addInput(this.config.sky, "transition_mode", {
             label: "transition source",
@@ -1891,7 +1895,7 @@ export class CloudField extends Group {
             model: this.config.sky as unknown as Record<string, any>,
             key: "aurora_enabled",
             onChange: onSkyChange,
-            tooltip: "Aurora behind clouds",
+            tooltip: "Включает экспериментальное сияние позади облачного слоя",
         });
         auroraFolder.addInput(this.config.sky, "aurora_quality", {
             label: "quality",
@@ -1959,7 +1963,7 @@ export class CloudField extends Group {
             model: this.config.state_field as unknown as Record<string, any>,
             key: "enabled",
             onChange: onStateChange,
-            tooltip: "Cloud State Field",
+            tooltip: "Включает симуляцию общего поля состояния облаков",
         });
         stateGuiItems.push(stateFolder.addInput(this.config.state_field, "resolution", {
             label: "resolution",
@@ -2010,7 +2014,7 @@ export class CloudField extends Group {
             model: this.config.state_field as unknown as Record<string, any>,
             key: "island_obstacles_enabled",
             onChange: onStateChange,
-            tooltip: "2.5D IslandField occupancy inside the existing State Field",
+            tooltip: "Добавляет острова как 2.5D-препятствия в общее поле состояния",
         });
         stateIslandFlowFolder.addInput(this.config.state_field, "island_obstacle_limit", {
             label: "island cap",

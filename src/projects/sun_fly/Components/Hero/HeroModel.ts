@@ -93,7 +93,6 @@ export class HeroModel {
     private _motionYaw = 0;
     private _motionPitch = 0;
     private _motionBank = 0;
-    private _motionForwardOffset = 0;
     private _activeAction: AnimationAction | null = null;
     private _lastAction: AnimationAction | null = null;
     private readonly _animationActions = new Map<string, AnimationAction>();
@@ -400,11 +399,6 @@ export class HeroModel {
         this._applyBaseRotation();
     }
 
-    setMotionForwardOffset(offset: number) {
-        this._motionForwardOffset = Number.isFinite(Number(offset)) ? Number(offset) : 0;
-        this._applyMountPosition();
-    }
-
     setActionTimeScale(scale: number) {
         const safeScale = Number.isFinite(Number(scale)) && Number(scale) > 0
             ? Number(scale)
@@ -526,9 +520,6 @@ export class HeroModel {
 
     private _applyMountPosition() {
         this._mountRoot.position.copy(objV3Get(this.conf.mount.position));
-        const authoredYaw = Number(this.conf.mount.rotation.y) || 0;
-        this._mountRoot.position.x -= Math.sin(authoredYaw) * this._motionForwardOffset;
-        this._mountRoot.position.z += Math.cos(authoredYaw) * this._motionForwardOffset;
     }
 
     private _applyYaw() {

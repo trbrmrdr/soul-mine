@@ -6,7 +6,7 @@ import {
     type CurvePresetName,
 } from "../../tweakpane/MotionCurve";
 
-export type ProjectPresetLoadMode = "auto" | "live" | "reload";
+export type ProjectPresetLoadMode = "auto" | "live";
 export type ProjectPresetRetargetPolicy = "from-current" | "rollback";
 export type ProjectPresetManualEditPolicy = "accept-current" | "rollback";
 
@@ -50,7 +50,10 @@ export function createProjectPresetTransitionConfig(
     const manualEditPolicy = String(source.manualEditPolicy ?? defaults.manualEditPolicy);
 
     return {
-        loadMode: (["auto", "live", "reload"].includes(loadMode)
+        // Старое значение `reload` могло сохраниться в Project JSON. Выбор
+        // варианта больше не перезагружает страницу, поэтому оно мигрирует в
+        // безопасный auto: полный coverage применится live, неполный — откажет.
+        loadMode: (["auto", "live"].includes(loadMode)
             ? loadMode
             : defaults.loadMode) as ProjectPresetLoadMode,
         durationMs: finiteInRange(source.durationMs, defaults.durationMs, 0, 30000),

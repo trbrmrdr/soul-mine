@@ -300,16 +300,7 @@ export class SkyBox extends Group {
             this.saveConfig();
             this._refreshGui(gui);
         };
-        addConfigEnableToggle({
-            folder: gui,
-            getEnabled: () => sky.enabled !== false,
-            setEnabled: (enabled) => {
-                sky.enabled = enabled;
-                saveAndRefresh();
-            },
-            tooltip: "SkyBox",
-        });
-        const defaults = () => createSkyBoxConfigDefaults(this._defaultType).sky;
+		const defaults = () => createSkyBoxConfigDefaults(this._defaultType).sky;
 
         addConfigResetButton({
             folder: gui,
@@ -329,8 +320,18 @@ export class SkyBox extends Group {
                 tooltip: "Reset SkyBox runtime",
                 onReset: saveAndRefresh,
             },
-        });
-        const enabledBinding = gui.addInput(sky, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+		});
+		const enabledBinding = gui.addInput(sky, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+		addConfigEnableToggle({
+			folder: gui,
+			getEnabled: () => sky.enabled !== false,
+			setEnabled: (enabled) => {
+				sky.enabled = enabled;
+				saveAndRefresh();
+			},
+			tooltip: "Создаёт или скрывает выбранный слой SkyBox и его звёзды",
+			sourceBinding: enabledBinding,
+		});
         const typeBinding = gui.addInput(sky, "type", {
             label: "type",
             options: {

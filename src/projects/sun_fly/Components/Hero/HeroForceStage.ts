@@ -47,6 +47,16 @@ export type HeroVerticalForceSampleInput = {
     terrainApproachK?: number;
 };
 
+export type HeroVerticalAnimationSignalInput = {
+    diveHeld: boolean;
+    physicalVelocity: number;
+    diveSignalFloor: number;
+    jumpVelocity: number;
+    airLiftVelocity: number;
+    cameraControlActive: boolean;
+    cameraVelocity: number;
+};
+
 const _zeroVelocity = new Vector3();
 
 export function createHeroVerticalStepResult(): HeroVerticalStepResult {
@@ -78,12 +88,29 @@ export function createHeroVerticalForceSample(): HeroVerticalForceSample {
 
 const _verticalForceSample = createHeroVerticalForceSample();
 
+export function resolveHeroVerticalAnimationSignal(input: HeroVerticalAnimationSignalInput) {
+    if (input.diveHeld) {
+        return -Math.max(
+            0.0001,
+            Math.max(0, -input.physicalVelocity),
+            Math.max(0, input.diveSignalFloor),
+        );
+    }
+
+    const liftVelocity = Math.max(0, input.jumpVelocity, input.airLiftVelocity);
+    if (liftVelocity > 0.0001) return liftVelocity;
+
+    if (!input.cameraControlActive) return 0;
+    return Number.isFinite(input.cameraVelocity) ? input.cameraVelocity : 0;
+}
+
 export function sampleHeroVerticalForces(
     conf: HeroMotionConfig,
     input: HeroVerticalForceSampleInput,
     out: HeroVerticalForceSample = createHeroVerticalForceSample(),
 ) {
     const mass = Math.max(0.01, conf.body.mass);
+    const worldPhysicsEnabled = conf.field.world_physics_enabled !== false;
     const nextDiveHeldTime = input.diveHeld ? input.diveHeldTime + input.delta : 0;
 
     let diveForce = 0;
@@ -93,8 +120,9 @@ export function sampleHeroVerticalForces(
         diveForce = -conf.fall.dive_acc * diveMul * mass;
     }
 
-    const gravityForce = -conf.field.gravity * mass;
-    const glideEnabled = heroCanGlide(conf) && !input.diveHeld;
+    const gravityAccelerationValue = worldPhysicsEnabled ? conf.field.gravity : 0;
+    const gravityForce = -gravityAccelerationValue * mass;
+    const glideEnabled = worldPhysicsEnabled && heroCanGlide(conf) && !input.diveHeld;
     const glideDescending = glideEnabled
         && !input.grounded
         && input.verticalVelocity < -0.0001
@@ -106,7 +134,7 @@ export function sampleHeroVerticalForces(
     const approachScale = 1 - clamp01(input.terrainApproachK ?? 0);
     const glideWeight = rawGlideWeight * approachScale;
     const glideK = Math.max(0, conf.motion.glide.support_k);
-    const glideSupportAccel = conf.field.gravity * glideK * glideWeight;
+    const glideSupportAccel = gravityAccelerationValue * glideK * glideWeight;
     const glideDampingK = glideWeight > 0
         ? glideK * glideWeight / Math.max(0.01, conf.motion.glide.vertical_damping_t)
         : 0;
@@ -115,7 +143,8 @@ export function sampleHeroVerticalForces(
     const glideDragK = glideWeight > 0
         ? glideK * glideWeight * (0.6 + 1.4 * glideWeight)
         : 0;
-    const dragK = glideDragK + conf.field.drag_k;
+    const passiveDragK = worldPhysicsEnabled ? conf.field.drag_k : 0;
+    const dragK = glideDragK + passiveDragK;
     const dragAccel = -input.verticalVelocity * dragK;
     const diveAcceleration = diveForce / mass;
     const gravityAcceleration = gravityForce / mass;
@@ -201,9 +230,14 @@ export function updateHorizontalMotionState(
 
     const inertiaTime = Math.max(0.001, (arcadeMove?.inertia_t ?? conf.body.inertia_t) * conf.body.mass);
     const inertiaBlendBase = 1 - Math.exp(-delta / inertiaTime);
-    const mediumDragBlend = clamp01((conf.field.controller === "ARCADE_FLOW"
-        ? conf.field.arcade.surface.flow_drag_k
-        : conf.field.drag_k) * delta);
+    const mediumDragK = conf.field.world_physics_enabled === false
+        ? 0
+        : conf.field.controller === "ARCADE_FLOW" && conf.field.arcade.surface.enabled !== false
+            ? conf.field.arcade.surface.flow_drag_k
+            : conf.field.controller === "NEAR_FIELD"
+                ? conf.field.drag_k
+                : 0;
+    const mediumDragBlend = clamp01(mediumDragK * delta);
     const inertiaBlend = Math.max(inertiaBlendBase, mediumDragBlend);
 
     state.inertiaVelocity.lerp(_zeroVelocity, inertiaBlend);
@@ -233,6 +267,11 @@ export function stepVerticalMotion(
     terrainApproachK = 0,
 ) {
     const safeDelta = Math.max(0.0001, delta);
+    // Явное пике становится новым вертикальным состоянием. Остаток jump-curve
+    // не должен продолжать поднимать героя одновременно с dive-curve.
+    if (diveHeld && flightImpulses.length > 0) {
+        flightImpulses.length = 0;
+    }
     const impulseStep = updateJumpImpulseDelta(conf, flightImpulses, delta);
     const jumpDeltaY = impulseStep.deltaY;
     const jumpLiftVelocity = jumpDeltaY / safeDelta;

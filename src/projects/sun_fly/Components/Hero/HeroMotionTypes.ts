@@ -2,11 +2,14 @@ import { Vector3 } from "three";
 
 import { Curve4, CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { ArcadeFlowResponseConfig } from "../../Physics/ArcadeFlowResponse";
-import { FieldCurveMode, FieldSample } from "../../Physics/FieldSample";
-import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
+import { FieldCurveMode } from "../../Physics/FieldSample";
+import type {
+    SpaceFieldConsumerDebugState,
+    SpaceFieldDebugVector,
+} from "../../Physics/SpaceFieldContracts";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
-export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
+export type FieldControllerMode = "COLLIDER_ONLY" | "ARCADE_FLOW" | "NEAR_FIELD";
 export type HeroFlightControlMode = "CAMERA_LEVEL" | "CAMERA_3D" | "FREE_ORBIT";
 export type HeroCamera3DModel = "LEGACY" | "DIRECTIONAL";
 export type HeroPoseHeadingMode = "INTENT" | "MOTION_SYNC";
@@ -31,26 +34,8 @@ export type GrassInteractionState = {
     sphereRadius?: number;
 };
 
-export type HeroMotionDebugVector = {
-    key: string;
-    vector: Vector3;
-    color: string;
-    radius: number;
-    group?: "start" | "cruise" | "jump" | "dive" | "glide" | "surface" | "field";
-};
-
-export type HeroFieldDebugFocusState = {
-    field: FieldSample;
-    contact: NearFieldResponseState;
-    vectors: HeroMotionDebugVector[];
-    runtime?: {
-        field_w: number;
-        flow_w: number;
-        normal_w: number;
-        hold_w: number;
-        drag_w: number;
-    };
-};
+export type HeroMotionDebugVector = SpaceFieldDebugVector;
+export type HeroFieldDebugFocusState = SpaceFieldConsumerDebugState;
 
 export type HeroCameraJumpKind = "none" | "start" | "ground" | "air";
 
@@ -232,7 +217,9 @@ export type HeroMotionConfig = {
             free_path: boolean;
             planned_path: boolean;
             surface: boolean;
+            clearance: boolean;
             radius: boolean;
+            timing: boolean;
         };
         interaction: boolean;
     };
@@ -291,6 +278,7 @@ export type HeroMotionConfig = {
     };
     field: {
         controller: FieldControllerMode;
+        world_physics_enabled: boolean;
         gravity: number;
         field_h: number;
         field_curve_mode: FieldCurveMode;
@@ -343,16 +331,6 @@ export type HeroMotionConfig = {
             z_roll_hold: boolean;
             z_roll_hold_min: number;
             z_roll_release_t: number;
-        };
-        forward_pose: {
-            enabled: boolean;
-            speed_range: HeroMotionRange;
-            forward_offset: number;
-            pitch: number;
-            in_t: number;
-            out_t: number;
-            curve: Curve4;
-            curve_preset: CurvePresetName;
         };
         reverse_brake: {
             enable: boolean;

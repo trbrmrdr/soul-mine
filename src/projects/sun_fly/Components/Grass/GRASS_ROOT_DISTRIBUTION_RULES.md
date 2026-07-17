@@ -1,6 +1,8 @@
 # Grass Root Distribution Rules
 
-Этот контракт защищает рабочую Camera Tiles оптимизацию при изменении распределения травы.
+Этот контракт защищает только размещение canonical roots, Density/Ground masks, LOD и
+streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade Renderer, Wind и
+цветовые надстройки — в `GRASS_RENDER_EFFECTS_RULES.md`.
 
 ## Режимы
 
@@ -9,45 +11,14 @@
 - `experimental N/M/F` выбирает количество LOD-зон, а `camera tiles` только включает frustum culling. Они не должны менять root identity.
 - `ground mask = Off / Height / Height × Density` выбирает источник принятия canonical root. `Height` использует общий Morph/WorldField Ground Height Mask вместо Grass Density, а `Height × Density` перемножает оба поля.
 
-## Grass Wind
+## Граница ответственности
 
-- Canonical художественные параметры живут только в `tree.wind`: `enabled`, Local
-  direction/physical speed, phase scale, bend gain, variation, wave scale и smoothing.
-  `uTest_1/2/3`, `wind_wave_scale`, `noise_bias` и `flowMul` допускаются только как
-  migration aliases старых save и не возвращаются в нормализованный config.
-- `Local` сохраняет Grass/Surface Legacy вход, `World` читает resolved World Wind,
-  `Blend` соединяет их по consumer mix, `Off` даёт нулевую скорость и изгиб.
-- Physical speed интегрирует непрерывную фазу. Direction, speed, bend и wave scale
-  сглаживаются экспоненциально и не входят в root/layout key.
-- Процедурная wind-domain всегда использует тот же WorldField shift, что и canonical
-  roots. Отдельный parallax/world-follow multiplier запрещён: он создаёт видимое
-  скольжение волны по неподвижной траве.
-- `bend_gain` ограничен 60 градусами, а `variation` меняет только локальную
-  неравномерность фронта от общего изгиба к simplex-полю. Технический `noise_bias`
-  не является художественной настройкой.
-- `Ambient Pulse (Legacy)` имеет отдельное время. `Wind Glow` читает стабильную
-  симметричную выборку wind phase и выключается вместе с `tree.wind.enabled`.
-- `Interaction / Pressure Pulse` читает существующие `peak/age` из trail-map и меняет
-  только цвет. Он не создаёт вторую карту, не деформирует геометрию и не связан с
-  World Wind particles. Рост `peak` ведёт заливку от кончика вниз во время контакта,
-  затем `age` завершает проход и затухание. По умолчанию эффект выключен.
-- `Interaction / Island Influence` является отдельным событийным полем цвета. Один явный
-  источник берётся из текущего production surface-contact, а связность — из effective Grass Density ×
-  Ground Mask. Волна проходит только через соседние разрешённые клетки, не меняет
-  roots/physics и не пересекает нулевой разрыв острова. Максимальную дальность задаёт
-  меньшее из `radius` и `speed × life`, а каждая принявшая клетка повторяет общий tip-to-base travel.
-- Island Influence использует не более `256²` клеток и обновляет событийный фронт до
-  `30 Hz`. Он не зависит от visual-enable локального Pressure Pulse. При собственном
-  `enabled = false` большая texture и рабочие arrays освобождаются, а shader получает
-  только 1×1 fallback.
-- Метрики `Pressure Pulse` находятся только в локальном `Info` этой группы. Графики
-  и сбор расширенных значений активируются при раскрытии `Info` и не должны работать
-  в фоне при закрытой диагностике.
-- Метрики Island Influence также ленивые. `Pressure Pulse / D` включает карту Contact
-  Trail, а sibling `Island Influence / D` — карту island mask/reachable/seed/frontier/output
-  в общем Debug Map Dock. Отдельный canvas, render-loop или второй production solver
-  создавать запрещено.
-- Grass Wind не создаёт собственную density/height texture и не пересобирает roots.
+- Distribution публикует единый effective Density × Ground Mask sampler для roots и
+  разрешённых consumers.
+- Wind и Color Effects могут читать root position и effective mask, но не создают вторую
+  density/height texture и не вызывают layout rebuild.
+- Interaction Atlas и Island Influence используют distribution mask только как read-only
+  контракт. Их storage, timings, цвет и debug не принадлежат этому документу.
 
 ## Grass on IslandField
 

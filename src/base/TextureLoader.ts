@@ -137,8 +137,11 @@ export function addTexture(key, path = null): THREE.Texture {
 	};
 	registerTextureLoadState(texture, state);
 	texture.flipY = false;
-	texture.needsUpdate = true;
+	// TextureLoader marks the texture after image data arrives. Marking an
+	// empty source here makes WebGLRenderer retry the upload on startup frames
+	// and emit "no image data" warnings for every pending asset.
 	if (state.status === "ready") {
+		texture.needsUpdate = true;
 		state.resolve(texture);
 	}
 	textures[key] = texture;

@@ -1,5 +1,7 @@
 import type { FolderApi } from "tweakpane";
 
+import { resolveConfigEnableTargetElement } from "../../../../base/tweakpane/TweakpaneTools";
+
 export const SUNFLY_QUICK_CONTROL_TARGETS = {
     chunksRoot: "sunfly.chunks.root",
     chunksMorph: "sunfly.chunks.morph",
@@ -352,7 +354,8 @@ export function revealSunFlyQuickControlTarget(
 ) {
     if (typeof document === "undefined") return false;
     const entry = targets.get(id);
-    const targetElement = entry?.target.element;
+    const sourceElement = entry?.target.element;
+    const targetElement = sourceElement ? resolveConfigEnableTargetElement(sourceElement) : null;
     if (!entry || !targetElement?.isConnected || !entry.root.element?.isConnected) return false;
 
     if (mode === "focus") {

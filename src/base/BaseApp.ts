@@ -257,7 +257,7 @@ export class BaseApp {
     private readonly _onMouseUp = (event: MouseEvent) => { this.mouseMove(event, false); }
     private readonly _onVisibilityChange = () => {
         this._documentVisible = this.readDocumentVisible();
-        if (!this._documentVisible) this.inputRouter.resetAll();
+        if (!this._documentVisible) this.resetInputState();
         this.syncRenderLoopActivity();
     }
     private readonly _onWindowFocus = () => {
@@ -267,8 +267,7 @@ export class BaseApp {
     private readonly _onWindowBlur = () => {
         this.flushPendingCameraSave();
         this._windowFocused = false;
-        this.keyboard?.resetInputState?.();
-        this.inputRouter.resetAll();
+        this.resetInputState();
         this.syncRenderLoopActivity();
     }
     private readonly _onPageShow = () => {
@@ -279,7 +278,7 @@ export class BaseApp {
     private readonly _onPageHide = () => {
         this.flushPendingCameraSave();
         this._documentVisible = false;
-        this.inputRouter.resetAll();
+        this.resetInputState();
         this.syncRenderLoopActivity();
     }
     private readonly _onAnimationLoop = (time?: number) => {
@@ -304,12 +303,19 @@ export class BaseApp {
             registry: this.runtimeConfigRegistry,
             getConfig: () => this.options.base.loader?.presetTransition,
             getCurrentSnapshot: () => this.options.getSaves(),
-            getAppliedSnapshot: () => this.options.getProjectSaveSnapshot(
-                this.options.getAppliedProjectSaveId(),
-            ),
+            getAppliedSnapshot: () => {
+                // До первой runtime-мутации фиксируем рабочую копию активного
+                // физического save, чтобы его локальные правки пережили возврат.
+                this.options.captureAppliedProjectSaveWorkingCopy();
+                return this.options.getProjectSaveSnapshot(
+                    this.options.getAppliedProjectSaveId(),
+                );
+            },
             loadTargetSnapshot: (saveId) => this.options.getProjectSaveSnapshot(saveId),
             commitSnapshot: (saveId, snapshot) => this.options.commitLiveProjectSave(saveId, snapshot),
-            reloadTarget: (saveId) => this.options.loadProjectSave(saveId),
+            setWorkingCopyCaptureSuspended: (suspended) => (
+                this.options.setProjectSaveWorkingCopyCaptureSuspended(suspended)
+            ),
             confirmLiveLoad: (saveId, coverage) => true,
             // window.confirm(
             //     `Загрузить сохранение «${saveId}» без перезагрузки страницы?\n\n${coverage.summary}\n\n` +
@@ -626,6 +632,11 @@ export class BaseApp {
         this.timer.getDelta();
     }
 
+    private resetInputState() {
+        this.keyboard?.resetInputState?.();
+        this.inputRouter.resetAll();
+    }
+
     private shouldPauseRenderLoop() {
         return this._renderPauseLeases.size > 0 || this.shouldPauseForPageInactivity();
     }
@@ -652,8 +663,7 @@ export class BaseApp {
         if (this._renderLoopPausedForInactivity) return;
 
         this._renderLoopPausedForInactivity = true;
-        this.keyboard?.resetInputState?.();
-        this.inputRouter.resetAll();
+        this.resetInputState();
         this.resetFrameClock();
 
         if (this._usesRendererAnimationLoop) {
@@ -1481,7 +1491,6 @@ export class BaseApp {
             options: {
                 Auto: "auto",
                 Live: "live",
-                Reload: "reload",
             },
         }).on("change", savePresetTransition);
         const presetDuration = presetTransitionFolder.addInput(presetTransition, "durationMs", {

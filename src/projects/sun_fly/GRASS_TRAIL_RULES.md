@@ -3,6 +3,11 @@
 Этот файл фиксирует текущий контракт trail-системы для травы.
 Тот же контракт должен потом переноситься на снег, лёд и другие surface-trail эффекты.
 
+Граница ответственности:
+- этот файл владеет contact producer, trail storage, timings, bend application и seed;
+- `Components/Grass/GRASS_ROOT_DISTRIBUTION_RULES.md` владеет roots и масками размещения;
+- `Components/Grass/GRASS_RENDER_EFFECTS_RULES.md` владеет Blade/Outline, Wind и смешиванием цветов.
+
 Главные файлы:
 - `src/projects/sun_fly/Components/Grass/Grass.ts`
 - `src/projects/sun_fly/Components/Grass/GrassInteractionField.ts`
@@ -76,7 +81,7 @@ Atlas texture, которую читает трава, имеет такой к�
 
 Atlas имеет два совместимых режима сборки:
 - `Full Atlas` — эталонный прежний путь: весь RGBA atlas очищается и собирается каждый кадр;
-- `Dirty Chunks` — production-кандидат: при неподвижном окне очищаются и собираются только занятые trail-тайлы.
+- `Dirty Chunks` — production default: при неподвижном окне очищаются и собираются только занятые trail-тайлы.
 
 В UI это один выключатель: `dirty chunks = OFF` выбирает `Full Atlas`, `ON` выбирает `Dirty Chunks`. Оба режима обязаны выдавать одинаковый RGBA-массив на одной последовательности контактов, включая сдвиг окна. В Three r169 `DataTexture` всё ещё загружается на GPU целиком при любом изменении; поэтому Dirty Chunks пока оптимизирует CPU compose/clear, но не заявляет частичный GPU upload. `Full Atlas` нельзя удалять до A/B-приёмки.
 
@@ -91,6 +96,10 @@ Atlas имеет два совместимых режима сборки:
 3. Из `RG` берётся направление:
 - основной вариант: направление из линейного sample
 - fallback: если на границе вектор почти исчез, направление берётся из center-sample пикселя
+
+Сила обязана оставаться линейно отфильтрованной до самого конца fade. Center-sample
+разрешён для стабильного направления и дискретного pulse-state, но запрещён как замена
+`mixK`: иначе целая atlas-ячейка восстанавливается одним квадратным скачком.
 
 4. Consumer травы теперь обязан строить 3 позы:
 - `restPose` = трава без ветра и без trail
@@ -187,6 +196,13 @@ Atlas имеет два совместимых режима сборки:
 - `mix` = вручную задать процент `0..1`
 - `trail_only` = смотреть чистую trail-позу без ветра
 
+Debug-контракт разделён:
+- `Interaction / Debug / D` сохраняет существующий тяжёлый preview plane, chunk grid и height meter;
+- `Contact Footprint / D` рисует лёгкие world-space границы radius/soft edge, actor radius,
+  height reach, forward и pressure gauge;
+- `Pressure Pulse / D` и `Island Influence / D` остаются каналами общего Debug Map Dock;
+- ни один из этих переключателей не включает другой автоматически.
+
 ## 10. Минимальный набор параметров
 
 Для универсальной surface-trail системы нужны:
@@ -199,8 +215,7 @@ Atlas имеет два совместимых режима сборки:
 - `open`
 - `turn`
 - `close`
-- `speed_start`
-- `speed_end`
+- `speed_range = { min, max }`
 
 Для потребителя травы дополнительно нужен:
 - `tilt`
@@ -210,7 +225,7 @@ Atlas имеет два совместимых режима сборки:
 - `thinness` заужает центральный канал у расходящейся вариации
 - `pressure` управляет силой записи следа в trail-memory
 - `tilt` не часть trail-memory и задаёт только максимальный угол bend
-- `speed_start/speed_end` определяют, на какой скорости форма trail плавно переходит от текущей вариации к расходящейся
+- `speed_range` определяет, на какой скорости форма trail плавно переходит от текущей вариации к расходящейся; старые `speed_start/speed_end` являются только migration aliases
 
 ## 11. Что нельзя ломать
 
@@ -220,6 +235,7 @@ Atlas имеет два совместимых режима сборки:
 - Нельзя делать cleanup state в тот же момент, когда visual fade дошёл до нуля.
 - Нельзя снова трактовать atlas как moving torus с wrap впереди.
 - Нельзя использовать только текущую позицию героя без surface-space path memory.
+- Нельзя заменять линейную силу trail center-of-texel выборкой на хвосте fade.
 
 ## 12. Что ещё отсутствует
 
@@ -247,10 +263,11 @@ Atlas имеет два совместимых режима сборки:
 ## 13. Producer и consumer контакта
 
 - Hero владеет bounds модели, surface-contact и actor-profile. Эти значения настраиваются только в `Hero / Bounds & Contact`.
-- Grass получает готовый `GrassInteractionState`. `Interaction / Contact Footprint` владеет минимально видимым consumer-отпечатком травы, а `Actor Auto` содержит его множители и resolved-мониторы.
+- Grass получает готовый `GrassInteractionState`. Когда producer публикует actor radius/height/pressure/softness, Grass всегда использует Actor-контракт. `Interaction / Contact Footprint` владеет минимально видимым consumer-отпечатком, а `Actor Auto` содержит только его множители и resolved-мониторы.
 - В `Actor Auto` фактическая world-position всегда строится от actor contact offset, даже если offset равен нулю; высота до поверхности измеряется в этой конечной точке через `WorldField`.
-- В `Actor Auto` итоговые radius/softness/react-height берут максимум между Hero Actor Profile и `Contact Footprint`, затем применяют actor-множители. Это не меняет bounds героя и не создаёт обратного влияния Grass на физику.
-- `scatter`, `center_back`, `spread` и `thinness` являются общей формой consumer-следа и работают в обоих режимах. Скрытой папки `Manual Legacy` быть не должно.
+- В `Actor Auto` множители сначала калибруют Hero Actor Profile, после чего итоговые radius/softness/react-height берут максимум с `Contact Footprint`. Поэтому actor scale не может нарушить заявленные min-границы. Это не меняет bounds героя и не создаёт обратного влияния Grass на физику.
+- Для producer без actor-размеров автоматически используется базовый Contact Footprint. Это fallback контракта, а не выбираемый Legacy mode.
+- `scatter`, `center_back`, `spread` и `thinness` являются общей формой consumer-следа. Полей `mode`, `auto_actor` и папки `Manual Legacy` в canonical config/UI быть не должно; старые ключи читаются только миграцией.
 - Двусторонние ссылки TwinPeek соединяют source и consumer, но не создают mirror-config и не меняют владельца данных.
 - Другой персонаж обязан подключаться через тот же контракт без специальных camera/grass-параметров внутри его физики.
 
@@ -261,6 +278,8 @@ Atlas имеет два совместимых режима сборки:
 - `Island Influence` принимает один явный seed текущего production-контакта героя и распространяет цвет на соседние незатронутые травинки. Сканировать свежие пиксели исторического trail atlas как новые seed запрещено. Для этого локальный `Pressure Pulse` не обязан быть включён.
 
 Island Influence обязан соблюдать следующие правила:
+- source активируется интервалом `pressure_range = { min, max }`: ниже min seed отсутствует, на max достигается полная сила;
+- seed принимается только в текущей разрешённой production-ячейке. Перенос seed из пустоты на ближайшую траву запрещён, потому что он включает новый остров до фактического контакта;
 - связность берётся из того же effective Density × Ground Height Mask, который размещает production-траву;
 - пустой разрыв density нельзя пересекать;
 - фронт использует восемь соседей с диагональной стоимостью `sqrt(2)`; диагональ не имеет права перескакивать через угол, если обе прилегающие cardinal-клетки пусты;

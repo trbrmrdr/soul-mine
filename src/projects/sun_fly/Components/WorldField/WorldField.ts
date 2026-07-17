@@ -261,8 +261,15 @@ export class WorldField {
             model: this.chunkDebug,
             monitors: WORLD_CHUNK_MONITORS,
         });
-        folder.addInput(this.chunkConfig, "enabled", { label: "world data" }).on("change", () => _save(true));
-        addConfigEnableBinding({ folder, model: this.chunkConfig as unknown as Record<string, any>, key: "enabled", onChange: () => _save(true), tooltip: "World data" });
+		const worldDataEnabledBinding = folder.addInput(this.chunkConfig, "enabled", { label: "world data" }).on("change", () => _save(true));
+		addConfigEnableBinding({
+			folder,
+			model: this.chunkConfig as unknown as Record<string, any>,
+			key: "enabled",
+			onChange: () => _save(true),
+			tooltip: "Включает общие чанковые данные высоты и выборки WorldField",
+			sourceBinding: worldDataEnabledBinding,
+		});
         addConfigResetButton({
             folder,
             target: this.chunkConfig as unknown as Record<string, any>,

@@ -1,9 +1,11 @@
 // Particle color ported from edankwan/The-Spirit (MIT), updated for Three r169 shadows.
 #include <common>
 #include <packing>
+#ifndef HERO_SPIRIT_UNLIT_COLOR_PASS
 #include <lights_pars_begin>
 #include <shadowmap_pars_fragment>
 #include <shadowmask_pars_fragment>
+#endif
 
 uniform vec3 color1;
 uniform vec3 color2;
@@ -78,7 +80,10 @@ void main() {
         * clamp(vSourcePhase, 0.0, 1.0)
         * clamp(vSourceColorValidity, 0.0, 1.0);
     vec3 outgoingLight = mix(lifecycleColor, vSourceColor, sourceWeight);
-    float shadowMask = getShadowMask();
+    float shadowMask = 1.0;
+#ifndef HERO_SPIRIT_UNLIT_COLOR_PASS
+    shadowMask = getShadowMask();
+#endif
     outgoingLight *= mix(1.0, shadowMask, shadowDarkness);
 
     if (surfaceShellPass > 0.5) {

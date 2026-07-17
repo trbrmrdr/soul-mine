@@ -1,21 +1,24 @@
 import { Group, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade } from "../../../base/tweakpane/TweakpaneTools";
+import {
+    addConfigDebugToggle,
+    addConfigDescriptionList,
+    addConfigResetButton,
+    addLabeledSectionBlade,
+    type DebugLegendItem,
+} from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, createFieldDebugDefaults, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
-import { computeFieldLayerOffset, computeFieldLayerStep } from "./FieldDebugLayerMath";
+import { computeFieldLayerOffset } from "./FieldDebugLayerMath";
 import {
     FIELD_DEBUG_CHUNK_INFO,
     FIELD_DEBUG_CHUNK_LAYOUT_INFO,
     FIELD_DEBUG_CHUNK_LEGEND,
-    FIELD_DEBUG_CHUNK_MONITORS,
     FIELD_DEBUG_FOCUS_INFO,
     FIELD_DEBUG_FOCUS_LEGEND,
-    FIELD_DEBUG_FOCUS_MONITORS,
     FIELD_DEBUG_GUI,
     FIELD_DEBUG_ROOT_INFO,
-    FIELD_DEBUG_ROOT_LEGEND,
     FIELD_DEBUG_SURFACE_INFO,
     FIELD_DEBUG_SURFACE_LEGEND,
     FIELD_DEBUG_VECTOR_INFO,
@@ -28,21 +31,11 @@ import { FieldProfile } from "./FieldSample";
 import { FieldNodeChunkState, FieldNodeVolume } from "./FieldNodeVolume";
 import { FieldSurfaceChunkSnapshot, FieldSurfaceLayerRenderer } from "./FieldSurfaceLayerRenderer";
 import { FieldVectorBufferRenderer } from "./FieldVectorBufferRenderer";
-import { HeroFieldDebugFocusState } from "../Components/Hero/HeroMotionTypes";
-
-type FieldDebugChunkRuntime = {
-    mesh_chunk_size: number;
-    world_window_size: number;
-    mesh_window_size: number;
-    effective_padding: number;
-    visible_chunk_count: number;
-};
+import type { SpaceFieldConsumerDebugState } from "./SpaceFieldContracts";
 
 type FieldDebugSurfaceRuntime = {
-    near_h: number;
     debug_extent: number;
     debug_thickness: number;
-    layer_step: number;
 };
 
 type FieldDebugFocusRuntime = {
@@ -51,26 +44,34 @@ type FieldDebugFocusRuntime = {
     sector_z: number;
     layer_a: number;
     layer_b: number;
-    phi: number;
-    field_w: number;
-    flow_w: number;
-    normal_w: number;
-    hold_w: number;
-    drag_w: number;
-    field_d: number;
-    boundary_w: number;
-    support_w: number;
 };
 
 type FieldDebugFocusState = {
     hero_local: Vector3;
     hero_local_y: number;
     boundary_local_y: number;
-    vectors: HeroFieldDebugFocusState["vectors"];
+    vectors: SpaceFieldConsumerDebugState["vectors"];
 };
 
 const _tmpHeroField = new Vector2();
 const _tmpHeroLocal = new Vector3();
+
+const FIELD_DEBUG_LEGEND_CHANNELS: Readonly<Record<string, keyof FieldDebugConfig>> = {
+    chunk_bounds: "show_chunk_bounds",
+    sub_chunks: "show_sub_chunks",
+    surface_layers: "show_surface_layers",
+    nodes: "show_nodes",
+    gravity: "show_gravity",
+    flow: "show_flow",
+    hold: "show_hold",
+    drag: "show_drag",
+    boundary: "show_boundary",
+    slope: "show_slope",
+    focus_bounds: "focus_sector_box",
+    focus_surface: "focus_layer",
+    focus_field_vectors: "focus_vectors",
+    focus_consumer_vectors: "focus_hero_vectors",
+};
 
 export class FieldDebugSystem extends Group {
     readonly worldField: WorldField;
@@ -82,18 +83,10 @@ export class FieldDebugSystem extends Group {
     private readonly _vectorRenderer = new FieldVectorBufferRenderer();
     private readonly _focusHistory = new FieldFocusHistoryVolume();
     private readonly _tmpRootShift = new Vector3();
-    private readonly _chunkRuntime: FieldDebugChunkRuntime = {
-        mesh_chunk_size: 0,
-        world_window_size: 0,
-        mesh_window_size: 0,
-        effective_padding: 0,
-        visible_chunk_count: 0,
-    };
+    private _effectiveRenderPadding = 0;
     private readonly _surfaceRuntime: FieldDebugSurfaceRuntime = {
-        near_h: 0.4,
         debug_extent: 0.4,
         debug_thickness: 0.8,
-        layer_step: 0,
     };
     private readonly _focusRuntime: FieldDebugFocusRuntime = {
         sector_x: 0,
@@ -101,27 +94,18 @@ export class FieldDebugSystem extends Group {
         sector_z: 0,
         layer_a: 0,
         layer_b: 0,
-        phi: 0,
-        field_w: 0,
-        flow_w: 0,
-        normal_w: 0,
-        hold_w: 0,
-        drag_w: 0,
-        field_d: 0,
-        boundary_w: 0,
-        support_w: 0,
     };
     private _folder: FolderApi | null = null;
     private _chunkLayoutGuiFolder: FolderApi | null = null;
     private readonly _profileProvider: () => FieldProfile | null | undefined;
-    private readonly _focusProvider: () => HeroFieldDebugFocusState | null | undefined;
+    private readonly _focusProvider: () => SpaceFieldConsumerDebugState | null | undefined;
     private readonly _anchorProvider: () => Vector3 | null | undefined;
 
     constructor(
         worldField: WorldField,
         profileProvider: () => FieldProfile | null | undefined,
         anchorProvider: () => Vector3 | null | undefined = () => null,
-        focusProvider: () => HeroFieldDebugFocusState | null | undefined = () => null,
+        focusProvider: () => SpaceFieldConsumerDebugState | null | undefined = () => null,
     ) {
         super();
         this.name = "FieldDebugSystem";
@@ -143,6 +127,10 @@ export class FieldDebugSystem extends Group {
         (options.gui as any)?.refresh?.();
     }
 
+    applyRuntimeConfig() {
+        normalizeFieldDebugConfig(this.worldField, this.config);
+    }
+
     get chunkLayoutGuiFolder() {
         return this._chunkLayoutGuiFolder;
     }
@@ -152,7 +140,16 @@ export class FieldDebugSystem extends Group {
         addConfigDescriptionList({
             folder,
             expanded: false,
-            items: FIELD_DEBUG_CHUNK_LAYOUT_INFO,
+            items: [...FIELD_DEBUG_CHUNK_LAYOUT_INFO, ...FIELD_DEBUG_CHUNK_INFO],
+        });
+        addConfigDebugToggle({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "chunk_enable",
+            title: "D",
+            tooltip: "Field chunk carrier debug",
+            legend: this._bindLegendChannels(FIELD_DEBUG_CHUNK_LEGEND, onChange),
+            onChange,
         });
         addConfigResetButton({
             folder,
@@ -160,12 +157,12 @@ export class FieldDebugSystem extends Group {
             getDefaults: () => {
                 const defaults = createFieldDebugDefaults(this.worldField);
                 return {
+                    chunk_enable: defaults.chunk_enable,
                     render_chunk_window: defaults.render_chunk_window,
                     render_chunk_resolution: defaults.render_chunk_resolution,
                     render_chunk_padding: defaults.render_chunk_padding,
                     show_chunk_bounds: defaults.show_chunk_bounds,
                     show_sub_chunks: defaults.show_sub_chunks,
-                    show_surface_layers: defaults.show_surface_layers,
                     vector_chunk_window: defaults.vector_chunk_window,
                 };
             },
@@ -177,14 +174,29 @@ export class FieldDebugSystem extends Group {
         folder.addInput(this.config, "render_chunk_resolution", { label: "surface resolution", min: 2, max: 256, step: 1 }).on("change", onChange);
         folder.addInput(this.config, "render_chunk_padding", { label: "debug preload", min: 0, max: 8, step: 1 }).on("change", onChange);
 
-        addLabeledSectionBlade({ folder, title: "Visibility", accent: FIELD_DEBUG_GUI.accent });
-        folder.addInput(this.config, "show_chunk_bounds", { label: "chunk bounds" }).on("change", onChange);
-        folder.addInput(this.config, "show_sub_chunks", { label: "sub-chunks" }).on("change", onChange);
-        folder.addInput(this.config, "show_surface_layers", { label: "surface layers" }).on("change", onChange);
-
         addLabeledSectionBlade({ folder, title: "Vector budget", accent: FIELD_DEBUG_GUI.accent });
         folder.addInput(this.config, "vector_chunk_window", { label: "vector window", min: 1, max: 15, step: 2 }).on("change", onChange);
         return folder;
+    }
+
+    private _bindLegendChannels(
+        legend: readonly DebugLegendItem[],
+        onChange: () => void,
+    ): DebugLegendItem[] {
+        return legend.map((item) => {
+            const key = FIELD_DEBUG_LEGEND_CHANNELS[item.id];
+            if (!key) return item;
+            return {
+                ...item,
+                channel: {
+                    isEnabled: () => this.config[key] !== false,
+                    setEnabled: (enabled: boolean) => {
+                        (this.config as unknown as Record<string, any>)[key] = enabled;
+                        onChange();
+                    },
+                },
+            };
+        });
     }
 
     initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi) {
@@ -211,21 +223,10 @@ export class FieldDebugSystem extends Group {
             });
         };
 
-        folder.addInput(this.config, "enable", { label: "enable" }).on("change", onChange);
-        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enable", onChange, tooltip: "Field Debug" });
         addConfigDescriptionList({
             folder,
             expanded: false,
             items: FIELD_DEBUG_ROOT_INFO,
-        });
-        addConfigDebugToggle({
-            folder,
-            model: this.config as unknown as Record<string, any>,
-            key: "enable",
-            title: "D",
-            tooltip: "Field debug root",
-            legend: FIELD_DEBUG_ROOT_LEGEND,
-            onChange,
         });
         addConfigResetButton({
             folder,
@@ -245,12 +246,6 @@ export class FieldDebugSystem extends Group {
             title: "Focus",
             expanded: false,
         });
-        focusFolder.addInput(this.config, "focus_enable", { label: "enable" }).on("change", onChange);
-        addConfigEnableBinding({ folder: focusFolder, model: this.config as unknown as Record<string, any>, key: "focus_enable", onChange, tooltip: "Field Debug Focus" });
-        focusFolder.addInput(this.config, "focus_layer", { label: "layer" }).on("change", onChange);
-        focusFolder.addInput(this.config, "focus_vectors", { label: "vectors" }).on("change", onChange);
-        focusFolder.addInput(this.config, "focus_hero_vectors", { label: "hero_vecs" }).on("change", onChange);
-        focusFolder.addInput(this.config, "focus_sector_box", { label: "sector_box" }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_dim", { label: "dim", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_fade_t", { label: "fade_t", min: 0, max: 5, step: 0.01 }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_surface_opacity", { label: "surf_op", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
@@ -266,8 +261,6 @@ export class FieldDebugSystem extends Group {
             folder: focusFolder,
             expanded: false,
             items: FIELD_DEBUG_FOCUS_INFO,
-            model: this._focusRuntime,
-            monitors: FIELD_DEBUG_FOCUS_MONITORS,
         });
         addConfigDebugToggle({
             folder: focusFolder,
@@ -275,7 +268,7 @@ export class FieldDebugSystem extends Group {
             key: "focus_enable",
             title: "D",
             tooltip: "Field focus debug",
-            legend: FIELD_DEBUG_FOCUS_LEGEND,
+            legend: this._bindLegendChannels(FIELD_DEBUG_FOCUS_LEGEND, onChange),
             onChange,
         });
         addReset(
@@ -284,59 +277,13 @@ export class FieldDebugSystem extends Group {
             "Reset Field focus debug",
         );
 
-        const chunkFolder = folder.addFolder({
-            title: "Chunk",
-            expanded: false,
-        });
-        chunkFolder.addMonitor(this._chunkRuntime, "mesh_chunk_size", {
-            label: "mesh_size",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        addConfigDescriptionList({
-            folder: chunkFolder,
-            expanded: false,
-            items: FIELD_DEBUG_CHUNK_INFO,
-            model: this._chunkRuntime,
-            monitors: FIELD_DEBUG_CHUNK_MONITORS,
-        });
-        addConfigDebugToggle({
-            folder: chunkFolder,
-            model: this.config as unknown as Record<string, any>,
-            key: "show_chunk_bounds",
-            title: "D",
-            tooltip: "Field chunk bounds debug",
-            legend: FIELD_DEBUG_CHUNK_LEGEND,
-            onChange,
-        });
-
         const surfaceFolder = folder.addFolder({
             title: "Surface",
             expanded: false,
         });
         surfaceFolder.addInput(this.config, "surface_wireframe", { label: "wireframe" }).on("change", onChange);
         surfaceFolder.addInput(this.config, "surface_layer_count", { label: "layers", min: 1, max: 12, step: 1 }).on("change", onChange);
-        surfaceFolder.addMonitor(this._surfaceRuntime, "near_h", {
-            label: "near_h",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
         surfaceFolder.addInput(this.config, "field_extent_mul", { label: "extend", min: 0, max: 20, step: 0.01 }).on("change", onChange);
-        surfaceFolder.addMonitor(this._surfaceRuntime, "debug_extent", {
-            label: "half_h",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        surfaceFolder.addMonitor(this._surfaceRuntime, "debug_thickness", {
-            label: "thickness",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        surfaceFolder.addMonitor(this._surfaceRuntime, "layer_step", {
-            label: "step_h",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
         surfaceFolder.addInput(this.config, "surface_opacity", { label: "surface_op", min: 0.01, max: 1, step: 0.01 }).on("change", onChange);
         addConfigDescriptionList({
             folder: surfaceFolder,
@@ -346,15 +293,15 @@ export class FieldDebugSystem extends Group {
         addConfigDebugToggle({
             folder: surfaceFolder,
             model: this.config as unknown as Record<string, any>,
-            key: "show_surface_layers",
+            key: "surface_enable",
             title: "D",
             tooltip: "Field surface layers debug",
-            legend: FIELD_DEBUG_SURFACE_LEGEND,
+            legend: this._bindLegendChannels(FIELD_DEBUG_SURFACE_LEGEND, onChange),
             onChange,
         });
         addReset(
             surfaceFolder,
-            ["surface_wireframe", "surface_layer_count", "field_extent_mul", "surface_opacity"],
+            ["surface_enable", "show_surface_layers", "surface_wireframe", "surface_layer_count", "field_extent_mul", "surface_opacity"],
             "Reset Field surface debug",
         );
 
@@ -365,14 +312,7 @@ export class FieldDebugSystem extends Group {
         vectorFolder.addInput(this.config, "sample_resolution", { label: "sample_res", min: 1, max: 32, step: 1 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_band", { label: "vec_band", min: 0, max: 10, step: 0.01 }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_nodes", { label: "nodes" }).on("change", onChange);
         vectorFolder.addInput(this.config, "point_size", { label: "point_size", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_gravity", { label: "gravity" }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_flow", { label: "flow" }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_hold", { label: "hold" }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_drag", { label: "drag" }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_boundary", { label: "boundary" }).on("change", onChange);
-        vectorFolder.addInput(this.config, "show_slope", { label: "slope" }).on("change", onChange);
         addConfigDescriptionList({
             folder: vectorFolder,
             expanded: false,
@@ -381,15 +321,15 @@ export class FieldDebugSystem extends Group {
         addConfigDebugToggle({
             folder: vectorFolder,
             model: this.config as unknown as Record<string, any>,
-            key: "show_nodes",
+            key: "vectors_enable",
             title: "D",
             tooltip: "Field vector nodes debug",
-            legend: FIELD_DEBUG_VECTOR_LEGEND,
+            legend: this._bindLegendChannels(FIELD_DEBUG_VECTOR_LEGEND, onChange),
             onChange,
         });
         addReset(
             vectorFolder,
-            ["sample_resolution", "vector_scale", "vector_band", "show_nodes", "point_size", "show_gravity", "show_flow", "show_hold", "show_drag", "show_boundary", "show_slope"],
+            ["vectors_enable", "sample_resolution", "vector_scale", "vector_band", "show_nodes", "point_size", "show_gravity", "show_flow", "show_hold", "show_drag", "show_boundary", "show_slope"],
             "Reset Field vectors debug",
         );
 
@@ -397,7 +337,9 @@ export class FieldDebugSystem extends Group {
     }
 
     private _applyArcadeFocusPreset() {
-        this.config.enable = true;
+        this.config.chunk_enable = false;
+        this.config.surface_enable = true;
+        this.config.vectors_enable = true;
         this.config.focus_enable = true;
         this.config.focus_layer = true;
         this.config.focus_vectors = false;
@@ -421,16 +363,47 @@ export class FieldDebugSystem extends Group {
     }
 
     update() {
-        const isVisible = this.config.enable;
+        const isVisible = this.config.chunk_enable
+            || this.config.surface_enable
+            || this.config.vectors_enable
+            || this.config.focus_enable;
         this.visible = isVisible;
         if (!isVisible) return;
+
+        const surfaceActive = this.config.surface_enable && this.config.show_surface_layers;
+        const focusActive = this.config.focus_enable;
+        const focusSurfaceActive = focusActive && this.config.focus_layer;
+        const vectorsActive = this.config.vectors_enable && (
+            this.config.show_nodes
+            || this.config.show_gravity
+            || this.config.show_flow
+            || this.config.show_hold
+            || this.config.show_drag
+            || this.config.show_boundary
+            || this.config.show_slope
+        );
+        const chunkActive = this.config.chunk_enable
+            && (this.config.show_chunk_bounds || this.config.show_sub_chunks);
+        const focusVectorActive = focusActive && (
+            this.config.focus_vectors
+            || this.config.focus_hero_vectors
+            || this.config.focus_sector_box
+        );
+        const focusRenderActive = focusSurfaceActive || focusVectorActive;
+        const surfaceRendererActive = surfaceActive || focusSurfaceActive;
+        const vectorRendererActive = chunkActive || vectorsActive || focusVectorActive;
+        if (!surfaceRendererActive && !vectorRendererActive) {
+            this._surfaceRenderer.visible = false;
+            this._vectorRenderer.visible = false;
+            return;
+        }
 
         this._updateRootTransform();
         this._updateChunkRuntime();
         this._updateSurfaceRuntime();
 
         this._surfaceRenderer.updateFromWorld({
-            show_surface_layers: this.config.show_surface_layers,
+            show_surface_layers: surfaceRendererActive,
             render_chunk_resolution: this.config.render_chunk_resolution,
             render_chunk_window: this.config.render_chunk_window,
             render_chunk_padding: this.config.render_chunk_padding,
@@ -457,10 +430,10 @@ export class FieldDebugSystem extends Group {
             focus_sector_resolution: 2,
         });
 
-        const centerChunkX = this.config.show_surface_layers
+        const centerChunkX = surfaceRendererActive
             ? this._surfaceRenderer.getRenderCenterChunkX()
             : this.worldField.chunkDebug.centerChunkX;
-        const centerChunkZ = this.config.show_surface_layers
+        const centerChunkZ = surfaceRendererActive
             ? this._surfaceRenderer.getRenderCenterChunkZ()
             : this.worldField.chunkDebug.centerChunkZ;
 
@@ -471,20 +444,24 @@ export class FieldDebugSystem extends Group {
             vector_debug_thickness: this._surfaceRuntime.debug_thickness,
         });
         const layout = this._layout.getState();
-        this._volume.update({
-            chunk_size: layout.vector_chunk_size,
-            chunk_window_xz: layout.vector_chunk_window,
-            volume_size_y: layout.vector_size_y,
-            sample_resolution: this.config.sample_resolution,
-            target_center_field_x: layout.center_field_x,
-            target_center_local_y: layout.center_local_y,
-            target_center_field_z: layout.center_field_z,
-            stream_batch_layers: Math.max(1, (this._chunkRuntime.effective_padding + 1) * 2),
-        });
+        if (vectorsActive || focusRenderActive) {
+            this._volume.update({
+                chunk_size: layout.vector_chunk_size,
+                chunk_window_xz: layout.vector_chunk_window,
+                volume_size_y: layout.vector_size_y,
+                sample_resolution: this.config.sample_resolution,
+                target_center_field_x: layout.center_field_x,
+                target_center_local_y: layout.center_local_y,
+                target_center_field_z: layout.center_field_z,
+                stream_batch_layers: Math.max(1, (this._effectiveRenderPadding + 1) * 2),
+            });
+        }
 
-        const focus = this._updateFocusRuntime(this._volume.getChunkState());
+        const focus = focusRenderActive
+            ? this._updateFocusRuntime(this._volume.getChunkState())
+            : null;
         this._focusHistory.update({
-            enabled: this.config.focus_enable,
+            enabled: focusRenderActive,
             time: this.worldField.time,
             fade_t: this.config.focus_fade_t,
             sector_x: this._focusRuntime.sector_x,
@@ -494,11 +471,15 @@ export class FieldDebugSystem extends Group {
             layer_b: this._focusRuntime.layer_b,
             hero_vectors: focus?.vectors ?? [],
         });
-        const surfaceHistory = this._focusHistory.getSurfaceEntries(this.worldField.time, this.config.focus_fade_t);
-        const vectorHistory = this._focusHistory.getVectorEntries(this.worldField.time, this.config.focus_fade_t);
+        const surfaceHistory = focusSurfaceActive
+            ? this._focusHistory.getSurfaceEntries(this.worldField.time, this.config.focus_fade_t)
+            : [];
+        const vectorHistory = focusVectorActive
+            ? this._focusHistory.getVectorEntries(this.worldField.time, this.config.focus_fade_t)
+            : [];
         this._surfaceRenderer.applyFocus({
-            focus_enable: this.config.focus_enable,
-            focus_layer: this.config.focus_layer,
+            focus_enable: focusSurfaceActive,
+            focus_layer: focusSurfaceActive,
             focus_dim: this.config.focus_dim,
             focus_surface_opacity: this.config.focus_surface_opacity,
             focus_surface_radius: this.config.focus_surface_radius,
@@ -519,25 +500,28 @@ export class FieldDebugSystem extends Group {
             focus_sector_history: surfaceHistory,
         });
 
+        this._vectorRenderer.visible = vectorRendererActive;
+        if (!vectorRendererActive) return;
+
         this._vectorRenderer.update(layout, this._volume, {
             point_size: this.config.point_size,
             vector_scale: this.config.vector_scale,
             vector_band: this.config.vector_band,
-            show_chunk_bounds: this.config.show_chunk_bounds,
-            show_sub_chunks: this.config.show_sub_chunks,
+            show_chunk_bounds: this.config.chunk_enable && this.config.show_chunk_bounds,
+            show_sub_chunks: this.config.chunk_enable && this.config.show_sub_chunks,
             show_axes: this.config.show_axes,
-            show_nodes: this.config.show_nodes,
-            show_gravity: this.config.show_gravity,
-            show_flow: this.config.show_flow,
-            show_hold: this.config.show_hold,
-            show_drag: this.config.show_drag,
-            show_boundary: this.config.show_boundary,
-            show_slope: this.config.show_slope,
-            show_total: this.config.show_total,
-            focus_enable: this.config.focus_enable,
-            focus_vectors: this.config.focus_vectors,
-            focus_hero_vectors: this.config.focus_hero_vectors,
-            focus_sector_box: this.config.focus_sector_box,
+            show_nodes: this.config.vectors_enable && this.config.show_nodes,
+            show_gravity: this.config.vectors_enable && this.config.show_gravity,
+            show_flow: this.config.vectors_enable && this.config.show_flow,
+            show_hold: this.config.vectors_enable && this.config.show_hold,
+            show_drag: this.config.vectors_enable && this.config.show_drag,
+            show_boundary: this.config.vectors_enable && this.config.show_boundary,
+            show_slope: this.config.vectors_enable && this.config.show_slope,
+            show_total: false,
+            focus_enable: focusVectorActive,
+            focus_vectors: focusActive && this.config.focus_vectors,
+            focus_hero_vectors: focusActive && this.config.focus_hero_vectors,
+            focus_sector_box: focusActive && this.config.focus_sector_box,
             focus_dim: this.config.focus_dim,
             focus_vector_radius: this.config.focus_vector_radius,
             focus_vector_thickness: this.config.focus_vector_thickness,
@@ -576,31 +560,15 @@ export class FieldDebugSystem extends Group {
         const meshWindowSize = Math.max(1, Number(this.config.render_chunk_window) || 1);
         const meshPadding = Math.max(0, Math.floor((meshWindowSize - 1) * 0.5));
         const effectivePadding = Math.min(worldPadding, meshPadding, Math.max(0, this.config.render_chunk_padding));
-        let visibleChunkCount = 0;
-        this.worldField.activeChunks.forEach((chunk) => {
-            if (
-                Math.abs(chunk.chunkX - this.worldField.chunkDebug.centerChunkX) <= meshPadding &&
-                Math.abs(chunk.chunkZ - this.worldField.chunkDebug.centerChunkZ) <= meshPadding
-            ) {
-                visibleChunkCount++;
-            }
-        });
-
-        this._chunkRuntime.mesh_chunk_size = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        this._chunkRuntime.world_window_size = worldWindowSize;
-        this._chunkRuntime.mesh_window_size = meshWindowSize;
-        this._chunkRuntime.effective_padding = effectivePadding;
-        this._chunkRuntime.visible_chunk_count = visibleChunkCount;
+        this._effectiveRenderPadding = effectivePadding;
     }
 
     private _updateSurfaceRuntime() {
         const nearH = Math.max(0.001, Number(this._profileProvider?.()?.near_h) || 0.001);
-        this._surfaceRuntime.near_h = nearH;
         const extend = Number(this.config.field_extent_mul) || 0;
         const extentScale = Math.abs(extend) <= 0.000001 ? 1 : Math.max(0, extend);
         this._surfaceRuntime.debug_extent = nearH * extentScale;
         this._surfaceRuntime.debug_thickness = this._surfaceRuntime.debug_extent * 2;
-        this._surfaceRuntime.layer_step = computeFieldLayerStep(this.config.surface_layer_count, this._surfaceRuntime.debug_extent);
     }
 
     private _updateFocusRuntime(chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
@@ -608,7 +576,7 @@ export class FieldDebugSystem extends Group {
         return this._computeFocusState(focus, chunkState);
     }
 
-    private _computeFocusState(focus: HeroFieldDebugFocusState | null, chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
+    private _computeFocusState(focus: SpaceFieldConsumerDebugState | null, chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
         const anchor = this._anchorProvider?.() ?? this.worldField.origin;
         this.worldField.worldToFieldXZ(anchor.x, anchor.z, _tmpHeroField);
         _tmpHeroLocal.set(
@@ -621,24 +589,6 @@ export class FieldDebugSystem extends Group {
         this._focusRuntime.sector_x = Math.floor(_tmpHeroLocal.x / Math.max(0.0001, step));
         this._focusRuntime.sector_y = Math.floor(_tmpHeroLocal.y / Math.max(0.0001, step));
         this._focusRuntime.sector_z = Math.floor(_tmpHeroLocal.z / Math.max(0.0001, step));
-
-        const phi = focus?.field.phi ?? 0;
-        const fieldW = focus?.contact.field_w ?? focus?.field.field_w ?? 0;
-        const holdK = focus?.field.hold_k ?? 0;
-        const flowK = focus?.field.flow_k ?? 0;
-        const dragK = focus?.field.drag_k ?? 0;
-        const holdPhi = focus?.field.hold_target_phi ?? 0;
-        const boundaryW = focus?.contact.boundary_w ?? focus?.field.boundary_w ?? 0;
-        const supportW = focus?.contact.support_w ?? 0;
-        this._focusRuntime.phi = phi;
-        this._focusRuntime.field_w = fieldW;
-        this._focusRuntime.flow_w = focus?.runtime?.flow_w ?? fieldW * flowK;
-        this._focusRuntime.normal_w = focus?.runtime?.normal_w ?? fieldW * holdK;
-        this._focusRuntime.hold_w = focus?.runtime?.hold_w ?? fieldW * holdK;
-        this._focusRuntime.drag_w = focus?.runtime?.drag_w ?? fieldW * dragK;
-        this._focusRuntime.field_d = phi - holdPhi;
-        this._focusRuntime.boundary_w = boundaryW;
-        this._focusRuntime.support_w = supportW;
 
         const layerInfo = this._resolveFocusedLayers(
             this.config.surface_layer_count,

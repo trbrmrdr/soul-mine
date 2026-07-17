@@ -4,16 +4,16 @@ import {
     Color,
     DepthFormat,
     DepthTexture,
-    DirectionalLight,
     LinearFilter,
     Mesh,
     NearestFilter,
     NoBlending,
-    Object3D,
     Points,
     Scene,
     ShaderMaterial,
     Texture,
+    UniformsLib,
+    UniformsUtils,
     UnsignedIntType,
     Vector2,
     WebGLRenderer,
@@ -24,6 +24,7 @@ type SpiritParticleMesh = Mesh<BufferGeometry, ShaderMaterial> | Points<BufferGe
 
 const COMPOSITE_BYTES_PER_PIXEL = 8;
 const COMPOSITE_POINT_SCALE_UNIFORM = "spiritCompositePointScale";
+const SCENE_LIGHT_UNIFORM_NAMES = new Set(Object.keys(UniformsLib.lights));
 
 export type HeroSpiritCloudCompositeLayerResult = {
     colorTexture: Texture;
@@ -51,9 +52,6 @@ export class HeroSpiritCloudCompositeLayer {
     private _depthProxyMaterial: ShaderMaterial | null = null;
     private _sourceMesh: SpiritParticleMesh | null = null;
     private _sourceDepthMaterial: ShaderMaterial | null = null;
-    private _sourceShadowLight: DirectionalLight | null = null;
-    private _shadowLightProxy: DirectionalLight | null = null;
-    private _shadowTargetProxy: Object3D | null = null;
     private _width = 0;
     private _height = 0;
 
@@ -65,14 +63,13 @@ export class HeroSpiritCloudCompositeLayer {
         scale: number,
         sourceMesh: SpiritParticleMesh,
         sourceDepthMaterial: ShaderMaterial,
-        sourceShadowLight: DirectionalLight | null,
     ): HeroSpiritCloudCompositeLayerResult {
         const renderWidth = Math.max(1, Math.floor(width * scale));
         const renderHeight = Math.max(1, Math.floor(height * scale));
         this._ensureTarget(renderWidth, renderHeight);
         this._ensureProxies(sourceMesh, sourceDepthMaterial);
+        this._syncProxyUniformValues(sourceMesh.material, sourceDepthMaterial);
         this._syncPointProxyScale(renderHeight / Math.max(1, height));
-        this._syncShadowLight(sourceShadowLight);
 
         sourceMesh.updateWorldMatrix(true, false);
         this._syncProxyTransform(this._colorProxy!, sourceMesh);
@@ -83,15 +80,9 @@ export class HeroSpiritCloudCompositeLayer {
         const previousXr = renderer.xr.enabled;
         const previousClearColor = renderer.getClearColor(new Color());
         const previousClearAlpha = renderer.getClearAlpha();
-        const previousShadowAutoUpdate = renderer.shadowMap.autoUpdate;
-        const previousShadowNeedsUpdate = renderer.shadowMap.needsUpdate;
         try {
             renderer.xr.enabled = false;
             renderer.autoClear = false;
-            // The main RenderPass has already updated this light's shared map.
-            // Reuse it without running another shadow render for the proxy scene.
-            renderer.shadowMap.autoUpdate = false;
-            renderer.shadowMap.needsUpdate = false;
             renderer.setRenderTarget(this._target);
             renderer.setClearColor(0x000000, 0);
             renderer.clear(true, true, false);
@@ -102,8 +93,6 @@ export class HeroSpiritCloudCompositeLayer {
             renderer.setClearColor(previousClearColor, previousClearAlpha);
             renderer.autoClear = previousAutoClear;
             renderer.xr.enabled = previousXr;
-            renderer.shadowMap.autoUpdate = previousShadowAutoUpdate;
-            renderer.shadowMap.needsUpdate = previousShadowNeedsUpdate;
         }
 
         this._texelSize.set(1 / renderWidth, 1 / renderHeight);
@@ -119,7 +108,6 @@ export class HeroSpiritCloudCompositeLayer {
 
     dispose() {
         this._disposeProxies();
-        this._disposeShadowLightProxy();
         this._target?.dispose();
         this._target = null;
         this._width = 0;
@@ -155,14 +143,24 @@ export class HeroSpiritCloudCompositeLayer {
         this._disposeProxies();
 
         const colorMaterial = sourceMesh.material.clone();
-        colorMaterial.uniforms = sourceMesh.material.uniforms;
-        colorMaterial.lights = true;
+        // WebGLRenderer перепривязывает scene-dependent uniform wrappers прямо в
+        // ShaderMaterial.uniforms. Proxy Scene поэтому не делит ни один wrapper с main/depth
+        // materials; live-значения owner копируются перед каждым proxy-render ниже.
+        colorMaterial.uniforms = UniformsUtils.clone(sourceMesh.material.uniforms);
+        // Offscreen proxy не должен повторно подключаться к WebGLLights. Его задача —
+        // записать premultiplied color/depth уже после основного RenderPass; повторная
+        // shadow mask в отдельной Scene снова создаёт несовместимые массивы shadow structs.
+        colorMaterial.defines = {
+            ...colorMaterial.defines,
+            HERO_SPIRIT_UNLIT_COLOR_PASS: 1,
+        };
+        colorMaterial.lights = false;
         colorMaterial.transparent = true;
         colorMaterial.depthWrite = false;
         colorMaterial.colorWrite = true;
 
         const depthMaterial = sourceDepthMaterial.clone();
-        depthMaterial.uniforms = sourceDepthMaterial.uniforms;
+        depthMaterial.uniforms = UniformsUtils.clone(sourceDepthMaterial.uniforms);
         depthMaterial.transparent = false;
         depthMaterial.blending = NoBlending;
         depthMaterial.colorWrite = false;
@@ -198,6 +196,27 @@ export class HeroSpiritCloudCompositeLayer {
         this._depthScene.add(depthProxy);
     }
 
+    private _syncProxyUniformValues(
+        sourceColorMaterial: ShaderMaterial,
+        sourceDepthMaterial: ShaderMaterial,
+    ) {
+        const sync = (source: ShaderMaterial, proxy: ShaderMaterial | null) => {
+            if (!proxy) return;
+            Object.keys(source.uniforms).forEach((name) => {
+                // Light/shadow values always come from the proxy Scene's own
+                // WebGLRenderState. Copying them from main recreates the exact
+                // directionalLightShadows length mismatch guarded here.
+                if (SCENE_LIGHT_UNIFORM_NAMES.has(name)) return;
+                const sourceUniform = source.uniforms[name];
+                const proxyUniform = proxy.uniforms[name];
+                if (!sourceUniform || !proxyUniform) return;
+                proxyUniform.value = sourceUniform.value;
+            });
+        };
+        sync(sourceColorMaterial, this._colorProxyMaterial);
+        sync(sourceDepthMaterial, this._depthProxyMaterial);
+    }
+
     private _makePointScalePrivate(material: ShaderMaterial) {
         const pointSizeAssignment = "gl_PointSize =";
         if (!material.vertexShader.includes(pointSizeAssignment)) return;
@@ -223,54 +242,6 @@ export class HeroSpiritCloudCompositeLayer {
     private _syncProxyTransform(proxy: SpiritParticleMesh, source: SpiritParticleMesh) {
         proxy.matrix.copy(source.matrixWorld);
         proxy.matrixWorldNeedsUpdate = true;
-    }
-
-    private _syncShadowLight(source: DirectionalLight | null) {
-        if (source !== this._sourceShadowLight) {
-            this._disposeShadowLightProxy();
-            this._sourceShadowLight = source;
-            if (source) {
-                const proxy = source.clone();
-                const target = source.target.clone();
-                proxy.target = target;
-                proxy.shadow = source.shadow;
-                this._shadowLightProxy = proxy;
-                this._shadowTargetProxy = target;
-                this._colorScene.add(proxy, target);
-            }
-        }
-
-        const proxy = this._shadowLightProxy;
-        const target = this._shadowTargetProxy;
-        if (!source || !proxy || !target) return;
-
-        source.updateWorldMatrix(true, false);
-        source.target.updateWorldMatrix(true, false);
-        source.matrixWorld.decompose(proxy.position, proxy.quaternion, proxy.scale);
-        source.target.matrixWorld.decompose(target.position, target.quaternion, target.scale);
-        proxy.color.copy(source.color);
-        proxy.intensity = source.intensity;
-        proxy.castShadow = source.castShadow;
-        proxy.visible = this._isWorldVisible(source);
-        proxy.layers.mask = source.layers.mask;
-        proxy.shadow = source.shadow;
-    }
-
-    private _isWorldVisible(object: Object3D) {
-        let current: Object3D | null = object;
-        while (current) {
-            if (!current.visible) return false;
-            current = current.parent;
-        }
-        return true;
-    }
-
-    private _disposeShadowLightProxy() {
-        this._shadowLightProxy?.removeFromParent();
-        this._shadowTargetProxy?.removeFromParent();
-        this._sourceShadowLight = null;
-        this._shadowLightProxy = null;
-        this._shadowTargetProxy = null;
     }
 
     private _disposeProxies() {

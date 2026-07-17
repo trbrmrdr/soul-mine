@@ -244,6 +244,40 @@ export class WorldVisualLab extends Group {
         return () => this._configListeners.delete(listener);
     }
 
+    applyRuntimePresetConfig(changedPaths: string[]) {
+        const applyAll = changedPaths.length === 0;
+        const touches = (...prefixes: string[]) => applyAll || changedPaths.some((path) => (
+            prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}.`))
+        ));
+
+        if (this._treeLodApplyTimer !== null) {
+            clearTimeout(this._treeLodApplyTimer);
+            this._treeLodApplyTimer = null;
+        }
+        if (this._islandTreeApplyTimer !== null) {
+            clearTimeout(this._islandTreeApplyTimer);
+            this._islandTreeApplyTimer = null;
+        }
+
+        this._normalizeConfigInPlace();
+        if (touches("trees.island_surface")) {
+            Object.assign(this._appliedIslandTreeConfig, this.config.trees.island_surface);
+        }
+        if (touches("trees.providers")) {
+            this._treeProviderKey = "";
+            this._syncTreeAssetProviders();
+        }
+        if (touches("trees.calibration", "trees.species")) {
+            this._syncTreeCalibrationEditor();
+            this._treeCalibrationLab.markDirty();
+        }
+        if (touches("trees")) this._markLayoutDirty();
+
+        this.visible = this._isRuntimeVisible();
+        this._releaseDisabledLayers();
+        this._syncVisible();
+    }
+
     applyQuickTreePatch(patch: Partial<Pick<WorldVisualLabConfig["trees"],
         "enabled" | "count" | "ch_size" | "fade_ch_size" | "spread" | "scale"
         | "near_chunks" | "mid_chunks" | "far_chunks" | "preload_chunks" | "clear_radius_ch"
@@ -541,8 +575,15 @@ export class WorldVisualLab extends Group {
         });
         const onChange = (rebuild = false) => this._applyGuiChange(rebuild);
 
-        folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
-        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(), tooltip: "World Visual Lab" });
+        const enabledBinding = folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
+        addConfigEnableBinding({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(),
+            tooltip: "Включает все экспериментальные визуальные слои World Visual Lab",
+            sourceBinding: enabledBinding,
+        });
         folder.addInput(this.config, "debug", { label: "debug" }).on("change", () => onChange());
         addConfigDescriptionList({ folder, expanded: false, items: WORLD_VISUAL_LAB_ROOT_INFO });
         addConfigDebugToggle({
@@ -575,7 +616,15 @@ export class WorldVisualLab extends Group {
 
         // Legacy visual lab: активный игровой слой неба — Cloud field Screen pass.
         const cloudFolder = folder.addFolder({ title: "Cloud Anchors (Legacy)", expanded: false });
-        cloudFolder.addInput(this.config.clouds, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        const cloudEnabledBinding = cloudFolder.addInput(this.config.clouds, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({
+            folder: cloudFolder,
+            model: this.config.clouds as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(true),
+            tooltip: "Включает сохранённый legacy-слой облачных anchors",
+            sourceBinding: cloudEnabledBinding,
+        });
         cloudFolder.addInput(this.config.clouds, "surface_enabled", { label: "surface" }).on("change", () => onChange(true));
         cloudFolder.addInput(this.config.clouds, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
         cloudFolder.addInput(this.config.clouds, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
@@ -607,8 +656,15 @@ export class WorldVisualLab extends Group {
         });
 
         const dustFolder = folder.addFolder({ title: "Floating Dust", expanded: false });
-        dustFolder.addInput(this.config.dust, "enabled", { label: "enable" }).on("change", () => onChange(true));
-        addConfigEnableBinding({ folder: dustFolder, model: this.config.dust as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Float dust" });
+        const dustEnabledBinding = dustFolder.addInput(this.config.dust, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({
+            folder: dustFolder,
+            model: this.config.dust as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(true),
+            tooltip: "Создаёт или освобождает слой парящей пыли",
+            sourceBinding: dustEnabledBinding,
+        });
         dustFolder.addInput(this.config.dust, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
         dustFolder.addInput(this.config.dust, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
         dustFolder.addInput(this.config.dust, "count", { min: 1, max: 20000, step: 1 }).on("change", () => onChange(true));
@@ -636,8 +692,15 @@ export class WorldVisualLab extends Group {
         });
 
         const jellyfishFolder = folder.addFolder({ title: "Jellyfish", expanded: false });
-        jellyfishFolder.addInput(this.config.jellyfish, "enabled", { label: "enable" }).on("change", () => onChange(true));
-        addConfigEnableBinding({ folder: jellyfishFolder, model: this.config.jellyfish as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Jellyfish" });
+        const jellyfishEnabledBinding = jellyfishFolder.addInput(this.config.jellyfish, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({
+            folder: jellyfishFolder,
+            model: this.config.jellyfish as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(true),
+            tooltip: "Создаёт или освобождает экспериментальный слой медуз",
+            sourceBinding: jellyfishEnabledBinding,
+        });
         jellyfishFolder.addInput(this.config.jellyfish, "purple", { label: "purple" }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "moon", { label: "moon" }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "count", { min: 0, max: 64, step: 1 }).on("change", () => onChange(true));
@@ -670,7 +733,14 @@ export class WorldVisualLab extends Group {
             ? [...treeAncestors, treeFolder]
             : [...ancestors, folder, treeFolder];
         const treeEnabledBinding = treeFolder.addInput(this.config.trees, "enabled", { label: "enable" }).on("change", () => onChange(true));
-        addConfigEnableBinding({ folder: treeFolder, model: this.config.trees as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Trees" });
+        addConfigEnableBinding({
+            folder: treeFolder,
+            model: this.config.trees as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(true),
+            tooltip: "Создаёт или освобождает runtime-слой деревьев",
+            sourceBinding: treeEnabledBinding,
+        });
         const treeCountBinding = treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
@@ -735,7 +805,7 @@ export class WorldVisualLab extends Group {
             model: islandTreeConfig as unknown as Record<string, any>,
             key: "enabled",
             onChange: islandTreeChanged,
-            tooltip: "Trees on IslandField top shells",
+            tooltip: "Размещает деревья на верхних поверхностях IslandField",
         });
         islandTreeFolder.addInput(islandTreeConfig, "use_density_map", {
             label: "density map",
@@ -775,7 +845,15 @@ export class WorldVisualLab extends Group {
         });
 
         const verticalLodFolder = treeFolder.addFolder({ title: "Vertical LOD (3D Flight)", expanded: false });
-        verticalLodFolder.addInput(this.config.trees.vertical_lod, "enabled", { label: "enable" }).on("change", () => onChange());
+        const verticalLodEnabledBinding = verticalLodFolder.addInput(this.config.trees.vertical_lod, "enabled", { label: "enable" }).on("change", () => onChange());
+        addConfigEnableBinding({
+            folder: verticalLodFolder,
+            model: this.config.trees.vertical_lod as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: () => onChange(),
+            tooltip: "Включает переключение детализации деревьев по высоте полёта",
+            sourceBinding: verticalLodEnabledBinding,
+        });
         verticalLodFolder.addInput(this.config.trees.vertical_lod, "near_end_cells", { label: "Near end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
         verticalLodFolder.addInput(this.config.trees.vertical_lod, "fit_end_cells", { label: "Mid end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
         verticalLodFolder.addInput(this.config.trees.vertical_lod, "far_end_cells", { label: "Far end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
@@ -805,13 +883,14 @@ export class WorldVisualLab extends Group {
         });
 
         const treeDensityFolder = treeFolder.addFolder({ title: "Density Map", expanded: false });
-        treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
+        const treeDensityEnabledBinding = treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
         addConfigEnableBinding({
             folder: treeDensityFolder,
             model: this.config.trees as unknown as Record<string, any>,
             key: "density_enabled",
             onChange: () => onChange(true),
-            tooltip: "Tree density production mask",
+            tooltip: "Включает production-маску плотности размещения деревьев",
+            sourceBinding: treeDensityEnabledBinding,
         });
         addConfigDebugToggle({
             folder: treeDensityFolder,
@@ -872,13 +951,14 @@ export class WorldVisualLab extends Group {
             this._markLayoutDirty();
             this.visible = this._isRuntimeVisible();
         };
-        calibrationFolder.addInput(this.config.trees.calibration, "enabled", { label: "enable lab" }).on("change", calibrationChanged);
+        const calibrationEnabledBinding = calibrationFolder.addInput(this.config.trees.calibration, "enabled", { label: "enable lab" }).on("change", calibrationChanged);
         addConfigEnableBinding({
             folder: calibrationFolder,
             model: this.config.trees.calibration as unknown as Record<string, any>,
             key: "enabled",
             onChange: calibrationChanged,
-            tooltip: "Tree scale calibration lab",
+            tooltip: "Включает лабораторную сцену калибровки масштаба деревьев",
+            sourceBinding: calibrationEnabledBinding,
         });
         calibrationFolder.addInput(this.config.trees.calibration, "layout", {
             label: "layout",

@@ -21,6 +21,7 @@ export type HeroSpiritActivationFinishMode = "natural_tail" | "at_landing";
 export type HeroSpiritMotionSyncMode = "stylized" | "world_locked" | "stylized_world";
 export type HeroSpiritTrailSolverMode = "legacy" | "spirit" | "volume_flow";
 
+export const HERO_SPIRIT_CONFIG_KEY = "hero_spirit_config_v5";
 export const HERO_SPIRIT_SCHEMA_VERSION = 11;
 
 export const heroSpiritUsesStylizedFlow = (mode: HeroSpiritMotionSyncMode) => {

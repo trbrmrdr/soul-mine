@@ -619,7 +619,7 @@ export const BASE_PRESET_TRANSITION_INFO: ConfigDescriptionItem[] = [
         name: "Preset transition",
         label: "Переход между сохранениями",
         fieldHelp: false,
-        desc: "Меняет live-ready Project Save внутри уже запущенной сцены. Перед началом строится полный coverage report; при неподдерживаемом поле Auto выполняет обычный reload до любой runtime-мутации.",
+        desc: "Меняет Project Save внутри уже запущенной сцены без перезагрузки страницы. Перед началом строится полный coverage report; неподдерживаемое поле отклоняет весь вариант до любой runtime-мутации.",
         bullets: [
             "Continuous числа и цвета смешиваются по общей Bezier-кривой.",
             "Boolean/enum переключаются один раз на discreteSwitchAt.",
@@ -633,7 +633,7 @@ export const BASE_PRESET_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> 
     loadMode: {
         name: "loadMode",
         label: "Режим загрузки варианта",
-        desc: "Auto использует live только при полном coverage; Live отказывается вместо частичной сцены; Reload всегда применяет прежний безопасный page reload.",
+        desc: "Auto применяет вариант только при полном live coverage; Live задаёт тот же строгий no-reload контракт явно. При неполном coverage оба режима отказывают без частичной сцены.",
     },
     durationMs: {
         name: "durationMs",
@@ -861,7 +861,7 @@ export const PROJECT_SAVES_INFO: ConfigDescriptionItem[] = [
         name: "Project Saves",
         label: "Варианты настроек",
         fieldHelp: false,
-        desc: "Показывает JSON-варианты, найденные webpack непосредственно в папке saves активного target. Load использует общий безопасный путь live-перехода или reload только этого target.",
+        desc: "Показывает JSON-варианты, найденные webpack непосредственно в папке saves активного target. Load применяет изменённые настройки через runtime-owner callbacks без перезагрузки страницы.",
         bullets: [
             "Физические варианты проецируются компактными 01, 02… слева в заголовке Pane; активной отмечается реально загруженная версия, а не только выбранная строка.",
             "Copy current копирует переносимый snapshot без layout Tweakpane и показывает точный путь нового JSON-файла.",

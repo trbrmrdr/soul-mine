@@ -95,8 +95,25 @@ function estimateGravityTimeToLanding(
     distance: number,
     verticalSpeed: number,
 ): HeroLandingEstimate {
-    const gravity = Math.max(0.001, conf.field.gravity);
     const speed = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
+    if (conf.field.world_physics_enabled === false || conf.field.gravity <= 0.000001) {
+        if (speed >= -0.000001) {
+            return {
+                time: Infinity,
+                blocked: true,
+                source: "space",
+                reason: "no_downward_motion",
+            };
+        }
+        return {
+            time: Math.max(0, distance / -speed),
+            blocked: false,
+            source: "space",
+            reason: "direct_descent",
+        };
+    }
+
+    const gravity = Math.max(0.001, conf.field.gravity);
     return {
         time: Math.max(0, (speed + Math.sqrt(speed * speed + 2 * gravity * distance)) / gravity),
         blocked: false,
@@ -121,7 +138,9 @@ function estimateArcadeFlowTimeToLanding(
     }
 
     const arcade = conf.field.arcade;
-    const gravity = Math.max(0.001, conf.field.gravity);
+    const gravity = conf.field.world_physics_enabled === false
+        ? 0
+        : Math.max(0, conf.field.gravity);
     const fieldH = Math.max(0.001, conf.field.field_h);
     const restSpeed = Math.max(0.001, arcade.surface.rest_speed);
     const targetPhi = Number.isFinite(fieldRuntime.target_phi)
@@ -159,7 +178,7 @@ function estimateArcadeFlowTimeToLanding(
             Math.max(arcade.capture.enter_speed, arcade.capture.full_speed),
             speed,
         );
-        const captureTarget = fieldW * speedW;
+        const captureTarget = arcade.capture.enabled !== false ? fieldW * speedW : 0;
         const captureTime = captureTarget >= captureW
             ? arcade.capture.capture_t
             : arcade.capture.release_t;
@@ -171,8 +190,10 @@ function estimateArcadeFlowTimeToLanding(
         let nextVelocityY = velocityY - gravity * dt;
 
         if (flowW > 0.000001) {
-            const followDelta = estimateArcadeFollowDelta(conf, fieldRuntime, nextVelocityY, flowW, dt);
-            nextVelocityY += followDelta;
+            if (arcade.surface.enabled !== false) {
+                const followDelta = estimateArcadeFollowDelta(conf, fieldRuntime, nextVelocityY, flowW, dt);
+                nextVelocityY += followDelta;
+            }
 
             if (arcade.capture.support_k > 0 && nextVelocityY < 0) {
                 const upwardAcc = gravity * Math.max(0, arcade.capture.support_k) * flowW;

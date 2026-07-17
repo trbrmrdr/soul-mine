@@ -27,11 +27,13 @@ import type {
     GrassTrailConfig,
     GrassTrailPreviewMode,
 } from "./GrassTrailConfig";
+import { evaluateGrassPressure } from "./GrassInteractionMath";
 import {
     GrassExtractionEventBuffer,
     shouldEmitGrassExtraction,
     type GrassExtractionEventBatch,
 } from "./GrassExtractionEvents";
+import { GrassInteractionContactDebugView } from "./GrassInteractionContactDebugView";
 
 
 type TrailChunkState = {
@@ -66,6 +68,7 @@ type TrailDebugState = {
     static_hold: number;
     pulse_enabled: number;
     pulse_peak: number;
+    pulse_pressure_k: number;
     pulse_age: number;
     pulse_fill: number;
     pulse_output: number;
@@ -315,6 +318,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }),
     );
     private readonly _heightMeterRoot = new Group();
+    private readonly _contactDebugView = new GrassInteractionContactDebugView(this._host);
     private readonly _heightMeterBack = new Mesh(
         new PlaneGeometry(0.065, 1, 1, 1),
         new MeshBasicMaterial({
@@ -380,7 +384,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _collectAtlasMetrics = false;
     private _debugMapEnabled = false;
     private _lastPulseEnabled = false;
-    private _lastPulseThreshold = 0.08;
+    private _lastPulsePressureMin = 0.08;
+    private _lastPulsePressureMax = 0.2;
     private _lastPulseTravelTime = 0.55;
     private _lastPulseFadeTime = 0.85;
     private _lastPulseSoftness = 0.1;
@@ -408,6 +413,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         static_hold: 0,
         pulse_enabled: 0,
         pulse_peak: 0,
+        pulse_pressure_k: 0,
         pulse_age: 0,
         pulse_fill: 0,
         pulse_output: 0,
@@ -464,6 +470,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._host.add(this._previewGrid);
 
         this._heightMeterRoot.visible = false;
+        this._contactDebugView.hide();
         this._heightMeterRoot.frustumCulled = false;
         this._heightMeterBack.renderOrder = 8;
         this._heightMeterFill.renderOrder = 9;
@@ -545,12 +552,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const pressureByte = Math.round(peak * 255);
         const appliedByte = Math.round(clamp01(strengthFromPeakAge(peak, age, this._lastCloseTime)) * 255);
         let pulseOutput = 0;
-        if (this._lastPulseEnabled && peak > this._lastPulseThreshold) {
-            const activation = smoothstep01(
-                this._lastPulseThreshold,
-                Math.min(1, this._lastPulseThreshold + 0.12),
-                peak,
-            );
+        const pressureK = evaluateGrassPressure(peak, {
+            min: this._lastPulsePressureMin,
+            max: this._lastPulsePressureMax,
+        });
+        if (this._lastPulseEnabled && pressureK > EPS) {
             const fade = this._lastPulseFadeTime <= EPS
                 ? (age < this._lastPulseTravelTime ? 1 : 0)
                 : 1 - smoothstep01(
@@ -558,9 +564,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     this._lastPulseTravelTime + this._lastPulseFadeTime,
                     age,
                 );
-            const contactFill = smoothstep01(this._lastPulseThreshold, 1, peak);
-            const travelK = clamp01(contactFill + age / this._lastPulseTravelTime);
-            pulseOutput = activation * fade * this._averageVerticalFill(
+            const travelK = clamp01(pressureK + age / this._lastPulseTravelTime);
+            pulseOutput = pressureK * fade * this._averageVerticalFill(
                 1 - travelK,
                 this._lastPulseSoftness,
             );
@@ -588,6 +593,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._collectPulseMetrics = enabled === true;
         if (this._collectPulseMetrics) return;
         this.debugState.pulse_peak = 0;
+        this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
@@ -609,6 +615,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMesh.visible = false;
         this._previewGrid.visible = false;
         this._heightMeterRoot.visible = false;
+        this._contactDebugView.hide();
         this._trailChunks.clear();
         this._atlasSlotKeys.length = 0;
         this._atlasSlotOccupied = new Uint8Array(0);
@@ -634,6 +641,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.atlas_compose_ms = 0;
         this.debugState.pulse_enabled = 0;
         this.debugState.pulse_peak = 0;
+        this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
@@ -657,6 +665,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._heightMeterMarker.geometry.dispose();
         (this._heightMeterMarker.material as MeshBasicMaterial).dispose();
         this._heightMeterRoot.removeFromParent();
+        this._contactDebugView.dispose();
         this._emptyTexture.dispose();
         this._trailChunks.clear();
     }
@@ -748,8 +757,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const hasMotion = motionLen > 0.0001;
             const motionSpeed = hasMotion && delta > EPS ? motionLen / delta : 0.0;
             const speedBlend = smoothstep01(
-                interactionConfig.speed_start,
-                Math.max(interactionConfig.speed_start + EPS, interactionConfig.speed_end),
+                interactionConfig.speed_range.min,
+                Math.max(interactionConfig.speed_range.min + EPS, interactionConfig.speed_range.max),
                 motionSpeed
             );
             this.debugState.speed = motionSpeed;
@@ -810,7 +819,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
             if (
                 interactionConfig.pulse.island.enabled === true
-                && this.debugState.stamp_force > clamp01(interactionConfig.pulse.threshold)
+                && evaluateGrassPressure(
+                    this.debugState.stamp_force,
+                    interactionConfig.pulse.pressure_range,
+                ) > EPS
             ) {
                 this._pulseSeeds.push(
                     this._tmpCurrent.x,
@@ -950,7 +962,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         interactionConfig: GrassTrailConfig,
         grassHeight: number,
     ): ResolvedInteractionContact {
-        const actorEnabled = (interactionConfig.mode === "actor" || interactionConfig.auto_actor === true) && interactionState.radius != null;
+        const actorEnabled = interactionState.radius != null;
         const legacyBottomHeight = Math.max(0.0, Number(interactionState.heightAboveSurface) || 0.0);
 
         if (!actorEnabled) {
@@ -1000,13 +1012,17 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         );
         const grassReactHeight = Math.max(
             0.001,
-            Math.max(Number(grassHeight) || 0.0, footprintReactHeight, actorHeightRaw) * heightScale,
+            Number(grassHeight) || 0.0,
+            footprintReactHeight,
+            actorHeight,
         );
         const heightOverlap = grassReactHeight - actorBottomHeight;
         const heightFactor = heightReactFactor(actorBottomHeight, grassReactHeight);
         const runtime = {
-            radius: Math.max(0.001, Math.max(footprintRadius, actorRadius) * radiusScale),
-            softness: Math.max(0.0001, Math.max(footprintSoftness, actorSoftness) * softnessScale),
+            // Contact Footprint is a real lower bound. Actor multipliers calibrate
+            // the producer collider and must not shrink the consumer below it.
+            radius: Math.max(footprintRadius, actorRadius * radiusScale),
+            softness: Math.max(footprintSoftness, actorSoftness * softnessScale),
             pressure: Math.max(
                 0.0,
                 sharedPressure * pressureGain * actorPressure,
@@ -1363,13 +1379,18 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             ? performance.now()
             : 0;
         const pulseEnabled = interactionConfig.pulse.enabled === true;
-        const pulseThreshold = clamp01(interactionConfig.pulse.threshold);
+        const pulsePressureMin = clamp01(interactionConfig.pulse.pressure_range.min);
+        const pulsePressureMax = Math.max(
+            pulsePressureMin + EPS,
+            clamp01(interactionConfig.pulse.pressure_range.max),
+        );
         const pulseTravelTime = Math.max(0.01, interactionConfig.pulse.travel_time);
         const pulseFadeTime = Math.max(0.0, interactionConfig.pulse.fade_time);
         const pulseLifetime = pulseEnabled ? pulseTravelTime + pulseFadeTime : 0.0;
         this._debugMapEnabled = interactionConfig.pulse.debug_map_enabled === true;
         this._lastPulseEnabled = pulseEnabled;
-        this._lastPulseThreshold = pulseThreshold;
+        this._lastPulsePressureMin = pulsePressureMin;
+        this._lastPulsePressureMax = pulsePressureMax;
         this._lastPulseTravelTime = pulseTravelTime;
         this._lastPulseFadeTime = pulseFadeTime;
         this._lastPulseSoftness = Math.max(0.001, interactionConfig.pulse.softness);
@@ -1382,6 +1403,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
         this.debugState.pulse_enabled = pulseEnabled ? 1 : 0;
         this.debugState.pulse_peak = 0;
+        this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
@@ -1454,7 +1476,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         closeTime,
                         cleanupAge,
                         pulseEnabled,
-                        pulseThreshold,
+                        pulsePressureMin,
+                        pulsePressureMax,
                         pulseTravelTime,
                         pulseFadeTime,
                         pulseLifetime,
@@ -1500,7 +1523,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         closeTime: number,
         cleanupAge: number,
         pulseEnabled: boolean,
-        pulseThreshold: number,
+        pulsePressureMin: number,
+        pulsePressureMax: number,
         pulseTravelTime: number,
         pulseFadeTime: number,
         pulseLifetime: number,
@@ -1514,11 +1538,19 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 if (peak <= EPS) continue;
 
                 const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
-                const pulseSource = peak > pulseThreshold;
+                const pulsePressureK = evaluateGrassPressure(peak, {
+                    min: pulsePressureMin,
+                    max: pulsePressureMax,
+                });
+                const pulseSource = pulsePressureK > EPS;
                 const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
 
                 if (this._collectPulseMetrics) {
                     this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);
+                    this.debugState.pulse_pressure_k = Math.max(
+                        this.debugState.pulse_pressure_k,
+                        pulsePressureK,
+                    );
                     if (pulseSource) {
                         this.debugState.pulse_pixels += 1;
                         if (this.debugState.pulse_pixels === 1 || age < this.debugState.pulse_age) {
@@ -1526,17 +1558,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         }
                     }
                     if (pulseAlive) {
-                        const pulseActivation = smoothstep01(
-                            pulseThreshold,
-                            Math.min(1.0, pulseThreshold + 0.12),
-                            peak,
-                        );
-                        const pulseContactFill = smoothstep01(pulseThreshold, 1.0, peak);
-                        const pulseFill = clamp01(pulseContactFill + age / pulseTravelTime);
+                        const pulseFill = clamp01(pulsePressureK + age / pulseTravelTime);
                         const pulseFade = pulseFadeTime <= EPS
                             ? (age < pulseTravelTime ? 1.0 : 0.0)
                             : 1.0 - smoothstep01(pulseTravelTime, pulseTravelTime + pulseFadeTime, age);
-                        const pulseOutput = pulseActivation
+                        const pulseOutput = pulsePressureK
                             * pulseFade
                             * this._averageVerticalFill(1 - pulseFill, this._lastPulseSoftness);
                         this.debugState.pulse_fill = Math.max(this.debugState.pulse_fill, pulseFill);
@@ -1593,6 +1619,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     private _syncPreview(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
+        this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
             this._previewMesh.visible = false;

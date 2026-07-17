@@ -39,9 +39,22 @@ export function heroCanPoweredFlight(conf: Pick<HeroMotionConfig, "air_capabilit
 }
 
 export function getHeroArcadeFlowParticipation(
-    conf: Pick<HeroMotionConfig, "air_capability">,
+    conf: Pick<HeroMotionConfig, "air_capability" | "field">,
 ): ArcadeFlowParticipation {
+    if (
+        conf.field.controller !== "ARCADE_FLOW"
+        || conf.field.arcade.capture.enabled === false
+    ) {
+        return "BOUNDARY_ONLY";
+    }
     return heroCanPoweredFlight(conf) ? "CAPTURED_FLOW" : "BOUNDARY_ONLY";
+}
+
+export function heroUsesArcadeFieldSolver(
+    conf: Pick<HeroMotionConfig, "field">,
+) {
+    return conf.field.controller === "ARCADE_FLOW"
+        || conf.field.controller === "COLLIDER_ONLY";
 }
 
 export function normalizeHeroFlightControlMode(
@@ -85,7 +98,9 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 free_path: true,
                 planned_path: true,
                 surface: true,
+                clearance: true,
                 radius: true,
+                timing: true,
             },
             interaction: false,
         },
@@ -142,6 +157,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         field: {
             controller: "ARCADE_FLOW",
+            world_physics_enabled: true,
             gravity: 3.8,
             field_h: 0.4,
             field_curve_mode: "CURVE",
@@ -163,6 +179,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                     inertia_t: 0.72,
                 },
                 capture: {
+                    enabled: true,
                     enter_speed: 0.12,
                     full_speed: 0.32,
                     capture_t: 0.16,
@@ -179,6 +196,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                     escape_down_k: 0.45,
                 },
                 surface: {
+                    enabled: true,
                     follow_k: 0.7,
                     follow_t: 0.16,
                     follow_acc_max: 4.8,
@@ -228,16 +246,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 z_roll_hold: true,
                 z_roll_hold_min: 0.05,
                 z_roll_release_t: 0.35,
-            },
-            forward_pose: {
-                enabled: true,
-                speed_range: { min: 0.18, max: 0.34 },
-                forward_offset: 0.08,
-                pitch: -0.08,
-                in_t: 0.18,
-                out_t: 0.28,
-                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
-                curve_preset: "ease_in_out",
             },
             reverse_brake: {
                 enable: false,
@@ -368,8 +376,14 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (channels.surface != null) {
                 conf.debug.motion_terrain_approach_channels.surface = channels.surface !== false;
             }
+            if (channels.clearance != null) {
+                conf.debug.motion_terrain_approach_channels.clearance = channels.clearance !== false;
+            }
             if (channels.radius != null) {
                 conf.debug.motion_terrain_approach_channels.radius = channels.radius !== false;
+            }
+            if (channels.timing != null) {
+                conf.debug.motion_terrain_approach_channels.timing = channels.timing !== false;
             }
         }
         if (source.debug.interaction != null) {
@@ -515,6 +529,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     if (source?.field && typeof source.field === "object") {
         if (source.field.controller != null) {
             conf.field.controller = normalizeFieldControllerMode(source.field.controller);
+        }
+        if (source.field.world_physics_enabled != null) {
+            conf.field.world_physics_enabled = source.field.world_physics_enabled !== false;
         }
         if (source.field.gravity != null) {
             conf.field.gravity = Number(source.field.gravity);
@@ -685,49 +702,6 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             }
             if (horizontalPose.z_roll_release_t != null) {
                 conf.animation.horizontal_pose.z_roll_release_t = Number(horizontalPose.z_roll_release_t);
-            }
-        }
-        if (source.animation.forward_pose && typeof source.animation.forward_pose === "object") {
-            const forwardPose = source.animation.forward_pose;
-            if (forwardPose.enabled != null) {
-                conf.animation.forward_pose.enabled = forwardPose.enabled !== false;
-            }
-            if (forwardPose.speed_range != null) {
-                const legacyMin = Number(forwardPose.speed_range.min);
-                const legacyMax = Number(forwardPose.speed_range.max);
-                if (legacyMin === 0.18 && legacyMax === 0.68) {
-                    // The first Forward version used a fixed interval unrelated
-                    // to each character's configured speed. Migrate that exact
-                    // untouched default once; explicit custom ranges survive.
-                    conf.animation.forward_pose.speed_range.min = conf.motion.cruise.base_speed;
-                    conf.animation.forward_pose.speed_range.max = conf.motion.cruise.max_speed;
-                } else {
-                    applyRangeSource(conf.animation.forward_pose.speed_range, forwardPose.speed_range);
-                }
-            }
-            if (forwardPose.forward_offset != null) {
-                conf.animation.forward_pose.forward_offset = Number(forwardPose.forward_offset);
-            }
-            if (forwardPose.pitch != null) {
-                conf.animation.forward_pose.pitch = Number(forwardPose.pitch);
-            }
-            if (forwardPose.in_t != null) {
-                conf.animation.forward_pose.in_t = Number(forwardPose.in_t);
-            }
-            if (forwardPose.out_t != null) {
-                conf.animation.forward_pose.out_t = Number(forwardPose.out_t);
-            }
-            if (forwardPose.curve != null) {
-                conf.animation.forward_pose.curve = curveFromUnknown(
-                    forwardPose.curve,
-                    conf.animation.forward_pose.curve,
-                );
-            }
-            if (forwardPose.curve_preset != null) {
-                conf.animation.forward_pose.curve_preset = normalizePreset(forwardPose.curve_preset);
-                if (conf.animation.forward_pose.curve_preset !== "custom") {
-                    conf.animation.forward_pose.curve = cloneCurve(CURVE_PRESETS[conf.animation.forward_pose.curve_preset]);
-                }
             }
         }
         if (source.animation.reverse_brake && typeof source.animation.reverse_brake === "object") {
@@ -1016,7 +990,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
             free_path: true,
             planned_path: true,
             surface: true,
+            clearance: true,
             radius: true,
+            timing: true,
         },
         interaction: false,
     };
@@ -1038,12 +1014,16 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         free_path: true,
         planned_path: true,
         surface: true,
+        clearance: true,
         radius: true,
+        timing: true,
     };
     conf.debug.motion_terrain_approach_channels.free_path = conf.debug.motion_terrain_approach_channels.free_path !== false;
     conf.debug.motion_terrain_approach_channels.planned_path = conf.debug.motion_terrain_approach_channels.planned_path !== false;
     conf.debug.motion_terrain_approach_channels.surface = conf.debug.motion_terrain_approach_channels.surface !== false;
+    conf.debug.motion_terrain_approach_channels.clearance = conf.debug.motion_terrain_approach_channels.clearance !== false;
     conf.debug.motion_terrain_approach_channels.radius = conf.debug.motion_terrain_approach_channels.radius !== false;
+    conf.debug.motion_terrain_approach_channels.timing = conf.debug.motion_terrain_approach_channels.timing !== false;
     conf.debug.interaction = conf.debug.interaction === true;
     conf.air_capability = normalizeHeroAirCapability(conf.air_capability);
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
@@ -1133,6 +1113,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.control.fall_recover_t = Math.max(0.001, readNumber(conf.motion.control.fall_recover_t, 0.35));
     conf.motion.control.vertical_t = Math.max(0.001, readNumber(conf.motion.control.vertical_t, 0.18));
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
+    conf.field.world_physics_enabled = conf.field?.world_physics_enabled !== false;
     conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));
     conf.field.field_h = Math.max(0.001, readNumber(conf.field?.field_h ?? conf.field?.near_h, 0.4));
     conf.field.field_curve_mode = normalizeFieldCurveMode(conf.field?.field_curve_mode);
@@ -1211,31 +1192,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.animation.horizontal_pose.z_roll_hold = conf.animation.horizontal_pose.z_roll_hold !== false;
     conf.animation.horizontal_pose.z_roll_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_roll_hold_min, 0.05)));
     conf.animation.horizontal_pose.z_roll_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_roll_release_t, 0.35));
-    conf.animation.forward_pose = conf.animation.forward_pose ?? createHeroMotionDefaultConfig().animation.forward_pose;
-    conf.animation.forward_pose.enabled = conf.animation.forward_pose.enabled !== false;
-    conf.animation.forward_pose.speed_range = normalizeRange(
-        conf.animation.forward_pose.speed_range,
-        0.18,
-        0.34,
-        0,
-        12,
-    );
-    conf.animation.forward_pose.forward_offset = Math.max(
-        -2,
-        Math.min(2, readNumber(conf.animation.forward_pose.forward_offset, 0.08)),
-    );
-    conf.animation.forward_pose.pitch = Math.max(
-        -1.2,
-        Math.min(1.2, readNumber(conf.animation.forward_pose.pitch, -0.08)),
-    );
-    conf.animation.forward_pose.in_t = Math.max(0.001, readNumber(conf.animation.forward_pose.in_t, 0.18));
-    conf.animation.forward_pose.out_t = Math.max(0.001, readNumber(conf.animation.forward_pose.out_t, 0.28));
-    normalizeCurveConfig(
-        conf.animation.forward_pose as unknown as Record<string, any>,
-        "curve",
-        "curve_preset",
-        CURVE_PRESETS.ease_in_out,
-    );
     conf.animation.reverse_brake = conf.animation.reverse_brake ?? createHeroMotionDefaultConfig().animation.reverse_brake;
     conf.animation.reverse_brake.enable = conf.animation.reverse_brake.enable === true;
     conf.animation.reverse_brake.angle = Math.max(0, Math.min(Math.PI, readNumber(conf.animation.reverse_brake.angle, 2.1)));
@@ -1366,6 +1322,7 @@ function normalizeCurveConfig(
 }
 
 function normalizeFieldControllerMode(value: unknown): FieldControllerMode {
+    if (value === "COLLIDER_ONLY") return "COLLIDER_ONLY";
     if (value === "ARCADE_FLOW") return "ARCADE_FLOW";
     if (value === "NEAR_FIELD") return "NEAR_FIELD";
     return "ARCADE_FLOW";
@@ -1398,6 +1355,7 @@ function applyArcadeFlowConfig(conf: HeroMotionConfig, source: any) {
         if (source.move.inertia_t != null) target.move.inertia_t = Number(source.move.inertia_t);
     }
     if (source.capture && typeof source.capture === "object") {
+        if (source.capture.enabled != null) target.capture.enabled = source.capture.enabled !== false;
         if (source.capture.enter_speed != null) target.capture.enter_speed = Number(source.capture.enter_speed);
         if (source.capture.full_speed != null) target.capture.full_speed = Number(source.capture.full_speed);
         if (source.capture.capture_t != null) target.capture.capture_t = Number(source.capture.capture_t);
@@ -1414,6 +1372,7 @@ function applyArcadeFlowConfig(conf: HeroMotionConfig, source: any) {
         if (source.layer.escape_down_k != null) target.layer.escape_down_k = Number(source.layer.escape_down_k);
     }
     if (source.surface && typeof source.surface === "object") {
+        if (source.surface.enabled != null) target.surface.enabled = source.surface.enabled !== false;
         if (source.surface.follow_k != null) target.surface.follow_k = Number(source.surface.follow_k);
         if (source.surface.follow_t != null) target.surface.follow_t = Number(source.surface.follow_t);
         if (source.surface.follow_acc_max != null) target.surface.follow_acc_max = Number(source.surface.follow_acc_max);
@@ -1435,6 +1394,7 @@ function normalizeArcadeFlowConfigInPlace(conf: HeroMotionConfig) {
             inertia_t: 0.72,
         },
         capture: {
+            enabled: true,
             enter_speed: 0.12,
             full_speed: 0.32,
             capture_t: 0.16,
@@ -1451,6 +1411,7 @@ function normalizeArcadeFlowConfigInPlace(conf: HeroMotionConfig) {
             escape_down_k: 0.45,
         },
         surface: {
+            enabled: true,
             follow_k: 0.7,
             follow_t: 0.16,
             follow_acc_max: 4.8,
@@ -1469,6 +1430,7 @@ function normalizeArcadeFlowConfigInPlace(conf: HeroMotionConfig) {
     arcade.move.inertia_t = Math.max(0.001, readNumber(arcade.move.inertia_t, 0.72));
 
     arcade.capture ??= {} as any;
+    arcade.capture.enabled = arcade.capture.enabled !== false;
     arcade.capture.enter_speed = Math.max(0, readNumber(arcade.capture.enter_speed, 0.12));
     arcade.capture.full_speed = Math.max(arcade.capture.enter_speed, readNumber(arcade.capture.full_speed, 0.32));
     arcade.capture.capture_t = Math.max(0.001, readNumber(arcade.capture.capture_t, 0.16));
@@ -1485,6 +1447,7 @@ function normalizeArcadeFlowConfigInPlace(conf: HeroMotionConfig) {
     arcade.layer.escape_down_k = clamp01(readNumber(arcade.layer.escape_down_k, 0.45));
 
     arcade.surface ??= {} as any;
+    arcade.surface.enabled = arcade.surface.enabled !== false;
     arcade.surface.follow_k = clamp01(readNumber(arcade.surface.follow_k, 0.7));
     arcade.surface.follow_t = Math.max(0.01, readNumber(arcade.surface.follow_t, 0.16));
     arcade.surface.follow_acc_max = Math.max(0, readNumber(arcade.surface.follow_acc_max, 4.8));

@@ -35,6 +35,7 @@ const {
 } = require("../HeroMotionConfig.ts");
 const {
     createHeroVerticalStepResult,
+    resolveHeroVerticalAnimationSignal,
     stepVerticalMotion,
 } = require("../HeroForceStage.ts");
 const {
@@ -77,6 +78,49 @@ test("air capability helpers разделяют Jump, Glide и Powered Flight", 
     assert.equal(heroCanGlide(conf), true);
     assert.equal(heroCanPoweredFlight(conf), true);
     assert.equal(getHeroArcadeFlowParticipation(conf), "CAPTURED_FLOW");
+
+    conf.field.controller = "COLLIDER_ONLY";
+    assert.equal(getHeroArcadeFlowParticipation(conf), "BOUNDARY_ONLY");
+
+    conf.field.controller = "ARCADE_FLOW";
+    conf.field.arcade.capture.enabled = false;
+    assert.equal(getHeroArcadeFlowParticipation(conf), "BOUNDARY_ONLY");
+});
+
+test("World Physics off оставляет программные вертикальные команды без gravity и passive drag", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.air_capability = "GLIDE";
+    conf.field.world_physics_enabled = false;
+    conf.field.gravity = 10;
+    conf.field.drag_k = 5;
+    conf.motion.glide.support_k = 1;
+    conf.motion.glide.speed_range.min = 0;
+    conf.motion.glide.speed_range.max = 1;
+
+    const result = step(conf, { speed: 1, verticalVelocity: -2 });
+    assert.equal(result.glideWeight, 0);
+    assert.equal(result.glideAccel, 0);
+    assert.equal(result.dragAccel, 0);
+    assert.ok(Math.abs(result.verticalVelocity - (-2)) < 1e-12);
+
+    const landing = estimateHeroTimeToLanding({
+        conf,
+        fieldRuntime: {
+            target_phi: 0,
+            capture_w: 0,
+            speed: 0,
+            follow_acc: 0,
+        },
+        heightAboveSurface: 2,
+        landHeight: 0.1,
+        verticalSpeed: -2,
+        verticalTakeoffSignal: false,
+        hasHorizontalInput: false,
+        horizontalSpeed: 0,
+    });
+    assert.equal(landing.source, "space");
+    assert.equal(landing.reason, "direct_descent");
+    assert.ok(Number.isFinite(landing.time));
 });
 
 test("Landing predictor не наследует Arcade capture в Jump Only и Glide", () => {
@@ -160,34 +204,6 @@ test("legacy landing heights мигрируют в один canonical interval",
     });
     normalizeHeroMotionConfigInPlace(conf);
     assert.deepEqual(conf.landing.height_range, { min: 0.21, max: 0.52 });
-});
-
-test("legacy Forward speed range мигрирует к скорости конкретного персонажа", () => {
-    const conf = createHeroMotionDefaultConfig();
-    applyHeroMotionConfig(conf, {
-        motion: {
-            cruise: {
-                base_speed: 0.92,
-                max_speed: 2.95,
-            },
-        },
-        animation: {
-            forward_pose: {
-                speed_range: { min: 0.18, max: 0.68 },
-            },
-        },
-    });
-
-    assert.deepEqual(conf.animation.forward_pose.speed_range, { min: 0.92, max: 2.95 });
-
-    applyHeroMotionConfig(conf, {
-        animation: {
-            forward_pose: {
-                speed_range: { min: 1.2, max: 2.4 },
-            },
-        },
-    });
-    assert.deepEqual(conf.animation.forward_pose.speed_range, { min: 1.2, max: 2.4 });
 });
 
 test("legacy Flight Support мигрирует только в простую Glide-модель", () => {
@@ -335,4 +351,72 @@ test("естественный сход с поверхности продолж
         assert.ok(Math.abs(result.verticalVelocity - 1) < 1e-12, capability);
         assert.ok(Math.abs(result.positionDeltaY - 0.1) < 1e-12, capability);
     }
+});
+
+test("Dive немедленно заменяет активную jump-curve", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.air_capability = "POWERED_FLIGHT";
+    conf.field.gravity = 0;
+    conf.field.drag_k = 0;
+    conf.fall.dive_acc = 4;
+    conf.fall.dive_t = 0.01;
+    const impulses = [{
+        amplitude: 1,
+        duration: 1,
+        elapsed: 0.2,
+        curve: [0, 0, 1, 1],
+        kind: "ground",
+    }];
+
+    const result = stepVerticalMotion(
+        conf,
+        impulses,
+        0.1,
+        false,
+        true,
+        1,
+        0,
+        0,
+        createHeroVerticalStepResult(),
+    );
+
+    assert.equal(impulses.length, 0);
+    assert.equal(result.jumpLiftVelocity, 0);
+    assert.ok(result.verticalVelocity < 0);
+    assert.ok(result.positionDeltaY < 0);
+});
+
+test("вертикальная анимация отличает естественное падение от явного Dive", () => {
+    const naturalFall = resolveHeroVerticalAnimationSignal({
+        diveHeld: false,
+        physicalVelocity: -3,
+        diveSignalFloor: 0.5,
+        jumpVelocity: 0,
+        airLiftVelocity: 0,
+        cameraControlActive: false,
+        cameraVelocity: 0,
+    });
+    assert.equal(naturalFall, 0, "гравитация сама не кладёт модель в dive-pose");
+
+    const jump = resolveHeroVerticalAnimationSignal({
+        diveHeld: false,
+        physicalVelocity: -1,
+        diveSignalFloor: 0.5,
+        jumpVelocity: 0.7,
+        airLiftVelocity: 0,
+        cameraControlActive: false,
+        cameraVelocity: 0,
+    });
+    assert.equal(jump, 0.7, "активная jump-curve остаётся владельцем позы");
+
+    const dive = resolveHeroVerticalAnimationSignal({
+        diveHeld: true,
+        physicalVelocity: 0.4,
+        diveSignalFloor: 0.6,
+        jumpVelocity: 0.7,
+        airLiftVelocity: 0.5,
+        cameraControlActive: false,
+        cameraVelocity: 0,
+    });
+    assert.equal(dive, -0.6, "явный Dive сразу заменяет остаток подъёма");
 });

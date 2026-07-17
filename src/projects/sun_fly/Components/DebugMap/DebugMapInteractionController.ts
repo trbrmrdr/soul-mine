@@ -198,6 +198,7 @@ export class DebugMapInteractionController {
     };
 
     private readonly _cancel = () => {
+        const hadGesture = this._pointers.size > 0 || this._pinching || this._travelActive;
         this._pointers.forEach((_pointer, pointerId) => {
             if (this._element.hasPointerCapture?.(pointerId)) {
                 this._element.releasePointerCapture?.(pointerId);
@@ -206,6 +207,6 @@ export class DebugMapInteractionController {
         this._pointers.clear();
         this._pinching = false;
         this._setTravelActive(false);
-        this._options.commitView();
+        if (hadGesture) this._options.commitView();
     };
 }

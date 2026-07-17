@@ -1,24 +1,19 @@
 import type {
     ConfigDescriptionItem,
     DebugLegendItem,
-    MonitorListItem,
 } from "../../../base/tweakpane/TweakpaneTools";
 import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 
 export const FIELD_DEBUG_GUI = {
     folder: "Field Debug",
     accent: "#ffad66",
-    chunkLayoutFolder: "Chunk Layout",
+    chunkLayoutFolder: "Chunks",
 } as const;
 
 export const FIELD_DEBUG_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
     {
         name: "surface budget",
         desc: "Окно чанков, preload и разрешение поверхности, используемые renderer-ом Field Debug.",
-    },
-    {
-        name: "visibility",
-        desc: "Видимость chunk bounds, внутренних sub-chunks и слоёв поверхности для диагностики мира.",
     },
     {
         name: "vector budget",
@@ -28,40 +23,42 @@ export const FIELD_DEBUG_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
     { name: "surface resolution", label: "Разрешение поверхности", desc: "Число сегментов debug-surface на один чанк.", showInInfo: false },
     { name: "chunk bounds", label: "Границы чанков", desc: "Показывает внешний контур активных debug-чанков.", showInInfo: false },
     { name: "sub-chunks", label: "Внутренние сектора", desc: "Показывает внутреннее деление каждого field chunk.", showInInfo: false },
-    { name: "surface layers", label: "Слои поверхности", desc: "Показывает верхние, центральные и нижние слои carrier-поля.", showInInfo: false },
     { name: "vector window", label: "Окно векторов", desc: "Полная ширина независимого окна vector carrier в чанках.", showInInfo: false },
 ];
 
 export const FIELD_DEBUG_CHUNK_LEGEND: DebugLegendItem[] = [
     { id: "chunk_bounds", label: "Chunk bounds", description: "Границы активных debug-чанков.", color: FIELD_DEBUG_COLORS.chunkBounds, shape: "line" },
+    { id: "sub_chunks", label: "Sub-chunks", description: "Внутренние сектора активных debug-чанков.", color: FIELD_DEBUG_COLORS.subChunkBounds, shape: "line" },
 ];
 
 export const FIELD_DEBUG_SURFACE_LEGEND: DebugLegendItem[] = [
     { id: "surface_up", label: "Upper layer", description: "Слои выше центральной поверхности.", color: FIELD_DEBUG_COLORS.surfaceUp, shape: "area" },
-    { id: "surface_center", label: "Center layer", description: "Центральная поверхность и boundary.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
+    { id: "surface_layers", label: "Surface layers", description: "Единый канал всех слоёв поверхности; центральный слой показывает boundary.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
     { id: "surface_down", label: "Lower layer", description: "Слои ниже центральной поверхности.", color: FIELD_DEBUG_COLORS.surfaceDown, shape: "area" },
 ];
 
 export const FIELD_DEBUG_VECTOR_LEGEND: DebugLegendItem[] = [
+    { id: "nodes", label: "Sample nodes", description: "Точки volumetric sampling поля.", color: FIELD_DEBUG_COLORS.nodeOutside, shape: "point" },
     { id: "gravity", label: "Gravity", description: "Вектор гравитации.", color: FIELD_DEBUG_COLORS.gravity, shape: "line" },
     { id: "flow", label: "Flow", description: "Поток и движение carrier-поля.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
     { id: "hold", label: "Hold", description: "Возврат героя к рабочему слою.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
     { id: "drag", label: "Drag", description: "Вязкость и сопротивление среды.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
     { id: "boundary", label: "Boundary", description: "Реакция на границу поверхности.", color: FIELD_DEBUG_COLORS.boundary, shape: "line" },
     { id: "slope", label: "Slope", description: "Касательная сила вдоль рельефа.", color: FIELD_DEBUG_COLORS.slope, shape: "line" },
-    { id: "total", label: "Total", description: "Итоговая сумма debug-векторов.", color: FIELD_DEBUG_COLORS.total, shape: "line" },
 ];
 
 export const FIELD_DEBUG_FOCUS_LEGEND: DebugLegendItem[] = [
     { id: "focus_bounds", label: "Focus sector", description: "Текущий внутренний sector героя.", color: FIELD_DEBUG_COLORS.focusBounds, shape: "volume" },
-    ...FIELD_DEBUG_SURFACE_LEGEND,
-    ...FIELD_DEBUG_VECTOR_LEGEND,
+    { id: "focus_surface", label: "Focus surface", description: "Подсвечивает поверхность около текущего sector-а.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
+    { id: "focus_field_vectors", label: "Field vectors", description: "Усиливает sampled field-векторы около consumer-а.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+    { id: "focus_consumer_vectors", label: "Consumer vectors", description: "Показывает runtime-векторы героя или другого consumer-а.", color: FIELD_DEBUG_COLORS.total, shape: "line" },
 ];
 
 export const FIELD_DEBUG_ROOT_LEGEND: DebugLegendItem[] = [
     ...FIELD_DEBUG_CHUNK_LEGEND,
     ...FIELD_DEBUG_SURFACE_LEGEND,
     ...FIELD_DEBUG_VECTOR_LEGEND,
+    ...FIELD_DEBUG_FOCUS_LEGEND,
 ];
 
 export const FIELD_DEBUG_ROOT_INFO: ConfigDescriptionItem[] = [
@@ -84,7 +81,7 @@ export const FIELD_DEBUG_FOCUS_INFO: ConfigDescriptionItem[] = [
     {
         name: "layer / vectors / hero_vecs",
         desc: "Подсвечивает nearby field vectors около героя и добавляет overlay реальных runtime-векторов героя `gravity / slope / boundary / contact / flow`.",
-        legend: [...FIELD_DEBUG_SURFACE_LEGEND, ...FIELD_DEBUG_VECTOR_LEGEND],
+        legend: FIELD_DEBUG_FOCUS_LEGEND.slice(1),
     },
     {
         name: "sector_box / vec_thick",
@@ -103,23 +100,6 @@ export const FIELD_DEBUG_FOCUS_INFO: ConfigDescriptionItem[] = [
         name: "surf_op",
         desc: "Прозрачность sector-overlay поверх surface layers. Нужна, чтобы отдельно настраивать читаемость текущего слоя поля без изменения прозрачности всего carrier-а.",
     },
-];
-
-export const FIELD_DEBUG_FOCUS_MONITORS: MonitorListItem[] = [
-    { key: "sector_x", label: "sector_x" },
-    { key: "sector_y", label: "sector_y" },
-    { key: "sector_z", label: "sector_z" },
-    { key: "layer_a", label: "layer_a" },
-    { key: "layer_b", label: "layer_b" },
-    { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "field_d", label: "field_d", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "hold_w", label: "hold_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "drag_w", label: "drag_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const FIELD_DEBUG_CHUNK_INFO: ConfigDescriptionItem[] = [
@@ -144,14 +124,6 @@ export const FIELD_DEBUG_CHUNK_INFO: ConfigDescriptionItem[] = [
         desc: "Показывает внешний blockfield carrier и его внутреннее деление. Это spatial debug окна, а не сама физика поля.",
         legend: FIELD_DEBUG_CHUNK_LEGEND,
     },
-];
-
-export const FIELD_DEBUG_CHUNK_MONITORS: MonitorListItem[] = [
-    { key: "mesh_chunk_size", label: "mesh_size", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "world_window_size", label: "world_window" },
-    { key: "mesh_window_size", label: "mesh_window" },
-    { key: "effective_padding", label: "active_pad" },
-    { key: "visible_chunk_count", label: "visible_n" },
 ];
 
 export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
@@ -214,11 +186,11 @@ export const FIELD_DEBUG_VECTOR_INFO: ConfigDescriptionItem[] = [
     {
         name: "gravity / flow / hold / drag",
         desc: "`flow` показывает carrier-flow и ARCADE surface-follow, `hold` показывает возврат к runtime-слою `ride_phi`, `drag` — вязкость среды.",
-        legend: FIELD_DEBUG_VECTOR_LEGEND.slice(0, 4),
+        legend: FIELD_DEBUG_VECTOR_LEGEND.filter((item) => ["gravity", "flow", "hold", "drag"].includes(item.id)),
     },
     {
         name: "boundary / slope",
         desc: "`boundary` показывает расстояние до поверхности/границы, `slope` — касательную часть гравитации вдоль рельефа.",
-        legend: FIELD_DEBUG_VECTOR_LEGEND.slice(4, 6),
+        legend: FIELD_DEBUG_VECTOR_LEGEND.filter((item) => item.id === "boundary" || item.id === "slope"),
     },
 ];

@@ -142,16 +142,22 @@ owner-флаг означает выключенную карту, а не ош�
 - Все world-xz карты используют единый field-space center/span и `fieldToMap`. Cloud
   State получает тот же center/span через GPU UV-window; отдельного масштаба у него нет.
 - Нижний scaler, `+ / -`, wheel и touch-pinch меняют один `world_zoom` для всех
-  world-xz карт. `follow_target` выбирает центр `Hero / Camera / World / Free`;
-  физический span подписан в chunks и world units. Максимальное приближение
+  world-xz карт. Slider логарифмический: одинаковая длина drag даёт одинаковое
+  относительное изменение масштаба на близком и дальнем краю. `follow_target`
+  выбирает только центр viewport `Hero / Camera / World / Free` и не меняет физический
+  travel mode; span подписан в chunks и world units. Максимальное приближение
   ограничено динамическим span размера текущего персонажа, а не константой Bird.
 - В режиме `Map` drag меняет только field-space center и автоматически переводит follow в
-  `Free`. `◎` возвращает прежний follow target; drag не пишет в WorldField и Hero.
-- В режиме `Move` Dock выдаёт однокадровую XZ-дельту, но не меняет transform. `SunFlyApp`
-  передаёт её в `HeroMotion`, а тот исполняет команду через обычную симуляцию как
-  `HERO_MOVE` или `WORLD_SCROLL`. Большая drag-дельта остаётся целью и расходуется с лимитом
-  скорости текущего персонажа и бюджетом physics-substeps, поэтом не телепортируется сквозь рельеф.
-- `↺` сбрасывает Hero в config spawn и обнуляет travel-offset WorldField, не сбрасывая автономную фазу среды.
+  `Free`; drag не пишет в WorldField и Hero.
+- Левая панель выбирает действие одним нажатием: `Map` двигает viewport, `Hero` включает
+  канонический `HERO_MOVE`, `World` включает канонический `WORLD_SCROLL`. В двух последних
+  режимах Dock выдаёт однокадровую XZ-дельту, но не меняет transform. `SunFlyApp`
+  передаёт её в `HeroMotion`, а тот исполняет команду через обычную симуляцию. Большая
+  drag-дельта остаётся целью и расходуется с лимитом
+  скорости текущего персонажа и бюджетом physics-substeps, поэтому не телепортируется сквозь рельеф.
+- `1:1` возвращает zoom и follow к Hero. `↺` дополнительно гасит активный pointer/pending
+  input, сбрасывает Hero в config spawn и обнуляет travel-offset WorldField, не сбрасывая
+  автономную фазу среды.
 - Центр viewport обновляется каждый кадр с небольшой dead zone и плавным follow.
   Тяжёлые samplers продолжают работать на `update_hz`: CPU-карта рисуется в overscan
   cache, а видимое окно между sampling-шагами только дешёво сдвигает/crop-ит cache.

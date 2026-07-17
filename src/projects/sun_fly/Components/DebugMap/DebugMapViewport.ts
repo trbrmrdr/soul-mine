@@ -2,6 +2,7 @@ export type DebugMapFollowTarget = "hero" | "camera" | "world" | "free";
 
 export const DEBUG_MAP_ZOOM_MIN = 0.25;
 export const DEBUG_MAP_ZOOM_MAX = 64;
+export const DEBUG_MAP_ZOOM_STEP_FACTOR = Math.SQRT2;
 export const DEBUG_MAP_CACHE_OVERSCAN = 1.4;
 
 export type DebugMapPoint = {
@@ -25,6 +26,29 @@ export function clampDebugMapZoom(value: number) {
     const zoom = Number(value);
     if (!Number.isFinite(zoom)) return 1;
     return Math.max(DEBUG_MAP_ZOOM_MIN, Math.min(DEBUG_MAP_ZOOM_MAX, zoom));
+}
+
+export function debugMapZoomToSlider(
+    zoom: number,
+    min = DEBUG_MAP_ZOOM_MIN,
+    max = DEBUG_MAP_ZOOM_MAX,
+) {
+    const safeMin = Math.max(0.000001, Number(min) || DEBUG_MAP_ZOOM_MIN);
+    const safeMax = Math.max(safeMin, Number(max) || DEBUG_MAP_ZOOM_MAX);
+    if (safeMax <= safeMin) return 0;
+    const safeZoom = Math.max(safeMin, Math.min(safeMax, Number(zoom) || 1));
+    return Math.log(safeZoom / safeMin) / Math.log(safeMax / safeMin);
+}
+
+export function debugMapSliderToZoom(
+    slider: number,
+    min = DEBUG_MAP_ZOOM_MIN,
+    max = DEBUG_MAP_ZOOM_MAX,
+) {
+    const safeMin = Math.max(0.000001, Number(min) || DEBUG_MAP_ZOOM_MIN);
+    const safeMax = Math.max(safeMin, Number(max) || DEBUG_MAP_ZOOM_MAX);
+    const t = Math.max(0, Math.min(1, Number(slider) || 0));
+    return clampDebugMapZoom(safeMin * Math.pow(safeMax / safeMin, t));
 }
 
 export function resolveDebugMapWorldSize(

@@ -30,7 +30,8 @@
 - standalone `LOCKED` скрывает webpack error-overlay только в текущей вкладке, но не фильтрует browser console и журнал Dev Control; возврат в `AUTO` восстанавливает штатный overlay. `HOLD` статического bundle не управляет webpack overlay и не останавливает `dev:site`;
 - `FPS` включает и выключает существующий `ProjectPerformanceOverlay` через тот же `ProjectRuntimeTools`, что переключатель `Base → Tools → enabled`; второй overlay, performance-state или update-loop запрещён;
 - быстрый Copy пишет текущий Project JSON в системный буфер обмена, использует сериализацию `ProjectRuntimeTools` и всегда показывает полный путь нового save-файла;
-- save-shortcut показывает активный реально применённый вариант и вызывает тот же Load/live-transition action, что `Base → Tools → Saves`; virtual default отдельную кнопку не получает;
+- save-shortcut показывает активный реально применённый вариант и вызывает тот же live-transition action, что `Base → Tools → Saves`; virtual default отдельную кнопку не получает. Выбор `01/02…` не перезагружает страницу: transition пишет delta в config in-place, вызывает runtime-only callback каждого owner и делает один общий storage commit после успеха. Runtime callback не вызывает GUI sync; `Pane.refresh()` выполняет контроллер внутри suppression-секции и не считается ручным изменением. Legacy save применяет только поля актуальной схемы, отсутствующие берёт из current/code defaults, а удалённые поля и неизвестные старые storage keys пропускает с warning. Новый сохраняемый runtime config всё равно обязан зарегистрировать owner; hard-ошибка схемы отказывает без partial apply и без reload;
+- active-подсветка save-shortcut и наличие локальной рабочей копии не объединяются в одно состояние: active показывает применённый slot, маленький голубой ромб — сохранённые локальные изменения этого slot. Tooltip называет оба признака, а отказ live-применения дополнительно остаётся заметным в `Base → Tools → Saves → SAVE STATUS` без modal/reload;
 - action bar подключается через `BaseApp`, а в специальной standalone-лаборатории — через тот же `ProjectRuntimeTools`; локально копировать DOM, storage, clipboard или reload-логику запрещено;
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 
@@ -354,6 +355,11 @@ Runtime-система с основным `enable/enabled` регистриру
 - helper не ищет поле автоматически: одинаковое имя может означать весь объект, render pass, debug или внутренний эксперимент;
 - `getEnabled` читает реальное состояние системы, `setEnabled` обязан пройти обычный apply/save/release путь владельца;
 - отдельный master-флаг для header в config запрещён;
+- кнопка `⏻` всегда находится слева от названия Folder; `ⓘ`, `D`, legend, Reset и ссылки остаются справа;
+- канонический master `enable/enabled` показывается только кнопкой `⏻` в header и не дублируется checkbox-полем внутри Folder;
+- если InputBinding уже создан для API-target, field-help или Quick-навигации, его обязательно передать в `sourceBinding`: helper скрывает только его представление, но сохраняет binding, config/JSON и внешнюю навигацию;
+- если внешнего target нет, отдельную строку `addInput(..., "enable")` создавать не нужно: header работает прямо с каноническим config-полем;
+- `tooltip` обязан коротко объяснять, какую runtime-систему создаёт, применяет или освобождает этот master, а не повторять слово `Enable`;
 - выключенная Folder остаётся редактируемой: header меняет runtime, но не блокирует доступ к параметрам;
 - `on` подсвечивается зелёным акцентом, `mixed` — янтарным, `off` остаётся нейтральным;
 - Info, Debug, legend, Reset и Enable размещаются общим header-layout и не перекрывают заголовок.
@@ -361,7 +367,8 @@ Runtime-система с основным `enable/enabled` регистриру
 Классификация переключателей:
 - самостоятельный активный runtime-блок с собственным Folder обязан зарегистрировать header Enable;
 - для простой связи `model + key` использовать `addConfigEnableBinding(...)`, чтобы не дублировать `get/set`;
-- внутренние режимы (`jump_enabled`, `left_enabled`, `debug_map_enabled`) не получают отдельный header, если у них нет собственной Folder и собственного жизненного цикла;
+- внутренние режимы (`jump_enabled`, `left_enabled`, `debug_map_enabled`, `surface_enabled`, `play`) остаются обычными полями, если у них нет собственной Folder и собственного жизненного цикла;
+- имя `enabled` у UI-модели не делает поле master автоматически: переключатель режима вроде `Dirty Chunks / Full` обязан остаться обычным полем;
 - Legacy-группа по умолчанию не регистрируется и не участвует в состоянии родителя;
 - исключение — реально используемый legacy bridge, который всё ещё создаёт/удаляет runtime-ресурсы. Он регистрируется явно, а `Legacy` сохраняется в названии и Info;
 - имя поля не является достаточным основанием: `enable`, `enabled`, `active` и `visible` всегда классифицируются по фактическому владельцу runtime.
@@ -379,7 +386,7 @@ addConfigEnableToggle({
     folder,
     getEnabled: () => config.enabled === true,
     setEnabled: (enabled) => component.setEnabled(enabled),
-    tooltip: "CloudField",
+    tooltip: "Создаёт или освобождает основной runtime CloudField",
 });
 
 // Короткая форма для обычного config-флага:
@@ -388,7 +395,8 @@ addConfigEnableBinding({
     model: config,
     key: "enabled",
     onChange: applyAndSave,
-    tooltip: "CloudField",
+    tooltip: "Создаёт или освобождает основной runtime CloudField",
+    sourceBinding: legacyEnabledBinding, // только если binding ещё нужен внешней навигации
 });
 ```
 
@@ -521,7 +529,7 @@ addLabeledSectionBlade({
 - runtime monitors/debug.
 
 Правило:
-- главный `enabled` компонента всегда остаётся первым видимым input сразу под корневым header/Runtime blade; его нельзя прятать в `Appearance`, `Budget`, `Advanced` или другую закрытую Folder;
+- главный `enabled` компонента всегда принадлежит header-кнопке `⏻`; видимый checkbox внутри содержимого не создаётся и не переносится в `Appearance`, `Budget`, `Advanced` или другую Folder;
 - второй принципиальный переключатель render-path (`screen pass`, `experimental`, `reference/optimized`) также должен быть виден на корневом уровне, если без него пользователь не может понять, почему эффект не рисуется;
 - Section Blade разделяет только близкие блоки внутри одной группы и не создаёт лишний fold-state;
 - блок из 1-3 тесно связанных параметров оформлять подписанным Section Blade, а не отдельным Folder;

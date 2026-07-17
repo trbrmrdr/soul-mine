@@ -79,11 +79,23 @@ XR регистрируется как `exclusiveWhenActive: true`. Пока XR 
 источников движением и look владеет source с большим priority, затем более
 свежий input; оси разных устройств не складываются.
 
-В текущем SunFly через router проходят Touch и XR. Keyboard пока остаётся
-прямым legacy-вводом `BaseHero` до отдельной безопасной миграции; поэтому
-exclusive XR сейчас не блокирует legacy Keyboard. `Hero` является единственным
-владельцем `sample()` в кадре SunFly. Добавлять второго sampler, который раньше
-времени потребит look/zoom delta, запрещено.
+В текущем SunFly через router проходят Touch и XR. Keyboard остаётся отдельным
+каналом (поэтому exclusive XR его пока не блокирует), но DOM-события принадлежат
+единственному framework `Keyboard`, созданному `BaseApp`. `BaseHero`
+подписывается на него и не создаёт второй `keydown/keyup` listener. При поздней
+инициализации Hero framework передаёт удерживаемые клавиши и один недавний edge,
+поэтому первый `Space` во время loader не теряется. Выключение development
+camera останавливает только её движение и не очищает физическое состояние
+клавиш проекта.
+
+`Hero` является единственным владельцем `AppInputRouter.sample()` в кадре
+SunFly. Добавлять второго sampler, который раньше времени потребит look/zoom
+delta, запрещено. `BaseApp` единым reset очищает framework Keyboard, все
+router-source и Hero state при blur, pagehide и hidden document. Проектные
+дубли этих lifecycle-listener запрещены. `keydown` по текстовому полю
+игнорируется, но `keyup` всегда освобождает уже зажатую клавишу, даже если фокус
+успел перейти в input. Принятый gameplay `Space` отменяет browser default, чтобы
+старт не прокручивал страницу и не активировал оставшуюся в фокусе GUI-кнопку.
 
 ## Touch layout
 

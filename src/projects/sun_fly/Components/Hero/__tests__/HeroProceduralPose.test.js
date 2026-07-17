@@ -39,7 +39,6 @@ function createArgs(conf, overrides = {}) {
         conf,
         delta: 1,
         effectiveMoveVelocity: new Vector3(1, 0, 0),
-        forwardVelocity: new Vector3(1, 0, 0),
         inputDir: new Vector3(1, 0, 0),
         idleSpeed: 0.18,
         verticalSignal: 1,
@@ -70,51 +69,6 @@ test("surface pose safety одинаково работает во всех air 
         }));
         assert.ok(Math.abs(midway.poseK - 0.5) < 1e-9, `${capability}: pose_k следует высоте`);
     }
-});
-
-test("forward pose читает собственную скорость вдоль heading и не меняет вертикальную цель", () => {
-    const conf = createHeroMotionDefaultConfig();
-    conf.surface.align_h = 0.2;
-    conf.animation.forward_pose.speed_range = { min: 0.1, max: 0.5 };
-    conf.animation.forward_pose.forward_offset = 0.2;
-    conf.animation.forward_pose.pitch = -0.1;
-    conf.animation.forward_pose.in_t = 0.001;
-
-    const pose = new HeroProceduralPose();
-    const frame = pose.update(createArgs(conf, {
-        effectiveMoveVelocity: new Vector3(0, 0, 1),
-        forwardVelocity: new Vector3(0, 0, 1),
-        inputDir: new Vector3(0, 0, 1),
-        verticalSignal: 0,
-        phi: 1,
-        flightAirTime: 1,
-    }));
-
-    assert.ok(frame.forwardK > 0.99);
-    assert.ok(Math.abs(frame.forwardOffset - 0.2) < 1e-6);
-    assert.ok(Math.abs(frame.forwardPitch + 0.1) < 1e-6);
-    assert.equal(frame.pitchTarget, 0);
-    assert.ok(Math.abs(frame.pitch + 0.1) < 1e-6);
-});
-
-test("forward pose не реагирует на боковую или внешнюю effective-скорость", () => {
-    const conf = createHeroMotionDefaultConfig();
-    conf.surface.align_h = 0.2;
-    conf.animation.forward_pose.speed_range = { min: 0.1, max: 0.5 };
-    conf.animation.forward_pose.in_t = 0.001;
-
-    const pose = new HeroProceduralPose();
-    const frame = pose.update(createArgs(conf, {
-        effectiveMoveVelocity: new Vector3(0, 0, 3),
-        forwardVelocity: new Vector3(1, 0, 0),
-        inputDir: new Vector3(0, 0, 1),
-        verticalSignal: 0,
-        phi: 1,
-        flightAirTime: 1,
-    }));
-
-    assert.equal(frame.forwardK, 0);
-    assert.equal(frame.forwardOffset, 0);
 });
 
 test("bank activation gate не зависит от air capability", () => {
@@ -191,4 +145,33 @@ test("Motion Sync отделяет плавный Yaw от быстрого turn
         Math.abs(synced.verticalPitch - legacy.verticalPitch) < 1e-12,
         "вертикальный Pitch не зависит от heading mode",
     );
+});
+
+test("смена Rise на Fall использует вход новой фазы без промежуточного return", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.surface.align_h = 0.1;
+    conf.animation.vertical_pose.x_up = -1;
+    conf.animation.vertical_pose.x_down = 1;
+    conf.animation.vertical_pose.x_speed_range = { min: 0, max: 1 };
+    conf.animation.vertical_pose.x_in = 0.01;
+    conf.animation.vertical_pose.x_out = 1;
+    conf.animation.vertical_pose.x_curve = [0, 0, 1, 1];
+
+    const pose = new HeroProceduralPose();
+    const rise = pose.update(createArgs(conf, {
+        delta: 0.2,
+        verticalSignal: 1,
+        phi: 2,
+        flightAirTime: 1,
+    }));
+    const risePitch = rise.verticalPitch;
+    const fall = pose.update(createArgs(conf, {
+        delta: 0.2,
+        verticalSignal: -1,
+        phi: 2,
+        flightAirTime: 1,
+    }));
+
+    assert.ok(risePitch < -0.9);
+    assert.ok(fall.verticalPitch > 0.9);
 });

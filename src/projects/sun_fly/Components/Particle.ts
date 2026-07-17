@@ -358,8 +358,15 @@ export default class Particle extends Group {
                 this._layoutKey = "";
             }
         };
-        folderWaver.addInput(this.config.particle, 'enabled').on('change', onEnableChange);
-        addConfigEnableBinding({ folder: folderWaver, model: this.config.particle, key: "enabled", onChange: onEnableChange, tooltip: name });
+		const enabledBinding = folderWaver.addInput(this.config.particle, 'enabled').on('change', onEnableChange);
+		addConfigEnableBinding({
+			folder: folderWaver,
+			model: this.config.particle,
+			key: "enabled",
+			onChange: onEnableChange,
+			tooltip: `Создаёт или освобождает legacy-систему ${name}`,
+			sourceBinding: enabledBinding,
+		});
         folderWaver.addInput(this.config.particle, 'ch_size', { min: 1, max: 31, step: 2 }).on('change', () => {
             this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
             this.saveConfig();

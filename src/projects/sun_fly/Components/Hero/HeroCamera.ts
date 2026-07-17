@@ -56,6 +56,16 @@ type HeroCameraGuiContext = {
     getFocusPoint: () => Vector3;
 };
 
+type HeroCameraRefreshOptions = {
+    save?: boolean;
+    focus?: Vector3 | null;
+    debugVisible?: boolean;
+    resetCollision?: boolean;
+    snapRuntime?: boolean;
+};
+
+type HeroCameraRuntimeOptions = Omit<HeroCameraRefreshOptions, "save">;
+
 export class HeroCamera {
     private _disposeQuickControlTarget: (() => void) | null = null;
     private _disposeCameraPreviewTarget: (() => void) | null = null;
@@ -382,30 +392,24 @@ export class HeroCamera {
         }
     }
 
-    refresh({
-        save = true,
-        focus = null,
-        debugVisible = false,
-        resetCollision = true,
-        snapRuntime = false,
-    }: {
-        save?: boolean;
-        focus?: Vector3 | null;
-        debugVisible?: boolean;
-        resetCollision?: boolean;
-        snapRuntime?: boolean;
-    } = {}) {
-        this._normalizeConfig();
+    refresh(options: HeroCameraRefreshOptions = {}) {
+        const { save = true, ...runtimeOptions } = options;
+        this.applyRuntimeConfig(runtimeOptions);
         this._riderSoftCurveControl?.sync();
         this._focusVerticalCurveControl?.sync();
         this._jumpReturnCurveControl?.sync();
         this._syncRadiusRange?.();
         this._syncLegacyVisibility?.();
+        if (save) this._saveConfig();
+    }
 
-        if (save) {
-            this._saveConfig();
-        }
-
+    applyRuntimeConfig({
+        focus = null,
+        debugVisible = false,
+        resetCollision = true,
+        snapRuntime = false,
+    }: HeroCameraRuntimeOptions = {}) {
+        this._normalizeConfig();
         this._rootDebugVisible = debugVisible;
         if (resetCollision) {
             this._resetCollisionState();

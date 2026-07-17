@@ -87,6 +87,13 @@ export class WorldTransitionSystem extends Group {
         (this._guiFolder as any)?.refresh?.();
     };
 
+    applyRuntimeConfig = () => {
+        normalizeWorldTransitionConfigInPlace(this.config);
+        if (!this.config.enabled) this._deactivate("disabled");
+        if (!this.config.upper_preview.enabled) this._disposePreview();
+        if (!this.config.debug.enabled) this._disposeDebugView();
+    };
+
     requestUpper = (source = "manual") => {
         if (this._disposed || !this.config.enabled) return false;
         return this.state.requestUpper(source);
@@ -152,12 +159,14 @@ export class WorldTransitionSystem extends Group {
             monitors: WORLD_TRANSITION_MONITORS,
             lazyMonitors: true,
         });
+        const enabledBinding = folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", apply);
         addConfigEnableBinding({
             folder,
             model: this.config as unknown as Record<string, any>,
             key: "enabled",
             onChange: apply,
-            tooltip: "World transition proof",
+            tooltip: "Включает переход между поверхностным и верхним состояниями мира",
+            sourceBinding: enabledBinding,
         });
         addConfigDebugToggle({
             folder,
@@ -174,7 +183,6 @@ export class WorldTransitionSystem extends Group {
             onReset: apply,
             tooltip: "Reset World Transition",
         });
-        folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", apply);
         folder.addInput(this.config, "automatic_mode_enabled", { label: "automatic" }).on("change", apply);
         folder.addButton({ title: "Request Upper" }).on("click", () => this.requestUpper("tweakpane"));
         folder.addButton({ title: "Request Surface" }).on("click", () => this.requestSurface("tweakpane"));
@@ -208,12 +216,14 @@ export class WorldTransitionSystem extends Group {
 
         const preview = folder.addFolder({ title: "Upper Preview", expanded: false });
         addConfigDescriptionList({ folder: preview, items: WORLD_TRANSITION_PREVIEW_INFO });
+        const previewEnabledBinding = preview.addInput(this.config.upper_preview, "enabled").on("change", apply);
         addConfigEnableBinding({
             folder: preview,
             model: this.config.upper_preview as unknown as Record<string, any>,
             key: "enabled",
             onChange: apply,
-            tooltip: "One-draw upper-world preview",
+            tooltip: "Включает отдельное preview верхнего слоя мира одним draw-call",
+            sourceBinding: previewEnabledBinding,
         });
         addConfigResetButton({
             folder: preview,
@@ -222,7 +232,6 @@ export class WorldTransitionSystem extends Group {
             onReset: apply,
             tooltip: "Reset upper preview",
         });
-        preview.addInput(this.config.upper_preview, "enabled").on("change", apply);
         preview.addInput(this.config.upper_preview, "height_cells", { min: 0.25, max: 64, step: 0.25 }).on("change", apply);
         preview.addInput(this.config.upper_preview, "size_cells", { min: 1, max: 51, step: 2 }).on("change", apply);
         preview.addInput(this.config.upper_preview, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", apply);

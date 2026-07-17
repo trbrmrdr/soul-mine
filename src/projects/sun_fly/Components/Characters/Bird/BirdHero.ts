@@ -244,8 +244,15 @@ export class BirdHero extends Hero {
                 this._resumeAutoAnimation();
             }
         };
-        previewFolder.addInput(this._preview, "enabled", { label: "preview" }).on("change", onPreviewEnableChange);
-        addConfigEnableBinding({ folder: previewFolder, model: this._preview, key: "enabled", onChange: onPreviewEnableChange, tooltip: "Animation preview" });
+        const previewEnabledBinding = previewFolder.addInput(this._preview, "enabled", { label: "preview" }).on("change", onPreviewEnableChange);
+        addConfigEnableBinding({
+            folder: previewFolder,
+            model: this._preview,
+            key: "enabled",
+            onChange: onPreviewEnableChange,
+            tooltip: "Включает ручное preview выбранной анимации птицы вместо автоматического цикла",
+            sourceBinding: previewEnabledBinding,
+        });
         previewFolder.addInput(this._preview, "clip", {
             label: "clip",
             options: clipOptions,

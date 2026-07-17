@@ -286,9 +286,10 @@ export default class SunFlyApp extends BaseApp {
 				this.mainGroup,
 				this.canvas,
 				this.perspectCamera,
-					this.inputRouter,
-					this._gameHudRoot,
-					this.touchControlsSettings,
+				this.inputRouter,
+				this.keyboard,
+				this._gameHudRoot,
+				this.touchControlsSettings,
 				));
 			this.heroSpirit && this.mainGroup.add(this.heroSpirit);
 			this.skyBox && this.mainGroup.add(this.skyBox);
@@ -419,12 +420,21 @@ export default class SunFlyApp extends BaseApp {
 			effects: () => this._postEffects,
 		});
 		this._quickControls = new SunFlyQuickControls(this._featureRegistry, this._gameHudRoot);
-		if (this.grass && this.cloudField && this.hero && this._postEffects) {
+		if (this.grass && this.cloudField && this.hero && this.heroSpirit && this._postEffects) {
 			this._disposePresetAdapters = registerSunFlyPresetAdapters({
 				grass: this.grass,
 				cloudField: this.cloudField,
 				hero: this.hero,
+				heroSpirit: this.heroSpirit,
 				postEffects: this._postEffects,
+				colorEnergy: this.colorEnergy,
+				debugMapDock: this.debugMapDock,
+				fieldDebug: this.fieldDebug,
+				islandField: this.islandField,
+				morphMesh: this.morph_mesh,
+				worldTransition: this.worldTransition,
+				worldVisualLab: this.worldVisualLab,
+				worldWind: this.worldWind,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
 			});
 		}
@@ -940,12 +950,25 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.colorEnergy?.initGUI(gameplayFolder);
 		this.worldTransition?.initGUI(gameplayFolder);
+		const spaceFieldFolder = this.options.gui.addFolder({
+			title: "Space Field",
+			expanded: false,
+		});
+		const travelModeFolder = this.options.gui.addFolder({
+			title: "Travel Mode",
+			expanded: false,
+		});
 
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
 		// 	this.secondView?.onWindowResize();
 		// });
-		this.hero?.initGUI()
+		this.hero?.initGUI({
+			spaceFieldFolder,
+			travelModeFolder,
+			onResetTravel: () => this.debugMapDock.requestTravelReset(),
+		})
+		this.fieldDebug?.initGUI(spaceFieldFolder);
 		try {
 			this.heroSpirit?.initGUI()
 		} catch (error) {
@@ -1154,7 +1177,6 @@ export default class SunFlyApp extends BaseApp {
 			expanded: false,
 		});
 		this.debugMapDock.initGUI(this.cloudField, diagnosticsFolder, [diagnosticsFolder]);
-		this.fieldDebug?.initGUI(diagnosticsFolder);
 
 		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder(visualWorldFolder);
 		if (legacyEffectsFolder) {

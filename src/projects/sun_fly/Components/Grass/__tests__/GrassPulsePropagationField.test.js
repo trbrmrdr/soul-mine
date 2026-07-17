@@ -45,7 +45,8 @@ test("Island Influence распространяется только по свя
         chunkSize: 2,
         samplesPerChunk: 4,
         maskKey: "two-islands",
-        pulseThreshold: 0.08,
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
         pulseTravelTime: 0.55,
         pulseSoftness: 0.1,
         config: islandConfig,
@@ -81,6 +82,38 @@ test("Island Influence распространяется только по свя
     field.dispose();
 });
 
+test("Island Influence не переносит seed из пустоты на соседний остров", () => {
+    const field = new GrassPulsePropagationField();
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 8,
+        chunkSize: 2,
+        samplesPerChunk: 4,
+        maskKey: "contact-gap",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config: islandConfig,
+        sampleEffectiveDensity: (x) => x > 0.5 ? 1 : 0,
+    };
+
+    field.update({
+        ...common,
+        elapsed: 0,
+        seeds: [0.25, 0.25, 1, 0],
+    });
+
+    assert.equal(field.debugState.spread_seed_cells, 0, "empty contact cell rejects the seed");
+    assert.equal(
+        (field.sampleDebugPacked(0.75, 0.25) >>> 8) & 255,
+        0,
+        "nearby passable grass stays inactive until direct contact",
+    );
+    field.dispose();
+});
+
 test("Island D не удерживает debug arrays после выключения", () => {
     const field = new GrassPulsePropagationField();
     field.update({
@@ -91,7 +124,8 @@ test("Island D не удерживает debug arrays после выключе�
         chunkSize: 2,
         samplesPerChunk: 2,
         maskKey: "debug-on",
-        pulseThreshold: 0.08,
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
         pulseTravelTime: 0.55,
         pulseSoftness: 0.1,
         seeds: [0.5, 0.5, 1, 0],
@@ -108,7 +142,8 @@ test("Island D не удерживает debug arrays после выключе�
         chunkSize: 2,
         samplesPerChunk: 2,
         maskKey: "debug-on",
-        pulseThreshold: 0.08,
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
         pulseTravelTime: 0.55,
         seeds: [],
         config: { ...islandConfig, debug_map_enabled: false },
@@ -129,7 +164,8 @@ test("Island Influence распространяется симметрично �
         chunkSize: 2,
         samplesPerChunk: 2,
         maskKey: "eight-neighbors",
-        pulseThreshold: 0.08,
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
         pulseTravelTime: 0.55,
         pulseSoftness: 0.1,
         config: islandConfig,
@@ -165,7 +201,8 @@ test("Island Influence заранее хранит arrival и не включа�
         chunkSize: 2,
         samplesPerChunk: 2,
         maskKey: "future-arrival",
-        pulseThreshold: 0.08,
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
         pulseTravelTime: 0.55,
         pulseSoftness: 0.1,
         config,

@@ -21,6 +21,7 @@ import {
     getProjectSaveShortcutLabel,
 } from "../settings/ProjectSaveCatalog";
 import type { ProjectSaveCatalog } from "../settings/ProjectSaveCatalog";
+import type { ProjectSaveSlotState } from "../settings/ProjectSettingsManager";
 import type {
     ProjectPresetTransitionRequestResult,
     ProjectPresetTransitionRuntime,
@@ -35,7 +36,10 @@ type ProjectRuntimeOptions = {
     getProjectSaveCatalog?: () => ProjectSaveCatalog;
     getProjectSaveDirectoryPath?: () => string;
     getAppliedProjectSaveId?: () => string;
-    loadProjectSave?: (saveId: string) => unknown;
+    getProjectSaveSlotStates?: () => readonly ProjectSaveSlotState[];
+    subscribeProjectSaveSlotStates?: (
+        listener: (states: readonly ProjectSaveSlotState[]) => void,
+    ) => (() => void);
     deleteSiteData?: () => unknown;
     getProjectSettingsLabel?: () => string;
     getSaves: () => unknown;
@@ -84,6 +88,49 @@ export type ProjectRuntimeFrameStats = {
 };
 
 const standaloneBaseFolders = new WeakMap<object, any>();
+const PROJECT_SAVE_STATUS_STYLE_ID = "soulmine-project-save-status-style";
+
+function ensureProjectSaveStatusStyle() {
+    if (typeof document === "undefined" || document.getElementById(PROJECT_SAVE_STATUS_STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = PROJECT_SAVE_STATUS_STYLE_ID;
+    style.textContent = `
+.soulmine-project-save-status {
+    border-radius: 4px;
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.soulmine-project-save-status[data-save-state="pending"] {
+    background: color-mix(in srgb, #facc15 12%, transparent);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #facc15 76%, transparent);
+}
+.soulmine-project-save-status[data-save-state="success"] {
+    background: color-mix(in srgb, #22c55e 11%, transparent);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #22c55e 70%, transparent);
+}
+.soulmine-project-save-status[data-save-state="warning"] {
+    background: color-mix(in srgb, #f59e0b 16%, transparent);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #f59e0b 78%, transparent);
+}
+.soulmine-project-save-status[data-save-state="danger"] {
+    background: color-mix(in srgb, #ef4444 24%, transparent);
+    box-shadow: inset 3px 0 0 #ef4444, inset 0 0 0 1px color-mix(in srgb, #fecaca 34%, transparent);
+}
+.soulmine-project-save-status[data-save-state="danger"] .tp-lblv_l,
+.soulmine-project-save-status[data-save-state="danger"] .tp-mllv_i {
+    color: #fff2f2 !important;
+    font-weight: 800;
+}
+.soulmine-project-save-status[data-save-state="danger"] .tp-mllv_i {
+    height: auto;
+    min-height: 34px;
+    padding: 4px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+`;
+    document.head.appendChild(style);
+}
 
 function resolveRuntimeToolsParent(gui: any, requestedParent?: any) {
     if (requestedParent) return requestedParent;
@@ -134,6 +181,9 @@ export class ProjectRuntimeTools {
     private _copyHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
     private _saveHeaderActions: TweakpanePaneHeaderActionHandle[] = [];
     private _saveSelectionBinding: any = null;
+    private _saveStatusBinding: any = null;
+    private _unsubscribeProjectSaveSlotStates: (() => void) | null = null;
+    private readonly _projectSaveSlotsWithLocalChanges = new Set<string>();
     private _appliedProjectSaveId = "";
     private _pendingProjectSaveId = "";
     private _failedProjectSaveId = "";
@@ -145,7 +195,8 @@ export class ProjectRuntimeTools {
     private readonly _saveUi = {
         selected: "",
         current: "",
-        transitionState: "reload only",
+        status: "READY",
+        transitionState: "live only",
         transitionRoute: "idle",
         transitionCoverage: "Not inspected",
         transitionFallback: "",
@@ -166,8 +217,12 @@ export class ProjectRuntimeTools {
         this._performanceBinding = null;
         this._copyHeaderAction?.dispose();
         this._copyHeaderAction = null;
+        this._unsubscribeProjectSaveSlotStates?.();
+        this._unsubscribeProjectSaveSlotStates = null;
+        this._projectSaveSlotsWithLocalChanges.clear();
         this.clearProjectSaveHeaderActions();
         this._saveSelectionBinding = null;
+        this._saveStatusBinding = null;
         this._appliedProjectSaveId = "";
         this._pendingProjectSaveId = "";
         this._failedProjectSaveId = "";
@@ -398,6 +453,7 @@ export class ProjectRuntimeTools {
             this._failedProjectSaveReason = runtime.error || runtime.fallbackReason;
             this._pendingProjectSaveId = "";
         }
+        this.refreshProjectSaveStatus();
         this.refreshProjectSaveHeaderActions();
     }
 
@@ -407,8 +463,12 @@ export class ProjectRuntimeTools {
         this._performanceBinding = null;
         this._copyHeaderAction?.dispose();
         this._copyHeaderAction = null;
+        this._unsubscribeProjectSaveSlotStates?.();
+        this._unsubscribeProjectSaveSlotStates = null;
+        this._projectSaveSlotsWithLocalChanges.clear();
         this.clearProjectSaveHeaderActions();
         this._saveSelectionBinding = null;
+        this._saveStatusBinding = null;
         this._appliedProjectSaveId = "";
         this._pendingProjectSaveId = "";
         this._failedProjectSaveId = "";
@@ -447,6 +507,7 @@ export class ProjectRuntimeTools {
     }
 
     private initProjectSaveGui(parent: any) {
+        ensureProjectSaveStatusStyle();
         const folder = parent.addFolder({
             title: "Saves",
             expanded: false,
@@ -470,7 +531,16 @@ export class ProjectRuntimeTools {
             console.error("[Project Tools] Cannot open Project Save catalog", error);
             this._saveUi.selected = "catalog-error";
             this._saveUi.current = "Catalog error";
+            this._failedProjectSaveId = "catalog";
+            this._failedProjectSaveReason = error instanceof Error
+                ? error.message
+                : String(error || "каталог недоступен");
             folder.addMonitor(this._saveUi, "current", { label: "current" });
+            this._saveStatusBinding = folder.addMonitor(this._saveUi, "status", {
+                label: "SAVE STATUS",
+            });
+            this._saveStatusBinding?.element?.classList?.add("soulmine-project-save-status");
+            this.refreshProjectSaveStatus();
             this.addProjectSaveFileActions(folder, true);
             return folder;
         }
@@ -483,6 +553,7 @@ export class ProjectRuntimeTools {
         this._saveUi.selected = appliedEntry?.id || catalog.defaultId;
         this._saveUi.current = appliedEntry?.label || "Working state";
         this._appliedProjectSaveId = appliedEntry?.id || catalog.defaultId;
+        this.bindProjectSaveSlotStates();
         this.initProjectSaveHeaderActions(catalog);
 
         const selectOptions: Record<string, string> = {};
@@ -497,6 +568,11 @@ export class ProjectRuntimeTools {
         const current = folder.addMonitor(this._saveUi, "current", {
             label: "current",
         });
+        this._saveStatusBinding = folder.addMonitor(this._saveUi, "status", {
+            label: "SAVE STATUS",
+        });
+        this._saveStatusBinding?.element?.classList?.add("soulmine-project-save-status");
+        this.refreshProjectSaveStatus();
         folder.addButton({ title: "Load selected" }).on("click", () => {
             this.requestProjectSaveLoad(this._saveUi.selected);
         });
@@ -565,11 +641,15 @@ export class ProjectRuntimeTools {
                 label,
                 tooltip: () => entry.id === this._failedProjectSaveId
                     ? `Сохранение ${label} не применено: ${this._failedProjectSaveReason || "ошибка live-перехода"}`
+                        + this.getProjectSaveLocalCopyTooltip(entry.id)
                     : entry.id === this._pendingProjectSaveId
                         ? `Сохранение ${label} применяется: ${entry.fileName || entry.id}`
+                            + this.getProjectSaveLocalCopyTooltip(entry.id)
                         : entry.id === this._appliedProjectSaveId
                             ? `Текущее сохранение ${label}: ${entry.fileName || entry.id}`
-                            : `Загрузить сохранение ${label}: ${entry.fileName || entry.id}`,
+                                + this.getProjectSaveLocalCopyTooltip(entry.id)
+                            : `Загрузить сохранение ${label}: ${entry.fileName || entry.id}`
+                                + this.getProjectSaveLocalCopyTooltip(entry.id),
                 tone: () => entry.id === this._failedProjectSaveId
                     ? "danger"
                     : entry.id === this._appliedProjectSaveId
@@ -577,6 +657,9 @@ export class ProjectRuntimeTools {
                         : "default",
                 pressed: () => entry.id === this._appliedProjectSaveId,
                 pending: () => entry.id === this._pendingProjectSaveId,
+                marker: () => this._projectSaveSlotsWithLocalChanges.has(entry.id)
+                    ? "local"
+                    : "none",
                 placement: "left",
                 order: 16 + index / Math.max(entries.length, 1),
                 wide: false,
@@ -594,10 +677,19 @@ export class ProjectRuntimeTools {
         this._failedProjectSaveId = "";
         this._failedProjectSaveReason = "";
         this._saveSelectionBinding?.refresh?.();
+        this.refreshProjectSaveStatus();
         this.refreshProjectSaveHeaderActions();
 
         if (!this._presetTransitionController) {
-            this._options.loadProjectSave?.(targetId);
+            this._pendingProjectSaveId = "";
+            this._failedProjectSaveId = targetId;
+            this._failedProjectSaveReason = "Runtime live-transition не подключён";
+            this._saveUi.transitionState = "refused";
+            this._saveUi.transitionRoute = "refused";
+            this._saveUi.transitionCoverage = "Live unavailable";
+            this._saveUi.transitionFallback = this._failedProjectSaveReason;
+            this.refreshProjectSaveStatus();
+            this.refreshProjectSaveHeaderActions();
             return;
         }
         const result = this._presetTransitionController.request(targetId);
@@ -606,7 +698,63 @@ export class ProjectRuntimeTools {
             this._failedProjectSaveId = targetId;
             this._failedProjectSaveReason = result.reason;
             this._saveUi.transitionFallback = result.reason || "Live-переход не выполнен";
+            this.refreshProjectSaveStatus();
             this.refreshProjectSaveHeaderActions();
+        }
+    }
+
+    private bindProjectSaveSlotStates() {
+        this._unsubscribeProjectSaveSlotStates?.();
+        this._unsubscribeProjectSaveSlotStates = null;
+
+        const refresh = (states: readonly ProjectSaveSlotState[]) => {
+            this._projectSaveSlotsWithLocalChanges.clear();
+            states.forEach((state) => {
+                if (state.hasLocalChanges) this._projectSaveSlotsWithLocalChanges.add(state.saveId);
+            });
+            this._lastSaveHeaderVisualKey = "";
+            this.refreshProjectSaveHeaderActions();
+        };
+
+        if (this._options.subscribeProjectSaveSlotStates) {
+            this._unsubscribeProjectSaveSlotStates = this._options.subscribeProjectSaveSlotStates(refresh);
+        } else {
+            refresh(this._options.getProjectSaveSlotStates?.() ?? []);
+        }
+    }
+
+    private getProjectSaveLocalCopyTooltip(saveId: string) {
+        return this._projectSaveSlotsWithLocalChanges.has(saveId)
+            ? "\nЛокальная рабочая копия изменена; при выборе используются данные из Local Storage."
+            : "\nЛокальной рабочей копии нет; при выборе используется штатный Project Save.";
+    }
+
+    private refreshProjectSaveStatus() {
+        const element = this._saveStatusBinding?.element as HTMLElement | undefined;
+        let state = "idle";
+        let status = this._appliedProjectSaveId
+            ? `READY · ${this._appliedProjectSaveId}`
+            : "READY";
+
+        if (this._failedProjectSaveId) {
+            state = "danger";
+            status = `ERROR · ${this._failedProjectSaveId} · `
+                + (this._failedProjectSaveReason || "live-переход не выполнен");
+        } else if (this._pendingProjectSaveId) {
+            state = "pending";
+            status = `APPLYING · ${this._pendingProjectSaveId}`;
+        } else if (this._presetTransitionController?.runtime.state === "completed") {
+            const ignored = this._presetTransitionController.runtime.diagnostics.ignored;
+            state = ignored > 0 ? "warning" : "success";
+            status = `APPLIED · ${this._appliedProjectSaveId || this._saveUi.current}`;
+            if (ignored > 0) status += ` · ${ignored} старых полей пропущены`;
+        }
+
+        this._saveUi.status = status;
+        this._saveStatusBinding?.refresh?.();
+        if (element) {
+            element.dataset.saveState = state;
+            element.title = status;
         }
     }
 

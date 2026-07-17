@@ -13,6 +13,7 @@ export type ArcadeFlowResponseConfig = {
         inertia_t: number;
     };
     capture: {
+        enabled: boolean;
         enter_speed: number;
         full_speed: number;
         capture_t: number;
@@ -29,6 +30,7 @@ export type ArcadeFlowResponseConfig = {
         escape_down_k: number;
     };
     surface: {
+        enabled: boolean;
         follow_k: number;
         follow_t: number;
         follow_acc_max: number;
@@ -295,7 +297,7 @@ export function solveArcadeFlowResponse(
         field.field_curve,
         field.field_curve_mode,
     );
-    if (participation === "CAPTURED_FLOW") {
+    if (participation === "CAPTURED_FLOW" && config.capture.enabled !== false) {
         const captureTarget = fieldW * speedW;
         const captureTime = captureTarget >= debug.capture_w
             ? config.capture.capture_t
@@ -387,7 +389,7 @@ export function solveArcadeFlowResponse(
     // hero is resting on an uphill/downhill surface.
     const getRelativeSurfaceVy = () => _nextVelocity.y - surfaceVerticalSpeed;
 
-    if (flowW > 0.000001 && config.surface.follow_k > 0) {
+    if (config.surface.enabled !== false && flowW > 0.000001 && config.surface.follow_k > 0) {
         let followDelta = (surfaceVerticalSpeed - _nextVelocity.y)
             * expBlend(safeDelta, config.surface.follow_t, config.surface.follow_k * flowW);
         const relativeSurfaceVy = getRelativeSurfaceVy();
@@ -438,14 +440,19 @@ export function solveArcadeFlowResponse(
 
     _gravityNormal.copy(_normal).multiplyScalar(field.gravity_v.dot(_normal));
     _gravityTangent.copy(field.gravity_v).sub(_gravityNormal);
-    if (config.surface.slope_k > 0 && flowW > 0.000001 && _gravityTangent.lengthSq() > 0.0000001) {
+    if (
+        config.surface.enabled !== false
+        && config.surface.slope_k > 0
+        && flowW > 0.000001
+        && _gravityTangent.lengthSq() > 0.0000001
+    ) {
         _slopeDelta.copy(_gravityTangent).multiplyScalar(
             Math.max(0, config.surface.slope_k) * flowW * safeDelta,
         );
         _nextVelocity.add(_slopeDelta);
     }
 
-    if (flowW > 0.000001 && config.surface.flow_drag_k > 0) {
+    if (config.surface.enabled !== false && flowW > 0.000001 && config.surface.flow_drag_k > 0) {
         const dragBlend = clamp01(Math.max(0, config.surface.flow_drag_k) * flowW * safeDelta);
         _nextVelocity.x += (field.flow_v.x - _nextVelocity.x) * dragBlend;
         _nextVelocity.z += (field.flow_v.z - _nextVelocity.z) * dragBlend;

@@ -36,6 +36,10 @@ require.cache[projectConfigPath] = {
 const { Group, Vector3 } = require("three");
 const { GrassInteractionField } = require("../GrassInteractionField.ts");
 const { GrassTrailConfigModel } = require("../GrassTrailConfig.ts");
+const grassVertexShader = fs.readFileSync(
+    require.resolve("../../shaders/grass/vertex.glsl"),
+    "utf8",
+);
 
 const makeWorldField = () => ({
     chunkConfig: { chunkSize: 2 },
@@ -73,7 +77,7 @@ const makeConfig = (atlasUpdateMode) => {
     config.scatter = 0;
     config.open = 0;
     config.close = 2;
-    config.pulse.threshold = 0.08;
+    config.pulse.pressure_range = { min: 0.08, max: 0.2 };
     config.pulse.island.enabled = true;
     return config;
 };
@@ -141,15 +145,13 @@ test("atlas mode можно переключать без сброса или и
     switched.dispose();
 });
 
-test("Actor Auto сохраняет минимальный Grass footprint и пишет след в обоих atlas modes", () => {
+test("Actor Auto не уменьшает Contact Footprint своими scale и пишет след в обоих atlas modes", () => {
     const worldField = makeWorldField();
 
     for (const atlasUpdateMode of ["full_atlas", "dirty_chunks"]) {
         const field = new GrassInteractionField(new Group());
         const config = makeConfig(atlasUpdateMode);
         Object.assign(config, {
-            mode: "actor",
-            auto_actor: true,
             radius: 0.1,
             softness: 0.2,
             react_height: 1.12,
@@ -162,9 +164,9 @@ test("Actor Auto сохраняет минимальный Grass footprint и п
 
         field.update(null, 1 / 60, 0, makeActorState(0, 0), worldField, 6, config, 0.35);
 
-        assert.ok(Math.abs(field.debugState.resolved_radius - 0.0247) < 1e-6);
-        assert.ok(Math.abs(field.debugState.resolved_softness - 0.727) < 1e-6);
-        assert.ok(Math.abs(field.debugState.grass_react_h - 0.87584) < 1e-6);
+        assert.ok(Math.abs(field.debugState.resolved_radius - 0.1) < 1e-6);
+        assert.ok(Math.abs(field.debugState.resolved_softness - 0.2) < 1e-6);
+        assert.ok(Math.abs(field.debugState.grass_react_h - 1.12) < 1e-6);
         assert.ok(field.debugState.height_factor > 0.9, "saved contact reach remains active near the surface");
         assert.ok(field.debugState.stamp_force > 0, `${atlasUpdateMode} writes a visible actor contact`);
         field.dispose();
@@ -185,4 +187,17 @@ test("Island получает один явный seed текущего конт
     field.update(null, 1 / 60, 1 / 60, null, worldField, 6, config, 0.35);
     assert.equal(field.getPulseSeeds().length, 0, "historic trail pixels do not emit new seeds");
     field.dispose();
+});
+
+test("Grass shader сохраняет линейное затухание силы до конца trail", () => {
+    assert.match(
+        grassVertexShader,
+        /float interactionMixK\s*=\s*interactionMixLinear\s*;/,
+        "pose strength must use the linearly filtered trail sample",
+    );
+    assert.doesNotMatch(
+        grassVertexShader,
+        /mix\s*\(\s*interactionMixCenter\s*,\s*interactionMixLinear/,
+        "texel-center strength causes square restoration pops",
+    );
 });

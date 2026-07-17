@@ -526,7 +526,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             folder,
             model: this.config as unknown as Record<string, any>,
             key: "enabled",
-            tooltip: ISLAND_FIELD_GUI.folder,
+            tooltip: "Создаёт или освобождает runtime-поверхности и выборки IslandField",
             onChange: () => {
                 this.applyConfig();
                 this._notifyConfig("enabled.header", true);

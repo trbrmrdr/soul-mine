@@ -210,8 +210,15 @@ class Threes extends Group {
 				this._layoutKey = "";
 			}
 		};
-		gui.addInput(_config_three.tree, "enabled").on('change', onEnableChange);
-		addConfigEnableBinding({ folder: gui, model: _config_three.tree, key: "enabled", onChange: onEnableChange, tooltip: "Threes" });
+			const enabledBinding = gui.addInput(_config_three.tree, "enabled").on('change', onEnableChange);
+			addConfigEnableBinding({
+				folder: gui,
+				model: _config_three.tree,
+				key: "enabled",
+				onChange: onEnableChange,
+				tooltip: "Создаёт или освобождает legacy-слой деревьев",
+				sourceBinding: enabledBinding,
+			});
 		gui.addInput(_config_three.tree, "ch_size", { min: 1, max: 31, step: 2 }).on('change', () => {
 			_config_three.tree.ch_size = normalizeChSize(_config_three.tree.ch_size, 1);
 			this.saveConfig();

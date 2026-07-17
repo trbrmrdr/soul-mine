@@ -38,6 +38,7 @@ export const HERO_DEBUG_COLORS = {
     terrainApproachConflict: "#ff304f",
     terrainApproachPullStart: "#38bdf8",
     terrainApproachRadius: "#ff9f1c",
+    terrainApproachTiming: "#ffffff",
     motionGravity: "#ff5c5c",
     motionDive: "#ff8a2b",
     motionDrag: "#ff79c6",

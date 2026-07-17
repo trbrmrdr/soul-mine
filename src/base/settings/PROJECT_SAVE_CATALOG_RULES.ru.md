@@ -3,7 +3,7 @@
 ## Назначение и владелец
 
 - `ProjectSaveCatalog.ts` описывает build-time каталог JSON, portable snapshot и чистую storage-транзакцию.
-- `ProjectSettingsManager.ts` является единственным владельцем Load, глобального `↺`, confirmation, rollback и reload текущей страницы.
+- `ProjectSettingsManager.ts` владеет storage-транзакцией, live commit и отдельным глобальным `↺`; `ProjectPresetTransition` владеет применением выбранного физического save внутри работающей сцены.
 - `ProjectRuntimeTools` строит единственный UI `Base → Tools → Saves`; проектные и лабораторные копии запрещены.
 - Project Save хранит варианты настроек редактора/мира. Игровая сессия, прогресс и энергия персонажа в него не входят.
 
@@ -21,7 +21,10 @@
 - Каждый физический вариант автоматически получает компактную кнопку в отдельной левой группе общего action bar: `01`, `02` и далее по итоговому default-first порядку каталога.
 - После `99` либо при невозможности получить корректный ordinal используются максимум две первые буквы имени. Длинная подпись каталога и имя файла остаются в tooltip.
 - Активное состояние сравнивается с реально применённым save id. Простое изменение `selected` внутри `Base → Tools → Saves` не переключает подсветку.
-- Shortcut и `Load selected` вызывают один owner action `ProjectRuntimeTools`: при полном capability coverage он запускает live-переход, иначе следует настроенному безопасному reload/refuse пути.
+- Активный вариант и локальная рабочая копия — независимые признаки. Активный вариант сохраняет основную подсветку, а физический slot с локальными изменениями получает маленький голубой ромб; tooltip явно сообщает, что при следующем выборе будет использована локальная копия из browser storage.
+- Ошибка или отказ live-применения остаётся на красной кнопке slot и одновременно показывается отдельной заметной строкой `SAVE STATUS` внутри `Saves`. Отказ не открывает модальное окно, не запускает reload и не маскируется успешной подсветкой предыдущего варианта.
+- Shortcut и `Load selected` вызывают один owner action `ProjectRuntimeTools` и никогда не перезагружают страницу. `auto` и `live` отказывают до первой мутации только при hard `unsupported`; удалённые legacy-поля пропускаются с warning и актуальным default.
+- Framework не экспортирует отдельный `loadProjectSave` с replace+reload: физический вариант можно применить только через runtime controller и `commitLiveProjectSave`. Перезагрузка остаётся допустима только у подтверждённого глобального `↺` и общей очистки сайта.
 - Виртуальный code default и ошибка каталога не создают фиктивную кнопку. Слева остаётся только общий Copy: он всегда показывает полный путь нового JSON; для первого файла предлагает `00-default.json`, затем append-safe имя `.vNN`, не меняющее порядок существующих shortcut.
 - Правая группа остаётся служебной: `AUTO/LOCKED`, `FPS` и общий `↺`. Save-shortcuts и Copy там не дублируются.
 
@@ -38,15 +41,18 @@
 - Prefix `mainKey-` сам по себе не является границей: owner выбирается по самому длинному известному namespace.
 - Зарегистрированный lab namespace не может быть очищен коротким production prefix. Character namespaces, не являющиеся targets, остаются частью проекта.
 - Перед записью JSON полностью загружается, unwrap-ится, валидируется и проходит prepare.
-- Load снимает полный snapshot активного owner, заменяет только его переносимые keys, возвращает текущие UI/release service records и делает reload страницы.
-- Cookie `versionName` при Load не очищается: иначе `BaseOptions.init()` повторно засеет default поверх выбранного варианта.
-- Ошибка записи до reload пытается восстановить прежние records. Ошибка транзакции различает `restored` и `failed`: при неудаче самого rollback интерфейс не обещает, что данные остались неизменными. Load не трогает CacheStorage, Service Worker, asset revision, другие projects/labs или dev-server.
-- Выбранный save id хранится в `sessionStorage` текущей вкладки и не попадает в Project JSON. Любая reset-ветка отмечает default каталога текущим, а site-wide cleanup удаляет все ключи выбора.
+- Live apply изменяет config владельцев in-place, вызывает их обычные runtime callbacks и выполняет один patch commit только после успешного завершения всех owners.
+- Отдельный глобальный `↺` остаётся подтверждаемой replace-транзакцией и может перезапустить активное приложение для восстановления code defaults; shortcut сохранений этот путь не вызывает.
+- Ошибка live apply откатывает owner-config и callbacks в обратном порядке; ошибка storage commit различает восстановленное и неопределённое состояние. Операция не трогает CacheStorage, Service Worker, asset revision, другие projects/labs или dev-server.
+- Выбранный save id записывается только после успешного live commit: `sessionStorage` остаётся быстрым кэшем вкладки, а служебный localStorage-state восстанавливает active slot после refresh, новой вкладки и повторного запуска. Оба ключа исключены из Project JSON; reset-ветка отмечает default каталога текущим, а site-wide cleanup удаляет persistent state вместе с namespace.
+- Каждый физический save имеет независимую локальную рабочую копию в служебном ключе namespace. Перед уходом активный runtime snapshot атомарно фиксируется в его slot; при возврате рабочая копия накладывается поверх актуального file baseline, поэтому новые отсутствующие поля продолжают приходить из файла/default runtime.
+- После live commit и обычного `BaseOptions.Set` владелец публикует событийное dirty-состояние slot без polling. На всё programmatic apply/commit/rollback live-перехода автозахват ставится на паузу, чтобы промежуточные кадры не загрязняли исходный slot; guard обязан балансироваться при success, refusal, retarget, cancel и dispose. Служебная карта рабочих копий исключается из Copy/Save Project JSON, сохраняется при переключении и удаляется общей очисткой namespace.
 
 ## Режим загрузки и live-переход
 
-- `ProjectSettingsManager` остаётся владельцем транзакционного reload-пути. UI не добавляет скрытый live apply в storage manager.
-- Если runtime передал `ProjectPresetTransition`, общий owner сначала проверяет capability coverage и только затем выбирает live-переход, reload fallback или отказ по настройке `Base`.
+- `ProjectPresetTransition` сначала строит полный capability coverage и только затем начинает live-переход. Отсутствующий runtime controller или неполный coverage дают видимый отказ без fallback на reload.
+- Неполный legacy snapshot накладывает только поддерживаемые присутствующие значения поверх актуальной runtime-схемы owner. Пропущенные новые поля сохраняют current/code default, удалённые старые поля не копируются обратно в runtime, а неизвестный старый storage key удаляется из normalized working snapshot и показывается как warning. Эти случаи не блокируют весь slot; актуальная система с новым storage key обязана зарегистрировать owner.
+- Legacy `loadMode = reload` при чтении нормализуется в `auto`; UI предлагает только `auto` и `live`.
 - Полный JSON не интерполируется как единый объект: live/rebuild/discrete поля проходят отдельные owner-контракты из `transitions/PRESET_TRANSITION_RULES.ru.md`.
 
 ## Проверка
@@ -54,9 +60,9 @@
 1. Target показывает только JSON своей папки и один default.
 2. Пустая папка показывает `00 · Code defaults`.
 3. Copy не содержит framework service keys и target-specific исключений.
-4. Load заменяет active target, сохраняет Pane layout/release marker и после reload открывает выбранный вариант.
+4. Load применяет изменённые owner-config без reload, сохраняет Pane layout/release marker и отмечает выбранный вариант только после commit.
 5. Искусственная ошибка записи выполняет rollback.
 6. Production namespace не затрагивает child/legacy lab namespace.
 7. Общий `↺` загружает default каталога, а не последний выбранный вариант.
-8. SunFly показывает слева `01 = last`, `02 = variant`, `⧉`; справа остаются framework-actions. Active меняется только после применения, а пустой каталог не показывает save-shortcut.
-9. Copy SunFly показывает новый путь `src/projects/sun_fly/saves/variant.v03.json`, не предлагая перезаписать `last.json` или `variant.json`.
+8. SunFly показывает слева текущий default-first каталог `01 = last`, `02 = variant.03`, `03 = variant`, затем `⧉`; справа остаются framework-actions. Active меняется только после успешного live-применения, а пустой каталог не показывает save-shortcut.
+9. Copy SunFly предлагает append-safe путь `src/projects/sun_fly/saves/variant.v04.json`, не перезаписывая ни один из трёх текущих файлов.

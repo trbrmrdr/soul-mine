@@ -177,6 +177,12 @@ export class ColorEnergySystem extends Group {
         (this._guiFolder as any)?.refresh?.();
     };
 
+    applyRuntimeConfig = () => {
+        normalizeColorEnergyConfigInPlace(this.config);
+        this._store.setCapacity(this.config.capacity);
+        this._syncRuntimeState();
+    };
+
     beginGame = () => {
         this._state = "running";
         this._syncRuntimeState();
@@ -551,6 +557,7 @@ export class ColorEnergySystem extends Group {
         const folder = parent.addFolder({ title: COLOR_ENERGY_GUI.folder, expanded: false });
         this._guiFolder = folder;
         const apply = () => this.saveConfig();
+        const enabledBinding = folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", apply);
         addConfigEnableToggle({
             folder,
             getEnabled: () => this.config.enabled,
@@ -558,7 +565,8 @@ export class ColorEnergySystem extends Group {
                 this.config.enabled = enabled;
                 apply();
             },
-            tooltip: "Color Energy gameplay slice",
+            tooltip: "Включает игровой контур накопления и визуализации Color Energy",
+            sourceBinding: enabledBinding,
         });
         addConfigResetButton({
             folder,
@@ -577,7 +585,6 @@ export class ColorEnergySystem extends Group {
         info.on("fold", (event) => {
             this._collectDetailedMetrics = event.expanded === true;
         });
-        folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", apply);
         folder.addInput(this.config, "capacity", { label: "capacity", min: 1, max: 1000, step: 1 }).on("change", apply);
 
         addLabeledSectionBlade({ folder, title: "Session", accent: COLOR_ENERGY_GUI.accent });

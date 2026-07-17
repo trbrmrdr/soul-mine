@@ -382,12 +382,23 @@ export const HERO_MOTION_GLIDE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_MOTION_TERRAIN_APPROACH_MONITORS: MonitorListItem[] = [
+    { key: "approach_input_source", label: "input_source" },
+    { key: "approach_manual_dive", label: "manual_dive", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "approach_block_reason", label: "block_reason" },
+    { key: "approach_forecast", label: "forecast", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "approach_eligible", label: "eligible", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "approach_active", label: "active", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "approach_k", label: "approach_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "approach_k", label: "approach graph", view: "graph", min: 0, max: 1 },
     { key: "approach_speed", label: "flight_speed", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "approach_radius", label: "turn_radius", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "approach_conflict_t", label: "conflict_t", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
     { key: "approach_pull_t", label: "pull_start_t", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
+    { key: "approach_horizon_t", label: "horizon_t", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_step_t", label: "sample_t", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_turn_t", label: "turn_t", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_lead_t", label: "lead_t", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "approach_required_curve", label: "required_curve", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "approach_free_clearance", label: "free_clearance", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
     { key: "approach_planned_clearance", label: "planned_clearance", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(3) : "inf" },
     { key: "approach_angle", label: "angle", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -399,8 +410,8 @@ export const HERO_MOTION_TERRAIN_APPROACH_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_TERRAIN_APPROACH_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        label: "Автопланирование к поверхности",
-        desc: "Прогнозирует свободную траекторию и заранее поворачивает собственный вектор скорости к касательной поверхности. Позицию героя не исправляет, камеру не читает и скорость не тормозит.",
+        label: "Помощь при ручном пике",
+        desc: "Разрешает менять направление self-velocity только при ручном удержании Dive/Ctrl, уже начавшемся снижении, достаточной скорости и будущем конфликте. AutoMotion, естественное падение и Landing Assist этот guidance не включают.",
     },
     {
         name: "clearance_h",
@@ -415,8 +426,14 @@ export const HERO_MOTION_TERRAIN_APPROACH_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug exercise",
         label: "Упражнение для проверки",
-        desc: "Поднимитесь выше рельефа, разгонитесь и удерживайте Dive. Красная линия должна пересечь clearance, зелёная — выйти вдоль поверхности; speed_error должен оставаться около нуля. Красный conflict и голубой pull start показывают момент срабатывания.",
+        desc: "Локальный D всегда строит Free path по текущему движению, даже когда guidance выключен или заблокирован. При ручном Dive зелёная candidate-линия показывает вывод вдоль поверхности; белые точки идут через 0.25 секунды, speed_error остаётся около нуля.",
         legend: HERO_TERRAIN_APPROACH_DEBUG_LEGEND,
+    },
+    {
+        name: "runtime contract",
+        label: "Прогноз и применение",
+        desc: "forecast означает только расчёт и debug. eligible означает, что ручной Dive прошёл capability/landing/descent/speed guards. active означает фактический поворот скорости; block_reason объясняет, почему он не применяется.",
+        fieldHelp: false,
     },
 ];
 
@@ -454,11 +471,7 @@ export const HERO_FIELD_MONITORS: MonitorListItem[] = [
 export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
     {
         name: "controller",
-        desc: "Выбор runtime-ответа поля. Surface arcade response — основной казуальный поток у поверхности, Near response legacy — простая legacy-модель.",
-    },
-    {
-        name: "gravity",
-        desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
+        desc: "Collider only оставляет только одностороннюю границу поверхности. Surface arcade добавляет захват, удержание слоя и follow. Near field legacy сохранён только для сравнения старых сохранений.",
     },
     {
         name: "field_h",
@@ -471,6 +484,32 @@ export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
     {
         name: "field_curve / field_curve4",
         desc: "График плавности по высоте поля. X — нормированная близость к поверхности внутри field_h, Y — итоговый field_w для реакции поля.",
+    },
+];
+
+export const HERO_FIELD_GRAVITY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Включает мировую вертикальную физику героя: гравитацию и пассивное gravity-derived демпфирование. Коллайдер выбранного response-режима продолжает работать отдельно.",
+    },
+    {
+        name: "gravity",
+        desc: "Ускорение вниз текущего поля. При выключенном header Enable в sampling/debug передаётся нулевой вектор, а Jump, Air Lift и Dive продолжают работать по собственным кривым.",
+    },
+];
+
+export const HERO_FIELD_COLLIDER_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "boundary_k / pass_through",
+        desc: "Односторонняя граница поверхности. boundary_k=1 и pass_through=0 не дают герою пройти сквозь поверхность; этот блок работает и в Collider only, и в Surface arcade.",
+    },
+    {
+        name: "soft_depth",
+        desc: "Разрешённая мягкая глубина до коррекции позиции. Это параметр коллайдера, а не захвата потока.",
+    },
+    {
+        name: "rest_speed",
+        desc: "Порог относительной скорости, при котором контакт считается устойчивой опорой.",
     },
 ];
 
@@ -501,6 +540,10 @@ export const HERO_FIELD_ARCADE_CAPTURE_MONITORS: MonitorListItem[] = [
 ];
 
 export const HERO_FIELD_ARCADE_CAPTURE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Главный runtime-gate захвата Surface arcade. При выключении остаётся только Collider без release-tail и скрытой поддержки.",
+    },
     {
         name: "enter_speed / full_speed",
         desc: "`speed_w = smoothstep(enter_speed, full_speed, rel_speed)`. Считается не только input птицы, но и `MorphMesh / WorldField speed`.",
@@ -548,6 +591,10 @@ export const HERO_FIELD_ARCADE_SURFACE_MONITORS: MonitorListItem[] = [
 
 export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
+        name: "enable",
+        desc: "Включает follow формы, slope и flow damping после захвата. Collider находится в соседнем независимом блоке и этим переключателем не выключается.",
+    },
+    {
         name: "follow_k / follow_t",
         desc: "В POWERED_FLIGHT скорость по XZ превращается в вертикальное следование форме горы. В JUMP_ONLY/GLIDE эта часть выключена, а контакт/граница поверхности продолжают работать. `surface_v_y` показывает запрос формы.",
     },
@@ -560,12 +607,8 @@ export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
         desc: "Касательный разгон от гравитации вдоль склона. Применяется только при активном `flow_w` в POWERED_FLIGHT, чтобы Jump/Glide и остановившийся герой не сползали скрытой силой.",
     },
     {
-        name: "boundary_k / soft_depth / pass_through",
-        desc: "Граница поля для Arcade. boundary_k=1 и pass_through=0 делают землю жёсткой; pass_through=1 готовит облака/планеты, через которые можно проходить.",
-    },
-    {
-        name: "flow_drag / rest_speed",
-        desc: "Вязкость захваченного потока только для POWERED_FLIGHT и общий порог покоя у границы. Слишком большой flow_drag будет останавливать летящую птицу; JUMP_ONLY/GLIDE его не получают.",
+        name: "flow_drag",
+        desc: "Вязкость захваченного потока только для POWERED_FLIGHT. Слишком большой flow_drag будет останавливать летящую птицу; JUMP_ONLY/GLIDE его не получают.",
     },
 ];
 
@@ -770,15 +813,19 @@ export const HERO_MOTION_WORLD_MODE_INFO: ConfigDescriptionItem[] = [
         desc: "WORLD_SCROLL — основной режим SunFly: герой остаётся у центра, а поверхность/пространство движется вокруг него. HERO_MOVE двигает героя внутри мира и нужен для сравнительных тестов.",
     },
     {
-        name: "camera buttons",
-        desc: "Debug-кнопки Set Camera/Hero синхронизируют позиции после смены режима или ручного перемещения. Они не участвуют в обычном полёте.",
+        name: "Debug Map tools",
+        desc: "Левая панель Debug Map выбирает режим одним нажатием: Map двигает только viewport, Hero включает HERO_MOVE, World включает WORLD_SCROLL. Это один и тот же world_mode, отдельной копии состояния у карты нет.",
+    },
+    {
+        name: "Reset position",
+        desc: "Сбрасывает накопленный travel-offset мира и возвращает Hero в config spawn. Конфигурация Space Field и автономная фаза среды не сбрасываются.",
     },
 ];
 
 export const HERO_POSE_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "visual overlay",
-        desc: "Procedural Pose накладывается поверх выбранного animation clip. Он меняет только визуальные yaw/pitch/bank/forward-offset модели; camera socket, физическую скорость, высоту и состояние полёта не задаёт.",
+        desc: "Procedural Pose накладывается поверх выбранного animation clip. Он меняет только визуальные yaw/pitch/bank модели; camera socket, физическую скорость, высоту и состояние полёта не задаёт.",
         fieldHelp: false,
     },
     {
@@ -962,36 +1009,6 @@ export const HERO_POSE_HEADING_BANK_INFO: ConfigDescriptionItem[] = [
 export const HERO_POSE_REVERSE_BRAKE_MONITORS: MonitorListItem[] = [
     { key: "reverse_brake_k", label: "reverse_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "reverse_brake_k", label: "reverse graph", view: "graph", min: 0, max: 1 },
-];
-
-export const HERO_POSE_FORWARD_MONITORS: MonitorListItem[] = [
-    { key: "forward_speed", label: "forward_speed", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "forward_k", label: "forward_k", view: "graph", min: 0, max: 1 },
-    { key: "forward_offset", label: "offset_now", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "forward_pitch", label: "pitch_now", format: (v: number) => Number(v || 0).toFixed(3) },
-];
-
-export const HERO_POSE_FORWARD_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Включает только визуальную Forward-позу. Источник — фактически применённая собственная скорость вдоль текущего heading; кнопка Boost напрямую этот слой не включает.",
-    },
-    {
-        name: "speed_range",
-        desc: "Interval собственной forward-speed: ниже min поза выключена, на max достигает полного offset/pitch. Внешний поток и движение мира не подменяют собственную скорость героя.",
-    },
-    {
-        name: "forward_offset",
-        desc: "Максимальный визуальный сдвиг модели вперёд по heading героя. Camera socket, Focus/Operator springs и физический posHero этот offset не получают.",
-    },
-    {
-        name: "pitch",
-        desc: "Добавочный визуальный X-pitch на полной forward-speed. Складывается с Vertical speed → Pitch, но не меняет физику, высоту, camera focus или operator.",
-    },
-    {
-        name: "in_t / out_t / curve",
-        desc: "Время входа и возврата плюс функция преобразования speed_range → forward_k. Это единственный response-слой Forward без отдельных таймеров Boost.",
-    },
 ];
 
 export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [

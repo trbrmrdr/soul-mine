@@ -7,6 +7,8 @@ import {
     LineBasicMaterial,
     Mesh,
     MeshBasicMaterial,
+    Points,
+    PointsMaterial,
     SphereGeometry,
     Vector3,
 } from "three";
@@ -26,7 +28,16 @@ type PathRecord = {
     line: Line<BufferGeometry, LineBasicMaterial>;
 };
 
+type PointRecord = {
+    positions: Float32Array;
+    attribute: BufferAttribute;
+    geometry: BufferGeometry;
+    material: PointsMaterial;
+    points: Points<BufferGeometry, PointsMaterial>;
+};
+
 const ARC_SAMPLES = 32;
+const TIME_MARK_INTERVAL = 0.25;
 
 const createPath = (name: string, color: string, capacity: number): PathRecord => {
     const positions = new Float32Array(capacity * 3);
@@ -50,6 +61,32 @@ const createPath = (name: string, color: string, capacity: number): PathRecord =
     line.renderOrder = 1002;
     line.userData.bloom = false;
     return { positions, attribute, geometry, material, line };
+};
+
+const createPoints = (name: string, color: string, capacity: number): PointRecord => {
+    const positions = new Float32Array(capacity * 3);
+    const attribute = new BufferAttribute(positions, 3);
+    attribute.setUsage(DynamicDrawUsage);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", attribute);
+    geometry.setDrawRange(0, 0);
+    const material = new PointsMaterial({
+        name,
+        color,
+        size: 0.035,
+        sizeAttenuation: true,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.95,
+        toneMapped: false,
+    });
+    const points = new Points(geometry, material);
+    points.name = name;
+    points.frustumCulled = false;
+    points.renderOrder = 1003;
+    points.userData.bloom = false;
+    return { positions, attribute, geometry, material, points };
 };
 
 export class HeroTerrainApproachDebugRenderer extends Group {
@@ -77,6 +114,11 @@ export class HeroTerrainApproachDebugRenderer extends Group {
         "Hero:TerrainApproach:Radius",
         HERO_DEBUG_COLORS.terrainApproachRadius,
         ARC_SAMPLES,
+    );
+    private readonly _timing = createPoints(
+        "Hero:TerrainApproach:Timing",
+        HERO_DEBUG_COLORS.terrainApproachTiming,
+        SURFACE_APPROACH_MAX_SAMPLES,
     );
     private readonly _markerGeometry = new SphereGeometry(0.035, 10, 8);
     private readonly _conflictMaterial = new MeshBasicMaterial({
@@ -110,6 +152,7 @@ export class HeroTerrainApproachDebugRenderer extends Group {
             this._surface.line,
             this._clearance.line,
             this._radius.line,
+            this._timing.points,
             this._conflictMarker,
             this._pullMarker,
         );
@@ -118,8 +161,8 @@ export class HeroTerrainApproachDebugRenderer extends Group {
     update(state: SurfaceApproachPlanState, debug: HeroMotionConfig["debug"]) {
         const enabled = debug.motion === true
             && debug.motion_terrain_approach === true
-            && state.enabled
-            && state.sampleCount > 1;
+            && state.forecastActive
+            && state.sampleCount > 0;
         this.visible = enabled;
         if (!enabled) return;
 
@@ -127,8 +170,9 @@ export class HeroTerrainApproachDebugRenderer extends Group {
         this._writePoints(this._free, state.freePath, state.sampleCount, channels.free_path);
         this._writePoints(this._planned, state.plannedPath, state.sampleCount, channels.planned_path);
         this._writePoints(this._surface, state.terrainPath, state.sampleCount, channels.surface);
-        this._writePoints(this._clearance, state.clearancePath, state.sampleCount, channels.surface);
+        this._writePoints(this._clearance, state.clearancePath, state.sampleCount, channels.clearance);
         this._writeRadius(state, channels.radius && state.conflict);
+        this._writeTiming(state, channels.timing);
 
         const showMarkers = channels.planned_path && state.conflict;
         this._conflictMarker.visible = showMarkers;
@@ -144,6 +188,8 @@ export class HeroTerrainApproachDebugRenderer extends Group {
             path.geometry.dispose();
             path.material.dispose();
         }
+        this._timing.geometry.dispose();
+        this._timing.material.dispose();
         this._markerGeometry.dispose();
         this._conflictMaterial.dispose();
         this._pullMaterial.dispose();
@@ -198,5 +244,33 @@ export class HeroTerrainApproachDebugRenderer extends Group {
         }
         path.geometry.setDrawRange(0, ARC_SAMPLES);
         path.attribute.needsUpdate = true;
+    }
+
+    private _writeTiming(state: SurfaceApproachPlanState, visible: boolean) {
+        const timing = this._timing;
+        timing.points.visible = visible;
+        if (!visible || state.sampleCount <= 0) {
+            timing.geometry.setDrawRange(0, 0);
+            return;
+        }
+
+        const path = state.conflict ? state.plannedPath : state.freePath;
+        const stepTime = Math.max(0, state.sampleTimeStep);
+        let count = 0;
+        let nextMarkTime = 0;
+        for (let i = 0; i < state.sampleCount && count < timing.positions.length / 3; i++) {
+            const sampleTime = i * stepTime;
+            if (i > 0 && sampleTime + 0.000001 < nextMarkTime) continue;
+            const point = path[i];
+            const offset = count * 3;
+            timing.positions[offset] = point.x;
+            timing.positions[offset + 1] = point.y;
+            timing.positions[offset + 2] = point.z;
+            count++;
+            nextMarkTime += TIME_MARK_INTERVAL;
+        }
+
+        timing.geometry.setDrawRange(0, count);
+        timing.attribute.needsUpdate = true;
     }
 }

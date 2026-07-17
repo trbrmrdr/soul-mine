@@ -62,15 +62,11 @@
 - `Glide` — зависящее от собственной горизонтальной скорости ослабление падения без запоминания высоты и без создания подъёма;
 - `Jump/Dive` — вертикальные команды игрока.
 
-`Character Motion / Procedural Pose / Forward` является только визуальной позой:
-
-- источник — фактически применённая собственная `_appliedMoveVelocity`,
-  спроецированная на visual heading;
-- carrier-speed и внешняя сила поля не активируют Forward;
-- offset модели и additive pitch не меняют `posHero`, collision, field sample или
-  физику;
-- тот же visual forward-offset сдвигает camera focus socket, чтобы модель и
-  камера не расходились в `WORLD_SCROLL`.
+`Character Motion / Procedural Pose` оставляет только реально используемые
+визуальные каналы: `Heading & Bank`, `Vertical speed → Pitch`, surface guards и
+`Reverse Brake Pose`. Отдельный speed-based `Forward` удалён: физической
+скоростью уже владеют `Start / Cruise / Boost`, а камера читает стабильный
+`CameraTargetFrame` и не догоняет transform визуальной модели.
 
 `Character Motion / Procedural Pose / Heading & Bank` имеет два режима источника Yaw:
 
@@ -84,12 +80,24 @@
 
 `Space field` отвечает за среду:
 - высоту/толщину поля `field_h`;
+- независимый gate `World Physics`: при выключении gravity и пассивная gravity-derived
+  вертикальная реакция равны нулю, но Jump/Air Lift/Dive и выбранный Collider продолжают работать;
+- режим `COLLIDER_ONLY`: тот же односторонний boundary solver без `capture_w`,
+  layer hold, surface follow, slope и flow drag;
+- режим `ARCADE_FLOW`: Collider плюс явно включаемые `Capture`, `Layer hold` и `Surface follow`;
+- режим `NEAR_FIELD`: только сохранённый legacy-путь для сравнения старых профилей;
 - кривую влияния поля по высоте;
 - захват потока `capture_w`;
 - слой поверхности `ride_phi`;
 - follow/slope/boundary реакции формы.
 
 Правило:
+- Space Field не меняет transform героя через debug или GUI; response выбирается одним
+  `field.controller`, а отдельные runtime-блоки используют canonical header Enable;
+- Physics/debug не импортируют Hero: consumer отдаёт нейтральный
+  `SpaceFieldConsumerDebugState`, а отсутствующий provider трактуется как нулевой input;
+- `Field Debug` принадлежит папке `Space Field`; root/child `D` и channel-легенда управляют
+  сохранёнными world-debug флагами, выключенный root не выполняет sampling/render work;
 - glide не должен притворяться удержанием поверхности или высоты;
 - Surface arcade response не должен задавать собственную скорость героя;
 - MorphMesh/WorldField speed участвует в относительной скорости поля, но не записывается обратно в self velocity героя.
@@ -117,6 +125,13 @@
 - reset возвращает Hero в config spawn, обнуляет накопленный movement/runtime state и убирает
   unwrapped travel-offset WorldField; production конфиги и автономные фазы среды не сбрасываются;
 - при pointer cancel, blur, pagehide и hidden-document временный input обязан нейтрализоваться.
+- Канонические Tweakpane-группы идут в порядке `Space Field → Travel Mode → Hero`.
+  `Travel Mode` является app-level точкой стыка мира и персонажа, но `world_motion`
+  по-прежнему хранится в Character Motion config без mirror-state.
+- На карте нет двухступенчатого выбора `Move + mode`: `Map / Hero / World` сразу выбирают
+  viewport pan, `HERO_MOVE` или `WORLD_SCROLL`. `follow_target` отвечает только за центр карты.
+- Runtime reset обязан одним действием погасить pending pointer-команду, вернуть Hero в
+  config spawn, обнулить unwrapped travel-offset мира и заново центрировать карту на Hero.
 
 ## 1.3 Hero / air_capability: прыжок, планирование и полёт
 
@@ -144,6 +159,9 @@
 - один и тот же launch-contact не должен сразу вернуть `grounded` и заново разрешить Double Jump: после старта latch блокирует launch/upward-кадры и снимается на следующем устойчивом контакте без движения вверх, обычно после фактического отделения; нулевой или погашенный импульс не должен навечно блокировать `grounded`;
 - численная коррекция проникновения в поверхность может работать при активном latch, но не имеет права считаться новой посадкой;
 - прыжок уже движущегося героя не перезапускает горизонтальную Start-стадию; автоматический набор forward разрешён только `POWERED_FLIGHT` при старте почти с нулевой скорости.
+- вертикальные состояния взаимоисключающие: явный Dive отменяет остаток активной jump/Air Lift curve и сразу становится владельцем вертикального движения; обычный отпуск Air Lift всегда доигрывает настроенный visual release, а естественная гравитация не обрывает его;
+- procedural vertical pose и animation state читают один resolved action signal: Jump/Air Lift дают положительную фазу, явный Dive и активный Camera 3D control — соответствующую управляемую фазу. Обычное падение под гравитацией без команды не считается Dive и возвращает позу к нейтрали через `x_out`; при смене Rise ↔ управляемый Fall используется вход новой фазы без промежуточного return;
+- `takingOff` удерживается в течение стартового animation window, а однокадровым событием остаётся `leftGround`. Поэтому ранний Space, принятый до готовности GLTF-анимаций, не теряет takeoff-клип после загрузки модели.
 
 Правила `GLIDE`:
 
@@ -157,8 +175,10 @@
 - он читает `WorldField` вперёд по относительному XZ-пути, но меняет только собственный вектор скорости Hero;
 - при будущем пересечении с clearance он заранее поворачивает self-velocity к касательной рельефа и сохраняет её длину; Cruise, Boost, gravity и drag остаются владельцами величины скорости;
 - набранная в пикировании вертикальная скорость может перейти в горизонтальное движение или подъём вдоль склона и в `GLIDE`, без создания дополнительной энергии;
+- управляющая коррекция разрешена только для ручного быстрого `Dive/Ctrl`; естественное падение, AutoMotion, Landing Assist, Jump и Air Lift не могут её включить;
+- локальный debug `D` может строить прогноз при любом текущем движении, но forecast не является input и при заблокированном guidance не меняет скорость Hero;
 - planner не пишет позицию, grounded, contact, camera или surface response; окончательная непроницаемость остаётся у `ArcadeFlowResponse`;
-- выключенный `Terrain Approach` не сэмплирует прогноз и не меняет прежний Glide-path;
+- при выключенных `Terrain Approach` и его локальном `D` прогноз не сэмплируется и прежний Glide-path не меняется;
 - подробная приёмка и debug-каналы: `Components/Hero/HERO_TERRAIN_APPROACH_RULES.ru.md`.
 
 Правила `POWERED_FLIGHT`:

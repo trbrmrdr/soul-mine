@@ -3,7 +3,6 @@ import {
     Camera,
     Color,
     DataTexture,
-    DirectionalLight,
     DoubleSide,
     Float32BufferAttribute,
     FloatType,
@@ -25,8 +24,6 @@ import {
     ShaderMaterial,
     SphereGeometry,
     Texture,
-    UniformsLib,
-    UniformsUtils,
     Vector2,
     Vector3,
     WebGLRenderer,
@@ -55,6 +52,7 @@ import type { WorldWind } from "../WorldWind/WorldWind";
 import {
     createHeroSpiritConfig,
     HERO_SPIRIT_AMOUNT_MAP,
+    HERO_SPIRIT_CONFIG_KEY,
     HERO_SPIRIT_SCHEMA_VERSION,
     heroSpiritUsesStylizedFlow,
     heroSpiritUsesWorldAnchoring,
@@ -98,7 +96,6 @@ import {
     type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 
-const CONFIG_KEY = "hero_spirit_config_v5";
 const SPIRIT_CURL_SOURCE = require("./shaders/spiritCurl.glsl");
 const SURFACE_STATE_SOURCE = require("./shaders/surfaceState.glsl");
 const VISUAL_STATE_SOURCE = require("./shaders/visualState.glsl");
@@ -222,7 +219,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _cloudCompositeBasePassIsolated = false;
     private _cloudCompositePointColorWrite: boolean | null = null;
     private _cloudCompositeTriangleColorWrite: boolean | null = null;
-    private _cloudCompositeShadowLight: DirectionalLight | null = null;
     private _cloudCompositeLayer: HeroSpiritCloudCompositeLayer | null = null;
     private readonly _cloudInteractionRuntime: Record<string, string | number> = {
         active_mode: "Выключено",
@@ -321,7 +317,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     constructor() {
         super();
         this.name = "HeroSpirit";
-        const rawStoredConfig = options.Get(CONFIG_KEY, null) as Partial<HeroSpiritConfig> | null;
+        const rawStoredConfig = options.Get(HERO_SPIRIT_CONFIG_KEY, null) as Partial<HeroSpiritConfig> | null;
         const storageDefaults = createHeroSpiritConfig();
         const storedSchema = Number(rawStoredConfig?.schema_version);
         const shouldPersistSchemaMigration = !!rawStoredConfig
@@ -361,7 +357,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         // Normalize the raw save. options.Read() deep-fills current-schema fields
         // first and would hide schema-9 lifecycle mirrors before migration.
         this.config = normalizeHeroSpiritConfig(migrationSource);
-        if (!rawStoredConfig || shouldPersistSchemaMigration) options.Set(CONFIG_KEY, this.config);
+        if (!rawStoredConfig || shouldPersistSchemaMigration) options.Set(HERO_SPIRIT_CONFIG_KEY, this.config);
         if (this.config.simulator.speed > 0.0001) {
             this._visualSimulationSpeed = this.config.simulator.speed;
         }
@@ -399,7 +395,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this.config.enabled = enabled === true;
         this._normalizeConfigInPlace();
         this._syncGuiModeVisibility();
-        options.Set(CONFIG_KEY, this.config);
+        options.Set(HERO_SPIRIT_CONFIG_KEY, this.config);
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
             this._resetActivationState();
@@ -415,6 +411,25 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     subscribeConfig(listener: () => void) {
         this._configListeners.add(listener);
         return () => this._configListeners.delete(listener);
+    }
+
+    /**
+     * Reconciles a Project Save mutation with the live HeroSpirit owner.
+     * RuntimeConfigRegistry writes into `config` directly, so normalization
+     * must preserve all object identities used by Tweakpane before the GPU
+     * resources are released exactly once for a lazy rebuild on the next frame.
+     */
+    applyRuntimeConfig() {
+        this._normalizeConfigInPlace();
+        this._syncGuiModeVisibility();
+        this.visible = this.config.enabled;
+        this._resetActivationState();
+        this._resetMotionFrameState();
+        this.releaseHeavyResources();
+        if (!this.config.enabled) this._surfaceSource.restoreBirdMaterials();
+        this._syncEmitterDebug();
+        this._syncSurfaceFlowDebug();
+        this._emitConfigChange();
     }
 
     applyQuickPatch(patch: HeroSpiritQuickPatch, commit = true) {
@@ -500,7 +515,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._syncEmitterDebug();
         this._syncSurfaceFlowDebug();
         if (commit) {
-            options.Set(CONFIG_KEY, this.config);
+            options.Set(HERO_SPIRIT_CONFIG_KEY, this.config);
             (options.gui as any)?.refresh?.();
             this._emitConfigChange();
         }
@@ -516,21 +531,22 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             this._storeActiveVisualProfile();
             this._normalizeConfigInPlace();
             this._syncGuiModeVisibility();
-            options.Set(CONFIG_KEY, this.config);
+            options.Set(HERO_SPIRIT_CONFIG_KEY, this.config);
             this.visible = this.config.enabled;
             if (!this.config.enabled || rebuild) this.releaseHeavyResources();
             this._syncEmitterDebug();
             this._syncSurfaceFlowDebug();
             this._emitConfigChange();
         };
+        const enabledBinding = folder.addInput(this.config, "enabled").on("change", () => onChange());
         addConfigEnableToggle({
             folder,
             getEnabled: () => this.config.enabled === true,
             setEnabled: (enabled) => this.setEnabled(enabled),
-            tooltip: "The Spirit",
+            tooltip: "Создаёт или освобождает runtime-эффект The Spirit у героя",
+            sourceBinding: enabledBinding,
         });
 
-        const enabledBinding = folder.addInput(this.config, "enabled").on("change", () => onChange());
         const modeBinding = folder.addInput(
             this.config,
             "mode",
@@ -1447,7 +1463,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         morphMesh: MorphMesh | null = null,
         worldWind: WorldWind | null = null,
     ) {
-        this._cloudCompositeShadowLight = morphMesh?.getEnvironmentShadowLight() ?? null;
         this.visible = this.config.enabled;
         if (!this.config.enabled || !hero) {
             this._resetActivationState();
@@ -1646,7 +1661,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             this.config.cloud_interaction.composite_scale,
             sourceMesh,
             depthMaterial,
-            this._cloudCompositeShadowLight,
         );
         const cloudWidth = Math.max(1, Math.floor(width * cloudScale));
         const cloudHeight = Math.max(1, Math.floor(height * cloudScale));
@@ -3090,9 +3104,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const effectiveCloudMode = this._getEffectiveCloudInteractionMode();
         const depthHashShell = surfaceShell && effectiveCloudMode === "depth_hash";
         const material = new ShaderMaterial({
-            defines: triangles ? {} : { POINT_PARTICLE: 1 },
+            defines: {
+                ...(triangles ? {} : { POINT_PARTICLE: 1 }),
+                HERO_SPIRIT_UNLIT_COLOR_PASS: 1,
+            },
             uniforms: {
-                ...UniformsUtils.clone(UniformsLib.lights),
                 texturePosition: { value: this._positionTarget?.texture ?? null },
                 textureVelocity: { value: this._velocityTarget?.texture ?? null },
                 textureDefaultPosition: { value: this._defaultPositionTexture },
@@ -3125,7 +3141,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             },
             vertexShader: `${SURFACE_STATE_SOURCE}\n${VISUAL_STATE_SOURCE}\n${vertexShader}`,
             fragmentShader: PARTICLE_FRAGMENT_SOURCE,
-            lights: true,
+            // Цвет Trail эмиссивный и не зависит от Scene. Cast shadow остаётся у
+            // отдельного depth material, а color pass не читает разные WebGLLights-массивы
+            // основной и cloud proxy сцен.
+            lights: false,
             depthTest: true,
             depthWrite: surfaceShell,
             colorWrite: !surfaceShell || depthHashShell,

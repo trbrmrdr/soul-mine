@@ -16,6 +16,7 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import type { WorldField } from "../WorldField/WorldField";
@@ -45,6 +46,7 @@ import {
 	GRASS_DEBUG_INFO_MONITORS,
 	GRASS_GUI,
 	GRASS_INTERACTION_INFO,
+	GRASS_INTERACTION_CONTACT_DEBUG_LEGEND,
 	GRASS_INTERACTION_SPACE_MONITORS,
 	GRASS_INTERACTION_ISLAND_SPREAD_INFO,
 	GRASS_INTERACTION_ISLAND_DEBUG_LEGEND,
@@ -237,6 +239,58 @@ export default class Grass extends Group {
 	saveConfig() {
 		this._normalizeConfig();
 		options.Set('gras_config', this.config);
+	}
+
+	applyRuntimePresetConfig(changedPaths: string[]) {
+		const applyAll = changedPaths.length === 0;
+		const touches = (...prefixes: string[]) => applyAll || changedPaths.some((path) => (
+			prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}.`))
+		));
+
+		if (this._renderLayoutApplyTimer !== null) {
+			clearTimeout(this._renderLayoutApplyTimer);
+			this._renderLayoutApplyTimer = null;
+		}
+		if (this._islandSurfaceApplyTimer !== null) {
+			clearTimeout(this._islandSurfaceApplyTimer);
+			this._islandSurfaceApplyTimer = null;
+		}
+		this._renderLayoutEditing = false;
+		this._normalizeConfig();
+
+		if (touches("tree.w", "tree.h")) {
+			this.changeSizeWeed();
+		}
+		if (touches(
+			"tree.ch_size",
+			"tree.ch_size_c",
+			"tree.camera_tiles.enabled",
+			"tree.camera_tiles.experimental_enabled",
+			"tree.camera_tiles.mid_ch_size",
+			"tree.camera_tiles.near_per_chunk",
+			"tree.camera_tiles.mid_per_chunk",
+			"tree.camera_tiles.far_per_chunk",
+		)) {
+			this._layoutKey = "";
+			this._stableRenderLayout = null;
+		}
+		if (touches("tree.island_surface")) {
+			Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
+		}
+		if (
+			touches("tree.interaction.pulse.island")
+			&& !this.config.tree.interaction.pulse.island.enabled
+		) {
+			this._pulsePropagationField.reset();
+		}
+		if (touches("tree.camera_tiles.lod_transition.curve")) {
+			this._syncLodTransitionCurveTexture();
+		}
+
+		const enabled = this.config.tree.enabled !== false;
+		this.visible = enabled;
+		if (this._grassMesh) this._grassMesh.visible = enabled;
+		if (!enabled) this.releaseHeavyResources();
 	}
 
 	private _normalizeConfig() {
@@ -712,12 +766,6 @@ export default class Grass extends Group {
 
 	addDistributionGui(folder: FolderApi) {
 		const densityFolder = folder.addFolder({ title: "Density Map", expanded: false });
-		addConfigEnableToggle({
-			folder: densityFolder,
-			getEnabled: () => this.config.tree.camera_tiles.density_map.enabled === true,
-			setEnabled: (enabled) => this.setDensityMapEnabled(enabled),
-			tooltip: "Grass density map",
-		});
 		addConfigDescriptionList({ folder: densityFolder, expanded: false, items: GRASS_DENSITY_MAP_INFO });
 		addConfigResetButton({
 			folder: densityFolder,
@@ -734,17 +782,26 @@ export default class Grass extends Group {
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "softness", { label: "softness", min: 0.01, max: 0.5, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "seed", { label: "seed", min: 0, max: 9999, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 		];
-
-		const groundMaskFolder = folder.addFolder({ title: "Ground Height Mask", expanded: false });
-		addConfigDescriptionList({ folder: groundMaskFolder, expanded: false, items: GRASS_GROUND_MASK_INFO });
-		addConfigResetButton({
-			folder: groundMaskFolder,
-			target: this.config.tree.camera_tiles.ground_mask as unknown as Record<string, any>,
-			getDefaults: () => normalizeGrassConfig(createGrassConfigDefaults()).tree.camera_tiles.ground_mask,
-			onReset: () => this.applyChunkGuiConfig(),
-			tooltip: "Reset Grass Ground Height Mask",
+		addConfigEnableToggle({
+			folder: densityFolder,
+			getEnabled: () => this.config.tree.camera_tiles.density_map.enabled === true,
+			setEnabled: (enabled) => this.setDensityMapEnabled(enabled),
+			tooltip: "Включает density-map, которая определяет заполнение травой внутри активных чанков",
+			sourceBinding: densityBindings[0],
 		});
-		const groundMaskBinding = groundMaskFolder.addInput(this.config.tree.camera_tiles.ground_mask, "mode", {
+
+		addConfigSectionBlade({
+			folder,
+			title: "Ground Height Mask",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_GROUND_MASK_INFO },
+			reset: {
+				target: this.config.tree.camera_tiles.ground_mask as unknown as Record<string, any>,
+				getDefaults: () => normalizeGrassConfig(createGrassConfigDefaults()).tree.camera_tiles.ground_mask,
+				onReset: () => this.applyChunkGuiConfig(),
+			},
+		});
+		const groundMaskBinding = folder.addInput(this.config.tree.camera_tiles.ground_mask, "mode", {
 			label: "mode",
 			options: { Off: "off", "Height only": "replace", "Height × Density": "multiply" },
 		}).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
@@ -765,7 +822,7 @@ export default class Grass extends Group {
 			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
 			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
 			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, [...rootAncestors, groundMaskFolder], groundMaskBinding);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, rootAncestors, groundMaskBinding);
 		}
 		return folder;
 	}
@@ -966,12 +1023,6 @@ export default class Grass extends Group {
 			title: GRASS_GUI.folder,
 			expanded: false
 		});
-		addConfigEnableToggle({
-			folder: gui,
-			getEnabled: () => this.config.tree.enabled !== false,
-			setEnabled: (enabled) => this.setEnabled(enabled),
-			tooltip: "Grass",
-		});
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 		addConfigResetButton({
 			folder: gui,
@@ -985,6 +1036,13 @@ export default class Grass extends Group {
 			},
 		});
 		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
+		addConfigEnableToggle({
+			folder: gui,
+			getEnabled: () => this.config.tree.enabled !== false,
+			setEnabled: (enabled) => this.setEnabled(enabled),
+			tooltip: "Включает или освобождает всю runtime-систему травы",
+			sourceBinding: grassEnabledBinding,
+		});
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
 		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout (Чанковая раскладка)", expanded: false });
 		this.addChunkLayoutGui(chunkLayoutFolder, true);
@@ -997,6 +1055,21 @@ export default class Grass extends Group {
 		const bladeRenderFolder = gui.addFolder({
 			title: GRASS_GUI.bladeRenderFolder,
 			expanded: false
+		});
+		let syncBladeRenderMode = () => {};
+		addConfigResetButton({
+			folder: bladeRenderFolder,
+			target: this.config.tree as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree;
+				return { w: defaults.w, h: defaults.h, fill: defaults.fill, color_b: defaults.color_b, color_t: defaults.color_t };
+			},
+			tooltip: "Reset Blade Renderer",
+			onReset: () => {
+				this.changeSizeWeed();
+				this.saveConfig();
+				syncBladeRenderMode();
+			},
 		});
 		const bladeWidthInput = bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
@@ -1023,13 +1096,27 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeAncestors, topColorInput);
 
 		const renderModesFolder = gui.addFolder({
-			title: "Render Modes",
+			title: "Color Effects",
 			expanded: false
 		});
 		addConfigDescriptionList({ folder: renderModesFolder, expanded: false, items: GRASS_RENDER_MODES_INFO });
-		const outlineFolder = renderModesFolder.addFolder({
+		const outlineFolder = bladeRenderFolder.addFolder({
 			title: "Outline",
 			expanded: false
+		});
+		addConfigResetButton({
+			folder: outlineFolder,
+			target: this.config.tree.outline as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.outline as unknown as Record<string, any>,
+			tooltip: "Reset Outline",
+			onReset: () => {
+				this.saveConfig();
+				syncBladeRenderMode();
+			},
+		});
+		const outlineEnabledInput = outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => {
+			this.saveConfig();
+			syncBladeRenderMode();
 		});
 		addConfigEnableToggle({
 			folder: outlineFolder,
@@ -1037,10 +1124,11 @@ export default class Grass extends Group {
 			setEnabled: (enabled) => {
 				this.config.tree.outline.enabled = enabled;
 				this.saveConfig();
+				syncBladeRenderMode();
 			},
-			tooltip: "Grass outline",
+			tooltip: "Добавляет контур к отрисованным лезвиям травы",
+			sourceBinding: outlineEnabledInput,
 		});
-		const outlineEnabledInput = outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		const outlineWidthInput = outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
 			this.saveConfig();
@@ -1048,7 +1136,14 @@ export default class Grass extends Group {
 		const outlineColorInput = outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
 		const outlineGlowInput = outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
-		const outlineAncestors = [gui, renderModesFolder, outlineFolder];
+		syncBladeRenderMode = () => {
+			const outlineEnabled = this.config.tree.outline.enabled === true;
+			fillInput.disabled = outlineEnabled;
+			bottomColorInput.disabled = outlineEnabled;
+			topColorInput.disabled = outlineEnabled;
+		};
+		syncBladeRenderMode();
+		const outlineAncestors = [gui, bladeRenderFolder, outlineFolder];
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, outlineEnabledInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
@@ -1058,6 +1153,14 @@ export default class Grass extends Group {
 			title: "Ambient Pulse (Legacy)",
 			expanded: false
 		});
+		addConfigResetButton({
+			folder: animationFolder,
+			target: this.config.tree.animation as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.animation as unknown as Record<string, any>,
+			tooltip: "Reset Ambient Pulse",
+			onReset: () => this.saveConfig(),
+		});
+		const pulseEnabledInput = animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		addConfigEnableToggle({
 			folder: animationFolder,
 			getEnabled: () => this.config.tree.animation.enabled === true,
@@ -1065,9 +1168,9 @@ export default class Grass extends Group {
 				this.config.tree.animation.enabled = enabled;
 				this.saveConfig();
 			},
-			tooltip: "Grass color pulse",
+			tooltip: "Включает legacy-пульсацию цвета травы",
+			sourceBinding: pulseEnabledInput,
 		});
-		const pulseEnabledInput = animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		animationFolder.addInput(this.config.tree.animation, 'color').on('change', () => { this.saveConfig(); });
 		animationFolder.addInput(this.config.tree.animation, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
@@ -1096,6 +1199,14 @@ export default class Grass extends Group {
 			title: "Wind Glow",
 			expanded: false
 		});
+		addConfigResetButton({
+			folder: windGlowFolder,
+			target: this.config.tree.wind_glow as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.wind_glow as unknown as Record<string, any>,
+			tooltip: "Reset Wind Glow",
+			onReset: () => this.saveConfig(),
+		});
+		const windGlowEnabledInput = windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		addConfigEnableToggle({
 			folder: windGlowFolder,
 			getEnabled: () => this.config.tree.wind_glow.enabled === true,
@@ -1103,9 +1214,9 @@ export default class Grass extends Group {
 				this.config.tree.wind_glow.enabled = enabled;
 				this.saveConfig();
 			},
-			tooltip: "Grass wind glow",
+			tooltip: "Добавляет цветовую реакцию травы на силу ветра",
+			sourceBinding: windGlowEnabledInput,
 		});
-		const windGlowEnabledInput = windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'down_color', { label: 'down' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'up_color', { label: 'up' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
@@ -1141,20 +1252,25 @@ export default class Grass extends Group {
 		this._interactionActorGuiFolder = interactionActorFolder;
 		this._interactionActorGuiAncestors = [gui, interactionFolder];
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
-		const interactionPulseFolder = interactionFolder.addFolder({ title: "Pressure Pulse", expanded: false });
-		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Bend Application", expanded: false });
+		const interactionPulseFolder = renderModesFolder.addFolder({ title: "Pressure Pulse", expanded: false });
 		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const trail = this.config.tree.interaction;
 		const trailPulse = trail.pulse;
 		const trailPulseIsland = trailPulse.island;
 		const trailApplication = trail.application;
 		const trailPreview = trail.preview;
-		let syncInteractionModeFolders = () => {};
 		const saveTrail = () => {
 			this._normalizeConfig();
 			this.saveConfig();
-			syncInteractionModeFolders();
 		};
+		addConfigResetButton({
+			folder: interactionFolder,
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.interaction as unknown as Record<string, any>,
+			tooltip: "Reset all Grass Interaction settings",
+			onReset: saveTrail,
+		});
+		const interactionEnabledInput = interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
 		addConfigEnableToggle({
 			folder: interactionFolder,
 			getEnabled: () => trail.enabled === true,
@@ -1162,16 +1278,9 @@ export default class Grass extends Group {
 				trail.enabled = enabled;
 				saveTrail();
 			},
-			tooltip: "Grass interaction",
+			tooltip: "Включает карту контакта и деформацию травы от персонажа",
+			sourceBinding: interactionEnabledInput,
 		});
-		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'mode', {
-			label: 'mode',
-			options: {
-				legacy: "legacy",
-				actor: "actor",
-			},
-		}).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
 		const atlasOptimizationUi = {
 			get enabled() {
@@ -1181,6 +1290,16 @@ export default class Grass extends Group {
 				trail.atlas_update_mode = enabled ? "dirty_chunks" : "full_atlas";
 			},
 		};
+		addConfigResetButton({
+			folder: interactionSpaceFolder,
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.interaction;
+				return { atlas_update_mode: defaults.atlas_update_mode, ch_size: defaults.ch_size, resolution: defaults.resolution };
+			},
+			tooltip: "Reset Interaction Space",
+			onReset: saveTrail,
+		});
 		interactionSpaceFolder.addInput(atlasOptimizationUi, 'enabled', {
 			label: 'dirty chunks',
 		}).on('change', saveTrail);
@@ -1207,6 +1326,40 @@ export default class Grass extends Group {
 		interactionShapeFolder.addInput(trail, 'spread', { label: 'spread', min: GRASS_TRAIL_LIMITS.spread.min, max: GRASS_TRAIL_LIMITS.spread.max, step: GRASS_TRAIL_LIMITS.spread.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'thinness', { label: 'thin', min: GRASS_TRAIL_LIMITS.thinness.min, max: GRASS_TRAIL_LIMITS.thinness.max, step: GRASS_TRAIL_LIMITS.thinness.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'react_height', { label: 'min_reach_h', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'pressure', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pressure.min, max: GRASS_TRAIL_LIMITS.pressure.max, step: GRASS_TRAIL_LIMITS.pressure.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'tilt', { label: 'max_tilt', min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
+		addConfigDebugToggle({
+			folder: interactionShapeFolder,
+			model: trailPreview as unknown as Record<string, any>,
+			key: "contact_enabled",
+			title: "D",
+			tooltip: "World-space Contact Footprint, height reach and pressure gauge",
+			legend: GRASS_INTERACTION_CONTACT_DEBUG_LEGEND,
+			onChange: saveTrail,
+		});
+		addConfigResetButton({
+			folder: interactionShapeFolder,
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.interaction;
+				return {
+					radius: defaults.radius,
+					softness: defaults.softness,
+					scatter: defaults.scatter,
+					center_back: defaults.center_back,
+					spread: defaults.spread,
+					thinness: defaults.thinness,
+					react_height: defaults.react_height,
+					pressure: defaults.pressure,
+					tilt: defaults.tilt,
+				};
+			},
+			tooltip: "Reset Contact Footprint",
+			onReset: () => {
+				trailPreview.contact_enabled = createGrassConfigDefaults().tree.interaction.preview.contact_enabled;
+				saveTrail();
+			},
+		});
 		this._interactionShapeInfoFolder = addConfigDescriptionList({
 			folder: interactionShapeFolder,
 			expanded: false,
@@ -1218,6 +1371,21 @@ export default class Grass extends Group {
 		interactionActorFolder.addInput(trail, 'actor_height_scale', { label: 'height_k', min: GRASS_TRAIL_LIMITS.actorScale.min, max: GRASS_TRAIL_LIMITS.actorScale.max, step: GRASS_TRAIL_LIMITS.actorScale.step }).on('change', saveTrail);
 		interactionActorFolder.addInput(trail, 'actor_pressure_gain', { label: 'pressure_k', min: GRASS_TRAIL_LIMITS.actorPressure.min, max: GRASS_TRAIL_LIMITS.actorPressure.max, step: GRASS_TRAIL_LIMITS.actorPressure.step }).on('change', saveTrail);
 		interactionActorFolder.addInput(trail, 'actor_softness_scale', { label: 'edge_k', min: GRASS_TRAIL_LIMITS.actorScale.min, max: GRASS_TRAIL_LIMITS.actorScale.max, step: GRASS_TRAIL_LIMITS.actorScale.step }).on('change', saveTrail);
+		addConfigResetButton({
+			folder: interactionActorFolder,
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.interaction;
+				return {
+					actor_radius_scale: defaults.actor_radius_scale,
+					actor_height_scale: defaults.actor_height_scale,
+					actor_pressure_gain: defaults.actor_pressure_gain,
+					actor_softness_scale: defaults.actor_softness_scale,
+				};
+			},
+			tooltip: "Reset Actor Response",
+			onReset: saveTrail,
+		});
 		addConfigDescriptionList({
 			folder: interactionActorFolder,
 			expanded: false,
@@ -1225,32 +1393,26 @@ export default class Grass extends Group {
 			model: this._interactionField.debugState,
 			monitors: GRASS_SHAPE_GRAPH_MONITORS,
 		});
-		interactionResponseFolder.addInput(trail, 'pressure', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pressure.min, max: GRASS_TRAIL_LIMITS.pressure.max, step: GRASS_TRAIL_LIMITS.pressure.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'turn', { label: 'turn', min: GRASS_TRAIL_LIMITS.turn.min, max: GRASS_TRAIL_LIMITS.turn.max, step: GRASS_TRAIL_LIMITS.turn.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
-		interactionResponseFolder.addInput(trail, 'speed_start', { label: 'spd_from', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
-		interactionResponseFolder.addInput(trail, 'speed_end', { label: 'spd_to', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'speed_range', { label: 'speed', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
+		addConfigResetButton({
+			folder: interactionResponseFolder,
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.interaction;
+				return { open: defaults.open, turn: defaults.turn, close: defaults.close, speed_range: defaults.speed_range };
+			},
+			tooltip: "Reset Interaction Timing",
+			onReset: saveTrail,
+		});
 		addConfigDescriptionList({
 			folder: interactionResponseFolder,
 			expanded: false,
 			items: GRASS_INTERACTION_INFO.response,
 			model: this._interactionField.debugState,
 			monitors: GRASS_RESPONSE_GRAPH_MONITORS,
-		});
-		interactionApplicationFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
-		interactionApplicationFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
-		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
-		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
-		addConfigDescriptionList({ folder: interactionApplicationFolder, expanded: false, items: GRASS_INTERACTION_INFO.application });
-		addConfigEnableToggle({
-			folder: interactionPulseFolder,
-			getEnabled: () => trailPulse.enabled === true,
-			setEnabled: (enabled) => {
-				trailPulse.enabled = enabled;
-				saveTrail();
-			},
-			tooltip: "Pressure color pulse",
 		});
 		addConfigDebugToggle({
 			folder: interactionPulseFolder,
@@ -1277,12 +1439,22 @@ export default class Grass extends Group {
 			onReset: saveTrail,
 		});
 		const interactionPulseEnabledInput = interactionPulseFolder.addInput(trailPulse, 'enabled', { label: 'enable' }).on('change', saveTrail);
+		addConfigEnableToggle({
+			folder: interactionPulseFolder,
+			getEnabled: () => trailPulse.enabled === true,
+			setEnabled: (enabled) => {
+				trailPulse.enabled = enabled;
+				saveTrail();
+			},
+			tooltip: "Добавляет цветовой импульс в уже рассчитанную карту контакта",
+			sourceBinding: interactionPulseEnabledInput,
+		});
 		interactionPulseFolder.addInput(trailPulse, 'color', { label: 'color' }).on('change', saveTrail);
 		const interactionPulseMixInput = interactionPulseFolder.addInput(trailPulse, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.pulseMix.min, max: GRASS_TRAIL_LIMITS.pulseMix.max, step: GRASS_TRAIL_LIMITS.pulseMix.step }).on('change', saveTrail);
 		interactionPulseFolder.addInput(trailPulse, 'travel_time', { label: 'travel, s', min: GRASS_TRAIL_LIMITS.pulseTravel.min, max: GRASS_TRAIL_LIMITS.pulseTravel.max, step: GRASS_TRAIL_LIMITS.pulseTravel.step }).on('change', saveTrail);
 		interactionPulseFolder.addInput(trailPulse, 'fade_time', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.pulseFade.min, max: GRASS_TRAIL_LIMITS.pulseFade.max, step: GRASS_TRAIL_LIMITS.pulseFade.step }).on('change', saveTrail);
 		interactionPulseFolder.addInput(trailPulse, 'softness', { label: 'soft', min: GRASS_TRAIL_LIMITS.pulseSoftness.min, max: GRASS_TRAIL_LIMITS.pulseSoftness.max, step: GRASS_TRAIL_LIMITS.pulseSoftness.step }).on('change', saveTrail);
-		interactionPulseFolder.addInput(trailPulse, 'threshold', { label: 'threshold', min: GRASS_TRAIL_LIMITS.pulseThreshold.min, max: GRASS_TRAIL_LIMITS.pulseThreshold.max, step: GRASS_TRAIL_LIMITS.pulseThreshold.step }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'pressure_range', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pulsePressure.min, max: GRASS_TRAIL_LIMITS.pulsePressure.max, step: GRASS_TRAIL_LIMITS.pulsePressure.step }).on('change', saveTrail);
 		const interactionPulseInfoFolder = addConfigDescriptionList({
 			folder: interactionPulseFolder,
 			expanded: false,
@@ -1297,7 +1469,7 @@ export default class Grass extends Group {
 		};
 		interactionPulseInfoFolder.on('fold', syncPulseMetrics);
 		syncPulseMetrics();
-		const interactionPulseIslandFolder = interactionFolder.addFolder({ title: "Island Influence", expanded: false });
+		const interactionPulseIslandFolder = renderModesFolder.addFolder({ title: "Island Influence", expanded: false });
 		addConfigEnableToggle({
 			folder: interactionPulseIslandFolder,
 			getEnabled: () => trailPulseIsland.enabled === true,
@@ -1305,7 +1477,7 @@ export default class Grass extends Group {
 				trailPulseIsland.enabled = enabled;
 				saveTrail();
 			},
-			tooltip: "Island color influence",
+			tooltip: "Включает распространение цветового импульса по поверхности острова",
 		});
 		addConfigDebugToggle({
 			folder: interactionPulseIslandFolder,
@@ -1334,14 +1506,14 @@ export default class Grass extends Group {
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'fade', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.islandFade.min, max: GRASS_TRAIL_LIMITS.islandFade.max, step: GRASS_TRAIL_LIMITS.islandFade.step }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'connect', { label: 'connect', min: GRASS_TRAIL_LIMITS.islandConnect.min, max: GRASS_TRAIL_LIMITS.islandConnect.max, step: GRASS_TRAIL_LIMITS.islandConnect.step }).on('change', saveTrail);
 		const interactionPulseIslandMixInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.islandMix.min, max: GRASS_TRAIL_LIMITS.islandMix.max, step: GRASS_TRAIL_LIMITS.islandMix.step }).on('change', saveTrail);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled, [gui, interactionFolder, interactionPulseFolder], interactionPulseEnabledInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseDebugMap, [gui, interactionFolder, interactionPulseFolder], interactionPulseFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix, [gui, interactionFolder, interactionPulseFolder], interactionPulseMixInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceEnabled, [gui, interactionFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceDebugMap, [gui, interactionFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius, [gui, interactionFolder, interactionPulseIslandFolder], interactionPulseIslandRadiusInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed, [gui, interactionFolder, interactionPulseIslandFolder], interactionPulseIslandSpeedInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix, [gui, interactionFolder, interactionPulseIslandFolder], interactionPulseIslandMixInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled, [gui, renderModesFolder, interactionPulseFolder], interactionPulseEnabledInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseDebugMap, [gui, renderModesFolder, interactionPulseFolder], interactionPulseFolder);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix, [gui, renderModesFolder, interactionPulseFolder], interactionPulseMixInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceEnabled, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceDebugMap, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandRadiusInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandSpeedInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandMixInput);
 		const interactionPulseIslandInfo = addConfigDescriptionList({
 			folder: interactionPulseIslandFolder,
 			expanded: false,
@@ -1364,11 +1536,23 @@ export default class Grass extends Group {
 			tooltip: "Interaction 3D preview plane and height meter",
 			onChange: saveTrail,
 		});
+		interactionDebugFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
 		addConfigResetButton({
 			folder: interactionDebugFolder,
-			target: trailPreview as unknown as Record<string, any>,
-			getDefaults: () => createGrassConfigDefaults().tree.interaction.preview as unknown as Record<string, any>,
-			tooltip: "Reset Interaction preview",
+			target: trail as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.interaction;
+				return {
+					application: defaults.application,
+					preview: {
+						...defaults.preview,
+						contact_enabled: trailPreview.contact_enabled,
+					},
+				};
+			},
+			tooltip: "Reset Interaction Debug",
 			onReset: saveTrail,
 		});
 		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'plane_h', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
@@ -1391,21 +1575,9 @@ export default class Grass extends Group {
 			model: this._interactionField.debugState,
 			monitors: GRASS_DEBUG_INFO_MONITORS,
 		});
-		syncInteractionModeFolders = () => {
-			const isActorMode = trail.mode === "actor";
-			interactionActorFolder.disabled = !isActorMode;
-		};
-		syncInteractionModeFolders();
-
 		const wind = this.config.tree.wind;
 		const windFolder = this._windGuiFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
 		const saveWind = () => this.saveConfig();
-		addConfigEnableToggle({
-			folder: windFolder,
-			getEnabled: () => wind.enabled === true,
-			setEnabled: (enabled) => this.setWindEnabled(enabled),
-			tooltip: "Grass wind adapter",
-		});
 		addConfigDescriptionList({
 			folder: windFolder,
 			expanded: false,
@@ -1425,6 +1597,13 @@ export default class Grass extends Group {
 			},
 		});
 		const windEnabledInput = windFolder.addInput(wind, 'enabled').on('change', saveWind);
+		addConfigEnableToggle({
+			folder: windFolder,
+			getEnabled: () => wind.enabled === true,
+			setEnabled: (enabled) => this.setWindEnabled(enabled),
+			tooltip: "Подключает Grass к локальному или общему источнику ветра",
+			sourceBinding: windEnabledInput,
+		});
 		addLabeledSectionBlade({ folder: windFolder, title: "Local Source", accent: GRASS_GUI.accent });
 		const windDirectionInput = windFolder.addInput(wind, 'local_direction_deg', { min: 0, max: 360, step: 0.1 }).on('change', saveWind);
 		const windSpeedInput = windFolder.addInput(wind, 'local_speed', { min: 0, max: 20, step: 0.01 }).on('change', saveWind);
@@ -1782,7 +1961,8 @@ export default class Grass extends Group {
 					uInteractionPulseTravelTime: { value: this.config.tree.interaction.pulse.travel_time },
 					uInteractionPulseFadeTime: { value: this.config.tree.interaction.pulse.fade_time },
 					uInteractionPulseSoftness: { value: this.config.tree.interaction.pulse.softness },
-					uInteractionPulseThreshold: { value: this.config.tree.interaction.pulse.threshold },
+					uInteractionPulsePressureMin: { value: this.config.tree.interaction.pulse.pressure_range.min },
+					uInteractionPulsePressureMax: { value: this.config.tree.interaction.pulse.pressure_range.max },
 					uInteractionPulseSpreadEnabled: { value: 0 },
 					uInteractionPulseSpreadMap: { value: this._pulsePropagationField.texture },
 					uInteractionPulseSpreadMix: { value: this.config.tree.interaction.pulse.island.mix },
@@ -2229,7 +2409,8 @@ export default class Grass extends Group {
 				chunkSize: chunkWorld,
 				samplesPerChunk: this.config.tree.camera_tiles.density_map.samples_per_chunk,
 				maskKey: this._getPulseSpreadMaskKey(morphMesh.worldField, chunkWorld),
-				pulseThreshold: this.config.tree.interaction.pulse.threshold,
+				pulsePressureMin: this.config.tree.interaction.pulse.pressure_range.min,
+				pulsePressureMax: this.config.tree.interaction.pulse.pressure_range.max,
 				pulseTravelTime: this.config.tree.interaction.pulse.travel_time,
 				pulseSoftness: this.config.tree.interaction.pulse.softness,
 				seeds: this._interactionField.getPulseSeeds(),
@@ -2326,7 +2507,8 @@ export default class Grass extends Group {
 			this.green_mat.uniforms.uInteractionPulseTravelTime.value = this.config.tree.interaction.pulse.travel_time;
 			this.green_mat.uniforms.uInteractionPulseFadeTime.value = this.config.tree.interaction.pulse.fade_time;
 			this.green_mat.uniforms.uInteractionPulseSoftness.value = this.config.tree.interaction.pulse.softness;
-				this.green_mat.uniforms.uInteractionPulseThreshold.value = this.config.tree.interaction.pulse.threshold;
+					this.green_mat.uniforms.uInteractionPulsePressureMin.value = this.config.tree.interaction.pulse.pressure_range.min;
+					this.green_mat.uniforms.uInteractionPulsePressureMax.value = this.config.tree.interaction.pulse.pressure_range.max;
 				this.green_mat.uniforms.uInteractionPulseSpreadEnabled.value = pulseSpreadEnabled && this._pulsePropagationField.ready ? 1 : 0;
 				this.green_mat.uniforms.uInteractionPulseSpreadMap.value = this._pulsePropagationField.texture;
 				this.green_mat.uniforms.uInteractionPulseSpreadMix.value = pulseIsland.mix;

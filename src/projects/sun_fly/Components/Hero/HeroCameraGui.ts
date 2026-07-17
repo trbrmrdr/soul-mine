@@ -132,6 +132,7 @@ export function initHeroCameraGui({
     }).on("fold", () => {
         onCameraFold();
     });
+    const cameraEnabledBinding = cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
     addConfigEnableToggle({
         folder: cameraFolder,
         getEnabled: () => conf.enable === true,
@@ -139,10 +140,10 @@ export function initHeroCameraGui({
             conf.enable = enabled;
             onCameraChange();
         },
-        tooltip: "Hero camera",
+        tooltip: "Включает игровую камеру героя и её runtime-обновление",
+        sourceBinding: cameraEnabledBinding,
     });
 
-    cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
     const previewBinding = cameraFolder.addInput(conf.debug, "preview", { label: "debug_preview" }).on("change", onCameraChange);
     // Per-character пресеты: заполняют существующий конфиг (размерная база
     // подвеса) и сохраняются в character-scoped confCamera. "custom" — просто
@@ -288,7 +289,17 @@ export function initHeroCameraGui({
         title: "Orbit input",
         expanded: false,
     });
-    orbitInputFolder.addInput(conf.orbit_input, "enable", { label: "enable" }).on("change", onCameraChange);
+    const orbitInputEnabledBinding = orbitInputFolder.addInput(conf.orbit_input, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: orbitInputFolder,
+        getEnabled: () => conf.orbit_input.enable === true,
+        setEnabled: (enabled) => {
+            conf.orbit_input.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает сглаженную обработку orbit-input камеры",
+        sourceBinding: orbitInputEnabledBinding,
+    });
     orbitInputFolder.addInput(conf.orbit_input, "mode", {
         label: "mode",
         options: {
@@ -341,9 +352,20 @@ export function initHeroCameraGui({
         title: "Spring Rig",
         expanded: true,
     });
-    springRigFolder.addInput(conf.spring_rig, "enable", { label: "enable" }).on("change", () => {
+    const onSpringRigEnableChange = () => {
         syncLegacyVisibility();
         onCameraChange();
+    };
+    const springRigEnabledBinding = springRigFolder.addInput(conf.spring_rig, "enable", { label: "enable" }).on("change", onSpringRigEnableChange);
+    addConfigEnableToggle({
+        folder: springRigFolder,
+        getEnabled: () => conf.spring_rig.enable === true,
+        setEnabled: (enabled) => {
+            conf.spring_rig.enable = enabled;
+            onSpringRigEnableChange();
+        },
+        tooltip: "Включает bounded springs фокуса и позиции оператора",
+        sourceBinding: springRigEnabledBinding,
     });
     addConfigDescriptionList({
         folder: springRigFolder,
@@ -437,7 +459,17 @@ export function initHeroCameraGui({
         title: "Camera Lab",
         expanded: true,
     });
-    cameraLabFolder.addInput(conf.camera_lab, "enable", { label: "enable" }).on("change", onCameraChange);
+    const cameraLabEnabledBinding = cameraLabFolder.addInput(conf.camera_lab, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: cameraLabFolder,
+        getEnabled: () => conf.camera_lab.enable === true,
+        setEnabled: (enabled) => {
+            conf.camera_lab.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает экспериментальную композицию Camera Lab",
+        sourceBinding: cameraLabEnabledBinding,
+    });
     addLabeledSectionBlade({
         folder: cameraLabFolder,
         title: "Base",
@@ -474,7 +506,17 @@ export function initHeroCameraGui({
         title: "Rider Composition",
         expanded: false,
     });
-    riderFolder.addInput(conf.rider_anchor, "enable", { label: "enable" }).on("change", onCameraChange);
+    const riderEnabledBinding = riderFolder.addInput(conf.rider_anchor, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: riderFolder,
+        getEnabled: () => conf.rider_anchor.enable === true,
+        setEnabled: (enabled) => {
+            conf.rider_anchor.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает rider-композицию с Dead, Soft и Hard Zone",
+        sourceBinding: riderEnabledBinding,
+    });
     addLabeledSectionBlade({
         folder: riderFolder,
         title: "Dead Zone",
@@ -650,7 +692,17 @@ export function initHeroCameraGui({
         title: "Focus Rail",
         expanded: false,
     });
-    focusFolder.addInput(conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
+    const focusEnabledBinding = focusFolder.addInput(conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: focusFolder,
+        getEnabled: () => conf.focus.enable === true,
+        setEnabled: (enabled) => {
+            conf.focus.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает сглаженный Focus Rail камеры",
+        sourceBinding: focusEnabledBinding,
+    });
     addConfigResetButton({
         folder: focusFolder,
         target: conf.focus as unknown as Record<string, any>,
@@ -712,7 +764,17 @@ export function initHeroCameraGui({
         title: "Motion Rig",
         expanded: false,
     });
-    rigFolder.addInput(conf.vertical_rig, "enable", { label: "enable" }).on("change", onCameraChange);
+    const motionRigEnabledBinding = rigFolder.addInput(conf.vertical_rig, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: rigFolder,
+        getEnabled: () => conf.vertical_rig.enable === true,
+        setEnabled: (enabled) => {
+            conf.vertical_rig.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает реакцию камеры на подъём, падение и ride-движение",
+        sourceBinding: motionRigEnabledBinding,
+    });
     rigFolder.addInput(conf.vertical_rig, "strength", {
         label: "strength",
         min: 0,
@@ -853,7 +915,17 @@ export function initHeroCameraGui({
         title: "Collision",
         expanded: false
     });
-    cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
+    const collisionEnabledBinding = cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: cameraCollisionFolder,
+        getEnabled: () => conf.collision.enable === true,
+        setEnabled: (enabled) => {
+            conf.collision.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает spring-arm collision solver камеры",
+        sourceBinding: collisionEnabledBinding,
+    });
     cameraCollisionFolder.addInput(conf.collision, "strategy", {
         label: "strategy",
         options: {
@@ -895,9 +967,19 @@ export function initHeroCameraGui({
         title: "Actor Exclusion",
         expanded: false,
     });
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "enable", {
+    const actorExclusionEnabledBinding = actorExclusionFolder.addInput(conf.collision.actor_exclusion, "enable", {
         label: "enable",
     }).on("change", onCameraChange);
+    addConfigEnableToggle({
+        folder: actorExclusionFolder,
+        getEnabled: () => conf.collision.actor_exclusion.enable === true,
+        setEnabled: (enabled) => {
+            conf.collision.actor_exclusion.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Включает защитный объём, не позволяющий камере войти в модель героя",
+        sourceBinding: actorExclusionEnabledBinding,
+    });
     addLabeledSectionBlade({
         folder: actorExclusionFolder,
         title: "Bounds",

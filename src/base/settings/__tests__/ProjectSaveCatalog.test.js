@@ -23,13 +23,17 @@ const {
     getProjectSaveShortcutLabel,
     getStorageNamespaceOwner,
     normalizeProjectSaveSnapshot,
+    PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY,
+    PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY,
     prepareProjectSaveSnapshot,
     ProjectSaveTransactionError,
     replaceProjectSaveSnapshotTransaction,
 } = require("../ProjectSaveCatalog.ts");
+const projectSettingsManagerModule = require("../ProjectSettingsManager.ts");
 const {
     clearProjectSaveSelectionSession,
-} = require("../ProjectSettingsManager.ts");
+} = projectSettingsManagerModule;
+const ProjectSettingsManager = projectSettingsManagerModule.default;
 
 class MemoryStorage {
     constructor(entries = {}) {
@@ -57,6 +61,19 @@ function createContext(modules) {
     const context = (path) => modules[path];
     context.keys = () => Object.keys(modules);
     return context;
+}
+
+function installGlobalValue(name, value) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, {
+        configurable: true,
+        writable: true,
+        value,
+    });
+    return () => {
+        if (previous) Object.defineProperty(globalThis, name, previous);
+        else delete globalThis[name];
+    };
 }
 
 test("catalog natural-sort делает declared default первым и unwrap-ит module.default", () => {
@@ -169,6 +186,8 @@ test("portable snapshot фильтрует framework service keys", () => {
         __release_settings_revision__: "v3",
         __tweakpane_ui_state__: "layout",
         __tweakpane_pane_width__: "440",
+        [PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY]: "variant",
+        [PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY]: "local-slots",
         "character-bird-__tweakpane_ui_state__": "character-layout",
     }, { requireBase: true });
 
@@ -365,6 +384,282 @@ test("site cleanup удаляет все session selection keys и сохран�
     assert.equal(storage.getItem("dev-reload-mode"), "locked");
 });
 
+test("Project Save доступен только через live commit и не экспортирует reload API", () => {
+    const catalog = createProjectSaveCatalog({
+        context: createContext({
+            "./last.json": { base: "{\"slot\":1}", world: "{\"name\":\"last\"}" },
+            "./variant.03.json": { base: "{\"slot\":2}", world: "{\"name\":\"variant.03\"}" },
+            "./variant.json": { base: "{\"slot\":3}", world: "{\"name\":\"variant\"}" },
+        }),
+        directoryPath: "src/projects/sun_fly/saves",
+        defaultFile: "last.json",
+    });
+    const local = new MemoryStorage({
+        "Sun-Flay-base": "{\"slot\":1}",
+        "Sun-Flay-world": "{\"name\":\"working\"}",
+        "Sun-Flay-__tweakpane_ui_state__": "layout",
+    });
+    const session = new MemoryStorage();
+    let reloads = 0;
+    const restoreLocalStorage = installGlobalValue("localStorage", local);
+    const restoreSessionStorage = installGlobalValue("sessionStorage", session);
+    const restoreWindow = installGlobalValue("window", {
+        alert: () => {},
+        confirm: () => true,
+        location: { reload: () => { reloads += 1; } },
+    });
+    const host = {
+        label: "SunFly",
+        namespace: "Sun-Flay",
+        namespaces: ["Sun-Flay"],
+        getSaveCatalog: () => catalog,
+    };
+
+    try {
+        ProjectSettingsManager.markProjectSaveApplied(host, "last");
+        assert.equal(ProjectSettingsManager.loadProjectSave, undefined);
+        assert.equal(ProjectSettingsManager.commitLiveProjectSave(host, "variant.03", {
+            base: "{\"slot\":2}",
+            world: "{\"name\":\"variant.03\"}",
+        }), true);
+        assert.equal(local.getItem("Sun-Flay-base"), "{\"slot\":2}");
+        assert.equal(local.getItem("Sun-Flay-world"), "{\"name\":\"variant.03\"}");
+        assert.equal(local.getItem("Sun-Flay-__tweakpane_ui_state__"), "layout");
+        assert.equal(reloads, 0);
+        assert.equal(
+            session.getItem("__soulmine_project_save_selection__:Sun-Flay"),
+            "variant.03",
+        );
+        assert.equal(ProjectSettingsManager.getAppliedProjectSaveId(host), "variant.03");
+        assert.equal(
+            local.getItem(`Sun-Flay-${PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY}`),
+            "variant.03",
+        );
+        session.removeItem("__soulmine_project_save_selection__:Sun-Flay");
+        assert.equal(
+            ProjectSettingsManager.getAppliedProjectSaveId(host),
+            "variant.03",
+            "новая вкладка восстанавливает active slot из persistent service-state",
+        );
+    } finally {
+        restoreWindow();
+        restoreSessionStorage();
+        restoreLocalStorage();
+    }
+});
+
+test("каждый physical save хранит независимую локальную рабочую копию", () => {
+    const catalog = createProjectSaveCatalog({
+        context: createContext({
+            "./last.json": {
+                base: "{\"slot\":1}",
+                world: "{\"name\":\"last\"}",
+                addedLater: "{\"enabled\":true}",
+            },
+            "./variant.json": {
+                base: "{\"slot\":2}",
+                world: "{\"name\":\"variant\"}",
+            },
+        }),
+        directoryPath: "src/example/saves",
+        defaultFile: "last.json",
+    });
+    const local = new MemoryStorage({
+        "App-base": "{\"slot\":1}",
+        "App-world": "{\"name\":\"last-local\"}",
+        "App-addedLater": "{\"enabled\":true}",
+    });
+    const session = new MemoryStorage();
+    const restoreLocalStorage = installGlobalValue("localStorage", local);
+    const restoreSessionStorage = installGlobalValue("sessionStorage", session);
+    const host = {
+        label: "App",
+        namespace: "App",
+        namespaces: ["App"],
+        getSaveCatalog: () => catalog,
+    };
+
+    try {
+        ProjectSettingsManager.markProjectSaveApplied(host, "last");
+        assert.equal(ProjectSettingsManager.captureAppliedProjectSaveWorkingCopy(host), true);
+        assert.equal(
+            ProjectSettingsManager.getProjectSaveSnapshot(host, "last").world,
+            "{\"name\":\"last-local\"}",
+        );
+        assert.deepEqual(ProjectSettingsManager.getProjectSaveSlotStates(host), [
+            { saveId: "last", hasLocalChanges: true },
+            { saveId: "variant", hasLocalChanges: false },
+        ]);
+
+        const variant = ProjectSettingsManager.getProjectSaveSnapshot(host, "variant");
+        ProjectSettingsManager.commitLiveProjectSave(host, "variant", variant);
+        assert.deepEqual(ProjectSettingsManager.getProjectSaveSlotStates(host), [
+            { saveId: "last", hasLocalChanges: true },
+            { saveId: "variant", hasLocalChanges: false },
+        ]);
+
+        local.setItem("App-world", "{\"name\":\"variant-local\"}");
+        ProjectSettingsManager.notifyProjectSaveStorageMutation(host);
+        assert.deepEqual(ProjectSettingsManager.getProjectSaveSlotStates(host), [
+            { saveId: "last", hasLocalChanges: true },
+            { saveId: "variant", hasLocalChanges: true },
+        ]);
+        ProjectSettingsManager.captureAppliedProjectSaveWorkingCopy(host);
+        assert.equal(
+            ProjectSettingsManager.getProjectSaveSnapshot(host, "variant").world,
+            "{\"name\":\"variant-local\"}",
+        );
+        assert.equal(
+            ProjectSettingsManager.getProjectSaveSnapshot(host, "last").world,
+            "{\"name\":\"last-local\"}",
+        );
+
+        const last = ProjectSettingsManager.getProjectSaveSnapshot(host, "last");
+        ProjectSettingsManager.commitLiveProjectSave(host, "last", last);
+        assert.equal(local.getItem("App-world"), "{\"name\":\"last-local\"}");
+        assert.equal(local.getItem("App-addedLater"), "{\"enabled\":true}");
+        assert.equal(ProjectSettingsManager.getAppliedProjectSaveId(host), "last");
+        const portable = createPortableProjectSaveSnapshot(local, "App", ["App"]);
+        assert.equal(portable[PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY], undefined);
+        assert.equal(portable[PROJECT_SAVE_ACTIVE_SLOT_STORAGE_KEY], undefined);
+    } finally {
+        restoreSessionStorage();
+        restoreLocalStorage();
+    }
+});
+
+test("working copy мягко дополняет обновлённый file baseline", () => {
+    const catalog = createProjectSaveCatalog({
+        context: createContext({
+            "./last.json": {
+                base: "{\"slot\":1}",
+                world: "{\"name\":\"file\"}",
+                newOwner: "{\"enabled\":true}",
+            },
+        }),
+        directoryPath: "src/example/saves",
+        defaultFile: "last.json",
+    });
+    const slots = JSON.stringify({
+        version: 1,
+        slots: {
+            last: {
+                snapshot: {
+                    base: "{\"slot\":1}",
+                    world: "{\"name\":\"local\"}",
+                },
+                hasLocalChanges: true,
+            },
+        },
+    });
+    const local = new MemoryStorage({
+        [`App-${PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY}`]: slots,
+    });
+    const session = new MemoryStorage({
+        "__soulmine_project_save_selection__:App": "last",
+    });
+    const restoreLocalStorage = installGlobalValue("localStorage", local);
+    const restoreSessionStorage = installGlobalValue("sessionStorage", session);
+    const host = {
+        label: "App",
+        namespace: "App",
+        namespaces: ["App"],
+        getSaveCatalog: () => catalog,
+    };
+
+    try {
+        const effective = ProjectSettingsManager.getProjectSaveSnapshot(host, "last");
+        assert.deepEqual({ ...effective }, {
+            base: "{\"slot\":1}",
+            newOwner: "{\"enabled\":true}",
+            world: "{\"name\":\"local\"}",
+        });
+    } finally {
+        restoreSessionStorage();
+        restoreLocalStorage();
+    }
+});
+
+test("ошибка записи working slot откатывает live snapshot и не меняет selection", () => {
+    const catalog = createProjectSaveCatalog({
+        context: createContext({
+            "./last.json": { base: "{\"slot\":1}" },
+            "./variant.json": { base: "{\"slot\":2}" },
+        }),
+        directoryPath: "src/example/saves",
+        defaultFile: "last.json",
+    });
+    const local = new MemoryStorage({ "App-base": "{\"slot\":1}" });
+    const session = new MemoryStorage({
+        "__soulmine_project_save_selection__:App": "last",
+    });
+    local.failOnSet = `App-${PROJECT_SAVE_WORKING_SLOTS_STORAGE_KEY}`;
+    const restoreLocalStorage = installGlobalValue("localStorage", local);
+    const restoreSessionStorage = installGlobalValue("sessionStorage", session);
+    const host = {
+        label: "App",
+        namespace: "App",
+        namespaces: ["App"],
+        getSaveCatalog: () => catalog,
+    };
+
+    try {
+        assert.throws(() => ProjectSettingsManager.commitLiveProjectSave(
+            host,
+            "variant",
+            { base: "{\"slot\":2}" },
+        ), /quota probe/);
+        assert.equal(local.getItem("App-base"), "{\"slot\":1}");
+        assert.equal(ProjectSettingsManager.getAppliedProjectSaveId(host), "last");
+    } finally {
+        restoreSessionStorage();
+        restoreLocalStorage();
+    }
+});
+
+test("slot subscribers получают initial и последующие dirty-состояния без polling", () => {
+    const catalog = createProjectSaveCatalog({
+        context: createContext({
+            "./last.json": { base: "{\"slot\":1}" },
+        }),
+        directoryPath: "src/example/saves",
+        defaultFile: "last.json",
+    });
+    const local = new MemoryStorage({ "App-base": "{\"slot\":1}" });
+    const session = new MemoryStorage();
+    const restoreLocalStorage = installGlobalValue("localStorage", local);
+    const restoreSessionStorage = installGlobalValue("sessionStorage", session);
+    const host = {
+        label: "App",
+        namespace: "App",
+        namespaces: ["App"],
+        getSaveCatalog: () => catalog,
+    };
+    const events = [];
+
+    try {
+        ProjectSettingsManager.markProjectSaveApplied(host, "last");
+        const unsubscribe = ProjectSettingsManager.subscribeProjectSaveSlotStates(
+            host,
+            (states) => events.push(states.map((state) => ({ ...state }))),
+        );
+        ProjectSettingsManager.captureAppliedProjectSaveWorkingCopy(host, { assumeClean: true });
+        local.setItem("App-base", "{\"slot\":99}");
+        ProjectSettingsManager.notifyProjectSaveStorageMutation(host);
+        unsubscribe();
+        ProjectSettingsManager.notifyProjectSaveStorageMutation(host);
+
+        assert.deepEqual(events, [
+            [{ saveId: "last", hasLocalChanges: false }],
+            [{ saveId: "last", hasLocalChanges: false }],
+            [{ saveId: "last", hasLocalChanges: true }],
+        ]);
+    } finally {
+        restoreSessionStorage();
+        restoreLocalStorage();
+    }
+});
+
 test("portable storage snapshot не захватывает child target и service", () => {
     const storage = new MemoryStorage({
         "App-base": "{}",
@@ -383,7 +678,7 @@ test("portable storage snapshot не захватывает child target и serv
     });
 });
 
-test("SunFly active top-level catalog содержит только last и variant", () => {
+test("SunFly active top-level catalog содержит три текущих slot в default-first порядке", () => {
     const savesDirectory = require("node:path").resolve(
         __dirname,
         "../../../projects/sun_fly/saves",
@@ -392,5 +687,19 @@ test("SunFly active top-level catalog содержит только last и vari
     const activeFiles = fs.readdirSync(savesDirectory)
         .filter((fileName) => activePattern.test(fileName))
         .sort();
-    assert.deepEqual(activeFiles, ["last.json", "variant.json"]);
+    assert.deepEqual(activeFiles, ["last.json", "variant.03.json", "variant.json"]);
+
+    const catalog = createProjectSaveCatalog({
+        context: createContext(Object.fromEntries(activeFiles.map((fileName) => [
+            `./${fileName}`,
+            { base: "{}" },
+        ]))),
+        directoryPath: "src/projects/sun_fly/saves",
+        defaultFile: "last.json",
+    });
+    assert.deepEqual(
+        catalog.entries.map((entry) => entry.fileName),
+        ["last.json", "variant.03.json", "variant.json"],
+    );
+    assert.equal(getNextProjectSaveFileName(catalog), "variant.v04.json");
 });

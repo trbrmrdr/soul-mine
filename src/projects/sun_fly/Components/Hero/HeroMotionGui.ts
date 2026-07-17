@@ -21,6 +21,8 @@ import {
     HERO_FIELD_ARCADE_SURFACE_INFO,
     HERO_FIELD_ARCADE_SURFACE_MONITORS,
     HERO_FIELD_BODY_LEGACY_INFO,
+    HERO_FIELD_COLLIDER_INFO,
+    HERO_FIELD_GRAVITY_INFO,
     HERO_FIELD_INFO,
     HERO_FIELD_MONITORS,
     HERO_FIELD_NEAR_FIELD_LEGACY_INFO,
@@ -59,8 +61,6 @@ import {
     HERO_MOTION_GUI,
     HERO_POSE_BANK_ACTIVATION_INFO,
     HERO_POSE_BANK_ACTIVATION_MONITORS,
-    HERO_POSE_FORWARD_INFO,
-    HERO_POSE_FORWARD_MONITORS,
     HERO_POSE_HEADING_BANK_INFO,
     HERO_POSE_HEADING_MODE_CONTROL,
     HERO_POSE_HEADING_BANK_MONITORS,
@@ -132,6 +132,7 @@ export type HeroMotionGuiHandles = {
     interactionOffsetBinding: { disabled: boolean };
     bodyFolder: FolderApi;
     nearFieldFolder: FolderApi;
+    colliderFolder: FolderApi;
     legacyMoveFolder: FolderApi;
     arcadeFlowFolder: FolderApi;
     speedFolder: FolderApi;
@@ -211,13 +212,11 @@ export function initHeroMotionGui({
         };
     });
     const terrainApproachDebugLegend = HERO_TERRAIN_APPROACH_DEBUG_LEGEND.map((item): DebugLegendItem => {
-        const channelKey = item.id === "free_path"
-            ? "free_path"
-            : item.id === "surface"
-                ? "surface"
-                : item.id === "radius"
-                    ? "radius"
-                    : "planned_path";
+        const channelKey: keyof HeroMotionConfig["debug"]["motion_terrain_approach_channels"] =
+            item.id === "free_path" || item.id === "surface" || item.id === "clearance"
+                || item.id === "radius" || item.id === "timing"
+                ? item.id
+                : "planned_path";
         return {
             ...item,
             channel: {
@@ -612,7 +611,7 @@ export function initHeroMotionGui({
         model: conf.motion.glide.terrain_approach as unknown as Record<string, any>,
         key: "enable",
         onChange,
-        tooltip: "Terrain Approach",
+        tooltip: "Включает подготовку траектории Hero к приближению поверхности",
     });
     addConfigDebugToggle({
         folder: terrainApproachFolder,
@@ -752,11 +751,11 @@ export function initHeroMotionGui({
     fieldFolder.addInput(conf.field, "controller", {
         label: "response",
         options: {
+            "Collider only": "COLLIDER_ONLY",
             "Surface arcade": "ARCADE_FLOW",
             "Near field legacy": "NEAR_FIELD",
         },
     }).on("change", onChange);
-    fieldFolder.addInput(conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     fieldFolder.addInput(conf.field, "field_h", { label: "field_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
     fieldFolder.addInput(conf.field, "field_curve_mode", {
         label: "field_mode",
@@ -788,7 +787,6 @@ export function initHeroMotionGui({
             const defaults = createHeroMotionDefaultConfig().field;
             return {
                 controller: defaults.controller,
-                gravity: defaults.gravity,
                 field_h: defaults.field_h,
                 field_curve_mode: defaults.field_curve_mode,
                 field_curve: defaults.field_curve,
@@ -796,6 +794,41 @@ export function initHeroMotionGui({
             };
         },
         "Reset Core field",
+    );
+
+    const gravityFolder = fieldRootFolder.addFolder({
+        title: "World Physics",
+        expanded: false,
+    });
+    addConfigEnableBinding({
+        folder: gravityFolder,
+        model: conf.field as unknown as Record<string, any>,
+        key: "world_physics_enabled",
+        onChange,
+        tooltip: "Включает гравитацию и пассивную вертикальную физику мира",
+    });
+    gravityFolder.addInput(conf.field, "gravity", {
+        label: "gravity",
+        min: 0,
+        max: 30,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: gravityFolder,
+        expanded: false,
+        items: HERO_FIELD_GRAVITY_INFO,
+    });
+    addReset(
+        gravityFolder,
+        conf.field as unknown as Record<string, any>,
+        () => {
+            const defaults = createHeroMotionDefaultConfig().field;
+            return {
+                world_physics_enabled: defaults.world_physics_enabled,
+                gravity: defaults.gravity,
+            };
+        },
+        "Reset World Physics",
     );
 
     const nearFieldFolder = fieldRootFolder.addFolder({
@@ -832,6 +865,54 @@ export function initHeroMotionGui({
         "Reset Near response legacy",
     );
 
+    const colliderFolder = fieldRootFolder.addFolder({
+        title: "Collider",
+        expanded: true,
+    });
+    colliderFolder.addInput(conf.field.arcade.surface, "boundary_k", {
+        label: "boundary_k",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    colliderFolder.addInput(conf.field.arcade.surface, "soft_depth", {
+        label: "soft_depth",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    }).on("change", onChange);
+    colliderFolder.addInput(conf.field.arcade.surface, "pass_through_k", {
+        label: "pass_through",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    colliderFolder.addInput(conf.field.arcade.surface, "rest_speed", {
+        label: "rest_speed",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: colliderFolder,
+        expanded: false,
+        items: HERO_FIELD_COLLIDER_INFO,
+    });
+    addReset(
+        colliderFolder,
+        conf.field.arcade.surface as unknown as Record<string, any>,
+        () => {
+            const defaults = createHeroMotionDefaultConfig().field.arcade.surface;
+            return {
+                boundary_k: defaults.boundary_k,
+                soft_depth: defaults.soft_depth,
+                pass_through_k: defaults.pass_through_k,
+                rest_speed: defaults.rest_speed,
+            };
+        },
+        "Reset Collider",
+    );
+
     const arcadeFlowFolder = fieldRootFolder.addFolder({
         title: "Surface arcade response",
         expanded: true,
@@ -839,6 +920,13 @@ export function initHeroMotionGui({
     const arcadeCaptureFolder = arcadeFlowFolder.addFolder({
         title: "Capture",
         expanded: true,
+    });
+    addConfigEnableBinding({
+        folder: arcadeCaptureFolder,
+        model: conf.field.arcade.capture as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает захват Surface Arcade; Collider остаётся активным",
     });
     arcadeCaptureFolder.addInput(conf.field.arcade.capture, "enter_speed", { label: "enter_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
     arcadeCaptureFolder.addInput(conf.field.arcade.capture, "full_speed", { label: "full_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
@@ -866,7 +954,13 @@ export function initHeroMotionGui({
         title: "Layer hold",
         expanded: true,
     });
-    arcadeLayerFolder.addInput(conf.field.arcade.layer, "capture_layer", { label: "capture_layer" }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: arcadeLayerFolder,
+        model: conf.field.arcade.layer as unknown as Record<string, any>,
+        key: "capture_layer",
+        onChange,
+        tooltip: "Включает удержание runtime-слоя после захвата",
+    });
     addSection(arcadeLayerFolder, "Hold response");
     arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
     arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_t", { label: "hold_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
@@ -892,18 +986,20 @@ export function initHeroMotionGui({
         title: "Surface follow",
         expanded: true,
     });
+    addConfigEnableBinding({
+        folder: arcadeSurfaceFolder,
+        model: conf.field.arcade.surface as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает follow, slope и damping; Collider остаётся активным",
+    });
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_k", { label: "follow_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_t", { label: "follow_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_acc_max", { label: "follow_acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     addSection(arcadeSurfaceFolder, "Slope");
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
-    addSection(arcadeSurfaceFolder, "Boundary");
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "boundary_k", { label: "boundary_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "pass_through_k", { label: "pass_through", min: 0, max: 1, step: 0.001 }).on("change", onChange);
     addSection(arcadeSurfaceFolder, "Flow damping");
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 }).on("change", onChange);
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "rest_speed", { label: "rest_speed", min: 0, max: 1, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
         folder: arcadeSurfaceFolder,
         expanded: false,
@@ -914,7 +1010,17 @@ export function initHeroMotionGui({
     addReset(
         arcadeSurfaceFolder,
         conf.field.arcade.surface as unknown as Record<string, any>,
-        () => createHeroMotionDefaultConfig().field.arcade.surface as unknown as Record<string, any>,
+        () => {
+            const defaults = createHeroMotionDefaultConfig().field.arcade.surface;
+            return {
+                enabled: defaults.enabled,
+                follow_k: defaults.follow_k,
+                follow_t: defaults.follow_t,
+                follow_acc_max: defaults.follow_acc_max,
+                slope_k: defaults.slope_k,
+                flow_drag_k: defaults.flow_drag_k,
+            };
+        },
         "Reset Surface follow",
     );
 
@@ -1007,7 +1113,15 @@ export function initHeroMotionGui({
         labelCurve: "jump_2_curve4",
         onChange,
     }));
-    airLiftFolder.addInput(conf.jump, "air_lift_enable", { label: "enable" }).on("change", onChange);
+    const airLiftEnabledBinding = airLiftFolder.addInput(conf.jump, "air_lift_enable", { label: "enable" }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: airLiftFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        key: "air_lift_enable",
+        onChange,
+        tooltip: "Включает удерживаемый подъём после воздушного прыжка",
+        sourceBinding: airLiftEnabledBinding,
+    });
     airLiftFolder.addInput(conf.jump, "air_lift_speed", { label: "speed", min: 0, max: 8, step: 0.001 }).on("change", onChange);
     airLiftFolder.addInput(conf.jump, "air_lift_t", { label: "acc_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
     motionCurveControls.push(addCustomBezierControl({
@@ -1241,6 +1355,7 @@ export function initHeroMotionGui({
         interactionOffsetBinding,
         bodyFolder,
         nearFieldFolder,
+        colliderFolder,
         legacyMoveFolder: moveFolder,
         arcadeFlowFolder,
         speedFolder,
@@ -1277,7 +1392,6 @@ function initProceduralPoseGUI(
         expanded: false,
     });
     const horizontalPose = conf.animation.horizontal_pose;
-    const forwardPose = conf.animation.forward_pose;
     const reverseBrake = conf.animation.reverse_brake;
     const verticalPose = conf.animation.vertical_pose;
     const yzPose = conf.animation.yz_pose;
@@ -1368,15 +1482,16 @@ function initProceduralPoseGUI(
         title: "Heading & Bank",
         expanded: true,
     });
-    horizontalFolder.addInput(horizontalPose, "enabled", {
-        label: "enabled",
-    }).on("change", onChange);
+		const horizontalEnabledBinding = horizontalFolder.addInput(horizontalPose, "enabled", {
+			label: "enabled",
+		}).on("change", onChange);
     addConfigEnableBinding({
         folder: horizontalFolder,
         model: horizontalPose as unknown as Record<string, any>,
         key: "enabled",
         onChange,
-        tooltip: "Heading and bank visual pose",
+			tooltip: "Включает визуальные yaw и bank реакции модели на направление движения",
+			sourceBinding: horizontalEnabledBinding,
     });
     const headingModeBinding = horizontalFolder.addInput(horizontalPose, "heading_mode", {
         label: HERO_POSE_HEADING_MODE_CONTROL.label,
@@ -1476,77 +1591,6 @@ function initProceduralPoseGUI(
         "Reset Heading & Bank",
     );
 
-    const forwardFolder = poseFolder.addFolder({
-        title: "Forward",
-        expanded: true,
-    });
-    forwardFolder.addInput(forwardPose, "enabled", {
-        label: "enabled",
-    }).on("change", onChange);
-    addConfigEnableBinding({
-        folder: forwardFolder,
-        model: forwardPose as unknown as Record<string, any>,
-        key: "enabled",
-        onChange,
-        tooltip: "Forward speed visual pose",
-    });
-    addSection(forwardFolder, "Speed mapping");
-    forwardFolder.addInput(forwardPose, "speed_range", {
-        label: "speed_range",
-        min: 0,
-        max: 12,
-        step: 0.001,
-    }).on("change", onChange);
-    controls.push(addCustomBezierControl({
-        folder: forwardFolder,
-        model: forwardPose as unknown as Record<string, any>,
-        curveKey: "curve",
-        presetKey: "curve_preset",
-        labelPreset: "curve",
-        labelCurve: "curve4",
-        onChange,
-    }));
-    addSection(forwardFolder, "Visual response");
-    forwardFolder.addInput(forwardPose, "forward_offset", {
-        label: "forward_offset",
-        min: -2,
-        max: 2,
-        step: 0.001,
-    }).on("change", onChange);
-    forwardFolder.addInput(forwardPose, "pitch", {
-        label: "pitch",
-        min: -1.2,
-        max: 1.2,
-        step: 0.001,
-    }).on("change", onChange);
-    addSection(forwardFolder, "Response timing");
-    forwardFolder.addInput(forwardPose, "in_t", {
-        label: "in_t",
-        min: 0.001,
-        max: 3,
-        step: 0.001,
-    }).on("change", onChange);
-    forwardFolder.addInput(forwardPose, "out_t", {
-        label: "out_t",
-        min: 0.001,
-        max: 3,
-        step: 0.001,
-    }).on("change", onChange);
-    addConfigDescriptionList({
-        folder: forwardFolder,
-        expanded: false,
-        model: animationRuntime,
-        monitors: HERO_POSE_FORWARD_MONITORS,
-        items: HERO_POSE_FORWARD_INFO,
-        lazyMonitors: true,
-    });
-    addReset(
-        forwardFolder,
-        forwardPose as unknown as Record<string, any>,
-        () => createHeroMotionDefaultConfig().animation.forward_pose as unknown as Record<string, any>,
-        "Reset Forward",
-    );
-
     const reverseFolder = poseFolder.addFolder({
         title: "Reverse Brake Pose",
         expanded: false,
@@ -1556,7 +1600,7 @@ function initProceduralPoseGUI(
         model: reverseBrake as unknown as Record<string, any>,
         key: "enable",
         onChange,
-        tooltip: "Reverse brake pose",
+        tooltip: "Включает позу торможения модели при движении назад",
     });
     reverseFolder.addInput(reverseBrake, "angle", {
         label: "angle",
@@ -1594,15 +1638,16 @@ function initProceduralPoseGUI(
         title: "Vertical speed → Pitch",
         expanded: true,
     });
-    verticalFolder.addInput(verticalPose, "enabled", {
-        label: "enabled",
-    }).on("change", onChange);
+		const verticalEnabledBinding = verticalFolder.addInput(verticalPose, "enabled", {
+			label: "enabled",
+		}).on("change", onChange);
     addConfigEnableBinding({
         folder: verticalFolder,
         model: verticalPose as unknown as Record<string, any>,
         key: "enabled",
         onChange,
-        tooltip: "Vertical speed to pitch visual pose",
+			tooltip: "Включает визуальный pitch модели от resolved вертикальной скорости",
+			sourceBinding: verticalEnabledBinding,
     });
     addSection(verticalFolder, "Pitch limits");
     verticalFolder.addInput(verticalPose, "x_up", {
@@ -1694,7 +1739,6 @@ function initProceduralPoseGUI(
                 z_turn_curve: defaults.z_turn_curve,
                 z_turn_curve_preset: defaults.z_turn_curve_preset,
                 horizontal_pose: defaults.horizontal_pose,
-                forward_pose: defaults.forward_pose,
                 reverse_brake: defaults.reverse_brake,
                 vertical_pose: defaults.vertical_pose,
             };
@@ -1713,16 +1757,25 @@ function initProceduralPoseGUI(
 }
 
 function initWorldModeGUI(folder: FolderApi, conf: HeroMotionConfig, onChange: () => void) {
-folder.addInput(conf.move, "world_motion", {
-    label: "world_mode",
-    options: {
-        WORLD_SCROLL: "WORLD_SCROLL",
-        HERO_MOVE: "HERO_MOVE",
-    },
-}).on("change", onChange);
-addConfigDescriptionList({
-    folder,
-    expanded: false,
-    items: HERO_MOTION_WORLD_MODE_INFO,
-});
+    folder.addInput(conf.move, "world_motion", {
+        label: "world_mode",
+        options: {
+            WORLD_SCROLL: "WORLD_SCROLL",
+            HERO_MOVE: "HERO_MOVE",
+        },
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder,
+        expanded: false,
+        items: HERO_MOTION_WORLD_MODE_INFO,
+    });
+    addConfigResetButton({
+        folder,
+        target: conf.move as unknown as Record<string, any>,
+        getDefaults: () => ({
+            world_motion: createHeroMotionDefaultConfig().move.world_motion,
+        }),
+        tooltip: "Reset Travel Mode to default",
+        onReset: onChange,
+    });
 }

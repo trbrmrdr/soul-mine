@@ -56,10 +56,12 @@ export const HERO_GLIDE_DEBUG_LEGEND: DebugLegendItem[] = [
 export const HERO_TERRAIN_APPROACH_DEBUG_LEGEND: DebugLegendItem[] = [
     line("free_path", "Free path", "Прогноз без автопланирования: куда приведут текущая скорость, гравитация и Dive.", HERO_DEBUG_COLORS.terrainApproachFree),
     line("planned_path", "Planned path", "Траектория после поворота собственного вектора скорости без изменения его длины.", HERO_DEBUG_COLORS.terrainApproachPlanned),
-    line("surface", "Surface", "Профиль поверхности и безопасная линия clearance вдоль прогноза.", HERO_DEBUG_COLORS.terrainApproachSurface),
+    line("surface", "Surface", "Фактический профиль поверхности вдоль прогноза.", HERO_DEBUG_COLORS.terrainApproachSurface),
+    line("clearance", "Clearance", "Безопасная линия над поверхностью, относительно которой ищется конфликт.", HERO_DEBUG_COLORS.terrainApproachClearance),
     point("conflict", "Conflict", "Первое пересечение свободной траектории с clearance-линией.", HERO_DEBUG_COLORS.terrainApproachConflict),
     point("pull_start", "Pull start", "Расчётная точка начала автоматического вывода из пике.", HERO_DEBUG_COLORS.terrainApproachPullStart),
     line("radius", "Turn radius", "Реальный радиус поворота скорости: speed² / curve_strength.", HERO_DEBUG_COLORS.terrainApproachRadius),
+    point("timing", "Time marks", "Точки прогноза с шагом 0.25 секунды; четыре точки соответствуют одной секунде.", HERO_DEBUG_COLORS.terrainApproachTiming),
 ];
 
 export const HERO_JUMP_DEBUG_LEGEND: DebugLegendItem[] = [

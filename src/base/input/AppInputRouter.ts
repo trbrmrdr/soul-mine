@@ -106,6 +106,7 @@ function clampActionValue(value: number) {
 export class AppInputRouter {
     private readonly _sources = new Map<AppInputSourceId, InputSourceState>();
     private readonly _actions = new Map<AppInputActionId, AppInputActionState>();
+    private readonly _resetListeners = new Set<() => void>();
     private readonly _snapshot: AppInputSnapshot;
     private _disposed = false;
 
@@ -199,12 +200,20 @@ export class AppInputRouter {
         this._sources.forEach((source) => this._resetSource(source));
         this._neutralizeSnapshot();
         this._resolveActions();
+        this._resetListeners.forEach((listener) => listener());
+    }
+
+    subscribeReset(listener: () => void) {
+        if (this._disposed) return () => {};
+        this._resetListeners.add(listener);
+        return () => this._resetListeners.delete(listener);
     }
 
     dispose() {
         if (this._disposed) return;
         this.resetAll();
         this._disposed = true;
+        this._resetListeners.clear();
         this._sources.clear();
     }
 

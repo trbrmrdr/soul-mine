@@ -1,5 +1,6 @@
 export const FIELD_DEBUG_COLORS = {
     chunkBounds: "#2fd0ff",
+    subChunkBounds: "#7dd3fc",
     focusBounds: "#ffffff",
     surfaceUp: "#5be7ff",
     surfaceCenter: "#fff3b0",
