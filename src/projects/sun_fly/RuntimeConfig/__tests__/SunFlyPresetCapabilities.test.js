@@ -48,7 +48,7 @@ const {
 const {
     overlayDefinedProjectSaveConfig,
 } = require("../SunFlyProjectSaveOverlay.ts");
-const last = require("../../saves/last.json");
+const last = require("../../saves/v01.json");
 const variant03 = require("../../saves/variant.03.json");
 const variant = require("../../saves/variant.json");
 

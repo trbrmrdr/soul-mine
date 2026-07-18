@@ -5,6 +5,7 @@ import {
     NumberSliderRange,
     TweakpaneNumberIncrementEditor,
 } from "./TweakpaneNumberIncrementEditor";
+import TweakpaneFolderClipboard from "./TweakpaneFolderClipboard";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -75,11 +76,13 @@ export default class TweakpaneStateManager {
     private readonly patchedContainers = new WeakSet<object>();
     private readonly patchedTabs = new WeakSet<object>();
     private readonly patchedDisposables = new WeakSet<object>();
+    private readonly disposeCallbacks = new WeakMap<object, Set<() => void>>();
     private readonly rootPath: string;
     private readonly seenFolders = new Set<string>();
     private readonly seenNumberInputs = new Set<string>();
     private readonly seenTabs = new Set<string>();
     private readonly numberIncrementEditor: TweakpaneNumberIncrementEditor;
+    private readonly folderClipboard: TweakpaneFolderClipboard;
     private paneResizeCleanup: (() => void) | null = null;
     private endedSession = false;
     private persistTimer: number | null = null;
@@ -102,6 +105,8 @@ export default class TweakpaneStateManager {
             path: this.rootPath,
         });
         this.numberIncrementEditor = new TweakpaneNumberIncrementEditor(pane);
+        this.folderClipboard = new TweakpaneFolderClipboard(config.namespace);
+        this.folderClipboard.registerRoot(pane, this.rootPath);
 
         this.patchContainer(pane);
         this.patchDisposable(pane);
@@ -118,6 +123,7 @@ export default class TweakpaneStateManager {
     dispose() {
         window.removeEventListener("beforeunload", this.endSession);
         window.removeEventListener("pagehide", this.endSession);
+        this.folderClipboard.dispose();
         this.numberIncrementEditor.dispose();
         this.paneResizeCleanup?.();
         this.paneResizeCleanup = null;
@@ -277,9 +283,10 @@ export default class TweakpaneStateManager {
             const folderParams = params ?? { title: "" };
             const localKey = this.makeFolderKey(folderParams.title);
             const path = this.makeChildPath(container, localKey);
+            const parentPath = this.meta.get(container)?.path ?? this.rootPath;
             const folder = originalAddFolder(folderParams);
 
-            this.registerFolder(folder, path);
+            this.registerFolder(folder, path, parentPath);
             return folder;
         }) as typeof container.addFolder;
 
@@ -288,23 +295,25 @@ export default class TweakpaneStateManager {
             const tabParams = params ?? { pages: [] };
             const localKey = this.makeTabKey(tabParams.pages);
             const path = this.makeChildPath(container, localKey);
+            const parentPath = this.meta.get(container)?.path ?? this.rootPath;
             const tab = originalAddTab(tabParams);
 
-            this.registerTab(tab, path, tabParams.pages ?? []);
+            this.registerTab(tab, path, parentPath, tabParams.pages ?? []);
             return tab;
         }) as typeof container.addTab;
 
         const originalAddInput = container.addInput.bind(container);
         container.addInput = ((model: Record<string, any>, key: string, params?: Record<string, any>) => {
-            if (!isEditableScalarNumber(model, key, params)) {
-                return originalAddInput(model, key as any, params as any);
-            }
-
             const localKey = this.makeInputKey(key);
             const path = this.makeChildPath(container, localKey);
+            const parentPath = this.meta.get(container)?.path ?? this.rootPath;
             const input = originalAddInput(model, key as any, params as any);
             this.meta.set(input, { localKey, path });
-            this.registerNumberInput(input, model, key, params, path);
+            this.folderClipboard.registerInput(input, model, key, path, parentPath);
+            this.addDisposeCallback(input, () => this.folderClipboard.unregister(path));
+            if (isEditableScalarNumber(model, key, params)) {
+                this.registerNumberInput(input, model, key, params, path);
+            }
             return input;
         }) as typeof container.addInput;
     }
@@ -318,14 +327,17 @@ export default class TweakpaneStateManager {
             const page = originalAddPage(params);
             const pagePath = this.makePagePath(path, params?.title ?? page.title, tab.pages, page);
 
-            this.registerPage(page, pagePath);
+            this.registerPage(page, pagePath, path);
             this.writeTabState(path, tab);
             return page;
         }) as typeof tab.addPage;
 
         const originalRemovePage = tab.removePage.bind(tab);
         tab.removePage = ((index) => {
+            const page = tab.pages[index];
+            const pagePath = page ? this.meta.get(page)?.path : null;
             originalRemovePage(index);
+            if (pagePath) this.folderClipboard.unregister(pagePath);
             this.writeTabState(path, tab);
         }) as typeof tab.removePage;
     }
@@ -337,18 +349,32 @@ export default class TweakpaneStateManager {
         const originalDispose = target.dispose.bind(target);
         target.dispose = (() => {
             originalDispose();
+            const callbacks = this.disposeCallbacks.get(target);
+            callbacks?.forEach((callback) => callback());
+            callbacks?.clear();
             this.schedulePersist();
         }) as typeof target.dispose;
     }
 
-    private registerFolder(folder: FolderApi, path: string) {
+    private addDisposeCallback(target: { dispose: () => void }, callback: () => void) {
+        this.patchDisposable(target);
+        let callbacks = this.disposeCallbacks.get(target);
+        if (!callbacks) {
+            callbacks = new Set();
+            this.disposeCallbacks.set(target, callbacks);
+        }
+        callbacks.add(callback);
+    }
+
+    private registerFolder(folder: FolderApi, path: string, parentPath: string) {
         this.meta.set(folder, {
             localKey: this.lastPathPart(path),
             path,
         });
 
         this.patchContainer(folder);
-        this.patchDisposable(folder);
+        this.folderClipboard.registerFolder(folder, path, parentPath);
+        this.addDisposeCallback(folder, () => this.folderClipboard.unregister(path));
 
         const saved = this.state.folders[path];
         if (saved) {
@@ -361,19 +387,25 @@ export default class TweakpaneStateManager {
         });
     }
 
-    private registerTab(tab: TabApi, path: string, pageParams: Array<{ title?: string }>) {
+    private registerTab(
+        tab: TabApi,
+        path: string,
+        parentPath: string,
+        pageParams: Array<{ title?: string }>,
+    ) {
         this.meta.set(tab, {
             localKey: this.lastPathPart(path),
             path,
         });
 
-        this.patchDisposable(tab);
+        this.folderClipboard.registerTab(tab, path, parentPath);
+        this.addDisposeCallback(tab, () => this.folderClipboard.unregister(path));
         this.patchTab(tab, path);
 
         tab.pages.forEach((page, index) => {
             const pageTitle = pageParams[index]?.title ?? page.title;
             const pagePath = this.makePagePath(path, pageTitle, tab.pages, page);
-            this.registerPage(page, pagePath);
+            this.registerPage(page, pagePath, path);
         });
 
         this.applyTabState(path, tab);
@@ -383,13 +415,14 @@ export default class TweakpaneStateManager {
         });
     }
 
-    private registerPage(page: TabPageApi, path: string) {
+    private registerPage(page: TabPageApi, path: string, parentPath: string) {
         this.meta.set(page, {
             localKey: this.lastPathPart(path),
             path,
         });
 
         this.patchContainer(page);
+        this.folderClipboard.registerPage(page, path, parentPath);
     }
 
     private registerNumberInput(

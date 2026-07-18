@@ -47,6 +47,6 @@ export function loadSunFlyProjectSaveCatalog() {
     return createProjectSaveCatalog({
         context,
         directoryPath: SUN_FLY_SAVE_DIRECTORY,
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
 }

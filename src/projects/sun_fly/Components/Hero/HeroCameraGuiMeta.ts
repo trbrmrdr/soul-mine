@@ -417,7 +417,7 @@ export const HERO_CAMERA_JUMP_SIGNAL_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug values",
-        desc: "raw_jump_v и air_lift_v приходят из Character motion, signal_v — уже сглаженный сигнал камеры. При выключенном enable signal_v должен быть 0.",
+        desc: "raw_jump_v и air_lift_v приходят из Abilities (движение персонажа), signal_v — уже сглаженный сигнал камеры. При выключенном enable signal_v должен быть 0.",
     },
 ];
 

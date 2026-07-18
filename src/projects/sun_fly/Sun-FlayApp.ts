@@ -1183,11 +1183,7 @@ export default class SunFlyApp extends BaseApp {
 				: [],
 		});
 
-		const diagnosticsFolder = this.options.gui.addFolder({
-			title: "Diagnostics",
-			expanded: false,
-		});
-		this.debugMapDock.initGUI(this.cloudField, diagnosticsFolder, [diagnosticsFolder]);
+		this.debugMapDock.initGUI(this.cloudField, this.options.gui as any, []);
 
 		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder(legacyFolder, true);
 		if (legacyEffectsFolder) {

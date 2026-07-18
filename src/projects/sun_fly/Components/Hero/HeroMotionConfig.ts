@@ -93,6 +93,10 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             },
             motion_dive: true,
             motion_glide: true,
+            motion_boost: true,
+            motion_landing: true,
+            motion_pose: true,
+            motion_gauges: true,
             motion_terrain_approach: false,
             motion_terrain_approach_channels: {
                 free_path: true,
@@ -110,6 +114,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         motion: {
             start: {
+                enabled: true,
                 duration: 0.22,
                 sync_jump_t: true,
                 speed_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
@@ -125,7 +130,15 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 dec_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 dec_curve_preset: "ease_in_out",
             },
+            agility: {
+                enabled: true,
+                speed_range: { min: 0.18, max: 0.34 },
+                response_mul: { min: 0.7, max: 2.2 },
+                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                curve_preset: "ease_in_out",
+            },
             glide: {
+                enabled: true,
                 support_k: 0.55,
                 speed_range: { min: 0.18, max: 0.34 },
                 vertical_damping_t: 0.22,
@@ -218,6 +231,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         animation: {
             idle_speed: 0.18,
             auto_landing: {
+                enabled: true,
                 predict_t: { min: 0, max: 2.4 },
             },
             yz_pose: {
@@ -265,6 +279,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             },
         },
         jump: {
+            enabled: true,
             jump_1_h: 0.9,
             jump_2_h: 0.78,
             jump_up_t: 0.22,
@@ -288,11 +303,13 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             air_lift_release_curve_preset: "linear",
         },
         landing: {
+            assist_enabled: true,
             height_range: { min: 0.12, max: 0.42 },
             down_acc: 0.55,
             anti_bounce_t: 0.45,
         },
         boost: {
+            enabled: true,
             double_tap_t: 0.32,
             active_t: 1.6,
             speed_mul: 1.65,
@@ -303,6 +320,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             boost_curve_preset: "jump_arc",
         },
         fall: {
+            dive_enabled: true,
             dive_acc: 0.92,
             dive_t: 0.22,
             dive_curve: cloneCurve(CURVE_PRESETS.dive_arc),
@@ -359,6 +377,18 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (motionGlideDebug != null) {
             conf.debug.motion_glide = motionGlideDebug !== false;
         }
+        if (source.debug.motion_boost != null) {
+            conf.debug.motion_boost = source.debug.motion_boost !== false;
+        }
+        if (source.debug.motion_landing != null) {
+            conf.debug.motion_landing = source.debug.motion_landing !== false;
+        }
+        if (source.debug.motion_pose != null) {
+            conf.debug.motion_pose = source.debug.motion_pose !== false;
+        }
+        if (source.debug.motion_gauges != null) {
+            conf.debug.motion_gauges = source.debug.motion_gauges !== false;
+        }
         if (source.debug.motion_terrain_approach != null) {
             conf.debug.motion_terrain_approach = source.debug.motion_terrain_approach === true;
         }
@@ -403,6 +433,7 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         const motion = source.motion;
         if (motion.start && typeof motion.start === "object") {
             const start = motion.start;
+            if (start.enabled != null) conf.motion.start.enabled = start.enabled !== false;
             if (start.duration != null) conf.motion.start.duration = Number(start.duration);
             if (start.sync_jump_t != null) conf.motion.start.sync_jump_t = start.sync_jump_t !== false;
             if (start.speed_curve != null) conf.motion.start.speed_curve = curveFromUnknown(start.speed_curve, conf.motion.start.speed_curve);
@@ -434,8 +465,22 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
                 }
             }
         }
+        if (motion.agility && typeof motion.agility === "object") {
+            const agility = motion.agility;
+            if (agility.enabled != null) conf.motion.agility.enabled = agility.enabled !== false;
+            if (agility.speed_range != null) applyRangeSource(conf.motion.agility.speed_range, agility.speed_range);
+            if (agility.response_mul != null) applyRangeSource(conf.motion.agility.response_mul, agility.response_mul);
+            if (agility.curve != null) conf.motion.agility.curve = curveFromUnknown(agility.curve, conf.motion.agility.curve);
+            if (agility.curve_preset != null) {
+                conf.motion.agility.curve_preset = normalizePreset(agility.curve_preset);
+                if (conf.motion.agility.curve_preset !== "custom") {
+                    conf.motion.agility.curve = cloneCurve(CURVE_PRESETS[conf.motion.agility.curve_preset]);
+                }
+            }
+        }
         if (motion.glide && typeof motion.glide === "object") {
             const glide = motion.glide;
+            if (glide.enabled != null) conf.motion.glide.enabled = glide.enabled !== false;
             if (glide.support_k != null) conf.motion.glide.support_k = Number(glide.support_k);
             if (glide.speed_range != null) applyRangeSource(conf.motion.glide.speed_range, glide.speed_range);
             if (glide.vertical_damping_t != null) {
@@ -628,6 +673,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         }
         if (source.animation.auto_landing && typeof source.animation.auto_landing === "object") {
             const autoLanding = source.animation.auto_landing;
+            if (autoLanding.enabled != null) {
+                conf.animation.auto_landing.enabled = autoLanding.enabled !== false;
+            }
             if (autoLanding.predict_t != null) {
                 applyRangeSource(conf.animation.auto_landing.predict_t, autoLanding.predict_t);
             }
@@ -760,6 +808,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
 
     if (source?.jump && typeof source.jump === "object") {
+        if (source.jump.enabled != null) {
+            conf.jump.enabled = source.jump.enabled !== false;
+        }
         if (source.jump.jump_1_h != null) {
             conf.jump.jump_1_h = Number(source.jump.jump_1_h);
         }
@@ -866,6 +917,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
 
     if (source?.landing && typeof source.landing === "object") {
+        if (source.landing.assist_enabled != null) {
+            conf.landing.assist_enabled = source.landing.assist_enabled !== false;
+        }
         if (source.landing.assist_h != null) {
             conf.landing.height_range.max = Number(source.landing.assist_h);
         }
@@ -877,6 +931,7 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
 
     if (source?.boost && typeof source.boost === "object") {
+        if (source.boost.enabled != null) conf.boost.enabled = source.boost.enabled !== false;
         if (source.boost.double_tap_t != null) conf.boost.double_tap_t = Number(source.boost.double_tap_t);
         if (source.boost.active_t != null) conf.boost.active_t = Number(source.boost.active_t);
         if (source.boost.speed_mul != null) conf.boost.speed_mul = Number(source.boost.speed_mul);
@@ -915,6 +970,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
                     ?? conf.motion.cruise.max_speed,
                 );
             }
+        }
+        if (source.fall.dive_enabled != null) {
+            conf.fall.dive_enabled = source.fall.dive_enabled !== false;
         }
         if (source.fall.dive_acc != null) {
             conf.fall.dive_acc = Number(source.fall.dive_acc);
@@ -985,6 +1043,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         },
         motion_dive: true,
         motion_glide: true,
+        motion_boost: true,
+        motion_landing: true,
+        motion_pose: true,
+        motion_gauges: true,
         motion_terrain_approach: false,
         motion_terrain_approach_channels: {
             free_path: true,
@@ -1009,6 +1071,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.debug.motion_jump_channels.jump_camera = conf.debug.motion_jump_channels.jump_camera !== false;
     conf.debug.motion_dive = conf.debug.motion_dive !== false;
     conf.debug.motion_glide = conf.debug.motion_glide !== false;
+    conf.debug.motion_boost = conf.debug.motion_boost !== false;
+    conf.debug.motion_landing = conf.debug.motion_landing !== false;
+    conf.debug.motion_pose = conf.debug.motion_pose !== false;
+    conf.debug.motion_gauges = conf.debug.motion_gauges !== false;
     conf.debug.motion_terrain_approach = conf.debug.motion_terrain_approach === true;
     conf.debug.motion_terrain_approach_channels = conf.debug.motion_terrain_approach_channels ?? {
         free_path: true,
@@ -1029,6 +1095,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
     conf.motion = conf.motion ?? createHeroMotionDefaultConfig().motion;
     conf.motion.start = conf.motion.start ?? createHeroMotionDefaultConfig().motion.start;
+    conf.motion.start.enabled = conf.motion.start.enabled !== false;
     conf.motion.start.duration = Math.max(0.01, readNumber(conf.motion.start.duration, 0.22));
     conf.motion.start.sync_jump_t = conf.motion.start.sync_jump_t !== false;
     normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "speed_curve", "speed_curve_preset", CURVE_PRESETS.ease_in_out);
@@ -1039,7 +1106,19 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.cruise.dec_time = Math.max(0.001, readNumber(conf.motion.cruise.dec_time, 0.42));
     normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "acc_curve", "acc_curve_preset", CURVE_PRESETS.ease_in_out);
     normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "dec_curve", "dec_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.motion.agility = conf.motion.agility ?? createHeroMotionDefaultConfig().motion.agility;
+    conf.motion.agility.enabled = conf.motion.agility.enabled !== false;
+    conf.motion.agility.speed_range = normalizeRange(
+        conf.motion.agility.speed_range,
+        conf.motion.cruise.base_speed,
+        conf.motion.cruise.max_speed,
+        0,
+        Math.max(10, conf.motion.cruise.max_speed * 4),
+    );
+    conf.motion.agility.response_mul = normalizeRange(conf.motion.agility.response_mul, 0.7, 2.2, 0.05, 10);
+    normalizeCurveConfig(conf.motion.agility as unknown as Record<string, any>, "curve", "curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.glide = conf.motion.glide ?? createHeroMotionDefaultConfig().motion.glide;
+    conf.motion.glide.enabled = conf.motion.glide.enabled !== false;
     conf.motion.glide.support_k = clamp01(readNumber(conf.motion.glide.support_k, 0.55));
     conf.motion.glide.speed_range = conf.motion.glide.speed_range ?? {
         min: conf.animation?.idle_speed ?? 0.18,
@@ -1153,8 +1232,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.cruise.base_speed = Math.max(conf.animation.idle_speed, conf.motion.cruise.base_speed);
     conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, conf.motion.cruise.max_speed);
     conf.animation.auto_landing = conf.animation.auto_landing ?? {
+        enabled: true,
         predict_t: { min: 0, max: 2.4 },
     };
+    conf.animation.auto_landing.enabled = conf.animation.auto_landing.enabled !== false;
     conf.animation.auto_landing.predict_t = normalizeRange(
         conf.animation.auto_landing.predict_t,
         0,
@@ -1215,6 +1296,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.animation.vertical_pose.x_out = Math.max(0.001, readNumber(conf.animation.vertical_pose.x_out, 0.3));
     normalizeCurveConfig(conf.animation.vertical_pose as unknown as Record<string, any>, "x_curve", "x_curve_preset", CURVE_PRESETS.linear);
 
+    conf.jump.enabled = conf.jump.enabled !== false;
     conf.jump.jump_1_h = Math.max(0, readNumber(conf.jump.jump_1_h, 0.9));
     conf.jump.jump_2_h = Math.max(0, readNumber(conf.jump.jump_2_h, 0.78));
     conf.jump.jump_up_t = Math.max(0.01, readNumber(conf.jump.jump_up_t, 0.22));
@@ -1240,10 +1322,12 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         CURVE_PRESETS.linear,
     );
 
+    conf.landing.assist_enabled = conf.landing.assist_enabled !== false;
     conf.landing.down_acc = Math.max(0, readNumber(conf.landing.down_acc, 0.55));
     conf.landing.anti_bounce_t = Math.max(0, readNumber(conf.landing.anti_bounce_t, 0.45));
 
     conf.boost = conf.boost ?? createHeroMotionDefaultConfig().boost;
+    conf.boost.enabled = conf.boost.enabled !== false;
     conf.boost.double_tap_t = Math.max(0.01, readNumber(conf.boost.double_tap_t, 0.32));
     conf.boost.active_t = Math.max(0.01, readNumber(conf.boost.active_t, 1.6));
     conf.boost.speed_mul = Math.max(1, readNumber(conf.boost.speed_mul, 1.65));
@@ -1258,6 +1342,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.boost.ready_k = clamp01(readNumber(conf.boost.ready_k, 0.85));
     normalizeCurveConfig(conf.boost as unknown as Record<string, any>, "boost_curve", "boost_curve_preset", CURVE_PRESETS.jump_arc);
 
+    conf.fall.dive_enabled = conf.fall.dive_enabled !== false;
     conf.fall.dive_acc = Math.max(0, readNumber(conf.fall.dive_acc, 0.92));
     conf.fall.dive_t = Math.max(0.01, readNumber(conf.fall.dive_t, 0.22));
     conf.fall.dive_curve = curveFromUnknown(conf.fall.dive_curve, CURVE_PRESETS.dive_arc);

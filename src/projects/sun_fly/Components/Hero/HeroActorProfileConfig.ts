@@ -67,7 +67,9 @@ export function createHeroActorProfileDefaults(): HeroActorProfileConfig {
         },
         interaction: {
             auto: false,
-            contactOffset: new Vector3(0, 0, 0.16),
+            // Совпадает с Legacy contact offset (conf.interaction.dpos): включение auto
+            // не должно сдвигать точку контакта травы относительно legacy-пути.
+            contactOffset: new Vector3(0, -0.02, 0.16),
             radiusScale: 0.55,
             heightScale: 1.0,
             pressureScale: 1.0,

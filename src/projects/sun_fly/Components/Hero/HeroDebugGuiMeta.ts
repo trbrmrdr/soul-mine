@@ -45,6 +45,7 @@ export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("heading_right", "Heading right", "Правая ось управления Free orbit.", HERO_DEBUG_COLORS.motionHeadingRight),
     line("environment", "Environment", "Внешняя скорость среды.", HERO_DEBUG_COLORS.motionEnvironment),
     line("total", "Total", "Итоговый вектор движения.", HERO_DEBUG_COLORS.motionTotal),
+    { id: "agility_sector", label: "Agility", description: "Сектор манёвренности: заполнение — позиция на agility curve, маркер — текущая скорость, тики — speed_range.", color: HERO_DEBUG_COLORS.motionAgility, shape: "area" },
 ];
 
 export const HERO_GLIDE_DEBUG_LEGEND: DebugLegendItem[] = [
@@ -73,12 +74,39 @@ export const HERO_DIVE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("dive", "Dive", "Ускорение управляемого падения.", HERO_DEBUG_COLORS.motionDive),
 ];
 
+const area = (
+    id: string,
+    label: string,
+    description: string,
+    color: string | (() => string),
+): DebugLegendItem => ({ id, label, description, color, shape: "area" });
+
+export const HERO_BOOST_DEBUG_LEGEND: DebugLegendItem[] = [
+    area("boost_gauge", "Boost", "Шкала готовности boost; при активном boost — прогресс boost_curve.", HERO_DEBUG_COLORS.motionBoost),
+];
+
+export const HERO_LANDING_DEBUG_LEGEND: DebugLegendItem[] = [
+    area("landing_gauge", "Landing", "Линейка высоты посадки: маркер — текущая высота, тики — height_range.", HERO_DEBUG_COLORS.motionLanding),
+];
+
+export const HERO_POSE_DEBUG_LEGEND: DebugLegendItem[] = [
+    area("pose_speed_sector", "Pose speed", "Сектор порога скорости Bank activation: заполнение — eased speed_k, маркер — текущая скорость, тики — min/full_speed.", HERO_DEBUG_COLORS.motionPoseGauge),
+];
+
+export const HERO_GAUGES_DEBUG_LEGEND: DebugLegendItem[] = [
+    area("phase_gauges", "Phase gauges", "Стек шкал фаз справа от героя: заполнение — прогресс фазы по её функции плавности.", HERO_DEBUG_COLORS.motionTotal),
+];
+
 export const HERO_MOTION_DEBUG_LEGEND: DebugLegendItem[] = [
     ...HERO_START_DEBUG_LEGEND,
     ...HERO_CRUISE_DEBUG_LEGEND,
     ...HERO_GLIDE_DEBUG_LEGEND,
     ...HERO_JUMP_DEBUG_LEGEND,
     ...HERO_DIVE_DEBUG_LEGEND,
+    ...HERO_BOOST_DEBUG_LEGEND,
+    ...HERO_LANDING_DEBUG_LEGEND,
+    ...HERO_POSE_DEBUG_LEGEND,
+    ...HERO_GAUGES_DEBUG_LEGEND,
 ];
 
 export const HERO_INTERACTION_DEBUG_LEGEND: DebugLegendItem[] = [

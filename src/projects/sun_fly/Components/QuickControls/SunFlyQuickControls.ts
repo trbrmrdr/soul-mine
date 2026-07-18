@@ -112,6 +112,14 @@ export class SunFlyQuickControls {
     private readonly _sectionOpenState = new Map<string, boolean>();
     private _liveFrame = 0;
     private _pendingLiveApply: (() => void) | null = null;
+    private readonly _onDocumentPointerDown = (event: PointerEvent) => {
+        if (this._activePanel == null) return;
+        const target = event.target;
+        if (target instanceof Node && this._root.contains(target)) return;
+        this._activePanel = null;
+        this._render();
+    };
+
     constructor(
         private readonly _registry: SunFlyFeatureRegistry,
         hud: GameHudRoot,
@@ -136,6 +144,7 @@ export class SunFlyQuickControls {
             gap: 10,
             blocksInput: true,
         });
+        document.addEventListener("pointerdown", this._onDocumentPointerDown, true);
         this._unsubscribe = this._registry.subscribe(() => this._render());
         this._render();
     }
@@ -145,6 +154,7 @@ export class SunFlyQuickControls {
     }
 
     dispose() {
+        document.removeEventListener("pointerdown", this._onDocumentPointerDown, true);
         this._unsubscribe();
         if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
         this._releaseTouchObstacle();

@@ -43,6 +43,8 @@ import {
     HERO_MOTION_CAMERA_LEGACY_INFO,
     HERO_MOTION_CAMERA_LEGACY_MONITORS,
     HERO_MOTION_CAPABILITY_INFO,
+    HERO_MOTION_AGILITY_INFO,
+    HERO_MOTION_AGILITY_MONITORS,
     HERO_MOTION_CRUISE_INFO,
     HERO_MOTION_CRUISE_MONITORS,
     HERO_MOTION_DIVE_INFO,
@@ -74,12 +76,16 @@ import {
 } from "./HeroMotionGuiMeta";
 import {
     HERO_GLIDE_DEBUG_LEGEND,
+    HERO_BOOST_DEBUG_LEGEND,
     HERO_CAPABILITY_DEBUG_LEGEND,
     HERO_CRUISE_DEBUG_LEGEND,
     HERO_DIVE_DEBUG_LEGEND,
+    HERO_GAUGES_DEBUG_LEGEND,
     HERO_INTERACTION_DEBUG_LEGEND,
     HERO_JUMP_DEBUG_LEGEND,
+    HERO_LANDING_DEBUG_LEGEND,
     HERO_MOTION_DEBUG_LEGEND,
+    HERO_POSE_DEBUG_LEGEND,
     HERO_START_DEBUG_LEGEND,
     HERO_TERRAIN_APPROACH_DEBUG_LEGEND,
 } from "./HeroDebugGuiMeta";
@@ -103,6 +109,7 @@ type InitHeroMotionGuiArgs = {
     worldModeFolder?: FolderApi;
     fieldRootFolder?: FolderApi;
     interactionRootFolder?: FolderApi;
+    cameraControlFolder?: FolderApi;
     conf: HeroMotionConfig;
     fieldInfoRuntime: HeroMotionGuiRuntime;
     speedInfoRuntime: HeroMotionGuiRuntime;
@@ -120,6 +127,8 @@ export type HeroMotionGuiHandles = {
     landingAssistFolder: FolderApi;
     automaticLandingFolder: FolderApi;
     cameraControlFolder: FolderApi;
+    /** Цепочка предков cameraControlFolder под root (без самого root). */
+    cameraControlAncestors: FolderApi[];
     cameraControlModeBinding: { element: HTMLElement };
     cameraControlLegacyFolder: FolderApi;
     cameraControlDirectionalFolder: FolderApi;
@@ -149,6 +158,7 @@ export function initHeroMotionGui({
     worldModeFolder,
     fieldRootFolder: externalFieldRootFolder,
     interactionRootFolder,
+    cameraControlFolder: externalCameraControlFolder,
     conf,
     fieldInfoRuntime,
     speedInfoRuntime,
@@ -247,7 +257,7 @@ export function initHeroMotionGui({
         motionFolder,
         conf as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig() as unknown as Record<string, any>,
-        "Reset Character motion",
+        "Reset Abilities (Character motion)",
     );
     addReset(
         fieldRootFolder,
@@ -295,10 +305,14 @@ export function initHeroMotionGui({
 
     const cameraControlDefaults = createHeroMotionDefaultConfig().motion.control;
     const cameraDefaultInfo = createHeroMotionCameraDefaultInfo(cameraControlDefaults);
-    const cameraControlFolder = motionFolder.addFolder({
+    // Canonical config остаётся у HeroMotion; сама папка может жить на уровне Hero рядом с Camera.
+    const cameraControlFolder = externalCameraControlFolder ?? motionFolder.addFolder({
         title: "Camera control",
         expanded: false,
     });
+    const cameraControlAncestors = externalCameraControlFolder
+        ? [cameraControlFolder]
+        : [motionFolder, cameraControlFolder];
     const cameraControlModeBinding = cameraControlFolder.addInput(conf.motion.control, "mode", {
         label: "mode",
         options: {
@@ -434,14 +448,23 @@ export function initHeroMotionGui({
         title: "Air movement phases",
         expanded: true,
     });
+    addMotionGroupDebugToggle(flightCycleFolder, "motion_gauges", "Phase gauges (стек шкал фаз у героя)", HERO_GAUGES_DEBUG_LEGEND);
     addConfigDescriptionList({
         folder: flightCycleFolder,
         expanded: false,
         items: HERO_MOTION_AIR_MOVEMENT_PHASES_INFO,
     });
+    // Start/Takeoff и Jump пересекаются по импульсу и клипу — живут в одной папке фазы.
     const startFolder = flightCycleFolder.addFolder({
-        title: "Start / Takeoff",
+        title: "Takeoff & Jump",
         expanded: true,
+    });
+    addConfigEnableBinding({
+        folder: startFolder,
+        model: conf.motion.start as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает стартовую фазу разгона и forward takeoff с места",
     });
     addMotionGroupDebugToggle(startFolder, "motion_start", "Start debug vectors", HERO_START_DEBUG_LEGEND);
     addSection(startFolder, "Linked motion sources");
@@ -480,9 +503,16 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_START_MONITORS,
         items: HERO_MOTION_START_INFO,
     });
-    const jumpFolder = flightCycleFolder.addFolder({
+    const jumpFolder = startFolder.addFolder({
         title: "Jump",
         expanded: false,
+    });
+    addConfigEnableBinding({
+        folder: jumpFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает вертикальные jump-импульсы: ground jump, double jump и takeoff-подъём",
     });
     const airLiftFolder = flightCycleFolder.addFolder({
         title: "Air Lift",
@@ -492,10 +522,18 @@ export function initHeroMotionGui({
         title: "Dive",
         expanded: false,
     });
+    addConfigEnableBinding({
+        folder: diveFolder,
+        model: conf.fall as unknown as Record<string, any>,
+        key: "dive_enabled",
+        onChange,
+        tooltip: "Включает ускорение управляемого пике по Ctrl/down; Landing Assist остаётся отдельной функцией",
+    });
     const proceduralPoseFolder = motionFolder.addFolder({
         title: "Procedural Pose",
         expanded: false,
     });
+    addMotionGroupDebugToggle(proceduralPoseFolder, "motion_pose", "Pose speed sector (сектор порога скорости Bank activation)", HERO_POSE_DEBUG_LEGEND);
 
     const speedFolder = motionFolder.addFolder({
         title: "Cruise Speed",
@@ -525,6 +563,51 @@ export function initHeroMotionGui({
         onChange,
     }));
     speedFolder.addInput(conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    const agilityFolder = speedFolder.addFolder({
+        title: "Agility",
+        expanded: false,
+    });
+    addConfigEnableBinding({
+        folder: agilityFolder,
+        model: conf.motion.agility as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Масштабирует время отклика направления от текущей скорости: медленная птица вертлявая, быстрая — инертная",
+    });
+    agilityFolder.addInput(conf.motion.agility, "speed_range", {
+        label: "speed_range",
+        min: 0,
+        max: 10,
+        step: 0.001,
+    }).on("change", onChange);
+    agilityFolder.addInput(conf.motion.agility, "response_mul", {
+        label: "response_mul",
+        min: 0.05,
+        max: 10,
+        step: 0.01,
+    }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: agilityFolder,
+        model: conf.motion.agility as unknown as Record<string, any>,
+        curveKey: "curve",
+        presetKey: "curve_preset",
+        labelPreset: "agility_curve",
+        labelCurve: "agility_curve4",
+        onChange,
+    }));
+    addConfigDescriptionList({
+        folder: agilityFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: HERO_MOTION_AGILITY_MONITORS,
+        items: HERO_MOTION_AGILITY_INFO,
+    });
+    addReset(
+        agilityFolder,
+        conf.motion.agility as unknown as Record<string, any>,
+        () => createHeroMotionDefaultConfig().motion.agility as unknown as Record<string, any>,
+        "Reset Agility",
+    );
     addConfigDescriptionList({
         folder: speedFolder,
         expanded: false,
@@ -549,6 +632,14 @@ export function initHeroMotionGui({
         title: "Boost",
         expanded: false,
     });
+    addConfigEnableBinding({
+        folder: boostFolder,
+        model: conf.boost as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает временный множитель Cruise-скорости по double-tap/явной команде",
+    });
+    addMotionGroupDebugToggle(boostFolder, "motion_boost", "Boost gauge (шкала готовности и прогресса boost)", HERO_BOOST_DEBUG_LEGEND);
     boostFolder.addInput(conf.boost, "double_tap_t", { label: "double_tap_t", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
     boostFolder.addInput(conf.boost, "active_t", { label: "active_t", min: 0.1, max: 6, step: 0.01 }).on("change", onChange);
     boostFolder.addInput(conf.boost, "speed_mul", { label: "speed_mul", min: 1, max: 20, step: 0.01 }).on("change", onChange);
@@ -581,6 +672,13 @@ export function initHeroMotionGui({
     const glideFolder = flightCycleFolder.addFolder({
         title: "Glide",
         expanded: false,
+    });
+    addConfigEnableBinding({
+        folder: glideFolder,
+        model: conf.motion.glide as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает зависящее от скорости ослабление падения (Character Glide)",
     });
     addMotionGroupDebugToggle(glideFolder, "motion_glide", "Glide debug vectors", HERO_GLIDE_DEBUG_LEGEND);
     addSection(glideFolder, "Speed response");
@@ -665,13 +763,33 @@ export function initHeroMotionGui({
         "Reset Glide",
     );
 
-    const landingFolder = flightCycleFolder.addFolder({
+    // Обе посадочные помощи собраны в одной фазе Landing: вертикальный assist и прогноз подлёта.
+    const landingRootFolder = flightCycleFolder.addFolder({
+        title: "Landing",
+        expanded: false,
+    });
+    const landingFolder = landingRootFolder.addFolder({
         title: "Landing Assist",
         expanded: false,
     });
-    const automaticLandingFolder = flightCycleFolder.addFolder({
-        title: "Automatic Landing",
+    addConfigEnableBinding({
+        folder: landingFolder,
+        model: conf.landing as unknown as Record<string, any>,
+        key: "assist_enabled",
+        onChange,
+        tooltip: "Включает вертикальную помощь посадки в height window при Ctrl/down",
+    });
+    addMotionGroupDebugToggle(landingFolder, "motion_landing", "Landing gauge (линейка высоты посадки)", HERO_LANDING_DEBUG_LEGEND);
+    const automaticLandingFolder = landingRootFolder.addFolder({
+        title: "Landing Prediction",
         expanded: false,
+    });
+    addConfigEnableBinding({
+        folder: automaticLandingFolder,
+        model: conf.animation.auto_landing as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает прогноз посадки: ранний landing-клип при подлёте к поверхности",
     });
     addSection(landingFolder, "Height window");
     const landingHeightRangeBinding = landingFolder.addInput(conf.landing, "height_range", {
@@ -704,7 +822,7 @@ export function initHeroMotionGui({
         sourceBinding: landingHeightRangeBinding,
         rangeModel: conf.landing.height_range,
         endpoint: "min",
-        sourceAncestors: [motionFolder, flightCycleFolder, landingFolder],
+        sourceAncestors: [motionFolder, flightCycleFolder, landingRootFolder, landingFolder],
         sourceTooltip: "Open Landing Assist / height_range min",
         onChange,
     });
@@ -718,7 +836,7 @@ export function initHeroMotionGui({
             alignHeightBinding,
             alignHeightAncestors: [motionFolder, capabilityFolder],
             landingHeightRangeBinding,
-            landingHeightRangeAncestors: [motionFolder, flightCycleFolder, landingFolder],
+            landingHeightRangeAncestors: [motionFolder, flightCycleFolder, landingRootFolder, landingFolder],
         },
         proceduralPoseFolder,
     );
@@ -1061,7 +1179,7 @@ export function initHeroMotionGui({
         sourceKey: "jump_up_t",
         linkModel: conf.motion.start as unknown as Record<string, any>,
         linkKey: "sync_jump_t",
-        sourceAncestors: [motionFolder, flightCycleFolder, jumpFolder],
+        sourceAncestors: [motionFolder, flightCycleFolder, startFolder, jumpFolder],
         sourceTooltip: "Open Jump / jump_up_t",
         restoreTooltip: "Synchronize duration with Jump / jump_up_t",
         onChange,
@@ -1069,7 +1187,7 @@ export function initHeroMotionGui({
     linkTweakpaneNumberReference({
         referenceBinding: takeoffHeightReferenceBinding,
         sourceBinding: jumpHeightBinding,
-        sourceAncestors: [motionFolder, flightCycleFolder, jumpFolder],
+        sourceAncestors: [motionFolder, flightCycleFolder, startFolder, jumpFolder],
         sourceTooltip: "Open Jump / jump_1_h",
         onChange,
     });
@@ -1084,7 +1202,7 @@ export function initHeroMotionGui({
         startFolder,
         conf.motion.start as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().motion.start as unknown as Record<string, any>,
-        "Reset Start / Takeoff",
+        "Reset Takeoff & Jump",
         () => {
             startDurationLink.syncFromSource();
             onChange();
@@ -1300,7 +1418,7 @@ export function initHeroMotionGui({
                 },
             };
         },
-        "Reset Automatic Landing",
+        "Reset Landing Prediction",
     );
 
     const interactionFolder = (interactionRootFolder ?? motionFolder).addFolder({
@@ -1343,6 +1461,7 @@ export function initHeroMotionGui({
         landingAssistFolder: landingFolder,
         automaticLandingFolder,
         cameraControlFolder,
+        cameraControlAncestors,
         cameraControlModeBinding,
         cameraControlLegacyFolder,
         cameraControlDirectionalFolder,

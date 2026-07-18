@@ -174,7 +174,7 @@ export class BirdHero extends Hero {
             items: [
                 {
                     name: "height",
-                    desc: "Текущая высота над поверхностью из field/phi. Порог посадки настраивается только в `Character motion / Air movement phases / Automatic Landing / land_h`.",
+                    desc: "Текущая высота над поверхностью из field/phi. Порог посадки настраивается только в `Abilities / Air movement phases / Landing / Landing Prediction / land_h`.",
                 },
                 {
                     name: "state",
@@ -336,15 +336,15 @@ export class BirdHero extends Hero {
             items: [
                 {
                     name: "start_at",
-                    desc: "Нормализованная точка takeoff-клипа, где начинается активное движение. Контроллер подгоняет её к окончанию стадии Start / Takeoff.",
+                    desc: "Нормализованная точка takeoff-клипа, где начинается активное движение. Контроллер подгоняет её к окончанию стадии Start в Takeoff & Jump.",
                 },
                 {
                     name: "max_scale",
-                    desc: "Максимальное мягкое ускорение или замедление takeoff-клипа. Физическое duration и кривая движения остаются в Start / Takeoff.",
+                    desc: "Максимальное мягкое ускорение или замедление takeoff-клипа. Физическое duration и кривая движения остаются в Takeoff & Jump.",
                 },
                 {
                     name: "animation_sync",
-                    desc: "Общий выключатель синхронизации находится в Automatic Landing / Landing Clip Sync и одновременно управляет takeoff и landing.",
+                    desc: "Общий выключатель синхронизации находится в Landing Prediction / Landing Clip Sync и одновременно управляет takeoff и landing.",
                 },
             ],
             lazyMonitors: true,

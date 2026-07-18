@@ -10,6 +10,9 @@ export type HeroHorizontalMotionState = {
     inertiaVelocity: Vector3;
     appliedMoveVelocity: Vector3;
     effectiveMoveVelocity: Vector3;
+    // Выход agility: позиция на кривой 0..1 и итоговый множитель времени отклика.
+    agilityK?: number;
+    agilityMul?: number;
 };
 
 export type HeroVerticalStepResult = {
@@ -122,7 +125,10 @@ export function sampleHeroVerticalForces(
 
     const gravityAccelerationValue = worldPhysicsEnabled ? conf.field.gravity : 0;
     const gravityForce = -gravityAccelerationValue * mass;
-    const glideEnabled = worldPhysicsEnabled && heroCanGlide(conf) && !input.diveHeld;
+    const glideEnabled = worldPhysicsEnabled
+        && heroCanGlide(conf)
+        && conf.motion.glide.enabled !== false
+        && !input.diveHeld;
     const glideDescending = glideEnabled
         && !input.grounded
         && input.verticalVelocity < -0.0001
@@ -203,6 +209,18 @@ export function updateJumpImpulseDelta(
     return _impulseStep;
 }
 
+const _agilityDelta = new Vector3();
+const _agilityDir = new Vector3();
+const _agilityParallel = new Vector3();
+
+export type HeroHorizontalMotionContext = {
+    /** Есть ли какая-либо горизонтальная команда (движение или торможение назад). */
+    hasCommand: boolean;
+    grounded: boolean;
+};
+
+const _defaultHorizontalContext: HeroHorizontalMotionContext = { hasCommand: true, grounded: false };
+
 export function updateHorizontalMotionState(
     conf: HeroMotionConfig,
     desiredVelocity: Vector3,
@@ -210,27 +228,58 @@ export function updateHorizontalMotionState(
     environmentVelocity: Vector3,
     delta: number,
     state: HeroHorizontalMotionState,
+    context: HeroHorizontalMotionContext = _defaultHorizontalContext,
 ) {
     const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
     const cruise = conf.motion?.cruise;
+    // «Космос»-скольжение действует только в воздухе и только без команды игрока:
+    // нажатая клавиша (в т.ч. торможение назад с нулевым desired) и земля гасят как раньше.
+    const physicsOff = conf.field.world_physics_enabled === false;
+    const vacuumCoast = physicsOff && !context.grounded && !context.hasCommand;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
     const targetSlowerThanCurrent = hasDesired
         && desiredVelocity.lengthSq() < state.moveVelocity.lengthSq();
-    const responseTime = hasDesired
+    const baseResponseTime = hasDesired
         ? targetSlowerThanCurrent
             ? Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time)
             : Math.max(0.001, cruise?.acc_time ?? arcadeMove?.acc_time ?? conf.move.acc_time)
         : Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time);
-    const moveBlend = 1 - Math.exp(-delta / responseTime);
 
-    state.moveVelocity.lerp(desiredVelocity, moveBlend);
+    // Манёвренность от скорости масштабирует ТОЛЬКО поворотную (поперечную) составляющую:
+    // прямолинейный разгон и торможение остаются на базовых acc/dec_time.
+    const agility = conf.motion?.agility;
+    let agilityK = 0;
+    let agilityMul = 1;
+    const speedNow = state.moveVelocity.length();
+    if (agility && agility.enabled !== false) {
+        agilityK = clamp01(evalCurve(agility.curve, heroMotionRangeT(speedNow, agility.speed_range)));
+        agilityMul = Math.max(
+            0.05,
+            agility.response_mul.min + (agility.response_mul.max - agility.response_mul.min) * agilityK,
+        );
+    }
+    const moveBlend = 1 - Math.exp(-delta / Math.max(0.001, baseResponseTime));
+
+    if (!vacuumCoast) {
+        if (hasDesired && agilityMul !== 1 && speedNow > 0.0001) {
+            _agilityDelta.copy(desiredVelocity).sub(state.moveVelocity);
+            _agilityDir.copy(state.moveVelocity).multiplyScalar(1 / speedNow);
+            _agilityParallel.copy(_agilityDir).multiplyScalar(_agilityDelta.dot(_agilityDir));
+            const turnBlend = 1 - Math.exp(-delta / Math.max(0.001, baseResponseTime * agilityMul));
+            state.moveVelocity.addScaledVector(_agilityParallel, moveBlend);
+            _agilityDelta.sub(_agilityParallel);
+            state.moveVelocity.addScaledVector(_agilityDelta, turnBlend);
+        } else {
+            state.moveVelocity.lerp(desiredVelocity, moveBlend);
+        }
+    }
     if (!hasDesired && state.moveVelocity.lengthSq() < 0.0000001) {
         state.moveVelocity.set(0, 0, 0);
     }
 
     const inertiaTime = Math.max(0.001, (arcadeMove?.inertia_t ?? conf.body.inertia_t) * conf.body.mass);
     const inertiaBlendBase = 1 - Math.exp(-delta / inertiaTime);
-    const mediumDragK = conf.field.world_physics_enabled === false
+    const mediumDragK = physicsOff
         ? 0
         : conf.field.controller === "ARCADE_FLOW" && conf.field.arcade.surface.enabled !== false
             ? conf.field.arcade.surface.flow_drag_k
@@ -238,7 +287,8 @@ export function updateHorizontalMotionState(
                 ? conf.field.drag_k
                 : 0;
     const mediumDragBlend = clamp01(mediumDragK * delta);
-    const inertiaBlend = Math.max(inertiaBlendBase, mediumDragBlend);
+    // Инерционный хвост не распадается сам по себе только в «космос»-скольжении.
+    const inertiaBlend = vacuumCoast ? mediumDragBlend : Math.max(inertiaBlendBase, mediumDragBlend);
 
     state.inertiaVelocity.lerp(_zeroVelocity, inertiaBlend);
     if (state.inertiaVelocity.lengthSq() < 0.0000001) {
@@ -250,6 +300,8 @@ export function updateHorizontalMotionState(
         .copy(state.appliedMoveVelocity)
         .add(surfaceFlowVelocity)
         .add(environmentVelocity);
+    state.agilityK = agilityK;
+    state.agilityMul = agilityMul;
 
     return state.moveVelocity;
 }

@@ -22,7 +22,7 @@ export const HERO_MOTION_GUI = {
 export const HERO_MOTION_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug",
-        desc: "Сценовый debug движения включается общей кнопкой `Character motion / D`; локальные кнопки категорий включают общий слой автоматически.",
+        desc: "Сценовый debug движения включается общей кнопкой `Abilities / D`; локальные кнопки категорий включают общий слой автоматически.",
         legend: HERO_MOTION_DEBUG_LEGEND,
     },
     {
@@ -92,7 +92,7 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
         label: "Система координат управления",
-        desc: "Выбирает, откуда Character motion берёт направление движения. Level использует yaw камеры, Camera 3D — выбранную модель yaw/pitch, Free orbit — собственный heading героя. Вертикальное управление Camera 3D доступно только в POWERED_FLIGHT.",
+        desc: "Выбирает, откуда Abilities (движение персонажа) берёт направление движения. Level использует yaw камеры, Camera 3D — выбранную модель yaw/pitch, Free orbit — собственный heading героя. Вертикальное управление Camera 3D доступно только в POWERED_FLIGHT.",
         bullets: [
             "CAMERA_LEVEL — W/D строятся в горизонтальной системе координат камеры.",
             "CAMERA_3D — горизонталь и, в POWERED_FLIGHT, pitch обрабатывает выбранная Legacy или Directional модель.",
@@ -226,11 +226,11 @@ export function createHeroMotionCameraDefaultInfo(defaults: HeroMotionCameraCont
 export const HERO_MOTION_AIR_MOVEMENT_PHASES_INFO: ConfigDescriptionItem[] = [
     {
         name: "groups",
-        desc: "Air movement phases собирает физические этапы движения: Start, Jump, Air Lift, Dive, Glide, Landing Assist и Automatic Landing. Недоступные выбранному air_capability блоки остаются видимыми, но выключаются.",
+        desc: "Air movement phases собирает физические этапы движения: Takeoff & Jump, Air Lift, Dive, Glide и Landing (Assist + Prediction). Недоступные выбранному air_capability блоки остаются видимыми, но выключаются.",
     },
     {
         name: "ownership",
-        desc: "Character motion владеет движением героя, а Model pose · Visual только накладывает Yaw/Bank/Pitch на модель. В JUMP_ONLY/GLIDE Space field даёт только контакт и границу; Capture support, Layer Hold, Surface Follow и flow drag применяются только в POWERED_FLIGHT.",
+        desc: "Abilities (движение персонажа) владеет движением героя, а Model pose · Visual только накладывает Yaw/Bank/Pitch на модель. В JUMP_ONLY/GLIDE Space field даёт только контакт и границу; Capture support, Layer Hold, Surface Follow и flow drag применяются только в POWERED_FLIGHT.",
     },
 ];
 
@@ -308,6 +308,37 @@ export const HERO_MOTION_CRUISE_INFO: ConfigDescriptionItem[] = [
         name: "debug colors",
         desc: "Cruise legend различает target, flow, input, inertia, applied, effective, environment и total.",
         legend: HERO_CRUISE_DEBUG_LEGEND,
+    },
+];
+
+export const HERO_MOTION_AGILITY_MONITORS: MonitorListItem[] = [
+    { key: "agility_k", label: "agility_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "agility_k", label: "agility graph", view: "graph", min: 0, max: 1 },
+    { key: "agility_mul", label: "agility_mul", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "self_speed", label: "self", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_MOTION_AGILITY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Agility (Манёвренность от скорости)",
+        desc: "Масштабирует время отклика направления по текущей self-speed: agility_k = curve(smoothstep(speed_range, speed)), время отклика = acc/dec_time × lerp(response_mul.min, response_mul.max, agility_k).",
+        bullets: [
+            "медленная птица (speed ≤ speed_range.min) отвечает временем × response_mul.min — вертлявая;",
+            "быстрая (speed ≥ speed_range.max) отвечает временем × response_mul.max — инертная, радиус разворота растёт;",
+            "выключенный ⏻ возвращает прежнее постоянное acc/dec время.",
+        ],
+    },
+    {
+        name: "speed_range",
+        desc: "Окно скорости, в котором манёвренность переходит от response_mul.min к response_mul.max.",
+    },
+    {
+        name: "response_mul",
+        desc: "Множители времени отклика на краях окна: min — на малой скорости (<1 = резче базы), max — на большой (>1 = тяжелее базы).",
+    },
+    {
+        name: "agility_curve",
+        desc: "Функция плавности перехода между краями окна скорости; в мире она же заполняет сектор Agility у героя.",
     },
 ];
 
@@ -448,7 +479,7 @@ export const HERO_FIELD_BODY_LEGACY_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "inertia_t",
-        desc: "Fallback legacy-инерция. В Surface arcade response используется `Character motion / Speed / Cruise / inertia_t`.",
+        desc: "Fallback legacy-инерция. В Surface arcade response используется `Abilities / Cruise Speed / inertia_t`.",
     },
 ];
 
@@ -491,6 +522,10 @@ export const HERO_FIELD_GRAVITY_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Включает мировую вертикальную физику героя: гравитацию и пассивное gravity-derived демпфирование. Коллайдер выбранного response-режима продолжает работать отдельно.",
+        bullets: [
+            "при выключенной физике действует «космос»: без input собственная горизонтальная скорость и инерция не гасятся, менять вектор может только активное управление;",
+            "агентские тормоза среды (drag, glide, инерционный распад) возвращаются вместе с включением физики.",
+        ],
     },
     {
         name: "gravity",
@@ -615,7 +650,7 @@ export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_MOVE_LEGACY_INFO: ConfigDescriptionItem[] = [
     {
         name: "move_speed",
-        desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В Surface arcade response используется `Character motion / Speed / Cruise`.",
+        desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В Surface arcade response используется `Abilities / Cruise Speed`.",
     },
     {
         name: "acc_time",
@@ -791,14 +826,18 @@ export const HERO_MOTION_AUTOMATIC_LANDING_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Landing Assist",
-        desc: "Landing Assist — отдельная физическая помощь по Ctrl/down около земли. Automatic Landing только определяет состояние и синхронизирует анимацию.",
+        desc: "Landing Assist — отдельная физическая помощь по Ctrl/down около земли. Landing Prediction только определяет состояние и синхронизирует анимацию.",
     },
 ];
 
 export const HERO_MOTION_INTERACTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "offset",
-        desc: "Legacy-смещение точки surface/grass относительно героя. Используется только когда Bounds & Contact / Surface contact / auto выключен; при auto поле отключено, а источником становится contact offset профиля.",
+        desc: "Legacy-смещение точки surface/grass относительно героя. Пока Surface contact / auto выключен (текущий default), именно это поле двигает точку контакта травы; при auto поле отключается, а источником становится contact offset профиля с тем же дефолтом.",
+        bullets: [
+            "план миграции: после live-проверки травы default переключается на auto=true, и эта legacy-группа удаляется;",
+            "дефолты legacy dpos и профильного contact offset выровнены (0, −0.02, 0.16), поэтому включение auto не сдвигает контакт.",
+        ],
     },
     {
         name: "debug colors",

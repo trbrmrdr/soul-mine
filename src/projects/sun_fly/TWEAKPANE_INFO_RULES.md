@@ -416,7 +416,7 @@ const context = require.context("./", false, /\.json$/i);
 static projectSaveCatalogLoader = () => createProjectSaveCatalog({
     context,
     directoryPath: "src/projects/example/saves",
-    defaultFile: "last.json",
+    defaultFile: "v01.json",
 });
 ```
 

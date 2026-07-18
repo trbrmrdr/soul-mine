@@ -15,9 +15,20 @@ export type DebugMapInteractionControllerOptions = {
 };
 
 type PointerState = {
+    tool: DebugMapInteractionTool;
     x: number;
     y: number;
 };
+
+export function resolveDebugMapPointerTool(
+    pointerType: string,
+    button: number,
+    selectedTool: DebugMapInteractionTool,
+): DebugMapInteractionTool | null {
+    if (pointerType !== "mouse") return selectedTool;
+    if (button === 2) return "map";
+    return button === 0 ? selectedTool : null;
+}
 
 export class DebugMapInteractionController {
     private readonly _element: HTMLElement;
@@ -41,6 +52,7 @@ export class DebugMapInteractionController {
         this._element.addEventListener("pointerup", this._onPointerUp);
         this._element.addEventListener("pointercancel", this._onPointerUp);
         this._element.addEventListener("lostpointercapture", this._onLostPointerCapture);
+        this._element.addEventListener("contextmenu", this._onContextMenu);
         this._element.addEventListener("wheel", this._onWheel, { passive: false });
         window.addEventListener("blur", this._cancel);
         window.addEventListener("pagehide", this._cancel);
@@ -64,6 +76,7 @@ export class DebugMapInteractionController {
         this._element.removeEventListener("pointerup", this._onPointerUp);
         this._element.removeEventListener("pointercancel", this._onPointerUp);
         this._element.removeEventListener("lostpointercapture", this._onLostPointerCapture);
+        this._element.removeEventListener("contextmenu", this._onContextMenu);
         this._element.removeEventListener("wheel", this._onWheel);
         window.removeEventListener("blur", this._cancel);
         window.removeEventListener("pagehide", this._cancel);
@@ -110,18 +123,20 @@ export class DebugMapInteractionController {
     }
 
     private readonly _onPointerDown = (event: PointerEvent) => {
-        if (!this._enabled || (event.pointerType === "mouse" && event.button !== 0)) return;
+        if (!this._enabled) return;
         const body = this._worldMapBody(event.target);
         if (!body) return;
+        const tool = resolveDebugMapPointerTool(event.pointerType, event.button, this._options.getTool());
+        if (!tool) return;
         event.preventDefault();
         event.stopPropagation();
         const rect = body.getBoundingClientRect();
         this._gesturePixels = Math.max(1, Math.min(rect.width, rect.height));
-        this._pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        this._pointers.set(event.pointerId, { tool, x: event.clientX, y: event.clientY });
         this._element.setPointerCapture?.(event.pointerId);
         if (this._pointers.size >= 2) {
             this._beginPinch();
-        } else if (this._options.getTool() === "travel") {
+        } else if (tool === "travel") {
             this._setTravelActive(true);
         }
     };
@@ -131,7 +146,7 @@ export class DebugMapInteractionController {
         if (!previous) return;
         event.preventDefault();
         event.stopPropagation();
-        const next = { x: event.clientX, y: event.clientY };
+        const next = { tool: previous.tool, x: event.clientX, y: event.clientY };
         this._pointers.set(event.pointerId, next);
 
         if (this._pointers.size >= 2) {
@@ -148,7 +163,7 @@ export class DebugMapInteractionController {
             return;
         }
 
-        const travel = this._options.getTool() === "travel";
+        const travel = previous.tool === "travel";
         this._setTravelActive(travel);
         this._applyScreenDelta(next.x - previous.x, next.y - previous.y, travel);
     };
@@ -167,9 +182,16 @@ export class DebugMapInteractionController {
             return;
         }
         this._pinching = false;
-        this._setTravelActive(this._pointers.size === 1 && this._options.getTool() === "travel");
+        const remaining = this._pointers.values().next().value as PointerState | undefined;
+        this._setTravelActive(this._pointers.size === 1 && remaining?.tool === "travel");
         this._options.setZoom(this._options.getZoom(), false);
         this._options.commitView();
+    };
+
+    private readonly _onContextMenu = (event: MouseEvent) => {
+        if (!this._enabled || !this._worldMapBody(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
     };
 
     private readonly _onLostPointerCapture = (event: PointerEvent) => {

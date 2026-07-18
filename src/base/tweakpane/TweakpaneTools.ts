@@ -11,6 +11,7 @@ import {
     addTweakpanePaneHeaderAction,
     disposeTweakpanePaneHeaderActions,
 } from "./TweakpanePaneHeaderActions";
+import { registerTweakpaneSerializableValue } from "./TweakpaneFolderClipboard";
 
 export {
     addTweakpanePaneHeaderAction,
@@ -2634,6 +2635,7 @@ export function addCustomBezierControl({
         label: labelCurve,
         picker: "inline",
     });
+    registerTweakpaneSerializableValue(folder, model, curveKey);
 
     const refreshPresetInput = () => {
         try {

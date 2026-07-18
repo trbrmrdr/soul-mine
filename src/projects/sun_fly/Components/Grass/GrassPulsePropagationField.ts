@@ -27,6 +27,15 @@ export type GrassPulsePropagationUpdateInput = {
     sampleEffectiveDensity: (fieldX: number, fieldZ: number) => number;
 };
 
+export type GrassPulseSpreadCircleSnapshot = {
+    fieldX: number;
+    fieldZ: number;
+    radius: number;
+    reachWorld: number;
+    // 1 — сессия только что началась, 0 — волна доживает последние кадры.
+    lifeK: number;
+};
+
 export type GrassPulseSpreadDebugSnapshot = {
     centerFieldX: number;
     centerFieldZ: number;
@@ -40,6 +49,9 @@ export type GrassPulseSpreadDebugSnapshot = {
     reachWorld: number;
     chunkSize: number;
     samplesPerChunk: number;
+    // История кругов сессий контакта: круг живёт, пока его волна может быть
+    // видима (последний seed + путь + travel + fade), и не зависит от окна.
+    circles: GrassPulseSpreadCircleSnapshot[];
 };
 
 const EPS = 0.00001;
@@ -47,6 +59,7 @@ const UPDATE_HZ = 30;
 const SOURCE_FRESH_TIME = 0.12;
 const SOURCE_REARM_TIME = 0.16;
 const MAX_RESOLUTION = 256;
+const MAX_SESSION_CIRCLES = 8;
 const SQRT_2 = Math.SQRT2;
 const PROPAGATION_NEIGHBORS = [
     { dx: -1, dz: 0, cost: 1 },
@@ -156,9 +169,20 @@ export class GrassPulsePropagationField {
     private _hasSeed = false;
     private _collectMetrics = false;
     private _debugMapEnabled = false;
+    // Круг = одна сессия контакта: центр в первом seed, dieAt продлевается
+    // каждым свежим seed. Живёт независимо от окна и его сдвигов.
+    private readonly _circles: Array<{
+        x: number;
+        z: number;
+        start: number;
+        dieAt: number;
+        radius: number;
+        reach: number;
+    }> = [];
 
     readonly debugState = {
         spread_enabled: 0,
+        spread_circles: 0,
         spread_resolution: 0,
         spread_cell_world: 0,
         spread_radius: 0,
@@ -222,6 +246,16 @@ export class GrassPulsePropagationField {
             reachWorld: this.debugState.spread_reach_world,
             chunkSize: this._lastChunkSize,
             samplesPerChunk: this._lastSamplesPerChunk,
+            circles: this._circles.map((circle) => ({
+                fieldX: circle.x,
+                fieldZ: circle.z,
+                radius: circle.radius,
+                reachWorld: circle.reach,
+                lifeK: clamp01(
+                    (circle.dieAt - this._lastElapsed)
+                    / Math.max(EPS, circle.dieAt - circle.start),
+                ),
+            })),
         };
     }
 
@@ -258,12 +292,17 @@ export class GrassPulsePropagationField {
 
         this._syncGrid(input);
         this.debugState.spread_window_world = this._windowSize;
+        for (let i = this._circles.length - 1; i >= 0; i--) {
+            if (this._circles[i].dieAt <= this._lastElapsed) this._circles.splice(i, 1);
+        }
+        this.debugState.spread_circles = this._circles.length;
         this._syncDebugSeedBuffer();
         if (!this.ready) return;
 
         // Seed принимается каждый render-frame, чтобы короткое первое касание
         // не потерялось между двумя 30 Hz propagation ticks.
         const seedCells = this._injectFreshSeeds(input);
+        this.debugState.spread_circles = this._circles.length;
         if (this._debugMapEnabled && this._debugSeedIndices.length > 0) {
             this._rebuildDebugReachable(input.config);
         }
@@ -326,6 +365,7 @@ export class GrassPulsePropagationField {
         this._epochCounter = 0;
         this._sourceSessionActive = false;
         this._lastFreshSeedTime = -Infinity;
+        this._circles.length = 0;
         this._hasSeed = false;
         this._lastSeedFieldX = 0;
         this._lastSeedFieldZ = 0;
@@ -337,6 +377,7 @@ export class GrassPulsePropagationField {
         this._clearHeap();
         Object.assign(this.debugState, {
             spread_enabled: 0,
+            spread_circles: 0,
             spread_resolution: 0,
             spread_cell_world: 0,
             spread_radius: 0,
@@ -562,6 +603,7 @@ export class GrassPulsePropagationField {
         this._epochCounter = 0;
         this._sourceSessionActive = false;
         this._lastFreshSeedTime = -Infinity;
+        this._circles.length = 0;
         this._clearHeap();
         this._rewriteTextureData();
         if (this._texture instanceof DataTexture) this._texture.needsUpdate = true;
@@ -630,6 +672,24 @@ export class GrassPulsePropagationField {
             if (!this._sourceSessionActive) {
                 this._epochCounter++;
                 this._sourceSessionActive = true;
+                this._circles.push({
+                    x: this._lastSeedFieldX,
+                    z: this._lastSeedFieldZ,
+                    start: this._lastElapsed,
+                    dieAt: this._lastElapsed,
+                    radius: this._lastRadius,
+                    reach: this.debugState.spread_reach_world,
+                });
+                if (this._circles.length > MAX_SESSION_CIRCLES) this._circles.shift();
+            }
+            const sessionCircle = this._circles[this._circles.length - 1];
+            if (sessionCircle) {
+                sessionCircle.dieAt = this._lastElapsed
+                    + this._getMaxPropagationDuration(input.config)
+                    + this._lastTravelTime
+                    + this._lastFadeTime;
+                sessionCircle.radius = this._lastRadius;
+                sessionCircle.reach = this.debugState.spread_reach_world;
             }
             this._lastFreshSeedTime = this._lastElapsed;
             this._queueEvent(

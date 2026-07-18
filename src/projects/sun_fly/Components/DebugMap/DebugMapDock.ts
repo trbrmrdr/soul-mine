@@ -262,17 +262,22 @@ function ensureStyle() {
 .sun-fly-debug-map-travel-rail button { width:100%; min-height:34px; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; touch-action:manipulation; }
 .sun-fly-debug-map-travel-rail button:hover { border-color:#7fd8ff; }
 .sun-fly-debug-map-travel-rail button.is-active { border-color:#7fd8ff; background:rgba(13,52,74,.96); color:#fff; }
+.sun-fly-debug-map-travel-rail button.is-map-active { border-color:#44e59a; background:rgba(12,70,48,.96); color:#effff7; box-shadow:inset 3px 0 0 #44e59a; }
 .sun-fly-debug-map-travel-rail .is-reset { margin-top:3px; border-color:rgba(255,190,115,.5); }
-.sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:28px minmax(56px,1fr) 28px minmax(92px,112px); align-items:center; gap:3px; box-sizing:border-box; min-height:50px; margin-left:56px; padding:3px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
-.sun-fly-debug-map-viewport-controls button,
-.sun-fly-debug-map-viewport-controls select { width:100%; height:28px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; touch-action:manipulation; }
-.sun-fly-debug-map-viewport-controls button:hover,
-.sun-fly-debug-map-viewport-controls select:hover { border-color:#7fd8ff; }
+.sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:28px minmax(56px,1fr) 28px; align-items:center; gap:3px; box-sizing:border-box; min-height:74px; margin-left:56px; padding:3px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
+.sun-fly-debug-map-viewport-controls button { width:100%; height:28px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; touch-action:manipulation; }
+.sun-fly-debug-map-viewport-controls button:hover { border-color:#7fd8ff; }
 .sun-fly-debug-map-viewport-controls button.is-active { border-color:#7fd8ff; background:rgba(13,52,74,.96); color:#fff; }
 .sun-fly-debug-map-viewport-controls button:disabled { cursor:not-allowed; opacity:.34; }
 .sun-fly-debug-map-viewport-controls input[type="range"] { width:100%; min-width:0; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
-.sun-fly-debug-map-viewport-controls.is-compact { grid-template-columns:24px minmax(28px,1fr) 24px; min-height:78px; }
-.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-follow { grid-column:1 / -1; }
+.sun-fly-debug-map-center { grid-column:1 / -1; display:grid; grid-template-columns:18px repeat(4,minmax(0,1fr)); gap:2px; min-width:0; }
+.sun-fly-debug-map-center-label { display:flex; align-items:center; justify-content:center; color:rgba(230,242,255,.58); font-weight:700; }
+.sun-fly-debug-map-center button { height:24px; padding:0 3px; font-size:8px; }
+.sun-fly-debug-map-center button[data-follow-target="free"].is-active { border-color:#44e59a; background:rgba(12,70,48,.96); color:#effff7; }
+.sun-fly-debug-map-viewport-controls.is-compact { grid-template-columns:24px minmax(28px,1fr) 24px; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-center { grid-template-columns:16px repeat(2,minmax(0,1fr)); }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-center-label { grid-row:1 / span 2; }
+.sun-fly-debug-map-viewport-controls.is-compact .sun-fly-debug-map-center button { padding:0 1px; font-size:7px; }
 .sun-fly-debug-map-viewport-label { grid-column:1 / -1; min-width:0; color:rgba(230,242,255,.78); text-align:center; white-space:nowrap; }
 `;
     document.head.appendChild(style);
@@ -290,7 +295,7 @@ export class DebugMapDock {
     private _zoomInput: HTMLInputElement | null = null;
     private _zoomOutButton: HTMLButtonElement | null = null;
     private _zoomInButton: HTMLButtonElement | null = null;
-    private _followSelect: HTMLSelectElement | null = null;
+    private readonly _followButtons = new Map<DebugMapFollowTarget, HTMLButtonElement>();
     private _viewportLabel: HTMLSpanElement | null = null;
     private _mapToolButton: HTMLButtonElement | null = null;
     private _heroTravelButton: HTMLButtonElement | null = null;
@@ -503,23 +508,26 @@ export class DebugMapDock {
         zoomIn.setAttribute("aria-label", zoomIn.title);
         zoomIn.dataset.debugMapZoom = "in";
 
-        const followSelect = document.createElement("select");
-        followSelect.className = "sun-fly-debug-map-follow";
-        followSelect.title = "Follow target (Центр карты)";
-        followSelect.setAttribute("aria-label", followSelect.title);
+        const center = document.createElement("div");
+        center.className = "sun-fly-debug-map-center";
+        center.setAttribute("role", "group");
+        center.setAttribute("aria-label", "Center map (Центр карты)");
+        const centerLabel = document.createElement("span");
+        centerLabel.className = "sun-fly-debug-map-center-label";
+        centerLabel.textContent = "C";
+        centerLabel.title = "Center map (Центр карты)";
+        center.appendChild(centerLabel);
         (["hero", "camera", "world", "free"] as DebugMapFollowTarget[]).forEach((value) => {
-            const option = document.createElement("option");
-            option.value = value;
-            option.textContent = value === "hero"
-                ? "Center · Hero"
-                : value === "camera"
-                    ? "Center · Camera"
-                    : value === "world"
-                        ? "Center · World"
-                        : "Center · Free";
-            followSelect.appendChild(option);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = value[0].toUpperCase() + value.slice(1);
+            button.dataset.followTarget = value;
+            button.title = `Center · ${button.textContent}`;
+            button.setAttribute("aria-label", button.title);
+            this._bindControlButton(button, () => this._setFollowTarget(value, true));
+            center.appendChild(button);
+            this._followButtons.set(value, button);
         });
-        followSelect.value = this.config.follow_target;
 
         const label = document.createElement("span");
         label.className = "sun-fly-debug-map-viewport-label";
@@ -535,16 +543,10 @@ export class DebugMapDock {
         zoomInput.addEventListener("pointerdown", (event) => event.stopPropagation());
         zoomInput.addEventListener("input", () => this._setWorldZoom(debugMapSliderToZoom(Number(zoomInput.value)), false));
         zoomInput.addEventListener("change", () => this._setWorldZoom(debugMapSliderToZoom(Number(zoomInput.value)), true));
-        followSelect.addEventListener("pointerdown", (event) => event.stopPropagation());
-        followSelect.addEventListener("change", () => {
-            this._setFollowTarget(followSelect.value as DebugMapFollowTarget, true);
-        });
-
-        controls.append(zoomOut, zoomInput, zoomIn, followSelect, label);
+        controls.append(zoomOut, zoomInput, zoomIn, center, label);
         this._zoomInput = zoomInput;
         this._zoomOutButton = zoomOut;
         this._zoomInButton = zoomIn;
-        this._followSelect = followSelect;
         this._viewportLabel = label;
         return controls;
     }
@@ -800,8 +802,6 @@ export class DebugMapDock {
         this._travelPointerActive = false;
         this._travelResetRequested = true;
         this.config.interaction_tool = "map";
-        this.config.world_zoom = 1;
-        this._setFollowTarget("hero", false);
         this._drawCooldown = 0;
         this._syncLayout();
         this._commitViewport();
@@ -1321,11 +1321,16 @@ export class DebugMapDock {
         if (this._zoomInput) this._zoomInput.value = String(debugMapZoomToSlider(this.config.world_zoom));
         if (this._zoomOutButton) this._zoomOutButton.disabled = this.config.world_zoom <= DEBUG_MAP_ZOOM_MIN + 0.000001;
         if (this._zoomInButton) this._zoomInButton.disabled = this.config.world_zoom >= DEBUG_MAP_ZOOM_MAX - 0.000001;
-        if (this._followSelect) this._followSelect.value = this.config.follow_target;
+        this._followButtons.forEach((button, target) => {
+            const active = target === this.config.follow_target;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", active ? "true" : "false");
+        });
         const mapActive = this.config.interaction_tool === "map";
         const heroActive = this.config.interaction_tool === "travel" && this._travelMode === "HERO_MOVE";
         const worldActive = this.config.interaction_tool === "travel" && this._travelMode === "WORLD_SCROLL";
         this._mapToolButton?.classList.toggle("is-active", mapActive);
+        this._mapToolButton?.classList.toggle("is-map-active", mapActive);
         this._heroTravelButton?.classList.toggle("is-active", heroActive);
         this._worldTravelButton?.classList.toggle("is-active", worldActive);
         this._mapToolButton?.setAttribute("aria-pressed", mapActive ? "true" : "false");
@@ -1734,33 +1739,44 @@ export class DebugMapDock {
             ctx.restore();
         }
 
-        if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed && grass?.getPulseSpreadDebugChannels().seed !== false) {
-            const source = toMap(grassPulseSnapshot.seedFieldX, grassPulseSnapshot.seedFieldZ);
-            const radiusPx = grassPulseSnapshot.radius / Math.max(0.0001, worldSize) * size;
-            const reachPx = grassPulseSnapshot.reachWorld / Math.max(0.0001, worldSize) * size;
+        if (
+            definition.id === "grass-pulse"
+            && grassPulseSnapshot
+            && grassPulseSnapshot.circles.length > 0
+            && grass?.getPulseSpreadDebugChannels().seed !== false
+        ) {
             const color = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
             const seedColor = GRASS_PULSE_SPREAD_DEBUG_COLORS.seed;
             ctx.save();
-            // Пунктир — конфигурный radius; сплошной — фактическая дальность
-            // min(radius, speed × life). Разрыв колец показывает, что radius
-            // сейчас упёрся в life × speed и слайдер radius ничего не меняет.
-            ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},.55)`;
-            ctx.fillStyle = `rgb(${seedColor.join(",")})`;
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([5, 3]);
-            ctx.beginPath();
-            ctx.arc(source.x, source.y, radiusPx, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            if (reachPx > 0.5) {
-                ctx.strokeStyle = `rgba(${seedColor[0]},${seedColor[1]},${seedColor[2]},.95)`;
+            // Каждый круг — одна сессия контакта; прозрачность гаснет вместе
+            // с остатком жизни волны. Пунктир — конфигурный radius; сплошной —
+            // фактическая дальность min(radius, speed × life). Разрыв колец
+            // показывает, что radius упёрся в life × speed.
+            for (let i = 0; i < grassPulseSnapshot.circles.length; i++) {
+                const circle = grassPulseSnapshot.circles[i];
+                const center = toMap(circle.fieldX, circle.fieldZ);
+                const radiusPx = circle.radius / Math.max(0.0001, worldSize) * size;
+                const reachPx = circle.reachWorld / Math.max(0.0001, worldSize) * size;
+                const lifeK = Math.max(0, Math.min(1, circle.lifeK));
+                const fade = 0.2 + 0.8 * lifeK;
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},${(0.55 * fade).toFixed(3)})`;
+                ctx.setLineDash([5, 3]);
                 ctx.beginPath();
-                ctx.arc(source.x, source.y, reachPx, 0, Math.PI * 2);
+                ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
                 ctx.stroke();
+                ctx.setLineDash([]);
+                if (reachPx > 0.5) {
+                    ctx.strokeStyle = `rgba(${seedColor[0]},${seedColor[1]},${seedColor[2]},${(0.95 * fade).toFixed(3)})`;
+                    ctx.beginPath();
+                    ctx.arc(center.x, center.y, reachPx, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+                ctx.fillStyle = `rgba(${seedColor[0]},${seedColor[1]},${seedColor[2]},${fade.toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(center.x, center.y, i === grassPulseSnapshot.circles.length - 1 ? 3 : 2, 0, Math.PI * 2);
+                ctx.fill();
             }
-            ctx.beginPath();
-            ctx.arc(source.x, source.y, 3, 0, Math.PI * 2);
-            ctx.fill();
             ctx.restore();
         }
 
@@ -2032,7 +2048,7 @@ export class DebugMapDock {
         this._zoomInput = null;
         this._zoomOutButton = null;
         this._zoomInButton = null;
-        this._followSelect = null;
+        this._followButtons.clear();
         this._viewportLabel = null;
         this._mapToolButton = null;
         this._heroTravelButton = null;

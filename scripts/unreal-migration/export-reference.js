@@ -301,7 +301,7 @@ function collectGltfDependencies(sourcePath) {
     });
 }
 
-const savePath = path.join(repoRoot, "src/projects/sun_fly/saves/last.json");
+const savePath = path.join(repoRoot, "src/projects/sun_fly/saves/v01.json");
 const sourceSave = prepareSunFlyProjectSaveSnapshot(
     JSON.parse(fs.readFileSync(savePath, "utf8")),
 );
@@ -401,7 +401,7 @@ writeJson("Golden/reference-v1.json", {
     schema: "soulmine.sunfly.core-golden",
     version: 1,
     source: {
-        selectedConfigPath: "src/projects/sun_fly/saves/last.json",
+        selectedConfigPath: "src/projects/sun_fly/saves/v01.json",
         selectedConfigCanonicalizer: "json-stringify-deep-sort-v1",
         selectedConfigSha256,
         contracts: sourceContractPaths.map((relativePath) => ({
@@ -478,7 +478,7 @@ writeJson("Config/sunfly-config-v1.json", {
     project: "sun-fly",
     source: {
         kind: "project-save",
-        path: "src/projects/sun_fly/saves/last.json",
+        path: "src/projects/sun_fly/saves/v01.json",
         sha256: sha256File(savePath),
         selectedCoreSha256: selectedConfigSha256,
         preparationContract: {

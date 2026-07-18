@@ -11,7 +11,7 @@
  * 1) Численная эквивалентность новой скалярной реализации замороженной копии
  *    старой (reference): legacy — бит-в-бит, layered — max|diff| <= 1e-8.
  * 2) Float32Array чанка (петля как в WorldFieldGenerator.buildChunk): <= 1e-6.
- * 3) Median/p95 бенчмарк: один чанк и полоса из 51 чанка, конфиг из last.json.
+ * 3) Median/p95 бенчмарк: один чанк и полоса из 51 чанка, конфиг из v01.json.
  */
 
 import type { MorphMeshTerrainHeightConfig } from '../MorphMesh/MorphMeshEnvironmentConfig'
@@ -173,7 +173,7 @@ function referenceHeightValueStatic(
 }
 
 // ---------------------------------------------------------------------------
-// Конфиги: строго из saves/last.json (-world_chunk_config + morphMesh_config).
+// Конфиги: строго из saves/v01.json (-world_chunk_config + morphMesh_config).
 // ---------------------------------------------------------------------------
 
 const LAST_JSON_FREQUENCY = 0.07880000770898657
@@ -253,7 +253,7 @@ const CASES: EquivalenceCase[] = [
   { name: 'legacy terrain.enabled=false', terrain: terrainVariant({ enabled: false }), amplitude: 3, frequency: LAST_JSON_FREQUENCY, tolerance: 0, exact: true },
   { name: 'legacy a=-2.5 f=0.5', terrain: null, amplitude: -2.5, frequency: 0.5, tolerance: 0, exact: true },
   { name: 'blend=0 (skip точный)', terrain: terrainVariant({ blend: 0 }), amplitude: 3, frequency: LAST_JSON_FREQUENCY, tolerance: 0, exact: true },
-  { name: 'blend=3.64e-17 last.json (skip по порогу)', terrain: LAST_JSON_TERRAIN, amplitude: LAST_JSON_AMPLITUDE, frequency: LAST_JSON_FREQUENCY, tolerance: 1e-8 },
+  { name: 'blend=3.64e-17 v01.json (skip по порогу)', terrain: LAST_JSON_TERRAIN, amplitude: LAST_JSON_AMPLITUDE, frequency: LAST_JSON_FREQUENCY, tolerance: 1e-8 },
   { name: 'blend=0.5 seed=1737', terrain: terrainVariant({ blend: 0.5 }), amplitude: 3, frequency: LAST_JSON_FREQUENCY, tolerance: 1e-8 },
   { name: 'blend=1 seed=1737', terrain: terrainVariant({ blend: 1 }), amplitude: 3, frequency: LAST_JSON_FREQUENCY, tolerance: 1e-8 },
   { name: 'blend=0.5 seed=1', terrain: terrainVariant({ blend: 0.5, seed: 1 }), amplitude: 3, frequency: LAST_JSON_FREQUENCY, tolerance: 1e-8 },
@@ -346,7 +346,7 @@ function runChunkEquivalence(): boolean {
   const chunkCoords = [[0, 0], [100, 275], [-37, 12], [733, -733]]
   const modes: Array<[string, MorphMeshTerrainHeightConfig | null, number]> = [
     ['legacy', null, 0],
-    ['last.json terrain', LAST_JSON_TERRAIN, 1e-6],
+    ['v01.json terrain', LAST_JSON_TERRAIN, 1e-6],
     ['blend=0.5', terrainVariant({ blend: 0.5 }), 1e-6],
   ]
   for (const [name, terrain, tol] of modes) {
@@ -426,14 +426,14 @@ function runBenchmark(terrain: MorphMeshTerrainHeightConfig | null, label: strin
 // ---------------------------------------------------------------------------
 
 function main() {
-  console.log('CPU Height Sampler: верификация и бенчмарк (конфиг из saves/last.json)')
+  console.log('CPU Height Sampler: верификация и бенчмарк (конфиг из saves/v01.json)')
   const eqOk = runEquivalence()
   const chunkOk = runChunkEquivalence()
-  const speedupMain = runBenchmark(LAST_JSON_TERRAIN, 'last.json terrain (blend~0, layered skip)')
+  const speedupMain = runBenchmark(LAST_JSON_TERRAIN, 'v01.json terrain (blend~0, layered skip)')
   const speedupLayered = runBenchmark(terrainVariant({ blend: 0.5 }), 'blend=0.5 (layered реально считается)')
   console.log('\n=== ИТОГ ===')
   console.log(`Эквивалентность: ${eqOk && chunkOk ? 'OK' : 'ПРОВАЛ'}`)
-  console.log(`Speedup полосы (last.json): x${speedupMain.toFixed(2)} | (blend=0.5): x${speedupLayered.toFixed(2)}`)
+  console.log(`Speedup полосы (v01.json): x${speedupMain.toFixed(2)} | (blend=0.5): x${speedupLayered.toFixed(2)}`)
   console.log(`(sink=${sinkAccumulator.toFixed(6)} — защита от выбрасывания кода оптимизатором)`)
   if (!eqOk || !chunkOk) (globalThis as any).process && ((globalThis as any).process.exitCode = 1)
 }

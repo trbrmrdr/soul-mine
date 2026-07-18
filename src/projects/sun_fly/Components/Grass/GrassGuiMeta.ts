@@ -187,10 +187,22 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
     { name: "mix", desc: "Сила отдельного островного канала. Цвет, threshold и tip-to-base travel переиспользуются из Pressure Pulse, но оба visual enable независимы." },
     { name: "D", desc: "Включает Island Influence в общем Debug Map Dock. Легенда управляет production mask, достижимым островом, seed, frontier и shader output." },
     { name: "runtime", fieldHelp: false, desc: "Поле работает событийно до 30 Hz только при включённом Island Influence. Корни травы делают одну выборку готовой texture; выключенный эффект держит только 1×1 fallback." },
+    {
+        name: "performance",
+        fieldHelp: false,
+        desc: "Круги-сессии (circles) — бесплатные debug-метаданные: кольцевой буфер на 8 записей, рисуются только на debug-карте. Стоимость системы определяет не их число, а:",
+        bullets: [
+            "площадь живых волн — смотри active cells, frontier и update ms",
+            "загрузка texture на GPU при изменении волны (до 30 раз/с, пока волна жива) — не зависит от числа кругов",
+            "выборки в шейдере травы — константа на вершину, тоже не зависят от числа кругов",
+            "жёсткого лимита одновременных волн нет: их естественно ограничивают время жизни (min(radius/speed, life) + travel + fade) и пауза сессии 0.16 s",
+        ],
+    },
 ];
 
 export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
     { key: "spread_enabled", label: "enabled", view: "graph", min: 0, max: 1 },
+    { key: "spread_circles", label: "circles", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_seed_cells", label: "seed cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_reachable_cells", label: "reachable", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_active_cells", label: "active cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },

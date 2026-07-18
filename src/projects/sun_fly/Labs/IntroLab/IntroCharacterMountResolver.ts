@@ -31,7 +31,7 @@ function safeParseMaybe(value: unknown): unknown {
 
 function getRawLastSave(): RawSaveMap {
     try {
-        return require("../../saves/last.json") as RawSaveMap;
+        return require("../../saves/v01.json") as RawSaveMap;
     } catch (_) {
         return {};
     }

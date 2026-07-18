@@ -62,6 +62,72 @@ export function createHeroMotionDebugVectorList(vectors: HeroMotionDebugVectors)
     ];
 }
 
+// Прогресс заполнения debug-стрелок по key вектора: показывает фазу силы по её функции плавности.
+export type HeroMotionDebugVectorProgress = {
+    start: number;
+    jump: number;
+    jump_camera: number;
+    glide: number;
+    dive: number;
+};
+
+export function createHeroMotionDebugVectorProgress(): HeroMotionDebugVectorProgress {
+    return {
+        start: 1,
+        jump: 1,
+        jump_camera: 1,
+        glide: 1,
+        dive: 1,
+    };
+}
+
+// Скаляры для стека фазовых шкал и сектора порога скорости; заполняются только при debug.motion.
+export type HeroMotionDebugPhaseGaugeState = {
+    start_k: number;
+    jump_k: number;
+    air_lift_k: number;
+    dive_k: number;
+    dive_active: boolean;
+    glide_w: number;
+    boost_fill: number;
+    boost_active: boolean;
+    land_assist_active: boolean;
+    land_fill: number;
+    land_marker: number;
+    land_ticks: [number, number];
+    pose_speed_k: number;
+    pose_speed_marker: number;
+    pose_ticks: [number, number];
+    pose_yaw: number;
+    agility_k: number;
+    agility_marker: number;
+    agility_ticks: [number, number];
+};
+
+export function createHeroMotionDebugPhaseGaugeState(): HeroMotionDebugPhaseGaugeState {
+    return {
+        start_k: 0,
+        jump_k: 0,
+        air_lift_k: 0,
+        dive_k: 0,
+        dive_active: false,
+        glide_w: 0,
+        boost_fill: 0,
+        boost_active: false,
+        land_assist_active: false,
+        land_fill: 0,
+        land_marker: 0,
+        land_ticks: [0, 1],
+        pose_speed_k: 0,
+        pose_speed_marker: 0,
+        pose_ticks: [0, 1],
+        pose_yaw: 0,
+        agility_k: 0,
+        agility_marker: 0,
+        agility_ticks: [0, 1],
+    };
+}
+
 export function createHeroFieldDebugVectorList(vectors: HeroMotionDebugVectors): HeroMotionDebugVector[] {
     return [
         { key: "gravity", vector: vectors.gravity, color: HERO_DEBUG_COLORS.motionGravity, radius: 0.0019, group: "field" },

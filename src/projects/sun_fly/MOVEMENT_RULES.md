@@ -54,10 +54,15 @@
 
 ## 1.2 Владение Character Motion и Space Field
 
-`Character motion` отвечает только за собственную модель движения героя:
+`Character motion` (GUI-группа `Hero / Abilities`) отвечает только за собственную модель движения героя.
+Структура GUI героя: `Character → Camera → Camera control → Abilities`; внутри `Air movement phases`
+фазы собраны как `Takeoff & Jump` (Start + Jump), `Air Lift`, `Dive`, `Glide`, `Landing`
+(`Landing Assist` + `Landing Prediction`, бывший Automatic Landing). У каждой фазы есть header `⏻`:
+выключенная фаза даёт строго нулевой вклад в движение. Составные части:
 - `Start` — нулевая стадия старта: `speed_curve` напрямую ведёт собственную горизонтальную скорость от нуля до `Cruise / base_speed`, а `Jump / jump_1_h`, `jump_up_t`, `jump_1_curve` независимо задают вертикальный подъём;
 - `Cruise` — после завершения Start накапливает и сбрасывает собственную горизонтальную скорость между `base_speed` и `max_speed`;
 - `Boost` — временно умножает уже рассчитанную Cruise-скорость и не является отдельной базовой скоростью;
+- `Agility` (`Cruise Speed / Agility`) — манёвренность от скорости: время отклика направления = acc/dec_time × lerp(response_mul, curve(smoothstep(speed_range, self_speed))); медленная птица вертлявая, быстрая — инертная;
 - `Air capability` — один режим возможностей героя: `JUMP_ONLY`, `GLIDE` или `POWERED_FLIGHT`;
 - `Glide` — зависящее от собственной горизонтальной скорости ослабление падения без запоминания высоты и без создания подъёма;
 - `Jump/Dive` — вертикальные команды игрока.
@@ -82,6 +87,8 @@
 - высоту/толщину поля `field_h`;
 - независимый gate `World Physics`: при выключении gravity и пассивная gravity-derived
   вертикальная реакция равны нулю, но Jump/Air Lift/Dive и выбранный Collider продолжают работать;
+  дополнительно выключенный World Physics означает «космос»: без input собственная горизонтальная
+  скорость и инерция героя не гасятся, вектор меняет только активное управление;
 - режим `COLLIDER_ONLY`: тот же односторонний boundary solver без `capture_w`,
   layer hold, surface follow, slope и flow drag;
 - режим `ARCADE_FLOW`: Collider плюс явно включаемые `Capture`, `Layer hold` и `Surface follow`;
@@ -103,7 +110,7 @@
 - MorphMesh/WorldField speed участвует в относительной скорости поля, но не записывается обратно в self velocity героя.
 
 Практическая диагностика:
-- если птица медленнее падает при скорости, смотреть `Character motion / Glide / glide_w`; сам Glide не должен поднимать птицу или возвращать её к прошлой высоте;
+- если птица медленнее падает при скорости, смотреть `Abilities / Air movement phases / Glide / glide_w`; сам Glide не должен поднимать птицу или возвращать её к прошлой высоте;
 - если птицу ведёт сама гора/поверхность, смотреть `Space field / Surface arcade response / Capture / capture_w`, `Surface follow / follow_acc`, `Layer hold / layer_acc`, `ride_d`;
 - если камера дёргается при фактически ровном движении героя, сначала изолировать `Camera / Spring Rig / Camera Lab`: Base-пружины, затем Controlled, External и Collision по одному;
 - Character Motion и Space Field передают камере только фактический `CameraTargetFrame`; ни одна из этих систем не пишет focus/operator, а камера никогда не ограничивает transform или скорость героя;

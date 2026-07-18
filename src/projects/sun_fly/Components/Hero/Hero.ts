@@ -15,6 +15,11 @@ import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
 import { HeroTerrainApproachDebugRenderer } from "./HeroTerrainApproachDebugRenderer";
+import {
+    HeroMotionDebugRenderer,
+    type HeroMotionDebugGaugeEntry,
+    type HeroMotionDebugSectorState,
+} from "./HeroMotionDebugRenderer";
 import type { HeroMotionGuiHandles } from "./HeroMotionGui";
 import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion, type HeroAutoMotionQuickPatch } from "./HeroAutoMotion";
@@ -97,6 +102,28 @@ export class Hero extends BaseHero {
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private readonly _terrainApproachDebug = new HeroTerrainApproachDebugRenderer();
+    private _motionDebugRenderer: HeroMotionDebugRenderer | null = null;
+    private readonly _motionDebugVectorFrame: HeroMotionDebugVector[] = [];
+    private readonly _motionDebugGaugeFrame: HeroMotionDebugGaugeEntry[] = [];
+    private readonly _motionDebugPoseSector: HeroMotionDebugSectorState = {
+        key: "pose_speed",
+        color: HERO_DEBUG_COLORS.motionPoseGauge,
+        fill: 0,
+        marker: null,
+        ticks: [],
+        yaw: 0,
+        radius: 0.5,
+    };
+    private readonly _motionDebugAgilitySector: HeroMotionDebugSectorState = {
+        key: "agility",
+        color: HERO_DEBUG_COLORS.motionAgility,
+        fill: 0,
+        marker: null,
+        ticks: [],
+        yaw: 0,
+        radius: 0.62,
+    };
+    private readonly _motionDebugSectorFrame: HeroMotionDebugSectorState[] = [];
     private _heroMotionHud: HeroMotionHud | null = null;
     private _touchControls: TouchControls | null = null;
     private _surfaceContactGuiFolder: FolderApi | null = null;
@@ -374,6 +401,8 @@ export class Hero extends BaseHero {
         this._disposeLightQuickControlTarget?.();
         this._disposeLightQuickControlTarget = null;
         this._heroCamera.dispose();
+        this._motionDebugRenderer?.dispose();
+        this._motionDebugRenderer = null;
         this._terrainApproachDebug.dispose();
         this._heroModel.dispose();
         super.dispose();
@@ -392,6 +421,7 @@ export class Hero extends BaseHero {
     }
 
     private _clearSurfaceDebug() {
+        this._motionDebugRenderer?.hide();
         if (!this._surfaceDebugObj) return;
         this._disposeObjectTree(this._surfaceDebugObj);
         this._surfaceDebugObj = null;
@@ -532,8 +562,14 @@ export class Hero extends BaseHero {
         this._surfaceContactGuiFolder = actorGui.surfaceContactFolder;
         this._surfaceContactGuiAncestors = [Hero.guiFolder, actorGui.folder];
         this.initCharacterDetailsGUI(characterFolder);
+        // Порядок групп Hero: Character → Camera (съёмка) → Camera control → Abilities.
+        this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
+        const cameraControlFolder = Hero.guiFolder.addFolder({
+            title: "Camera control",
+            expanded: false,
+        });
         const characterMotionFolder = Hero.guiFolder.addFolder({
-            title: "Character motion",
+            title: "Abilities",
             expanded: false,
         });
         const motionGui = this._heroMotion.initGUI(
@@ -542,6 +578,7 @@ export class Hero extends BaseHero {
             spaceFieldFolder,
             characterMotionFolder,
             actorGui.surfaceContactFolder,
+            cameraControlFolder,
         );
         this._legacyContactOffsetBinding = motionGui.interactionOffsetBinding;
         this._syncLegacyContactOffsetAvailability();
@@ -552,7 +589,6 @@ export class Hero extends BaseHero {
             }).on("click", layout.onResetTravel);
         }
         this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
-        this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
 
         this._lightFolder = Hero.guiFolder.addFolder({
@@ -805,14 +841,6 @@ export class Hero extends BaseHero {
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
         const lineRadius = (radius: number, min = 0.0012) => Math.max(min, radius);
-        const drawVectors = (vectors: HeroMotionDebugVector[]) => {
-            vectors.forEach((item: HeroMotionDebugVector) => {
-                if (item.vector.lengthSq() <= 0.0000001) return;
-                const target = heroTop.clone().add(item.vector);
-                this._surfaceDebugObj?.add(this._forceVisible(this._make_fline(heroTop, target, item.color, lineRadius(item.radius))));
-                this._surfaceDebugObj?.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.6, 0.006), item.color)));
-            });
-        };
 
         if (showMotion) {
             const showCapabilityDebug = this.confHero.debug.motion_capability !== false;
@@ -846,12 +874,9 @@ export class Hero extends BaseHero {
                 this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(liftTop, 0.011, HERO_DEBUG_COLORS.startHeight)));
             }
 
-            drawVectors(this._heroMotion.getMotionDebugVectors());
-        }
+            }
 
-        if (showAutoMotion) {
-            drawVectors(this._heroAutoMotion.getDebugVectors(camera));
-        }
+        this._syncMotionDebugRenderer(heroTop, camera, showMotion, showAutoMotion);
 
         if (showInteraction) {
             const interactionPoint = this.getGrassInteractionPoint();
@@ -865,6 +890,90 @@ export class Hero extends BaseHero {
         }
 
         this.add(this._surfaceDebugObj);
+    }
+
+    // Пул-рендерер motion-debug: стрелки сил с заполнением фазы, стек шкал и сектор скорости позы.
+    private _syncMotionDebugRenderer(origin: Vector3, camera: Camera, showMotion: boolean, showAutoMotion: boolean) {
+        if (!showMotion && !showAutoMotion) {
+            this._motionDebugRenderer?.hide();
+            return;
+        }
+        if (!this._motionDebugRenderer) {
+            this._motionDebugRenderer = new HeroMotionDebugRenderer();
+            this.add(this._motionDebugRenderer);
+        }
+
+        const vectors = this._motionDebugVectorFrame;
+        vectors.length = 0;
+        if (showMotion) {
+            this._heroMotion.getMotionDebugVectors().forEach((item) => vectors.push(item));
+        }
+        if (showAutoMotion) {
+            this._heroAutoMotion.getDebugVectors(camera).forEach((item) => vectors.push(item));
+        }
+
+        const debugConf = this.confHero.debug;
+        const gaugeState = this._heroMotion.getMotionDebugGaugeState();
+        const gauges = this._motionDebugGaugeFrame;
+        gauges.length = 0;
+        if (showMotion && debugConf.motion_gauges !== false) {
+            if (debugConf.motion_start !== false) {
+                gauges.push({ key: "start", color: HERO_DEBUG_COLORS.motionStart, fill: gaugeState.start_k, active: gaugeState.start_k > 0.001 });
+            }
+            if (debugConf.motion_jump !== false) {
+                gauges.push({ key: "jump", color: HERO_DEBUG_COLORS.motionJump, fill: gaugeState.jump_k, active: gaugeState.jump_k > 0.001 });
+                gauges.push({ key: "air_lift", color: HERO_DEBUG_COLORS.motionJumpCamera, fill: gaugeState.air_lift_k, active: gaugeState.air_lift_k > 0.001 });
+            }
+            if (debugConf.motion_dive !== false) {
+                gauges.push({ key: "dive", color: HERO_DEBUG_COLORS.motionDive, fill: gaugeState.dive_k, active: gaugeState.dive_active });
+            }
+            if (debugConf.motion_glide !== false) {
+                gauges.push({ key: "glide", color: HERO_DEBUG_COLORS.motionGlide, fill: gaugeState.glide_w, active: gaugeState.glide_w > 0.001 });
+            }
+            if (debugConf.motion_boost !== false) {
+                gauges.push({ key: "boost", color: HERO_DEBUG_COLORS.motionBoost, fill: gaugeState.boost_fill, active: gaugeState.boost_active });
+            }
+            if (debugConf.motion_landing !== false) {
+                gauges.push({
+                    key: "landing",
+                    color: HERO_DEBUG_COLORS.motionLanding,
+                    fill: gaugeState.land_fill,
+                    marker: gaugeState.land_marker,
+                    ticks: gaugeState.land_ticks,
+                    active: gaugeState.land_assist_active,
+                });
+            }
+        }
+
+        const sectors = this._motionDebugSectorFrame;
+        sectors.length = 0;
+        if (showMotion && debugConf.motion_pose !== false) {
+            const sector = this._motionDebugPoseSector;
+            sector.fill = gaugeState.pose_speed_k;
+            sector.marker = gaugeState.pose_speed_marker;
+            sector.ticks = gaugeState.pose_ticks;
+            sector.yaw = gaugeState.pose_yaw;
+            sectors.push(sector);
+        }
+        if (showMotion && debugConf.motion_cruise !== false) {
+            const sector = this._motionDebugAgilitySector;
+            sector.fill = gaugeState.agility_k;
+            sector.marker = gaugeState.agility_marker;
+            sector.ticks = gaugeState.agility_ticks;
+            sector.yaw = gaugeState.pose_yaw;
+            sectors.push(sector);
+        }
+
+        const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
+        this._motionDebugRenderer.update({
+            origin,
+            vectors,
+            vectorProgress: showMotion ? this._heroMotion.getMotionDebugVectorProgress() : null,
+            gauges: gauges.length > 0 ? gauges : null,
+            sectors: sectors.length > 0 ? sectors : null,
+            camera,
+            lineScale,
+        });
     }
 
     getGrassInteractionState(worldField?: WorldField | null): GrassInteractionState {

@@ -28,6 +28,7 @@ import type {
 } from "../settings/transitions/ProjectPresetTransition";
 import type { LauncherRuntimePort } from "../launcher";
 import LauncherRuntimeGui from "./LauncherRuntimeGui";
+import { serializeTweakpaneJson, writeTweakpaneClipboardText } from "./TweakpaneClipboard";
 
 type ProjectRuntimeOptions = {
     gui: any;
@@ -794,7 +795,7 @@ export class ProjectRuntimeTools {
     }
 
     private async saveProjectJson() {
-        const text = this.serialize(this._options.getSaves());
+        const text = serializeTweakpaneJson(this._options.getSaves());
         const directoryPath = this.getSettingsDirectoryPath();
         const fileName = this.getSuggestedNewSaveFileName();
         const picker = (window as any).showSaveFilePicker;
@@ -825,11 +826,11 @@ export class ProjectRuntimeTools {
     }
 
     private async copyPayload(title: string, getValue: () => unknown, showPath: boolean) {
-        const text = this.serialize(getValue());
+        const text = serializeTweakpaneJson(getValue());
         const key = this._options.mainKey ? ` ${this._options.mainKey}` : "";
         console.log(`[Project Tools${key}] ${title}`, text);
         try {
-            await this.writeClipboardText(text);
+            await writeTweakpaneClipboardText(text);
             if (showPath) {
                 this.showNewProjectSavePathMessage();
             }
@@ -838,27 +839,6 @@ export class ProjectRuntimeTools {
             console.error("[Project Tools] Cannot copy JSON", error);
             return false;
         }
-    }
-
-    private async writeClipboardText(text: string) {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            return;
-        }
-        if (typeof document === "undefined") throw new Error("Clipboard API is unavailable");
-
-        const textarea = document.createElement("textarea");
-        textarea.value = text;
-        textarea.readOnly = true;
-        textarea.style.position = "fixed";
-        textarea.style.left = "-10000px";
-        textarea.style.top = "0";
-        document.body.appendChild(textarea);
-        textarea.select();
-        textarea.setSelectionRange(0, text.length);
-        const copied = document.execCommand("copy");
-        textarea.remove();
-        if (!copied) throw new Error("Browser rejected clipboard copy");
     }
 
     private _showCopyHeaderFeedback(state: "success" | "error") {
@@ -936,9 +916,4 @@ export class ProjectRuntimeTools {
         await target.requestFullscreen?.();
     }
 
-    private serialize(value: unknown) {
-        if (typeof value === "string") return value;
-        const json = JSON.stringify(value, null, 2);
-        return json ?? String(value);
-    }
 }

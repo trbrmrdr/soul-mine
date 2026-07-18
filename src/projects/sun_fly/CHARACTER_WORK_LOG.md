@@ -424,7 +424,7 @@ Issue:
 
 Fix:
 - Added `camera` to `CharacterProfile`.
-- Added `CharacterDefaults` with the current saved bird-like motion and camera baseline from `saves/last.json`.
+- Added `CharacterDefaults` with the current saved bird-like motion and camera baseline from `saves/v01.json`.
 - Bird, Whale, Sparrow, Platypus, and Cheetah profiles now all carry model, motion, camera, and animation data.
 - `Hero.applyCharacterProfile()` now applies model mount, motion config, and camera config.
 - `HeroCamera` now has public `applyConfig()`.
@@ -1232,7 +1232,7 @@ Verification:
 - `z_strafe` считается от управляющего input-вектора: `z_strafe_k = abs(input.x) / length(input.xz)`.
 - Поворот камеры сам по себе больше не включает удерживаемый strafe-крен; его включает только A/D, W+D или другой боковой input.
 - Итоговый `z_roll` больше не является простой суммой: при одном знаке берётся сильнейший крен, при конфликте знаков приоритет получает `z_turn`.
-- В `saves/last.json` для `character-bird-confHero.animation` записана новая активная схема `y/z_turn/z_strafe/x` с текущими тестовыми значениями.
+- В `saves/v01.json` для `character-bird-confHero.animation` записана новая активная схема `y/z_turn/z_strafe/x` с текущими тестовыми значениями.
 
 Правило:
 - `z_turn_*` использовать для короткого динамического крена от разворота к velocity-вектору.

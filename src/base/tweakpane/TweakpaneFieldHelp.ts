@@ -304,10 +304,21 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         schedulePosition();
     };
 
+    const onDocumentPointerDown = (event: PointerEvent) => {
+        const path = event.composedPath();
+        if (path.includes(overlay)) return;
+        if (activeRow && path.includes(activeRow.labelEl)) return;
+        hide();
+    };
+
+    const onWindowBlur = () => hide();
+
     const stopTracking = () => {
+        document.removeEventListener("pointerdown", onDocumentPointerDown, true);
         window.removeEventListener("resize", schedulePosition);
         window.removeEventListener("scroll", onTrackedScroll, true);
         window.removeEventListener("keydown", onWindowKeyDown);
+        window.removeEventListener("blur", onWindowBlur);
         window.visualViewport?.removeEventListener("resize", schedulePosition);
         window.visualViewport?.removeEventListener("scroll", schedulePosition);
         resizeObserver?.disconnect();
@@ -321,9 +332,11 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     };
 
     const startTracking = () => {
+        document.addEventListener("pointerdown", onDocumentPointerDown, true);
         window.addEventListener("resize", schedulePosition);
         window.addEventListener("scroll", onTrackedScroll, true);
         window.addEventListener("keydown", onWindowKeyDown);
+        window.addEventListener("blur", onWindowBlur);
         window.visualViewport?.addEventListener("resize", schedulePosition);
         window.visualViewport?.addEventListener("scroll", schedulePosition);
         if (typeof ResizeObserver !== "undefined") {

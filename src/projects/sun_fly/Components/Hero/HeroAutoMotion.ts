@@ -265,7 +265,7 @@ export class HeroAutoMotion {
                 },
                 {
                     name: "speed",
-                    desc: "Оценка целевой скорости команды. Значение считается из `Character motion / Cruise / max_speed`.",
+                    desc: "Оценка целевой скорости команды. Значение считается из `Abilities / Cruise Speed / max_speed`.",
                 },
             ],
         });

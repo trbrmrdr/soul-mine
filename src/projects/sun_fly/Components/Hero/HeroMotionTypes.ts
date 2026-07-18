@@ -212,6 +212,10 @@ export type HeroMotionConfig = {
         };
         motion_dive: boolean;
         motion_glide: boolean;
+        motion_boost: boolean;
+        motion_landing: boolean;
+        motion_pose: boolean;
+        motion_gauges: boolean;
         motion_terrain_approach: boolean;
         motion_terrain_approach_channels: {
             free_path: boolean;
@@ -229,6 +233,7 @@ export type HeroMotionConfig = {
     };
     motion: {
         start: {
+            enabled: boolean;
             duration: number;
             sync_jump_t: boolean;
             speed_curve: Curve4;
@@ -244,7 +249,16 @@ export type HeroMotionConfig = {
             dec_curve: Curve4;
             dec_curve_preset: CurvePresetName;
         };
+        // Манёвренность от скорости: множитель времени отклика направления по текущей self-speed.
+        agility: {
+            enabled: boolean;
+            speed_range: HeroMotionRange;
+            response_mul: HeroMotionRange;
+            curve: Curve4;
+            curve_preset: CurvePresetName;
+        };
         glide: {
+            enabled: boolean;
             support_k: number;
             speed_range: HeroMotionRange;
             vertical_damping_t: number;
@@ -303,6 +317,7 @@ export type HeroMotionConfig = {
     animation: {
         idle_speed: number;
         auto_landing: {
+            enabled: boolean;
             predict_t: HeroMotionRange;
         };
         yz_pose: {
@@ -350,6 +365,7 @@ export type HeroMotionConfig = {
         };
     };
     jump: {
+        enabled: boolean;
         jump_1_h: number;
         jump_2_h: number;
         jump_up_t: number;
@@ -373,11 +389,13 @@ export type HeroMotionConfig = {
         air_lift_release_curve_preset: CurvePresetName;
     };
     landing: {
+        assist_enabled: boolean;
         height_range: HeroMotionRange;
         down_acc: number;
         anti_bounce_t: number;
     };
     boost: {
+        enabled: boolean;
         double_tap_t: number;
         active_t: number;
         speed_mul: number;
@@ -388,6 +406,7 @@ export type HeroMotionConfig = {
         boost_curve_preset: CurvePresetName;
     };
     fall: {
+        dive_enabled: boolean;
         dive_acc: number;
         dive_t: number;
         dive_curve: Curve4;

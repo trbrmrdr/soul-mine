@@ -350,3 +350,47 @@ test("Space: cells_per_chunk и reach попадают в debug-состояни
     assert.ok(Math.abs(snapshot.reachWorld - 2) < 1e-6, "snapshot exposes the effective reach for the dock circles");
     field.dispose();
 });
+
+test("история кругов: сессии контакта остаются и умирают по своей жизни", () => {
+    const field = new GrassPulsePropagationField();
+    const config = { ...islandConfig, radius: 6, speed: 20, life: 1, fade: 0.9 };
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 8,
+        chunkSize: 2,
+        samplesPerChunk: 4,
+        maskKey: "session-circles",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+
+    // Сессия A, пауза > 0.16 s, сессия B в другом месте.
+    field.update({ ...common, elapsed: 0, seeds: [0.5, 0.5, 1, 0] });
+    field.update({ ...common, elapsed: 0.3, seeds: [] });
+    field.update({ ...common, elapsed: 0.35, seeds: [-1.5, -0.5, 1, 0] });
+
+    let snapshot = field.getDebugSnapshot();
+    assert.equal(snapshot.circles.length, 2, "two contact sessions leave two circles");
+    assert.equal(field.debugState.spread_circles, 2, "circles monitor mirrors the alive session count");
+    assert.equal(snapshot.circles[0].fieldX, 0.5);
+    assert.equal(snapshot.circles[1].fieldX, -1.5);
+    assert.ok(
+        snapshot.circles[1].lifeK > snapshot.circles[0].lifeK,
+        "the newer circle has more remaining life",
+    );
+
+    // dieAt(A) = 0 + min(1, 6/20) + 0.55 + 0.9 = 1.75; dieAt(B) = 0.35 + 1.75 = 2.1.
+    field.update({ ...common, elapsed: 1.9, seeds: [] });
+    snapshot = field.getDebugSnapshot();
+    assert.equal(snapshot.circles.length, 1, "expired session circle is pruned");
+    assert.equal(snapshot.circles[0].fieldX, -1.5, "the surviving circle belongs to the newer session");
+
+    field.update({ ...common, elapsed: 2.3, seeds: [] });
+    assert.equal(field.getDebugSnapshot().circles.length, 0, "all circles die with their waves");
+    field.dispose();
+});

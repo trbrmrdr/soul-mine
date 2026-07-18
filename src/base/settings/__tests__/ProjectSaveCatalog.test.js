@@ -80,12 +80,12 @@ test("catalog natural-sort делает declared default первым и unwrap-
     const context = createContext({
         "./variant-10.json": { base: "{}", value: "10" },
         "./variant-2.json": { default: { base: "{}", value: "2" } },
-        "./last.json": { base: "{}", value: "0" },
+        "./v01.json": { base: "{}", value: "0" },
     });
     const catalog = createProjectSaveCatalog({
         context,
         directoryPath: "src/example/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
 
     assert.deepEqual(catalog.entries.map((entry) => entry.id), ["last", "variant-2", "variant-10"]);
@@ -141,13 +141,13 @@ test("новое имя save сохраняет существующий natural
     assert.equal(getNextProjectSaveFileName(defaultOnly), "variant.v02.json");
 
     const modules = {
-        "./last.json": { base: "{}" },
+        "./v01.json": { base: "{}" },
         "./variant.json": { base: "{}" },
     };
     const catalog = createProjectSaveCatalog({
         context: createContext(modules),
         directoryPath: "src/sun-fly/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const nextFileName = getNextProjectSaveFileName(catalog);
     assert.equal(nextFileName, "variant.v03.json");
@@ -159,11 +159,11 @@ test("новое имя save сохраняет существующий natural
             [`./${nextFileName}`]: { base: "{}" },
         }),
         directoryPath: "src/sun-fly/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     assert.deepEqual(
         catalogWithNext.entries.map((entry) => entry.fileName),
-        ["last.json", "variant.json", "variant.v03.json"],
+        ["v01.json", "variant.json", "variant.v03.json"],
     );
     assert.deepEqual(
         catalogWithNext.entries.map((entry, index) => getProjectSaveShortcutLabel(entry, index)),
@@ -387,12 +387,12 @@ test("site cleanup удаляет все session selection keys и сохран�
 test("Project Save доступен только через live commit и не экспортирует reload API", () => {
     const catalog = createProjectSaveCatalog({
         context: createContext({
-            "./last.json": { base: "{\"slot\":1}", world: "{\"name\":\"last\"}" },
+            "./v01.json": { base: "{\"slot\":1}", world: "{\"name\":\"last\"}" },
             "./variant.03.json": { base: "{\"slot\":2}", world: "{\"name\":\"variant.03\"}" },
             "./variant.json": { base: "{\"slot\":3}", world: "{\"name\":\"variant\"}" },
         }),
         directoryPath: "src/projects/sun_fly/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const local = new MemoryStorage({
         "Sun-Flay-base": "{\"slot\":1}",
@@ -451,7 +451,7 @@ test("Project Save доступен только через live commit и не 
 test("каждый physical save хранит независимую локальную рабочую копию", () => {
     const catalog = createProjectSaveCatalog({
         context: createContext({
-            "./last.json": {
+            "./v01.json": {
                 base: "{\"slot\":1}",
                 world: "{\"name\":\"last\"}",
                 addedLater: "{\"enabled\":true}",
@@ -462,7 +462,7 @@ test("каждый physical save хранит независимую локал�
             },
         }),
         directoryPath: "src/example/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const local = new MemoryStorage({
         "App-base": "{\"slot\":1}",
@@ -531,14 +531,14 @@ test("каждый physical save хранит независимую локал�
 test("working copy мягко дополняет обновлённый file baseline", () => {
     const catalog = createProjectSaveCatalog({
         context: createContext({
-            "./last.json": {
+            "./v01.json": {
                 base: "{\"slot\":1}",
                 world: "{\"name\":\"file\"}",
                 newOwner: "{\"enabled\":true}",
             },
         }),
         directoryPath: "src/example/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const slots = JSON.stringify({
         version: 1,
@@ -583,11 +583,11 @@ test("working copy мягко дополняет обновлённый file bas
 test("ошибка записи working slot откатывает live snapshot и не меняет selection", () => {
     const catalog = createProjectSaveCatalog({
         context: createContext({
-            "./last.json": { base: "{\"slot\":1}" },
+            "./v01.json": { base: "{\"slot\":1}" },
             "./variant.json": { base: "{\"slot\":2}" },
         }),
         directoryPath: "src/example/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const local = new MemoryStorage({ "App-base": "{\"slot\":1}" });
     const session = new MemoryStorage({
@@ -620,10 +620,10 @@ test("ошибка записи working slot откатывает live snapshot 
 test("slot subscribers получают initial и последующие dirty-состояния без polling", () => {
     const catalog = createProjectSaveCatalog({
         context: createContext({
-            "./last.json": { base: "{\"slot\":1}" },
+            "./v01.json": { base: "{\"slot\":1}" },
         }),
         directoryPath: "src/example/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     const local = new MemoryStorage({ "App-base": "{\"slot\":1}" });
     const session = new MemoryStorage();
@@ -687,7 +687,7 @@ test("SunFly active top-level catalog содержит три текущих slo
     const activeFiles = fs.readdirSync(savesDirectory)
         .filter((fileName) => activePattern.test(fileName))
         .sort();
-    assert.deepEqual(activeFiles, ["last.json", "variant.03.json", "variant.json"]);
+    assert.deepEqual(activeFiles, ["v01.json", "variant.03.json", "variant.json"]);
 
     const catalog = createProjectSaveCatalog({
         context: createContext(Object.fromEntries(activeFiles.map((fileName) => [
@@ -695,11 +695,11 @@ test("SunFly active top-level catalog содержит три текущих slo
             { base: "{}" },
         ]))),
         directoryPath: "src/projects/sun_fly/saves",
-        defaultFile: "last.json",
+        defaultFile: "v01.json",
     });
     assert.deepEqual(
         catalog.entries.map((entry) => entry.fileName),
-        ["last.json", "variant.03.json", "variant.json"],
+        ["v01.json", "variant.03.json", "variant.json"],
     );
     assert.equal(getNextProjectSaveFileName(catalog), "variant.v04.json");
 });

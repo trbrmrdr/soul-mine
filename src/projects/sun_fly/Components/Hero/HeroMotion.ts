@@ -39,6 +39,8 @@ import {
     sampleHeroVerticalForces,
     stepVerticalMotion,
     updateHorizontalMotionState,
+    type HeroHorizontalMotionContext,
+    type HeroHorizontalMotionState,
 } from "./HeroForceStage";
 import {
     getSurfaceApproachBlockReason,
@@ -78,7 +80,9 @@ import {
 } from "../QuickControls/SunFlyQuickControlNavigation";
 import {
     createHeroFieldDebugVectorList,
+    createHeroMotionDebugPhaseGaugeState,
     createHeroMotionDebugVectorList,
+    createHeroMotionDebugVectorProgress,
     createHeroMotionDebugVectors,
 } from "./HeroMotionDebug";
 import { HeroProceduralPose } from "./HeroProceduralPose";
@@ -236,6 +240,8 @@ export class HeroMotion {
         effective_speed: 0,
         speed01: 0,
         cruise_k: 0,
+        agility_k: 0,
+        agility_mul: 1,
         max_speed: 0,
         state: "idle",
         start_k: 0,
@@ -322,6 +328,13 @@ export class HeroMotion {
 
     private readonly _debugVectorList: HeroMotionDebugVector[] = createHeroMotionDebugVectorList(this._debugVectors);
     private readonly _fieldDebugVectorList: HeroMotionDebugVector[] = createHeroFieldDebugVectorList(this._debugVectors);
+    private readonly _debugVectorProgress = createHeroMotionDebugVectorProgress();
+    private readonly _debugGaugeState = createHeroMotionDebugPhaseGaugeState();
+    private _horizontalMotionState: HeroHorizontalMotionState | null = null;
+    private readonly _horizontalMotionContext: HeroHorizontalMotionContext = {
+        hasCommand: false,
+        grounded: false,
+    };
 
     private readonly _cameraMotionState: HeroCameraMotionState = {
         selfVelocity: new Vector3(),
@@ -642,6 +655,7 @@ export class HeroMotion {
         fieldRootFolder?: FolderApi,
         motionFolder?: FolderApi,
         interactionRootFolder?: FolderApi,
+        cameraControlFolder?: FolderApi,
     ) {
         const gui = initHeroMotionGui({
             rootFolder,
@@ -649,6 +663,7 @@ export class HeroMotion {
             worldModeFolder,
             fieldRootFolder,
             interactionRootFolder,
+            cameraControlFolder,
             conf: this.conf,
             fieldInfoRuntime: this._fieldInfoRuntime,
             speedInfoRuntime: this._speedInfoRuntime,
@@ -683,7 +698,7 @@ export class HeroMotion {
             SUNFLY_QUICK_CONTROL_TARGETS.flightControlMode,
             {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [rootFolder, gui.motionFolder, gui.cameraControlFolder],
+                ancestors: [rootFolder, ...gui.cameraControlAncestors],
                 target: gui.cameraControlModeBinding,
             },
         );
@@ -1054,6 +1069,14 @@ export class HeroMotion {
         return this._debugVectorList.filter((item) => this._isMotionDebugVectorVisible(item));
     }
 
+    getMotionDebugVectorProgress() {
+        return this._debugVectorProgress;
+    }
+
+    getMotionDebugGaugeState() {
+        return this._debugGaugeState;
+    }
+
     getTerrainApproachDebugState() {
         return this._terrainApproachPlanner.state;
     }
@@ -1107,9 +1130,11 @@ export class HeroMotion {
         // В POWERED_FLIGHT Ctrl/down работает без Shift как vertical descent intent.
         // Горизонтальная остановка POWERED_FLIGHT остаётся за Shift+назад.
         this._landingCommand = this._canPoweredFlight() && inputDir.y < -0.001;
-        this._diveHeld = this._landingCommand;
+        // Dive и Landing Assist — независимые функции: каждая гейтится своим enable.
+        this._diveHeld = this._landingCommand && this.conf.fall.dive_enabled !== false;
         this._landAssistActive = this._landingCommand
             && this._canPoweredFlight()
+            && this.conf.landing.assist_enabled !== false
             && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= this.conf.landing.height_range.max;
         this._airLiftHeld = this._canPoweredFlight() && inputDir.y > 0.001;
         this._handleJumpInput(inputPulse);
@@ -1508,6 +1533,15 @@ export class HeroMotion {
         // Space по умолчанию работает без Shift; совместимость через jump.requires_shift.
         if (this.conf.jump.requires_shift && !inputPulse.takeoffPressWithShift) return;
 
+        // Enable-гейты фаз: выключенный Jump не даёт воздушных импульсов;
+        // с земли команда идёт дальше, только если включён Jump или Start/Takeoff.
+        if (!this._isGrounded && this.conf.jump.enabled === false) return;
+        if (
+            this._isGrounded
+            && this.conf.jump.enabled === false
+            && this.conf.motion.start.enabled === false
+        ) return;
+
         const pressTime = Number(inputPulse.takeoffPressTime) || Date.now();
         const jumpWindowMs = Math.max(0.01, this.conf.jump.jump_2_window_t) * 1000;
         const inJumpWindow = pressTime > this._lastJumpPressTime
@@ -1829,6 +1863,7 @@ export class HeroMotion {
     }
 
     private _tryStartBoost() {
+        if (this.conf.boost.enabled === false) return false;
         if (!this._isMotionBoostReady()) return false;
         // Два input pulse могут совпасть в одном проходе. Если запуск уже в t=0,
         // второй канал считается тем же стартом и не списывает ресурс повторно.
@@ -1866,16 +1901,19 @@ export class HeroMotion {
         const poweredFlight = this._canPoweredFlight();
         const horizontalSpeed = Math.hypot(this._appliedMoveVelocity.x, this._appliedMoveVelocity.z);
         const startsForwardCruise = poweredFlight
+            && this.conf.motion.start.enabled !== false
             && horizontalSpeed <= 0.001;
         if (startsForwardCruise) {
             this._beginStartPhase();
         }
-        this._pushJumpImpulse(
-            this.conf.jump.jump_1_h,
-            "start",
-            this.conf.jump.jump_1_curve,
-            this.conf.jump.jump_up_t,
-        );
+        if (this.conf.jump.enabled !== false) {
+            this._pushJumpImpulse(
+                this.conf.jump.jump_1_h,
+                "start",
+                this.conf.jump.jump_1_curve,
+                this.conf.jump.jump_up_t,
+            );
+        }
         // ground_jump_visual_t держит takeoff-сигнал, чтобы jump/takeoff клип был виден от поверхности
         const takeoffSignalDuration = Math.max(
             this.conf.jump.ground_jump_visual_t,
@@ -2574,18 +2612,27 @@ export class HeroMotion {
             // поверх неё не применяется второй Cruise acc_time.
             this._moveVelocity.copy(desired);
         }
+        if (!this._horizontalMotionState) {
+            this._horizontalMotionState = {
+                moveVelocity: this._moveVelocity,
+                inertiaVelocity: this._inertiaVelocity,
+                appliedMoveVelocity: this._appliedMoveVelocity,
+                effectiveMoveVelocity: this._effectiveMoveVelocity,
+                agilityK: 0,
+                agilityMul: 1,
+            };
+        }
+        // hasCommand учитывает и торможение назад (нулевой desired при нажатом S/назад).
+        this._horizontalMotionContext.hasCommand = Math.abs(inputDir.x) > 0.001 || Math.abs(inputDir.z) > 0.001;
+        this._horizontalMotionContext.grounded = this._isGrounded;
         updateHorizontalMotionState(
             this.conf,
             desired,
             surfaceFlow,
             environment,
             delta,
-            {
-                moveVelocity: this._moveVelocity,
-                inertiaVelocity: this._inertiaVelocity,
-                appliedMoveVelocity: this._appliedMoveVelocity,
-                effectiveMoveVelocity: this._effectiveMoveVelocity,
-            },
+            this._horizontalMotionState,
+            this._horizontalMotionContext,
         );
         if (this._debugTravelFrameActive) {
             this._appliedMoveVelocity.copy(this._debugTravelVelocity);
@@ -2671,6 +2718,7 @@ export class HeroMotion {
     }
 
     private _canStartTakeoffFromForward() {
+        if (this.conf.motion.start.enabled === false) return false;
         if (!this._canPoweredFlight() || !this._isGrounded || this._landingCommand) return false;
         if (this._flightImpulses.length > 0 || this._isStartActive()) return false;
         if (this._prevAnimationFlightActive || this._animationState.speedState !== "idle") return false;
@@ -2756,6 +2804,8 @@ export class HeroMotion {
         this._speedInfoRuntime.effective_speed = this._effectiveMoveVelocity.length();
         this._speedInfoRuntime.speed01 = this._animationRuntime.speed01;
         this._speedInfoRuntime.cruise_k = this._getCruiseK();
+        this._speedInfoRuntime.agility_k = this._horizontalMotionState?.agilityK ?? 0;
+        this._speedInfoRuntime.agility_mul = this._horizontalMotionState?.agilityMul ?? 1;
         this._speedInfoRuntime.max_speed = this.conf.motion.cruise.max_speed;
         this._speedInfoRuntime.state = this._locomotionState;
         this._speedInfoRuntime.start_k = this._getStartK();
@@ -3167,7 +3217,7 @@ export class HeroMotion {
         this._updateMotionPhaseState();
         this._updateCameraMotionState();
 
-        // Debug-векторы читаются только при включённом Character motion / D.
+        // Debug-векторы читаются только при включённом Abilities / D.
         if (this.conf.debug.motion !== true) return;
         const scale = Math.max(0, Number(options.base?.debugDraw?.vec_scale) || 1) * 0.35;
 
@@ -3209,6 +3259,60 @@ export class HeroMotion {
         this._debugVectors.contactT.copy(this._lastContactTangentAccel).multiplyScalar(scale);
         this._debugVectors.env.copy(this._environmentVelocity).multiplyScalar(scale);
         this._debugVectors.total.copy(this._totalVelocity).multiplyScalar(scale);
+
+        this._updateDebugGaugeState();
+    }
+
+    // Фазовые скаляры для debug-шкал: заполнение стрелок и стека линеек читает эти же значения.
+    private _updateDebugGaugeState() {
+        const startK = this._getStartK();
+        this._debugVectorProgress.start = startK;
+        this._debugVectorProgress.jump = this._jumpPhaseK;
+        this._debugVectorProgress.jump_camera = this._airLiftVisualK;
+        this._debugVectorProgress.glide = this._glideWeight;
+        this._debugVectorProgress.dive = this._divePhaseK;
+
+        const gauge = this._debugGaugeState;
+        gauge.start_k = startK;
+        gauge.jump_k = this._jumpPhaseK;
+        gauge.air_lift_k = this._airLiftVisualK;
+        gauge.dive_k = this._divePhaseK;
+        gauge.dive_active = this._diveHeld;
+        gauge.glide_w = this._glideWeight;
+        const boostActive = this._isBoostActive();
+        gauge.boost_active = boostActive;
+        gauge.boost_fill = boostActive ? this._boostCurveK : this._getBoostReadyK();
+
+        // Линейка посадки: шкала высоты 0..landMax*1.5, тики на границах height_range.
+        const landMax = Math.max(0.001, this.conf.landing.height_range.max);
+        const landScale = landMax * 1.5;
+        const phi = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
+        gauge.land_assist_active = this._landAssistActive;
+        gauge.land_marker = Math.min(1, phi / landScale);
+        gauge.land_fill = Math.max(0, Math.min(1, 1 - phi / landMax));
+        gauge.land_ticks[0] = Math.min(1, Math.max(0, this.conf.landing.height_range.min / landScale));
+        gauge.land_ticks[1] = Math.min(1, landMax / landScale);
+
+        // Сектор порога скорости Bank activation: шкала 0..full_speed*1.3.
+        const yz = this.conf.animation.yz_pose;
+        const speed = Math.sqrt(
+            this._effectiveMoveVelocity.x * this._effectiveMoveVelocity.x
+            + this._effectiveMoveVelocity.z * this._effectiveMoveVelocity.z,
+        );
+        const speedScale = Math.max(0.001, yz.full_speed * 1.3);
+        gauge.pose_speed_k = Math.max(0, Math.min(1, Number(this._animationRuntime.yz_speed_k) || 0));
+        gauge.pose_speed_marker = Math.min(1, speed / speedScale);
+        gauge.pose_ticks[0] = Math.min(1, Math.max(0, yz.min_speed / speedScale));
+        gauge.pose_ticks[1] = Math.min(1, Math.max(0, yz.full_speed / speedScale));
+        gauge.pose_yaw = this._proceduralPose.yaw;
+
+        // Сектор agility: заполнение — позиция на кривой манёвренности, шкала 0..speed_range.max*1.3.
+        const agility = this.conf.motion.agility;
+        const agilityScale = Math.max(0.001, agility.speed_range.max * 1.3);
+        gauge.agility_k = this._horizontalMotionState?.agilityK ?? 0;
+        gauge.agility_marker = Math.min(1, speed / agilityScale);
+        gauge.agility_ticks[0] = Math.min(1, Math.max(0, agility.speed_range.min / agilityScale));
+        gauge.agility_ticks[1] = Math.min(1, Math.max(0, agility.speed_range.max / agilityScale));
     }
 
     private _updateMotionPhaseState() {
@@ -3319,6 +3423,7 @@ export class HeroMotion {
                 ? "input"
                 : landingEstimate.reason;
         const landingPredicted = flightActive
+            && this.conf.animation.auto_landing.enabled !== false
             && !withinLandingHeight
             && !landingBlocked
             && timeInsideLandingWindow;

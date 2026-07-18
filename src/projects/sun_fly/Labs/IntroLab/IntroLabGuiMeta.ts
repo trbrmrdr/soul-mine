@@ -138,7 +138,7 @@ export const INTRO_MODEL_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "mount source / pose center",
-        desc: "mount source позволяет явно выбрать last.json/profile/localStorage. pose center = heroRoot сохраняет game-like root/mount позицию; boundsCenter центрирует по модели.",
+        desc: "mount source позволяет явно выбрать v01.json/profile/localStorage. pose center = heroRoot сохраняет game-like root/mount позицию; boundsCenter центрирует по модели.",
     },
     {
         name: "flash_strength",
@@ -158,7 +158,7 @@ export const INTRO_DEBUG_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "mountSource",
-        desc: "Источник mount: localStorage character/global, raw saves/last.json, profile.configSeed или fallback.",
+        desc: "Источник mount: localStorage character/global, raw saves/v01.json, profile.configSeed или fallback.",
     },
     {
         name: "warnings",
