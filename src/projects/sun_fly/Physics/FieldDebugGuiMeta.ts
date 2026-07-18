@@ -5,9 +5,7 @@ import type {
 import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 
 export const FIELD_DEBUG_GUI = {
-    folder: "Field Debug",
     accent: "#ffad66",
-    chunkLayoutFolder: "Chunks",
 } as const;
 
 export const FIELD_DEBUG_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
@@ -52,6 +50,48 @@ export const FIELD_DEBUG_FOCUS_LEGEND: DebugLegendItem[] = [
     { id: "focus_surface", label: "Focus surface", description: "Подсвечивает поверхность около текущего sector-а.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
     { id: "focus_field_vectors", label: "Field vectors", description: "Усиливает sampled field-векторы около consumer-а.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
     { id: "focus_consumer_vectors", label: "Consumer vectors", description: "Показывает runtime-векторы героя или другого consumer-а.", color: FIELD_DEBUG_COLORS.total, shape: "line" },
+];
+
+export const FIELD_DEBUG_CORE_LEGEND: DebugLegendItem[] = [
+    ...FIELD_DEBUG_CHUNK_LEGEND,
+    { id: "surface_layers", label: "Planned surface", description: "Диагностические слои поверхности из существующих chunk-данных.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
+    { id: "nodes", label: "Active samples", description: "Ограниченная budget-ом сетка существующего field sampler-а.", color: FIELD_DEBUG_COLORS.nodeOutside, shape: "point" },
+];
+
+export const FIELD_DEBUG_WORLD_PHYSICS_LEGEND: DebugLegendItem[] = [
+    { id: "gravity", label: "Active gravity", description: "Sampled-вектор гравитации в диагностическом объёме.", color: FIELD_DEBUG_COLORS.gravity, shape: "line" },
+    { id: "applied_gravity", label: "Applied gravity", description: "Фактически прочитанный consumer-ом вектор гравитации.", color: FIELD_DEBUG_COLORS.gravity, shape: "line" },
+];
+
+export const FIELD_DEBUG_NEAR_LEGEND: DebugLegendItem[] = [
+    { id: "hold", label: "Active near hold", description: "Sampled legacy hold внутри поля.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
+    { id: "applied_hold", label: "Applied near hold", description: "Фактическая legacy hold-реакция consumer-а.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
+    { id: "drag", label: "Active near drag", description: "Sampled legacy drag внутри поля.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
+    { id: "applied_drag", label: "Applied near drag", description: "Фактическая legacy drag-реакция consumer-а.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
+];
+
+export const FIELD_DEBUG_COLLIDER_LEGEND: DebugLegendItem[] = [
+    { id: "boundary", label: "Active boundary", description: "Sampled граница поверхности.", color: FIELD_DEBUG_COLORS.boundary, shape: "line" },
+    { id: "applied_boundary", label: "Applied contact", description: "Фактические penetration/boundary/contact-векторы consumer-а.", color: FIELD_DEBUG_COLORS.boundary, shape: "line" },
+];
+
+export const FIELD_DEBUG_CAPTURE_LEGEND: DebugLegendItem[] = [
+    { id: "flow", label: "Active flow", description: "Sampled carrier-flow поля.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+    { id: "applied_flow", label: "Applied capture", description: "Фактически принятый consumer-ом carrier/capture flow.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+];
+
+export const FIELD_DEBUG_LAYER_LEGEND: DebugLegendItem[] = [
+    { id: "hold", label: "Active hold", description: "Sampled возврат к рабочему слою.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
+    { id: "applied_hold", label: "Applied hold", description: "Фактическая normal/hold-реакция consumer-а.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
+];
+
+export const FIELD_DEBUG_FOLLOW_LEGEND: DebugLegendItem[] = [
+    { id: "flow", label: "Active follow", description: "Sampled flow поверхности.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+    { id: "slope", label: "Active slope", description: "Sampled касательная рельефа.", color: FIELD_DEBUG_COLORS.slope, shape: "line" },
+    { id: "drag", label: "Active drag", description: "Sampled damping поверхности.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
+    { id: "applied_flow", label: "Applied follow", description: "Фактический follow-вектор consumer-а.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+    { id: "applied_slope", label: "Applied slope", description: "Фактическая slope-реакция consumer-а.", color: FIELD_DEBUG_COLORS.slope, shape: "line" },
+    { id: "applied_drag", label: "Applied drag", description: "Фактическая drag-реакция consumer-а.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
 ];
 
 export const FIELD_DEBUG_ROOT_LEGEND: DebugLegendItem[] = [

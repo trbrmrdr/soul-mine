@@ -17,9 +17,14 @@ import { HeroMotion } from "./HeroMotion";
 import { HeroTerrainApproachDebugRenderer } from "./HeroTerrainApproachDebugRenderer";
 import {
     HeroMotionDebugRenderer,
+    type HeroMotionDebugArcState,
+    type HeroMotionDebugAxesState,
     type HeroMotionDebugGaugeEntry,
     type HeroMotionDebugSectorState,
 } from "./HeroMotionDebugRenderer";
+
+// Нулевая метка знака для шкал со signed-значением (accel: выше — разгон, ниже — сброс).
+const HERO_MOTION_DEBUG_CENTER_TICKS: readonly number[] = [0.5];
 import type { HeroMotionGuiHandles } from "./HeroMotionGui";
 import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion, type HeroAutoMotionQuickPatch } from "./HeroAutoMotion";
@@ -122,6 +127,52 @@ export class Hero extends BaseHero {
         ticks: [],
         yaw: 0,
         radius: 0.62,
+    };
+    private readonly _motionDebugYawArcTicks: number[] = [0];
+    private readonly _motionDebugYawArc: HeroMotionDebugArcState = {
+        key: "turn_yaw",
+        color: HERO_DEBUG_COLORS.motionTurnArc,
+        plane: "yaw",
+        yaw: 0,
+        radius: 0.74,
+        min: -Math.PI * 0.5,
+        max: Math.PI * 0.5,
+        value: 0,
+        target: null,
+        ticks: this._motionDebugYawArcTicks,
+    };
+    private readonly _motionDebugPitchArc: HeroMotionDebugArcState = {
+        key: "pose_pitch_arc",
+        color: HERO_DEBUG_COLORS.motionPitchArc,
+        plane: "pitch",
+        yaw: 0,
+        radius: 0.55,
+        min: -0.8,
+        max: 0.8,
+        value: 0,
+        target: null,
+        ticks: [],
+    };
+    private readonly _motionDebugBankArc: HeroMotionDebugArcState = {
+        key: "pose_bank_arc",
+        color: HERO_DEBUG_COLORS.motionBankArc,
+        plane: "bank",
+        yaw: 0,
+        radius: 0.45,
+        min: -1,
+        max: 1,
+        value: 0,
+        target: null,
+        ticks: [],
+    };
+    private readonly _motionDebugArcFrame: HeroMotionDebugArcState[] = [];
+    private readonly _motionDebugAxesFrame: HeroMotionDebugAxesState = {
+        yaw: 0,
+        pitch: 0,
+        bank: 0,
+        colorForward: HERO_DEBUG_COLORS.axisZ,
+        colorRight: HERO_DEBUG_COLORS.axisX,
+        colorUp: HERO_DEBUG_COLORS.axisY,
     };
     private readonly _motionDebugSectorFrame: HeroMotionDebugSectorState[] = [];
     private _heroMotionHud: HeroMotionHud | null = null;
@@ -656,6 +707,7 @@ export class Hero extends BaseHero {
         });
 
         this._syncDebugVisibility();
+        return motionGui;
     }
 
     protected initCharacterGUI(_rootFolder: FolderApi): FolderApi | null {
@@ -943,6 +995,19 @@ export class Hero extends BaseHero {
                     active: gaugeState.land_assist_active,
                 });
             }
+            if (debugConf.motion_cruise !== false) {
+                // Шкалы плавности: скорость смены курса, продольное ускорение, возраст режима.
+                gauges.push({ key: "turn_rate", color: HERO_DEBUG_COLORS.motionTurnRate, fill: gaugeState.turn_rate_k, active: gaugeState.turn_rate_k > 0.02 });
+                gauges.push({
+                    key: "accel",
+                    color: HERO_DEBUG_COLORS.motionAccel,
+                    fill: gaugeState.accel_k,
+                    marker: gaugeState.accel_marker,
+                    ticks: HERO_MOTION_DEBUG_CENTER_TICKS,
+                    active: gaugeState.accel_k > 0.02,
+                });
+                gauges.push({ key: "state_age", color: HERO_DEBUG_COLORS.motionStateAge, fill: gaugeState.state_age_t, active: true });
+            }
         }
 
         const sectors = this._motionDebugSectorFrame;
@@ -964,6 +1029,48 @@ export class Hero extends BaseHero {
             sectors.push(sector);
         }
 
+        const arcs = this._motionDebugArcFrame;
+        arcs.length = 0;
+        if (showMotion && debugConf.motion_cruise !== false && gaugeState.turn_valid) {
+            // Дуга доворота: игла — desired-направление, тик — направление камеры (окно ±90°).
+            const arc = this._motionDebugYawArc;
+            arc.yaw = gaugeState.pose_yaw;
+            arc.value = gaugeState.turn_error_rad;
+            const e = camera.matrixWorld.elements;
+            let cameraRelYaw = Math.atan2(-e[8], -e[10]) - gaugeState.pose_yaw;
+            while (cameraRelYaw > Math.PI) cameraRelYaw -= Math.PI * 2;
+            while (cameraRelYaw < -Math.PI) cameraRelYaw += Math.PI * 2;
+            this._motionDebugYawArcTicks[0] = Math.max(-Math.PI * 0.5, Math.min(Math.PI * 0.5, cameraRelYaw));
+            arcs.push(arc);
+        }
+
+        let axes: HeroMotionDebugAxesState | null = null;
+        if (showMotion && debugConf.motion_pose !== false) {
+            axes = this._motionDebugAxesFrame;
+            axes.yaw = gaugeState.pose_yaw;
+            axes.pitch = gaugeState.pose_pitch;
+            axes.bank = gaugeState.pose_bank;
+
+            // Дуга тангажа: вертикальная плоскость по курсу, вверх — положительные углы.
+            const vertical = this.confHero.animation.vertical_pose;
+            const pitchArc = this._motionDebugPitchArc;
+            pitchArc.yaw = gaugeState.pose_yaw;
+            pitchArc.min = -Math.max(0.05, Number(vertical.x_down) || 0);
+            pitchArc.max = Math.max(0.05, -(Number(vertical.x_up) || 0));
+            pitchArc.value = -gaugeState.pose_pitch;
+            pitchArc.target = -gaugeState.pose_pitch_target;
+            arcs.push(pitchArc);
+
+            // Дуга крена: фронтальная плоскость, лимит z_turn_roll.
+            const bankArc = this._motionDebugBankArc;
+            const bankLimit = Math.max(0.2, Number(this.confHero.animation.z_turn_roll) || 0);
+            bankArc.yaw = gaugeState.pose_yaw;
+            bankArc.min = -bankLimit;
+            bankArc.max = bankLimit;
+            bankArc.value = gaugeState.pose_bank;
+            arcs.push(bankArc);
+        }
+
         const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
         this._motionDebugRenderer.update({
             origin,
@@ -971,6 +1078,8 @@ export class Hero extends BaseHero {
             vectorProgress: showMotion ? this._heroMotion.getMotionDebugVectorProgress() : null,
             gauges: gauges.length > 0 ? gauges : null,
             sectors: sectors.length > 0 ? sectors : null,
+            arcs: arcs.length > 0 ? arcs : null,
+            axes,
             camera,
             lineScale,
         });

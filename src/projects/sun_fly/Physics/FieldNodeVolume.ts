@@ -12,6 +12,7 @@ export type FieldNodeVolumeConfig = {
     target_center_local_y: number;
     target_center_field_z: number;
     stream_batch_layers: number;
+    max_nodes: number;
 };
 
 export type FieldNodeLayerAxis = "x" | "y" | "z";
@@ -134,11 +135,20 @@ export class FieldNodeVolume {
     update(config: FieldNodeVolumeConfig) {
         const chunkSize = Math.max(0.1, Number(config.chunk_size) || 0.1);
         const chunkWindowXZ = Math.max(1, Math.floor(Number(config.chunk_window_xz) || 1));
-        const sampleResolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
-        const cellSize = chunkSize / sampleResolution;
         const sizeX = chunkSize * chunkWindowXZ;
         const sizeZ = chunkSize * chunkWindowXZ;
         const sizeY = Math.max(chunkSize, Number(config.volume_size_y) || chunkSize);
+        const requestedSampleResolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
+        const maxNodes = Math.max(4096, Math.floor(Number(config.max_nodes) || 4096));
+        const sampleResolution = this._resolveSafeSampleResolution({
+            requestedSampleResolution,
+            chunkSize,
+            sizeX,
+            sizeY,
+            sizeZ,
+            maxNodes,
+        });
+        const cellSize = chunkSize / sampleResolution;
         const resolutionX = Math.max(1, Math.round(sizeX / cellSize));
         const resolutionY = Math.max(1, Math.round(sizeY / cellSize));
         const resolutionZ = Math.max(1, Math.round(sizeZ / cellSize));
@@ -196,6 +206,26 @@ export class FieldNodeVolume {
         }
 
         return changed;
+    }
+
+    private _resolveSafeSampleResolution(args: {
+        requestedSampleResolution: number;
+        chunkSize: number;
+        sizeX: number;
+        sizeY: number;
+        sizeZ: number;
+        maxNodes: number;
+    }) {
+        let resolution = args.requestedSampleResolution;
+        while (resolution > 1) {
+            const cellSize = args.chunkSize / resolution;
+            const countX = Math.max(1, Math.round(args.sizeX / cellSize));
+            const countY = Math.max(1, Math.round(args.sizeY / cellSize));
+            const countZ = Math.max(1, Math.round(args.sizeZ / cellSize));
+            if (countX * countY * countZ <= args.maxNodes) break;
+            resolution--;
+        }
+        return resolution;
     }
 
     getStateKey() {

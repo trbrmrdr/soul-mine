@@ -137,6 +137,8 @@ export type HeroMotionGuiHandles = {
     headingBankFolder: FolderApi;
     poseHeadingModeBinding: { element: HTMLElement };
     fieldRootFolder: FolderApi;
+    fieldFolder: FolderApi;
+    gravityFolder: FolderApi;
     interactionFolder: FolderApi;
     interactionOffsetBinding: { disabled: boolean };
     bodyFolder: FolderApi;
@@ -144,6 +146,9 @@ export type HeroMotionGuiHandles = {
     colliderFolder: FolderApi;
     legacyMoveFolder: FolderApi;
     arcadeFlowFolder: FolderApi;
+    arcadeCaptureFolder: FolderApi;
+    arcadeLayerFolder: FolderApi;
+    arcadeSurfaceFolder: FolderApi;
     speedFolder: FolderApi;
     worldModeFolder: FolderApi;
     fieldCurveControl: CustomBezierControl;
@@ -1470,6 +1475,8 @@ export function initHeroMotionGui({
         headingBankFolder: proceduralPoseGui.headingBankFolder,
         poseHeadingModeBinding: proceduralPoseGui.headingModeBinding,
         fieldRootFolder,
+        fieldFolder,
+        gravityFolder,
         interactionFolder,
         interactionOffsetBinding,
         bodyFolder,
@@ -1477,6 +1484,9 @@ export function initHeroMotionGui({
         colliderFolder,
         legacyMoveFolder: moveFolder,
         arcadeFlowFolder,
+        arcadeCaptureFolder,
+        arcadeLayerFolder,
+        arcadeSurfaceFolder,
         speedFolder,
         worldModeFolder: worldModeFolder ?? motionFolder,
         fieldCurveControl,

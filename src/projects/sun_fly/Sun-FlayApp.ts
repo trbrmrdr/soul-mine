@@ -963,12 +963,23 @@ export default class SunFlyApp extends BaseApp {
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
 		// 	this.secondView?.onWindowResize();
 		// });
-		this.hero?.initGUI({
+		const heroGui = this.hero?.initGUI({
 			spaceFieldFolder,
 			travelModeFolder,
 			onResetTravel: () => this.debugMapDock.requestTravelReset(),
 		})
-		this.fieldDebug?.initGUI(spaceFieldFolder);
+		if (heroGui) {
+			this.fieldDebug?.initGUI({
+				rootFolder: spaceFieldFolder,
+				coreFolder: heroGui.fieldFolder,
+				worldPhysicsFolder: heroGui.gravityFolder,
+				nearFolder: heroGui.nearFieldFolder,
+				colliderFolder: heroGui.colliderFolder,
+				captureFolder: heroGui.arcadeCaptureFolder,
+				layerFolder: heroGui.arcadeLayerFolder,
+				followFolder: heroGui.arcadeSurfaceFolder,
+			});
+		}
 		try {
 			this.heroSpirit?.initGUI()
 		} catch (error) {
@@ -1181,6 +1192,9 @@ export default class SunFlyApp extends BaseApp {
 			windParticlesAncestors: worldWindGui
 				? [visualWorldFolder, worldWindGui.folder]
 				: [],
+			fieldDebug: this.fieldDebug,
+			fieldFolder: spaceFieldFolder,
+			fieldAncestors: [spaceFieldFolder],
 		});
 
 		this.debugMapDock.initGUI(this.cloudField, this.options.gui as any, []);

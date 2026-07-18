@@ -35,6 +35,14 @@
 - action bar подключается через `BaseApp`, а в специальной standalone-лаборатории — через тот же `ProjectRuntimeTools`; локально копировать DOM, storage, clipboard или reload-логику запрещено;
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 
+Копирование локальных настроек Folder также принадлежит framework:
+- правый клик по тексту заголовка любой Folder блокирует browser context menu; единственная команда Copy JSON выполняется сразу, а при появлении нескольких framework-команд открывается компактное menu у курсора;
+- копирование работает одинаково для раскрытой и закрытой Folder и не меняет её fold-state;
+- payload использует технические config keys, сохраняет иерархию GUI и содержит `project`, полный путь `folder` и `settings`;
+- кнопки `D`, `ⓘ`, `↺`, `⏻`, ссылки и preset/actions не запускают копирование Folder;
+- buttons, monitors, runtime-only debug output и оформление не входят в `settings`; регистрируются только редактируемые bindings;
+- успешное копирование и ошибка показываются единым неблокирующим toast вверху экрана; project/lab не создаёт собственный context menu, clipboard, toast или обработчик правого клика.
+
 Общий порядок GUI фиксирован framework и не переопределяется проектом:
 - `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, source/reload control и `Tools`;
 - затем проект добавляет только собственные смысловые группы;
@@ -162,6 +170,8 @@ Popup описаний принадлежит смысловой области,
 - перечисления — через `bullets`, настоящим `<ul>`.
 - на весь корневой Pane существует один переиспользуемый popup; отдельный overlay на каждую Folder или Section запрещён;
 - header popup не прокручивается, собственный scroll принадлежит только body и не передаёт wheel корневой панели.
+- popup закрывается по `×`, `Escape`, повторному нажатию активной подписи, любому pointer-нажатию вне popup/активной подписи и при потере фокуса окна; project/lab не добавляют собственные outside-click listeners.
+- встроенный popup выбора цвета закрывается при pointer-нажатии вне своего color-control и при потере фокуса окна; это делает общий `TweakpaneStateManager`, локальные color outside-click handlers запрещены.
 
 ## 3. Когда нужен live debug
 

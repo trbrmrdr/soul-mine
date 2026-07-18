@@ -46,6 +46,10 @@ export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("environment", "Environment", "Внешняя скорость среды.", HERO_DEBUG_COLORS.motionEnvironment),
     line("total", "Total", "Итоговый вектор движения.", HERO_DEBUG_COLORS.motionTotal),
     { id: "agility_sector", label: "Agility", description: "Сектор манёвренности: заполнение — позиция на agility curve, маркер — текущая скорость, тики — speed_range.", color: HERO_DEBUG_COLORS.motionAgility, shape: "area" },
+    { id: "turn_arc", label: "Turn arc", description: "Знаковая дуга доворота (окно ±90° вокруг носа): белая игла — desired-направление, цветной тик — направление камеры, заполнение растёт от носа в сторону поворота.", color: HERO_DEBUG_COLORS.motionTurnArc, shape: "area" },
+    { id: "turn_rate_gauge", label: "Turn rate", description: "Линейка скорости смены курса applied-скорости; полная ≈ 180°/с. Показывает плавность разворота.", color: HERO_DEBUG_COLORS.motionTurnRate, shape: "area" },
+    { id: "accel_gauge", label: "Accel", description: "Линейка продольного ускорения: маркер выше нулевой метки — разгон, ниже — сброс; полная ≈ max_speed за секунду.", color: HERO_DEBUG_COLORS.motionAccel, shape: "area" },
+    { id: "state_age_gauge", label: "State age", description: "Возраст текущего locomotion-режима (idle/start/cruise/brake/landing); заполняется за 2 с стабильного режима, сбрасывается при смене.", color: HERO_DEBUG_COLORS.motionStateAge, shape: "area" },
 ];
 
 export const HERO_GLIDE_DEBUG_LEGEND: DebugLegendItem[] = [
@@ -91,6 +95,11 @@ export const HERO_LANDING_DEBUG_LEGEND: DebugLegendItem[] = [
 
 export const HERO_POSE_DEBUG_LEGEND: DebugLegendItem[] = [
     area("pose_speed_sector", "Pose speed", "Сектор порога скорости Bank activation: заполнение — eased speed_k, маркер — текущая скорость, тики — min/full_speed.", HERO_DEBUG_COLORS.motionPoseGauge),
+    area("pose_pitch_arc", "Pitch arc", "Знаковая дуга тангажа в вертикальной плоскости по курсу: вверх — подъём носа, игла — текущий pitch, цветной маркер — target, окно — лимиты x_up/x_down.", HERO_DEBUG_COLORS.motionPitchArc),
+    area("pose_bank_arc", "Bank arc", "Знаковая дуга крена во фронтальной плоскости поперёк курса: игла — текущий Z-roll, окно — лимит z_turn_roll.", HERO_DEBUG_COLORS.motionBankArc),
+    line("actor_axis_forward", "Actor fwd", "Ось forward актора из базиса yaw/pitch/bank визуальной позы.", HERO_DEBUG_COLORS.axisZ),
+    line("actor_axis_right", "Actor right", "Ось right актора из того же базиса.", HERO_DEBUG_COLORS.axisX),
+    line("actor_axis_up", "Actor up", "Ось up актора из того же базиса.", HERO_DEBUG_COLORS.axisY),
 ];
 
 export const HERO_GAUGES_DEBUG_LEGEND: DebugLegendItem[] = [

@@ -99,9 +99,25 @@ export type HeroMotionDebugPhaseGaugeState = {
     pose_speed_marker: number;
     pose_ticks: [number, number];
     pose_yaw: number;
+    pose_pitch: number;
+    pose_pitch_target: number;
+    pose_bank: number;
     agility_k: number;
     agility_marker: number;
     agility_ticks: [number, number];
+    /** Дуга доворота: signed-ошибка курса desired vs heading, 0.5 = нос, окно ±90°. */
+    turn_valid: boolean;
+    turn_target_t: number;
+    turn_error_k: number;
+    /** Та же ошибка курса в радианах со знаком (для угловой дуги). */
+    turn_error_rad: number;
+    /** Сглаженная угловая скорость смены направления applied-скорости; 1 ≈ 180°/с. */
+    turn_rate_k: number;
+    /** Сглаженное продольное ускорение; 1 ≈ набор max_speed за секунду, маркер со знаком. */
+    accel_k: number;
+    accel_marker: number;
+    /** Возраст текущего locomotion-режима, нормированный к 2 секундам. */
+    state_age_t: number;
 };
 
 export function createHeroMotionDebugPhaseGaugeState(): HeroMotionDebugPhaseGaugeState {
@@ -122,26 +138,36 @@ export function createHeroMotionDebugPhaseGaugeState(): HeroMotionDebugPhaseGaug
         pose_speed_marker: 0,
         pose_ticks: [0, 1],
         pose_yaw: 0,
+        pose_pitch: 0,
+        pose_pitch_target: 0,
+        pose_bank: 0,
         agility_k: 0,
         agility_marker: 0,
         agility_ticks: [0, 1],
+        turn_valid: false,
+        turn_target_t: 0.5,
+        turn_error_k: 0,
+        turn_error_rad: 0,
+        turn_rate_k: 0,
+        accel_k: 0,
+        accel_marker: 0.5,
+        state_age_t: 0,
     };
 }
 
 export function createHeroFieldDebugVectorList(vectors: HeroMotionDebugVectors): HeroMotionDebugVector[] {
     return [
-        { key: "gravity", vector: vectors.gravity, color: HERO_DEBUG_COLORS.motionGravity, radius: 0.0019, group: "field" },
-        { key: "flow", vector: vectors.flow, color: HERO_DEBUG_COLORS.motionFlow, radius: 0.0016, group: "field" },
-        { key: "field_flow", vector: vectors.fieldFlow, color: HERO_DEBUG_COLORS.motionFlow, radius: 0.0021, group: "field" },
-        { key: "field_normal", vector: vectors.fieldNormal, color: HERO_DEBUG_COLORS.fieldNormal, radius: 0.0021, group: "field" },
-        { key: "slope", vector: vectors.slope, color: HERO_DEBUG_COLORS.fieldSlope, radius: 0.0019, group: "field" },
-        { key: "penetration", vector: vectors.penetration, color: HERO_DEBUG_COLORS.fieldPenetration, radius: 0.0018, group: "field" },
-        { key: "hold", vector: vectors.hold, color: HERO_DEBUG_COLORS.fieldNormal, radius: 0.0019, group: "field" },
-        { key: "boundary", vector: vectors.boundary, color: HERO_DEBUG_COLORS.fieldBoundary, radius: 0.0020, group: "field" },
-        { key: "stick", vector: vectors.stick, color: HERO_DEBUG_COLORS.fieldStick, radius: 0.0018, group: "field" },
-        { key: "contact_n", vector: vectors.contactN, color: HERO_DEBUG_COLORS.fieldContactNormal, radius: 0.0019, group: "field" },
-        { key: "contact_t", vector: vectors.contactT, color: HERO_DEBUG_COLORS.fieldContactTangent, radius: 0.0018, group: "field" },
-        { key: "env", vector: vectors.env, color: HERO_DEBUG_COLORS.motionEnvironment, radius: 0.0016, group: "field" },
-        { key: "total", vector: vectors.total, color: HERO_DEBUG_COLORS.motionTotal, radius: 0.0022, group: "field" },
+        { key: "gravity", vector: vectors.gravity, color: HERO_DEBUG_COLORS.motionGravity, radius: 0.0019, group: "field", owner: "world_physics" },
+        { key: "flow", vector: vectors.flow, color: HERO_DEBUG_COLORS.motionFlow, radius: 0.0016, group: "field", owner: "capture" },
+        { key: "field_flow", vector: vectors.fieldFlow, color: HERO_DEBUG_COLORS.motionFlow, radius: 0.0021, group: "field", owner: "follow" },
+        { key: "field_normal", vector: vectors.fieldNormal, color: HERO_DEBUG_COLORS.fieldNormal, radius: 0.0021, group: "field", owner: "layer" },
+        { key: "slope", vector: vectors.slope, color: HERO_DEBUG_COLORS.fieldSlope, radius: 0.0019, group: "field", owner: "follow" },
+        { key: "drag", vector: vectors.drag, color: HERO_DEBUG_COLORS.motionDrag, radius: 0.0016, group: "field", owner: "follow" },
+        { key: "penetration", vector: vectors.penetration, color: HERO_DEBUG_COLORS.fieldPenetration, radius: 0.0018, group: "field", owner: "collider" },
+        { key: "hold", vector: vectors.hold, color: HERO_DEBUG_COLORS.fieldNormal, radius: 0.0019, group: "field", owner: "near" },
+        { key: "boundary", vector: vectors.boundary, color: HERO_DEBUG_COLORS.fieldBoundary, radius: 0.0020, group: "field", owner: "collider" },
+        { key: "stick", vector: vectors.stick, color: HERO_DEBUG_COLORS.fieldStick, radius: 0.0018, group: "field", owner: "collider" },
+        { key: "contact_n", vector: vectors.contactN, color: HERO_DEBUG_COLORS.fieldContactNormal, radius: 0.0019, group: "field", owner: "collider" },
+        { key: "contact_t", vector: vectors.contactT, color: HERO_DEBUG_COLORS.fieldContactTangent, radius: 0.0018, group: "field", owner: "collider" },
     ];
 }

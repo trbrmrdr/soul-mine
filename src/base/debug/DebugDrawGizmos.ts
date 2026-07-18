@@ -10,6 +10,7 @@ import {
     Mesh,
     MeshBasicMaterial,
     PlaneGeometry,
+    Quaternion,
     RingGeometry,
     Vector3,
 } from "three";
@@ -218,6 +219,169 @@ export class DebugSectorGauge extends Group {
         disposeMeshMaterial(this._back);
         disposeMeshMaterial(this._fill);
         disposeMeshMaterial(this._marker);
+        this._ticks.forEach((tick) => disposeMeshMaterial(tick));
+        this.removeFromParent();
+    }
+}
+
+export type DebugArcGaugeOptions = {
+    color: ColorRepresentation;
+    innerRadius?: number;
+    outerRadius?: number;
+    /** Сегментов на радиан окна (плотность дуги). */
+    segmentsPerRadian?: number;
+    maxTicks?: number;
+};
+
+/**
+ * Знаковая угловая дуга в произвольной плоскости: окно [minAngle..maxAngle] радиан
+ * вокруг нулевой метки (локальная ось +Y), заполнение растёт от нуля в сторону знака
+ * значения, белая игла — текущий угол, target-маркер — целевой, тики — опорные углы.
+ * Плоскость задаёт кватернион (локальная XY-плоскость дуги).
+ */
+export class DebugArcGauge extends Group {
+    private readonly _inner: number;
+    private readonly _outer: number;
+    private readonly _midRadius: number;
+    private readonly _segmentsPerRadian: number;
+    private _minAngle = 0;
+    private _maxAngle = 0;
+    private _posSegments = 0;
+    private _negSegments = 0;
+    private _backGeometry: RingGeometry | null = null;
+    private _posFillGeometry: RingGeometry | null = null;
+    private _negFillGeometry: RingGeometry | null = null;
+    private readonly _back: Mesh;
+    private readonly _posFill: Mesh;
+    private readonly _negFill: Mesh;
+    private readonly _zeroMark: Mesh;
+    private readonly _needle: Mesh;
+    private readonly _target: Mesh;
+    private readonly _ticks: Mesh[] = [];
+
+    constructor(options: DebugArcGaugeOptions) {
+        super();
+        this._inner = options.innerRadius ?? 0.82;
+        this._outer = options.outerRadius ?? 1;
+        this._midRadius = (this._inner + this._outer) * 0.5;
+        this._segmentsPerRadian = Math.max(4, options.segmentsPerRadian ?? 22);
+
+        this._back = markDebugMesh(new Mesh(undefined, makeDebugMaterial(options.color, 0.16)));
+        this._posFill = markDebugMesh(new Mesh(undefined, makeDebugMaterial(options.color, 0.62)));
+        this._negFill = markDebugMesh(new Mesh(undefined, makeDebugMaterial(options.color, 0.62)));
+        this._zeroMark = markDebugMesh(new Mesh(_unitPlaneGeometry, makeDebugMaterial(options.color, 0.9)));
+        this._needle = markDebugMesh(new Mesh(_unitPlaneGeometry, makeDebugMaterial("#ffffff", 0.95)));
+        this._target = markDebugMesh(new Mesh(_unitPlaneGeometry, makeDebugMaterial(options.color, 0.95)));
+        this.add(this._back, this._posFill, this._negFill, this._zeroMark, this._needle, this._target);
+
+        const maxTicks = Math.max(0, options.maxTicks ?? 4);
+        for (let i = 0; i < maxTicks; i++) {
+            const tick = markDebugMesh(new Mesh(_unitPlaneGeometry, makeDebugMaterial(options.color, 0.7)));
+            tick.visible = false;
+            this._ticks.push(tick);
+            this.add(tick);
+        }
+    }
+
+    setColor(color: ColorRepresentation) {
+        (this._back.material as MeshBasicMaterial).color.set(color);
+        (this._posFill.material as MeshBasicMaterial).color.set(color);
+        (this._negFill.material as MeshBasicMaterial).color.set(color);
+        (this._zeroMark.material as MeshBasicMaterial).color.set(color);
+        (this._target.material as MeshBasicMaterial).color.set(color);
+        this._ticks.forEach((tick) => (tick.material as MeshBasicMaterial).color.set(color));
+    }
+
+    /** Плоскость дуги: локальная XY после кватерниона; ноль окна — вдоль локальной +Y. */
+    setPose(center: Vector3, quaternion: Quaternion, radius: number) {
+        this.position.copy(center);
+        this.quaternion.copy(quaternion);
+        this.scale.setScalar(Math.max(0.0001, radius));
+    }
+
+    /** Пересобирает геометрию только при изменении окна. */
+    setRange(minAngle: number, maxAngle: number) {
+        const min = Math.min(0, minAngle);
+        const max = Math.max(0, maxAngle);
+        if (Math.abs(min - this._minAngle) < 0.0001 && Math.abs(max - this._maxAngle) < 0.0001) return;
+        this._minAngle = min;
+        this._maxAngle = max;
+        this._disposeArcGeometries();
+
+        // Локальный угол a (от +Y к +X) → theta кольца: theta = π/2 − a.
+        const span = Math.max(0.001, max - min);
+        const backSegments = Math.max(4, Math.round(span * this._segmentsPerRadian));
+        this._backGeometry = new RingGeometry(this._inner, this._outer, backSegments, 1, Math.PI * 0.5 - max, span);
+        this._back.geometry = this._backGeometry;
+
+        this._posSegments = Math.max(1, Math.round(Math.max(0.001, max) * this._segmentsPerRadian));
+        this._posFillGeometry = new RingGeometry(this._inner, this._outer, this._posSegments, 1, Math.PI * 0.5 - max, Math.max(0.001, max));
+        this._posFill.geometry = this._posFillGeometry;
+
+        this._negSegments = Math.max(1, Math.round(Math.max(0.001, -min) * this._segmentsPerRadian));
+        this._negFillGeometry = new RingGeometry(this._inner, this._outer, this._negSegments, 1, Math.PI * 0.5, Math.max(0.001, -min));
+        this._negFill.geometry = this._negFillGeometry;
+    }
+
+    /** value/target/ticks — углы в радианах внутри окна; target null скрывает маркер. */
+    setValue(value: number, target: number | null, ticks: readonly number[] = []) {
+        const clamped = Math.max(this._minAngle, Math.min(this._maxAngle, value));
+        if (clamped >= 0) {
+            const n = Math.round(clamp01(this._maxAngle > 0 ? clamped / this._maxAngle : 0) * this._posSegments);
+            // Сегменты у нуля лежат в конце ленты theta: рисуем последние n.
+            this._posFill.visible = n > 0;
+            this._posFillGeometry?.setDrawRange((this._posSegments - n) * 6, n * 6);
+            this._negFill.visible = false;
+        } else {
+            const n = Math.round(clamp01(this._minAngle < 0 ? clamped / this._minAngle : 0) * this._negSegments);
+            this._negFill.visible = n > 0;
+            this._negFillGeometry?.setDrawRange(0, n * 6);
+            this._posFill.visible = false;
+        }
+
+        this._placeAngleMark(this._zeroMark, 0, 0.2, 1.04);
+        this._placeAngleMark(this._needle, clamped, 0.3, 1.24);
+        this._placeAngleMark(this._target, target, 0.24, 1.12);
+        for (let i = 0; i < this._ticks.length; i++) {
+            this._placeAngleMark(this._ticks[i], i < ticks.length ? ticks[i] : null, 0.18, 1.02);
+        }
+    }
+
+    private _placeAngleMark(mesh: Mesh, angle: number | null, width: number, lengthK: number) {
+        if (angle == null || !Number.isFinite(angle)) {
+            mesh.visible = false;
+            return;
+        }
+        mesh.visible = true;
+        const a = Math.max(this._minAngle, Math.min(this._maxAngle, angle));
+        const thickness = (this._outer - this._midRadius) * width * 2;
+        const markLength = (this._outer - this._inner) * lengthK;
+        mesh.position.set(
+            Math.sin(a) * (this._midRadius - markLength * 0.5),
+            Math.cos(a) * (this._midRadius - markLength * 0.5),
+            0.002,
+        );
+        mesh.scale.set(thickness, markLength, 1);
+        mesh.rotation.set(0, 0, -a);
+    }
+
+    private _disposeArcGeometries() {
+        this._backGeometry?.dispose();
+        this._posFillGeometry?.dispose();
+        this._negFillGeometry?.dispose();
+        this._backGeometry = null;
+        this._posFillGeometry = null;
+        this._negFillGeometry = null;
+    }
+
+    dispose() {
+        this._disposeArcGeometries();
+        disposeMeshMaterial(this._back);
+        disposeMeshMaterial(this._posFill);
+        disposeMeshMaterial(this._negFill);
+        disposeMeshMaterial(this._zeroMark);
+        disposeMeshMaterial(this._needle);
+        disposeMeshMaterial(this._target);
         this._ticks.forEach((tick) => disposeMeshMaterial(tick));
         this.removeFromParent();
     }

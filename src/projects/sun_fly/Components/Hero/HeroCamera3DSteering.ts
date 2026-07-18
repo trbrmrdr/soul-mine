@@ -108,12 +108,12 @@ export function writeHeroCamera3DDesiredVelocity(
     outVelocity.set(0, 0, 0);
     if (!inputEnabled) return outVelocity;
 
-    const forward = Math.max(0, Number(forwardInput) || 0);
+    const forward = Number(forwardInput) || 0;
     const side = Number(sideInput) || 0;
     if (Math.abs(side) > EPSILON) {
         outVelocity.addScaledVector(horizontalRight, side);
     }
-    if (forward > EPSILON) {
+    if (Math.abs(forward) > EPSILON) {
         outVelocity.addScaledVector(outSteeringForward, forward);
     }
 

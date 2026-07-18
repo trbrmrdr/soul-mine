@@ -229,6 +229,7 @@ export function updateHorizontalMotionState(
     delta: number,
     state: HeroHorizontalMotionState,
     context: HeroHorizontalMotionContext = _defaultHorizontalContext,
+    includeExternalMotion = true,
 ) {
     const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
     const cruise = conf.motion?.cruise;
@@ -237,13 +238,22 @@ export function updateHorizontalMotionState(
     const physicsOff = conf.field.world_physics_enabled === false;
     const vacuumCoast = physicsOff && !context.grounded && !context.hasCommand;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
+    const currentSpeedSq = state.moveVelocity.lengthSq();
+    const currentSpeed = Math.sqrt(currentSpeedSq);
+    const opposeCommand = hasDesired && currentSpeedSq > 0.0000001
+        && desiredVelocity.dot(state.moveVelocity) < 0;
     const targetSlowerThanCurrent = hasDesired
+        && !opposeCommand
         && desiredVelocity.lengthSq() < state.moveVelocity.lengthSq();
+    // Противоположный input (например, резко в назад при движении вперёд)
+    // не должен рвать инерцию в ноль одним кадром — даём ей сглаженный демпф.
+    const reverseBlend = opposeCommand ? 0.45 : 1;
     const baseResponseTime = hasDesired
         ? targetSlowerThanCurrent
             ? Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time)
             : Math.max(0.001, cruise?.acc_time ?? arcadeMove?.acc_time ?? conf.move.acc_time)
         : Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time);
+    const responseTime = baseResponseTime * reverseBlend;
 
     // Манёвренность от скорости масштабирует ТОЛЬКО поворотную (поперечную) составляющую:
     // прямолинейный разгон и торможение остаются на базовых acc/dec_time.
@@ -258,10 +268,10 @@ export function updateHorizontalMotionState(
             agility.response_mul.min + (agility.response_mul.max - agility.response_mul.min) * agilityK,
         );
     }
-    const moveBlend = 1 - Math.exp(-delta / Math.max(0.001, baseResponseTime));
+    const moveBlend = 1 - Math.exp(-delta / Math.max(0.001, responseTime));
 
     if (!vacuumCoast) {
-        if (hasDesired && agilityMul !== 1 && speedNow > 0.0001) {
+        if (hasDesired && agilityMul !== 1 && !opposeCommand && speedNow > 0.0001) {
             _agilityDelta.copy(desiredVelocity).sub(state.moveVelocity);
             _agilityDir.copy(state.moveVelocity).multiplyScalar(1 / speedNow);
             _agilityParallel.copy(_agilityDir).multiplyScalar(_agilityDelta.dot(_agilityDir));
@@ -288,7 +298,14 @@ export function updateHorizontalMotionState(
                 : 0;
     const mediumDragBlend = clamp01(mediumDragK * delta);
     // Инерционный хвост не распадается сам по себе только в «космос»-скольжении.
-    const inertiaBlend = vacuumCoast ? mediumDragBlend : Math.max(inertiaBlendBase, mediumDragBlend);
+    // Нельзя насильственно убивать инерцию при любом input:
+    // при активном управлении она затухает мягче, чтобы не возникало
+    // “плавания/залипания” при смене направления и прыжке.
+    const inertiaInputMul = hasDesired ? 0.35 : 1;
+    const inertiaBlend = vacuumCoast ? mediumDragBlend : Math.max(
+        inertiaBlendBase * inertiaInputMul,
+        mediumDragBlend,
+    );
 
     state.inertiaVelocity.lerp(_zeroVelocity, inertiaBlend);
     if (state.inertiaVelocity.lengthSq() < 0.0000001) {
@@ -296,10 +313,14 @@ export function updateHorizontalMotionState(
     }
 
     state.appliedMoveVelocity.copy(state.moveVelocity).add(state.inertiaVelocity);
-    state.effectiveMoveVelocity
-        .copy(state.appliedMoveVelocity)
-        .add(surfaceFlowVelocity)
-        .add(environmentVelocity);
+    if (includeExternalMotion) {
+        state.effectiveMoveVelocity
+            .copy(state.appliedMoveVelocity)
+            .add(surfaceFlowVelocity)
+            .add(environmentVelocity);
+    } else {
+        state.effectiveMoveVelocity.copy(state.appliedMoveVelocity);
+    }
     state.agilityK = agilityK;
     state.agilityMul = agilityMul;
 

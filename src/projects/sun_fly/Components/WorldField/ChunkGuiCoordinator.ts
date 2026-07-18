@@ -1,4 +1,5 @@
 import type { FolderApi } from "tweakpane";
+import type { FieldDebugSystem } from "../../Physics/FieldDebugSystem";
 
 import {
     addTweakpaneFolderLink,
@@ -26,6 +27,7 @@ export const CHUNK_GUI_COLORS = {
     trees: "#79d78d",
     wind: "#63c9ff",
     islands: ISLAND_FIELD_GUI.accent,
+    field: "#ffad66",
 } as const;
 
 type ChunkGuiInput = {
@@ -47,6 +49,9 @@ type ChunkGuiInput = {
     islandField?: IslandField | null;
     islandFolder?: FolderApi | null;
     islandAncestors?: FolderApi[];
+    fieldDebug?: FieldDebugSystem | null;
+    fieldFolder?: FolderApi | null;
+    fieldAncestors?: FolderApi[];
 };
 
 function linkObjectToChunkPage({
@@ -103,6 +108,9 @@ export function initChunkControlPanel({
     islandField = null,
     islandFolder = null,
     islandAncestors = [],
+    fieldDebug = null,
+    fieldFolder = null,
+    fieldAncestors = [],
 }: ChunkGuiInput) {
     decorateTweakpaneFolder(folder, CHUNK_GUI_COLORS.world);
 
@@ -119,9 +127,10 @@ export function initChunkControlPanel({
             { title: "Trees" },
             { title: "Wind" },
             { title: "Islands" },
+            { title: "Field" },
         ],
     });
-    const [morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage] = tabs.pages;
+    const [morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage, fieldPage] = tabs.pages;
     registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
         root: folder,
         ancestors: [folder],
@@ -313,6 +322,20 @@ export function initChunkControlPanel({
             objectAncestors: islandAncestors,
             accent: CHUNK_GUI_COLORS.islands,
             objectTitle: "IslandField",
+        });
+    }
+
+    if (fieldDebug) {
+        const layout = fieldPage.addFolder({ title: "Diagnostic Layout", expanded: true });
+        fieldDebug.addChunkLayoutGui(layout);
+        linkObjectToChunkPage({
+            chunksRoot: folder,
+            page: fieldPage,
+            layout,
+            objectFolder: fieldFolder,
+            objectAncestors: fieldAncestors,
+            accent: CHUNK_GUI_COLORS.field,
+            objectTitle: "Space Field diagnostics",
         });
     }
 

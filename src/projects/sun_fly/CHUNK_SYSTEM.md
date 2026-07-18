@@ -484,10 +484,10 @@ MorphMesh не управляют сроком жизни этих production-д
 - `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass/Cloud сохраняют собственный предел `31`; увеличение Tree-окна не расширяет их визуальные сетки.
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
-- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
+- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands / Field`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
 - Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
-- `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
+- `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field` является центральной проекцией диагностического layout из `Space Field`; он использует тот же `-field_debug_config` и не становится production LOD.
 - `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на XZ-клетки отдельного stable layout-space `WorldField`: автономная фаза terrain/noise через сетку проходит, но не двигает сами границы чанков. `WORLD_SCROLL` учитывается unwrapped. Текущие `Y Cells` делят `Min/Max Height` на slabs, закреплённые относительно `World Field Y=0` либо legacy anchor; их cell height меняется вместе с диапазоном, поэтому это ещё не общий fixed-height XYZ contract. Population остаётся `window² × particles/chunk` и не умножается на Y, затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
 - В целевом `Region Grid` вкладка Wind показывает read-only общий размер куба, registry
   Ground/Mid/Sky, `base Y / height` в целых чанках, XYZ residency windows и resolved
@@ -551,6 +551,10 @@ MorphMesh не управляют сроком жизни этих production-д
 
 - `FieldDebugSystem` не является отброшенной второй чанковой системой: он читает `WorldField.activeChunks`, общий `chunkSize` и общий field-space.
 - Его `render_chunk_window`, `render_chunk_resolution`, `vector_chunk_window` и `render_chunk_padding` управляют только диагностическим изображением и никогда не становятся источником production LOD.
+- Отдельная пользовательская папка `Field Debug` запрещена. Канонические `D` находятся у владельцев внутри `Space Field`: `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`; общие бюджеты и focus history находятся в `Space Field / Debug rendering`.
+- Backend разделяет четыре вида данных: `planned` (chunk/surface layout), `active` (sampled field), `applied` (read-only consumer response) и `focus` (ограниченная история). `applied` не содержит итоговую скорость/позицию consumer-а и никогда не возвращается во вход physics solver-а.
+- Локальная `Space Field` и центральная `Chunks / Field` являются UI-проекциями одного объекта `FieldDebugConfig`; mirror-config, отдельный save и отдельные callbacks запрещены.
+- Dense sampling обязан проходить через `sample_node_budget`, а focus history — через `focus_history_limit` и `focus_vector_limit`. При всех выключенных локальных `D` sampling, geometry rebuild и обход истории не выполняются.
 - Полезные части, которые нужно сохранять и переиспользовать:
   - `FieldDebugLayout` для привязки 3D debug-секторов к базовой сетке;
   - pooled surface geometry из `FieldSurfaceLayerRenderer`;

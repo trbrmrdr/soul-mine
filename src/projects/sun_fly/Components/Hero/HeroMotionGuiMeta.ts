@@ -321,16 +321,16 @@ export const HERO_MOTION_AGILITY_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_AGILITY_INFO: ConfigDescriptionItem[] = [
     {
         name: "Agility (Манёвренность от скорости)",
-        desc: "Масштабирует время отклика направления по текущей self-speed: agility_k = curve(smoothstep(speed_range, speed)), время отклика = acc/dec_time × lerp(response_mul.min, response_mul.max, agility_k).",
+        desc: "Масштабирует время отклика ТОЛЬКО поворотной (поперечной курсу) составляющей: agility_k = curve(smoothstep(speed_range, speed)), время поворота = acc/dec_time × lerp(response_mul.min, response_mul.max, agility_k). Прямолинейный разгон и торможение остаются на базовых acc/dec_time.",
         bullets: [
-            "медленная птица (speed ≤ speed_range.min) отвечает временем × response_mul.min — вертлявая;",
-            "быстрая (speed ≥ speed_range.max) отвечает временем × response_mul.max — инертная, радиус разворота растёт;",
-            "выключенный ⏻ возвращает прежнее постоянное acc/dec время.",
+            "медленная птица (speed ≤ speed_range.min) доворачивает временем × response_mul.min — вертлявая;",
+            "быстрая (speed ≥ speed_range.max) доворачивает временем × response_mul.max — инертная, радиус разворота растёт;",
+            "выключенный ⏻ возвращает единый отклик по всем направлениям.",
         ],
     },
     {
         name: "speed_range",
-        desc: "Окно скорости, в котором манёвренность переходит от response_mul.min к response_mul.max.",
+        desc: "Окно скорости, в котором манёвренность переходит от response_mul.min к response_mul.max. Настраивается под реальные cruise-скорости персонажа; непромасштабированный старый дефолт {0.18, 0.34} при крупном cruise мигрирует в base..max автоматически.",
     },
     {
         name: "response_mul",
@@ -523,8 +523,9 @@ export const HERO_FIELD_GRAVITY_INFO: ConfigDescriptionItem[] = [
         name: "enable",
         desc: "Включает мировую вертикальную физику героя: гравитацию и пассивное gravity-derived демпфирование. Коллайдер выбранного response-режима продолжает работать отдельно.",
         bullets: [
-            "при выключенной физике действует «космос»: без input собственная горизонтальная скорость и инерция не гасятся, менять вектор может только активное управление;",
-            "агентские тормоза среды (drag, glide, инерционный распад) возвращаются вместе с включением физики.",
+            "при выключенной физике действует «космос»-скольжение: в воздухе без какой-либо команды собственная горизонтальная скорость и инерция не гасятся;",
+            "любая нажатая команда (движение, торможение назад) и контакт с землёй гасят скорость обычными acc/dec_time даже в космосе;",
+            "тормоза среды (drag, glide, инерционный распад) возвращаются вместе с включением физики.",
         ],
     },
     {

@@ -15,7 +15,11 @@ import { FieldDebugLayoutState } from "./FieldDebugLayout";
 import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 import { FieldFocusVectorHistoryEntry } from "./FieldFocusHistoryVolume";
 import { FieldNodeSample, FieldNodeVolume } from "./FieldNodeVolume";
-import type { SpaceFieldDebugVector } from "./SpaceFieldContracts";
+import type {
+    SpaceFieldDebugMode,
+    SpaceFieldDebugOwner,
+    SpaceFieldDebugVector,
+} from "./SpaceFieldContracts";
 
 export type FieldVectorBufferConfig = {
     point_size: number;
@@ -32,6 +36,20 @@ export type FieldVectorBufferConfig = {
     show_boundary: boolean;
     show_slope: boolean;
     show_total: boolean;
+    show_applied_gravity: boolean;
+    show_applied_flow: boolean;
+    show_applied_hold: boolean;
+    show_applied_drag: boolean;
+    show_applied_boundary: boolean;
+    show_applied_slope: boolean;
+    world_physics_enable: boolean;
+    near_enable: boolean;
+    collider_enable: boolean;
+    capture_enable: boolean;
+    layer_enable: boolean;
+    surface_follow_enable: boolean;
+    applied_enable: boolean;
+    consumer_mode?: SpaceFieldDebugMode;
     focus_enable: boolean;
     focus_vectors: boolean;
     focus_hero_vectors: boolean;
@@ -60,7 +78,17 @@ const _colorDrag = new Color(FIELD_DEBUG_COLORS.drag);
 const _colorBoundary = new Color(FIELD_DEBUG_COLORS.boundary);
 const _colorSlope = new Color(FIELD_DEBUG_COLORS.slope);
 const _colorTotal = new Color(FIELD_DEBUG_COLORS.total);
+const _colorAxisX = new Color(FIELD_DEBUG_COLORS.axisX);
+const _colorAxisY = new Color(FIELD_DEBUG_COLORS.axisY);
+const _colorAxisZ = new Color(FIELD_DEBUG_COLORS.axisZ);
 const _tintedColor = new Color();
+const _tmpVectorScaled = new Vector3();
+const _tmpVectorTarget = new Vector3();
+const _tmpVectorDirection = new Vector3();
+const _tmpVectorSide = new Vector3();
+const _tmpVectorHeadBase = new Vector3();
+const _tmpVectorHeadA = new Vector3();
+const _tmpVectorHeadB = new Vector3();
 
 type SectorFieldSummary = {
     sector_x: number;
@@ -163,6 +191,8 @@ export class FieldVectorBufferRenderer extends Group {
             sizeAttenuation: true,
         }),
     );
+    private readonly _colorCache = new Map<string, Color>();
+    private readonly _sectorAnchor = new Vector3();
     private _stateKey = "";
 
     constructor() {
@@ -202,6 +232,20 @@ export class FieldVectorBufferRenderer extends Group {
             config.show_boundary ? 1 : 0,
             config.show_slope ? 1 : 0,
             config.show_total ? 1 : 0,
+            config.show_applied_gravity ? 1 : 0,
+            config.show_applied_flow ? 1 : 0,
+            config.show_applied_hold ? 1 : 0,
+            config.show_applied_drag ? 1 : 0,
+            config.show_applied_boundary ? 1 : 0,
+            config.show_applied_slope ? 1 : 0,
+            config.world_physics_enable ? 1 : 0,
+            config.near_enable ? 1 : 0,
+            config.collider_enable ? 1 : 0,
+            config.capture_enable ? 1 : 0,
+            config.layer_enable ? 1 : 0,
+            config.surface_follow_enable ? 1 : 0,
+            config.applied_enable ? 1 : 0,
+            config.consumer_mode ?? "none",
             config.focus_enable ? 1 : 0,
             config.focus_vectors ? 1 : 0,
             config.focus_hero_vectors ? 1 : 0,
@@ -216,8 +260,8 @@ export class FieldVectorBufferRenderer extends Group {
             config.focus_sector_x,
             config.focus_sector_y,
             config.focus_sector_z,
-            (config.focus_sector_history ?? []).map((entry) => `${entry.sector_x}:${entry.sector_y}:${entry.sector_z}:${entry.strength.toFixed(3)}:${entry.hero_vectors.map((it) => `${it.key}:${it.vector.lengthSq().toFixed(5)}`).join(",")}`).join("|"),
-            config.hero_vectors.map((it) => `${it.key}:${it.vector.lengthSq().toFixed(6)}`).join("|"),
+            (config.focus_sector_history ?? []).map((entry) => `${entry.sector_x}:${entry.sector_y}:${entry.sector_z}:${entry.strength.toFixed(3)}:${entry.hero_vectors.map((it) => this._getVectorStateKey(it)).join(",")}`).join("|"),
+            config.hero_vectors.map((it) => this._getVectorStateKey(it)).join("|"),
         ].join("|");
 
         if (nextKey === this._stateKey) return false;
@@ -228,8 +272,8 @@ export class FieldVectorBufferRenderer extends Group {
         this._axes.visible = config.show_axes;
         this._vectors.visible = config.show_gravity || config.show_flow || config.show_hold || config.show_drag || config.show_boundary || config.show_slope || config.show_total;
         this._focusVectors.visible = config.focus_enable && config.focus_vectors && config.focus_position_local != null;
-        this._sectorResultVectors.visible = config.focus_enable && config.focus_vectors && (config.focus_sector_history?.some((entry) => entry.hero_vectors.length > 0) ?? false);
-        this._heroVectors.visible = config.focus_enable && config.focus_hero_vectors && config.focus_position_local != null;
+        this._sectorResultVectors.visible = config.focus_enable && config.focus_hero_vectors && (config.focus_sector_history?.some((entry) => entry.hero_vectors.length > 0) ?? false);
+        this._heroVectors.visible = config.applied_enable && config.focus_position_local != null;
         this._points.visible = config.show_nodes;
 
         if (this._bounds.visible) {
@@ -374,9 +418,9 @@ export class FieldVectorBufferRenderer extends Group {
         const y = layout.center_local_y;
         const z = layout.center_field_z;
 
-        this._pushColoredLine(positions, colors, x - axisLen, y, z, x + axisLen, y, z, new Color(FIELD_DEBUG_COLORS.axisX));
-        this._pushColoredLine(positions, colors, x, y - axisLen, z, x, y + axisLen, z, new Color(FIELD_DEBUG_COLORS.axisY));
-        this._pushColoredLine(positions, colors, x, y, z - axisLen, x, y, z + axisLen, new Color(FIELD_DEBUG_COLORS.axisZ));
+        this._pushColoredLine(positions, colors, x - axisLen, y, z, x + axisLen, y, z, _colorAxisX);
+        this._pushColoredLine(positions, colors, x, y - axisLen, z, x, y + axisLen, z, _colorAxisY);
+        this._pushColoredLine(positions, colors, x, y, z - axisLen, x, y, z + axisLen, _colorAxisZ);
 
         this._axesGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
         this._axesGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
@@ -440,14 +484,14 @@ export class FieldVectorBufferRenderer extends Group {
         const colors: number[] = [];
         const heroArrowMaxLength = Math.max(0.08, config.focus_sector_size * 0.28);
         config.hero_vectors.forEach((entry) => {
-            if (!this._shouldRenderHeroVector(entry.key, config)) return;
+            if (!this._shouldRenderHeroVector(entry, config, false)) return;
             this._pushArrowVector(
                 positions,
                 colors,
                 config.focus_position_local as Vector3,
                 entry.vector,
                 1,
-                new Color(entry.color),
+                this._getColor(entry.color),
                 1,
                 heroArrowMaxLength,
             );
@@ -513,14 +557,14 @@ export class FieldVectorBufferRenderer extends Group {
             if (entry.hero_vectors.length <= 0) return;
             const origin = this._getSectorMiniMapAnchor(entry.sector_x, entry.sector_y, entry.sector_z, focusSectorSize);
             entry.hero_vectors.forEach((heroVector) => {
-                if (!this._shouldRenderHeroVector(heroVector.key, config)) return;
+                if (!this._shouldRenderHeroVector(heroVector, config, true)) return;
                 this._pushMiniMapVector(
                     positions,
                     colors,
                     origin,
                     heroVector.vector,
                     1,
-                    new Color(heroVector.color),
+                    this._getColor(heroVector.color),
                     entry.strength,
                     focusSectorSize,
                 );
@@ -567,8 +611,14 @@ export class FieldVectorBufferRenderer extends Group {
         brightness = 1,
     ) {
         if (scale <= 0 || vector.lengthSq() <= 0.0000001) return;
-        const target = origin.clone().add(vector.clone().multiplyScalar(scale));
-        positions.push(origin.x, origin.y, origin.z, target.x, target.y, target.z);
+        positions.push(
+            origin.x,
+            origin.y,
+            origin.z,
+            origin.x + vector.x * scale,
+            origin.y + vector.y * scale,
+            origin.z + vector.z * scale,
+        );
         _tintedColor.copy(color).multiplyScalar(Math.max(0.02, brightness));
         colors.push(_tintedColor.r, _tintedColor.g, _tintedColor.b, _tintedColor.r, _tintedColor.g, _tintedColor.b);
     }
@@ -608,24 +658,24 @@ export class FieldVectorBufferRenderer extends Group {
         strength: number,
         maxLength: number,
     ) {
-        const vectorScaled = vector.clone().multiplyScalar(scale);
-        const rawLength = vectorScaled.length();
+        _tmpVectorScaled.copy(vector).multiplyScalar(scale);
+        const rawLength = _tmpVectorScaled.length();
         if (rawLength <= 0.0000001) return;
 
         const length = Math.min(rawLength, Math.max(0.0001, maxLength));
         if (length <= 0.0000001) return;
 
-        const dir = vectorScaled.normalize();
-        const target = origin.clone().addScaledVector(dir, length);
+        const dir = _tmpVectorDirection.copy(_tmpVectorScaled).normalize();
+        const target = _tmpVectorTarget.copy(origin).addScaledVector(dir, length);
         const headLength = Math.min(length * 0.28, Math.max(0.01, maxLength * 0.32));
-        const side = new Vector3(0, 1, 0).cross(dir);
+        const side = _tmpVectorSide.set(0, 1, 0).cross(dir);
         if (side.lengthSq() <= 0.000001) {
             side.set(1, 0, 0).cross(dir);
         }
         side.normalize().multiplyScalar(headLength * 0.45);
-        const headBase = target.clone().addScaledVector(dir, -headLength);
-        const headA = headBase.clone().add(side);
-        const headB = headBase.clone().sub(side);
+        const headBase = _tmpVectorHeadBase.copy(target).addScaledVector(dir, -headLength);
+        const headA = _tmpVectorHeadA.copy(headBase).add(side);
+        const headB = _tmpVectorHeadB.copy(headBase).sub(side);
 
         const brightness = Math.max(0.1, strength);
         this._pushColoredVectorLine(positions, colors, origin, target, color, brightness);
@@ -738,7 +788,7 @@ export class FieldVectorBufferRenderer extends Group {
         const x = minX + sectorSize * 0.5;
         const y = minY + sectorSize * 0.5;
         const z = minZ + sectorSize * 0.5;
-        return new Vector3(x, y, z);
+        return this._sectorAnchor.set(x, y, z);
     }
 
     private _pushColoredVectorLine(
@@ -806,17 +856,60 @@ export class FieldVectorBufferRenderer extends Group {
         colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
     }
 
-    private _shouldRenderHeroVector(key: string, config: FieldVectorBufferConfig) {
-        if (key === "gravity") return config.show_gravity;
-        if (key === "flow" || key === "env" || key === "field_flow") return config.show_flow;
-        if (key === "hold" || key === "field_normal") return config.show_hold;
-        if (key === "drag") return config.show_drag;
-        if (key === "slope") return config.show_slope;
+    private _shouldRenderHeroVector(
+        entry: Pick<SpaceFieldDebugVector, "key" | "owner">,
+        config: FieldVectorBufferConfig,
+        focusLayer: boolean,
+    ) {
+        if (!focusLayer && !this._isOwnerEnabled(entry.owner, config)) return false;
+        if (!this._isOwnerCompatibleWithMode(entry.owner, config.consumer_mode)) return false;
+        const key = entry.key;
+        if (key === "gravity") return config.show_applied_gravity;
+        if (key === "flow" || key === "field_flow") return config.show_applied_flow;
+        if (key === "hold" || key === "field_normal") return config.show_applied_hold;
+        if (key === "drag") return config.show_applied_drag;
+        if (key === "slope") return config.show_applied_slope;
         if (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration") {
-            return config.show_boundary;
+            return config.show_applied_boundary;
         }
-        if (key === "total") return config.show_total;
         return false;
+    }
+
+    private _isOwnerEnabled(owner: SpaceFieldDebugOwner | undefined, config: FieldVectorBufferConfig) {
+        if (owner === "world_physics") return config.world_physics_enable;
+        if (owner === "near") return config.near_enable;
+        if (owner === "collider") return config.collider_enable;
+        if (owner === "capture") return config.capture_enable;
+        if (owner === "layer") return config.layer_enable;
+        if (owner === "follow") return config.surface_follow_enable;
+        return false;
+    }
+
+    private _isOwnerCompatibleWithMode(owner: SpaceFieldDebugOwner | undefined, mode: SpaceFieldDebugMode | undefined) {
+        if (owner === "near") return mode == null || mode === "NEAR_FIELD";
+        if (owner === "capture" || owner === "layer" || owner === "follow") {
+            return mode == null || mode === "ARCADE_FLOW";
+        }
+        return true;
+    }
+
+    private _getColor(value: string) {
+        let color = this._colorCache.get(value);
+        if (!color) {
+            color = new Color(value);
+            this._colorCache.set(value, color);
+        }
+        return color;
+    }
+
+    private _getVectorStateKey(entry: Pick<SpaceFieldDebugVector, "key" | "owner" | "vector">) {
+        return [
+            entry.key,
+            entry.owner ?? "none",
+            entry.vector.x.toFixed(5),
+            entry.vector.y.toFixed(5),
+            entry.vector.z.toFixed(5),
+        ].join(":");
     }
 
     private _disposeMaterial(material: unknown) {

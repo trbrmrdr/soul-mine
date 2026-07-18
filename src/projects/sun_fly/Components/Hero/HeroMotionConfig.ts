@@ -1108,8 +1108,16 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "dec_curve", "dec_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.agility = conf.motion.agility ?? createHeroMotionDefaultConfig().motion.agility;
     conf.motion.agility.enabled = conf.motion.agility.enabled !== false;
+    // Миграция непромасштабированного окна: сейв, засеянный кодовым дефолтом {0.18, 0.34}
+    // при заметно больших cruise-скоростях, получает окно base..max cruise —
+    // иначе agility почти всегда в максимуме и глушит отклик.
+    const agilityRange = conf.motion.agility.speed_range;
+    const agilityRangeStaleDefault = agilityRange
+        && Math.abs(Number(agilityRange.min) - 0.18) < 0.0001
+        && Math.abs(Number(agilityRange.max) - 0.34) < 0.0001
+        && conf.motion.cruise.max_speed > 0.68;
     conf.motion.agility.speed_range = normalizeRange(
-        conf.motion.agility.speed_range,
+        agilityRangeStaleDefault ? null : agilityRange,
         conf.motion.cruise.base_speed,
         conf.motion.cruise.max_speed,
         0,
