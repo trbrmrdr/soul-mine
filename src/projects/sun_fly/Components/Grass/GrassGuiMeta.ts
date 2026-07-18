@@ -29,6 +29,7 @@ export const GRASS_INTERACTION_CONTACT_DEBUG_COLORS = {
     reach: "#ca48ff",
     contact: "#ff4d4f",
     forward: "#35d05b",
+    front: "#3ef0c8",
     height: "#9b7bff",
     pressureBack: "#4b5057",
     pressure: "#ff5f7a",
@@ -40,6 +41,7 @@ export const GRASS_INTERACTION_CONTACT_DEBUG_LEGEND: readonly DebugLegendItem[] 
     { id: "grass_contact_actor", label: "Actor", description: "Радиус Hero Actor Profile и текущая высота низа actor над землёй.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.actor, shape: "line" },
     { id: "grass_contact_reach", label: "Height reach", description: "World-space объём, внутри которого высота героя может записывать pressure.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.reach, shape: "volume" },
     { id: "grass_contact_forward", label: "Forward", description: "Направление, которое записывается в trail.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.forward, shape: "line" },
+    { id: "grass_contact_front", label: "Front fade", description: "Зона упреждающего фронта speed × front_fade перед героем: давление здесь разгорается заранее.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.front, shape: "area" },
     { id: "grass_contact_pressure_gauge", label: "Pressure", description: "Текущий stamp force; две засечки показывают начало и полную силу цветовой реакции.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.pressure, shape: "line" },
 ];
 
@@ -189,16 +191,43 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
 
 export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
     { key: "spread_enabled", label: "enabled", view: "graph", min: 0, max: 1 },
-    { key: "spread_resolution", label: "resolution", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
-    { key: "spread_cell_world", label: "cell world", format: (v: number) => Number(v || 0).toFixed(4) },
-    { key: "spread_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "spread_mask_coverage", label: "mask coverage", view: "graph", min: 0, max: 1 },
     { key: "spread_seed_cells", label: "seed cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_reachable_cells", label: "reachable", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_active_cells", label: "active cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_frontier_cells", label: "frontier", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_max_output", label: "max output", view: "graph", min: 0, max: 1 },
     { key: "spread_update_ms", label: "update ms", view: "graph", min: 0, max: 8 },
+];
+
+export const GRASS_INTERACTION_ISLAND_SPACE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "window",
+        fieldHelp: false,
+        desc: "Окно карты волны всегда совпадает с окном Interaction: его задаёт Interaction / Space / ch_size (максимум 31 — лимит chunk-окна WorldField, см. CHUNK_SYSTEM.md). Кнопка ↗ в заголовке Island Influence ведёт к источнику.",
+    },
+    {
+        name: "cells_ch",
+        label: "Клеток на чанк",
+        desc: "Плотность клеток карты волны на один чанк окна. 0 = авто: берётся samples_per_chunk из Density Map.",
+        bullets: [
+            "итоговое разрешение = чанки окна × клетки, потолок 256",
+            "потолок уменьшает клетки-на-чанк, сохраняя кратность чанку — иначе сдвиг окна стирал бы волну",
+        ],
+    },
+    {
+        name: "reach",
+        fieldHelp: false,
+        desc: "Фактическая дальность волны = min(radius, speed × life) и не дальше половины окна. Если reach упёрся в life × speed, слайдер radius ничего не меняет — поднимай life или speed.",
+    },
+];
+
+export const GRASS_INTERACTION_ISLAND_SPACE_MONITORS: MonitorListItem[] = [
+    { key: "spread_window_world", label: "window wu", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "spread_resolution", label: "resolution", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_cell_world", label: "cell world", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "spread_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "spread_reach_world", label: "reach wu", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "spread_mask_coverage", label: "mask coverage", view: "graph", min: 0, max: 1 },
 ];
 
 export const GRASS_INTERACTION_INFO = {
@@ -214,12 +243,22 @@ export const GRASS_INTERACTION_INFO = {
 	shape: [
 		{ name: "Contact Footprint", desc: "Общая форма записи следа. min_radius, min_edge и min_reach_h задают нижнюю границу, а Hero Actor Profile может сделать контакт больше." },
 		{ name: "min_radius / min_edge / scatter", desc: "Минимальный радиус, мягкость края и стабильная вариация контактной маски." },
+		{
+			name: "front_fade",
+			label: "Упреждение фронта",
+			desc: "Время разгорания переднего края (сек). Зона speed × front_fade перед героем начинает пригибаться заранее, поэтому фронт не вспыхивает резко даже на большой скорости: длина зоны растёт вместе со скоростью, а время разгорания остаётся постоянным.",
+			bullets: [
+				"0 — упреждение выключено, край входит только через мягкость min_edge и время open",
+				"больше значение — длиннее плавная зона перед героем и заметнее «предчувствие» травы",
+				"на месте зона исчезает: без скорости упреждать нечего",
+			],
+		},
 		{ name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
 		{ name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
 		{ name: "min_reach_h", desc: "Минимальная высота входа pressure. На этой высоте сила 0, у поверхности сила 1; масштаб Actor применяется до сравнения с этой нижней границей." },
 		{ name: "pressure", desc: "Базовая сила записи trail-memory. Итоговый stamp дополнительно учитывает высоту контакта и Actor pressure_k; world-debug показывает уже рассчитанный результат." },
 		{ name: "max_tilt", desc: "Максимальный угол итоговой примятой позы травинки. Он не меняет trail-memory, radius или pressure, а только визуальное применение сохранённого следа." },
-		{ name: "D", desc: "Рисует в мире core/soft границы, actor radius, высоту реакции, направление trail и шкалу текущего pressure с min/max засечками." },
+		{ name: "D", desc: "Рисует в мире core/soft границы, actor radius, высоту реакции, направление trail, зону упреждающего фронта и шкалу текущего pressure с min/max засечками." },
     ] as ConfigDescriptionItem[],
     actor: [
         { name: "Actor Auto", desc: "Автонастройка от Hero Actor Profile. Размеры героя объединяются с нижними границами Contact Footprint, поэтому малый actor-collider не выключает видимое пригибание травы." },
@@ -274,6 +313,7 @@ export const GRASS_SHAPE_GRAPH_MONITORS: MonitorListItem[] = [
     { key: "resolved_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "resolved_softness", label: "soft", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "resolved_pressure", label: "press", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "front_len", label: "front", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [

@@ -18,6 +18,9 @@ type ContactDebugState = {
     resolved_softness: number;
     grass_react_h: number;
     stamp_force: number;
+    front_len: number;
+    front_dir_x: number;
+    front_dir_z: number;
 };
 
 const makeGeometry = (positions: number[]) => {
@@ -60,6 +63,13 @@ const makeReactionVolumeGeometry = (segments = 32) => {
 
 const UNIT_VERTICAL_LINE = [0, 0, 0, 0, 1, 0];
 const UNIT_FORWARD_LINE = [0, 0, 0, 0, 0, 1];
+// Контур зоны упреждающего фронта: боковые границы шириной radius
+// и дальняя кромка на расстоянии front_len по направлению движения.
+const UNIT_FRONT_FEATHER = [
+    -1, 0, 0, -1, 0, 1,
+    1, 0, 0, 1, 0, 1,
+    -1, 0, 1, 1, 0, 1,
+];
 const UNIT_TICK = [-0.08, 0, 0, 0.08, 0, 0];
 const CONTACT_CROSS = [
     -0.08, 0, 0, 0.08, 0, 0,
@@ -76,6 +86,7 @@ export class GrassInteractionContactDebugView {
     private readonly _reach = this._makeLine(makeReactionVolumeGeometry(), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.reach);
     private readonly _contact = this._makeLine(makeGeometry(CONTACT_CROSS), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.contact);
     private readonly _forward = this._makeLine(makeGeometry(UNIT_FORWARD_LINE), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.forward);
+    private readonly _front = this._makeLine(makeGeometry(UNIT_FRONT_FEATHER), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.front, 0.6);
     private readonly _height = this._makeLine(makeGeometry(UNIT_VERTICAL_LINE), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.height);
     private readonly _heightMarker = this._makeLine(makeGeometry(UNIT_TICK), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.actor);
     private readonly _pressureBack = this._makeLine(makeGeometry(UNIT_VERTICAL_LINE), GRASS_INTERACTION_CONTACT_DEBUG_COLORS.pressureBack, 0.42);
@@ -133,6 +144,20 @@ export class GrassInteractionContactDebugView {
         const forwardZ = forwardLength > 0.00001 ? state.forward.z / forwardLength : 1;
         this._forward.rotation.y = Math.atan2(forwardX, forwardZ);
         this._forward.scale.set(1, 1, outerRadius * 1.35);
+
+        // Зона упреждающего фронта живёт вдоль фактического движения записи,
+        // а не вдоль forward героя, и видна только когда есть скорость.
+        const frontLen = Math.max(0, debug.front_len);
+        const frontDirLen = Math.hypot(debug.front_dir_x, debug.front_dir_z);
+        this._front.visible = frontLen > 0.01 && frontDirLen > 0.00001;
+        if (this._front.visible) {
+            this._front.rotation.y = Math.atan2(
+                debug.front_dir_x / frontDirLen,
+                debug.front_dir_z / frontDirLen,
+            );
+            this._front.scale.set(radius, 1, frontLen);
+            this._front.position.y = 0.01;
+        }
 
         this._height.scale.set(1, reachHeight, 1);
         this._heightMarker.position.set(0, actorBottom, 0);

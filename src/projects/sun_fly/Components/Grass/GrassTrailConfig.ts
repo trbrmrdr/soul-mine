@@ -24,6 +24,9 @@ export type GrassInteractionIslandSpreadConfig = {
     fade: number;
     connect: number;
     mix: number;
+    // Плотность клеток карты волны на один чанк окна; 0 = авто из
+    // Density Map samples_per_chunk. Само окно всегда наследует Interaction.
+    cells_per_chunk: number;
     debug_map_enabled: boolean;
     debug_channels: GrassInteractionIslandDebugChannels;
 };
@@ -74,6 +77,7 @@ export type GrassTrailConfig = {
     resolution: number;
     radius: number;
     softness: number;
+    front_fade: number;
     scatter: number;
     actor_radius_scale: number;
     actor_height_scale: number;
@@ -99,6 +103,7 @@ export const GRASS_TRAIL_LIMITS = {
     resolution: { min: 32, max: 1024, step: 1 },
     radius: { min: 0.01, max: 2.0, step: 0.005 },
     softness: { min: 0.005, max: 1.5, step: 0.005 },
+    front_fade: { min: 0.0, max: 0.6, step: 0.01 },
     scatter: { min: 0.0, max: 0.5, step: 0.005 },
     actorScale: { min: 0.01, max: 10.0, step: 0.001 },
     actorPressure: { min: 0.0, max: 10.0, step: 0.001 },
@@ -123,6 +128,7 @@ export const GRASS_TRAIL_LIMITS = {
     islandFade: { min: 0.0, max: 6.0, step: 0.01 },
     islandConnect: { min: 0.0, max: 1.0, step: 0.005 },
     islandMix: { min: 0.0, max: 1.0, step: 0.001 },
+    islandCellsPerChunk: { min: 0, max: 16, step: 1 },
     applicationMix: { min: 0.0, max: 1.0, step: 0.001 },
     previewHeight: { min: 0.1, max: 10.0, step: 0.05 },
     previewOpacity: { min: 0.05, max: 1.0, step: 0.01 },
@@ -135,6 +141,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     resolution: 256,
     radius: 0.8,
     softness: 0.2,
+    front_fade: 0.15,
     scatter: 0.12,
     actor_radius_scale: 1.0,
     actor_height_scale: 1.0,
@@ -173,6 +180,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
             fade: 0.9,
             connect: 0.12,
             mix: 0.8,
+            cells_per_chunk: 0,
             debug_map_enabled: false,
             debug_channels: {
                 passable: true,
@@ -305,6 +313,7 @@ export class GrassTrailConfigModel {
             resolution: Math.round(clampNumber(raw.resolution, defaults.resolution, GRASS_TRAIL_LIMITS.resolution.min, GRASS_TRAIL_LIMITS.resolution.max)),
             radius: clampNumber(raw.radius, defaults.radius, GRASS_TRAIL_LIMITS.radius.min, GRASS_TRAIL_LIMITS.radius.max),
             softness: clampNumber(raw.softness, defaults.softness, GRASS_TRAIL_LIMITS.softness.min, GRASS_TRAIL_LIMITS.softness.max),
+            front_fade: clampNumber(raw.front_fade, defaults.front_fade, GRASS_TRAIL_LIMITS.front_fade.min, GRASS_TRAIL_LIMITS.front_fade.max),
             scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
             actor_radius_scale: clampNumber(raw.actor_radius_scale ?? raw.actorRadiusScale, defaults.actor_radius_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
             actor_height_scale: clampNumber(raw.actor_height_scale ?? raw.actorHeightScale, defaults.actor_height_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
@@ -357,6 +366,12 @@ export class GrassTrailConfigModel {
                     fade: clampNumber(islandRaw.fade, defaults.pulse.island.fade, GRASS_TRAIL_LIMITS.islandFade.min, GRASS_TRAIL_LIMITS.islandFade.max),
                     connect: clampNumber(islandRaw.connect, defaults.pulse.island.connect, GRASS_TRAIL_LIMITS.islandConnect.min, GRASS_TRAIL_LIMITS.islandConnect.max),
                     mix: clampNumber(islandRaw.mix, defaults.pulse.island.mix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max),
+                    cells_per_chunk: Math.round(clampNumber(
+                        islandRaw.cells_per_chunk,
+                        defaults.pulse.island.cells_per_chunk,
+                        GRASS_TRAIL_LIMITS.islandCellsPerChunk.min,
+                        GRASS_TRAIL_LIMITS.islandCellsPerChunk.max,
+                    )),
                     debug_map_enabled: islandRaw.debug_map_enabled === true,
                     debug_channels: {
                         passable: islandDebugRaw.passable !== false,

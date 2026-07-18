@@ -15,7 +15,7 @@ import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../he
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade, addTweakpaneFolderLink, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -51,6 +51,8 @@ import {
 	GRASS_INTERACTION_ISLAND_SPREAD_INFO,
 	GRASS_INTERACTION_ISLAND_DEBUG_LEGEND,
 	GRASS_INTERACTION_ISLAND_SPREAD_MONITORS,
+	GRASS_INTERACTION_ISLAND_SPACE_INFO,
+	GRASS_INTERACTION_ISLAND_SPACE_MONITORS,
 	GRASS_INTERACTION_PULSE_DEBUG_LEGEND,
 	GRASS_INTERACTION_PULSE_INFO,
 	GRASS_INTERACTION_PULSE_MONITORS,
@@ -1248,7 +1250,7 @@ export default class Grass extends Group {
 		});
 		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
 		const interactionShapeFolder = interactionFolder.addFolder({ title: "Contact Footprint", expanded: false });
-		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Auto", expanded: false });
+		const interactionActorFolder = interactionFolder.addFolder({ title: "Bound iter", expanded: false });
 		this._interactionActorGuiFolder = interactionActorFolder;
 		this._interactionActorGuiAncestors = [gui, interactionFolder];
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
@@ -1321,6 +1323,7 @@ export default class Grass extends Group {
 		syncAtlasMetrics();
 		interactionShapeFolder.addInput(trail, 'radius', { label: 'min_radius', min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'softness', { label: 'min_edge', min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'front_fade', { label: 'front_fade', min: GRASS_TRAIL_LIMITS.front_fade.min, max: GRASS_TRAIL_LIMITS.front_fade.max, step: GRASS_TRAIL_LIMITS.front_fade.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'spread', { label: 'spread', min: GRASS_TRAIL_LIMITS.spread.min, max: GRASS_TRAIL_LIMITS.spread.max, step: GRASS_TRAIL_LIMITS.spread.step }).on('change', saveTrail);
@@ -1345,6 +1348,7 @@ export default class Grass extends Group {
 				return {
 					radius: defaults.radius,
 					softness: defaults.softness,
+					front_fade: defaults.front_fade,
 					scatter: defaults.scatter,
 					center_back: defaults.center_back,
 					spread: defaults.spread,
@@ -1506,6 +1510,23 @@ export default class Grass extends Group {
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'fade', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.islandFade.min, max: GRASS_TRAIL_LIMITS.islandFade.max, step: GRASS_TRAIL_LIMITS.islandFade.step }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'connect', { label: 'connect', min: GRASS_TRAIL_LIMITS.islandConnect.min, max: GRASS_TRAIL_LIMITS.islandConnect.max, step: GRASS_TRAIL_LIMITS.islandConnect.step }).on('change', saveTrail);
 		const interactionPulseIslandMixInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.islandMix.min, max: GRASS_TRAIL_LIMITS.islandMix.max, step: GRASS_TRAIL_LIMITS.islandMix.step }).on('change', saveTrail);
+		addConfigSectionBlade({
+			folder: interactionPulseIslandFolder,
+			title: "Space",
+			accent: GRASS_GUI.accent,
+			info: {
+				items: GRASS_INTERACTION_ISLAND_SPACE_INFO,
+				model: this._pulsePropagationField.debugState,
+				monitors: GRASS_INTERACTION_ISLAND_SPACE_MONITORS,
+			},
+		});
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'cells_per_chunk', { label: 'cells_ch', min: GRASS_TRAIL_LIMITS.islandCellsPerChunk.min, max: GRASS_TRAIL_LIMITS.islandCellsPerChunk.max, step: GRASS_TRAIL_LIMITS.islandCellsPerChunk.step }).on('change', saveTrail);
+		addTweakpaneFolderLink({
+			folder: interactionPulseIslandFolder,
+			target: interactionSpaceFolder,
+			targetAncestors: [interactionFolder],
+			tooltip: "Открыть Interaction / Space — источник окна карты (ch_size, лимит 31 чанк)",
+		});
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled, [gui, renderModesFolder, interactionPulseFolder], interactionPulseEnabledInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseDebugMap, [gui, renderModesFolder, interactionPulseFolder], interactionPulseFolder);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix, [gui, renderModesFolder, interactionPulseFolder], interactionPulseMixInput);
@@ -1949,7 +1970,6 @@ export default class Grass extends Group {
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
 				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
-				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionDebugMixEnabled: { value: this.config.tree.interaction.application.mix_override_enabled ? 1 : 0 },
 				uInteractionDebugMix: { value: this.config.tree.interaction.application.mix_override },
 					uInteractionDebugTrailOnly: { value: this.config.tree.interaction.application.trail_only ? 1 : 0 },
@@ -1965,6 +1985,7 @@ export default class Grass extends Group {
 					uInteractionPulsePressureMax: { value: this.config.tree.interaction.pulse.pressure_range.max },
 					uInteractionPulseSpreadEnabled: { value: 0 },
 					uInteractionPulseSpreadMap: { value: this._pulsePropagationField.texture },
+					uInteractionPulseSpreadTexelSize: { value: new Vector2(1, 1) },
 					uInteractionPulseSpreadMix: { value: this.config.tree.interaction.pulse.island.mix },
 					uInteractionPulseSpreadFadeTime: { value: this.config.tree.interaction.pulse.island.fade },
 					uInteractionPulseElapsed: { value: 0 },
@@ -2407,7 +2428,9 @@ export default class Grass extends Group {
 				windowCenterZ: this._interactionWindowFieldCenter.y,
 				windowSize: nextInteractionWidth,
 				chunkSize: chunkWorld,
-				samplesPerChunk: this.config.tree.camera_tiles.density_map.samples_per_chunk,
+				samplesPerChunk: pulseIsland.cells_per_chunk > 0
+					? pulseIsland.cells_per_chunk
+					: this.config.tree.camera_tiles.density_map.samples_per_chunk,
 				maskKey: this._getPulseSpreadMaskKey(morphMesh.worldField, chunkWorld),
 				pulsePressureMin: this.config.tree.interaction.pulse.pressure_range.min,
 				pulsePressureMax: this.config.tree.interaction.pulse.pressure_range.max,
@@ -2495,7 +2518,6 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
-		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionDebugMixEnabled.value = this.config.tree.interaction.application.mix_override_enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionDebugMix.value = this.config.tree.interaction.application.mix_override;
 			this.green_mat.uniforms.uInteractionDebugTrailOnly.value = this.config.tree.interaction.application.trail_only ? 1 : 0;
@@ -2511,6 +2533,11 @@ export default class Grass extends Group {
 					this.green_mat.uniforms.uInteractionPulsePressureMax.value = this.config.tree.interaction.pulse.pressure_range.max;
 				this.green_mat.uniforms.uInteractionPulseSpreadEnabled.value = pulseSpreadEnabled && this._pulsePropagationField.ready ? 1 : 0;
 				this.green_mat.uniforms.uInteractionPulseSpreadMap.value = this._pulsePropagationField.texture;
+				const pulseSpreadResolution = Math.max(1, this._pulsePropagationField.resolution);
+				this.green_mat.uniforms.uInteractionPulseSpreadTexelSize.value.set(
+					1 / pulseSpreadResolution,
+					1 / pulseSpreadResolution,
+				);
 				this.green_mat.uniforms.uInteractionPulseSpreadMix.value = pulseIsland.mix;
 				this.green_mat.uniforms.uInteractionPulseSpreadFadeTime.value = pulseIsland.fade;
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;

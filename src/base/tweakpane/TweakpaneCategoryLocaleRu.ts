@@ -22,7 +22,7 @@ const TECHNICAL_CATEGORY_TITLES = new Set([
 
 const CATEGORY_PHRASES_RU: Record<string, string> = {
     airplane_path: "Траектория самолёта",
-    actor_auto: "Автоматическая реакция персонажа",
+    actor_auto: "Баунд для реакции",
     actor_exclusion: "Исключение персонажа",
     actor_profile: "Профиль персонажа",
     advanced_blend: "Расширенное смешивание",

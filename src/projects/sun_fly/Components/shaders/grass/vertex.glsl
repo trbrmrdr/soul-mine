@@ -33,7 +33,6 @@ uniform sampler2D uInteractionMap;
 uniform vec2 uInteractionTexelSize;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
-uniform float uInteractionCloseTime;
 uniform float uInteractionDebugMixEnabled;
 uniform float uInteractionDebugMix;
 uniform float uInteractionDebugTrailOnly;
@@ -46,6 +45,7 @@ uniform float uInteractionPulsePressureMin;
 uniform float uInteractionPulsePressureMax;
 uniform float uInteractionPulseSpreadEnabled;
 uniform sampler2D uInteractionPulseSpreadMap;
+uniform vec2 uInteractionPulseSpreadTexelSize;
 uniform float uInteractionPulseSpreadFadeTime;
 uniform float uInteractionPulseElapsed;
 uniform float uCenterHalf;
@@ -113,25 +113,6 @@ vec2 hash21(float n) {
         hash11(n + 0.173),
         hash11(n + 4.731)
     );
-}
-
-float interactionFadeFromAge(float age, float closeTime) {
-    age = max(0.0, age);
-    if (closeTime <= 0.00001) {
-        return age <= 0.00001 ? 1.0 : 0.0;
-    }
-    float closeTail = max(0.22, min(1.5, closeTime * 0.04));
-    float effectiveCloseTime = closeTime + closeTail;
-    return 1.0 - easeInOutSine01(age / effectiveCloseTime);
-}
-
-float interactionBendFromState(vec4 state, float closeTime) {
-    float peak = max(0.0, state.z);
-    float age = max(0.0, state.w);
-    if (peak <= 0.00001) {
-        return 0.0;
-    }
-    return peak * interactionFadeFromAge(age, closeTime);
 }
 
 float windEnvelopeFromSample(float sampleValue) {
@@ -227,6 +208,54 @@ vec4 interactionSampleStateAtCenter(vec2 uv) {
     vec2 centerUv = (pixel + 0.5) * texel;
     centerUv = clamp(centerUv, texel * 0.5, vec2(1.0) - texel * 0.5);
     return texture2D(uInteractionMap, centerUv);
+}
+
+// Выход волны островов для одной клетки: arrival хранит абсолютные секунды,
+// сентинел -1 означает «фронт ещё не пришёл».
+float islandSpreadOutputFromState(
+    vec4 state,
+    float travelTime,
+    float pulseSoftness,
+    float heightFrc
+) {
+    float arrival = state.r;
+    float strength = clamp(state.g, 0.0, 1.0);
+    if (arrival < 0.0 || strength <= 0.0001 || uInteractionPulseElapsed + 0.0001 < arrival) {
+        return 0.0;
+    }
+    float age = max(0.0, uInteractionPulseElapsed - arrival);
+    float travelK = clamp(age / travelTime, 0.0, 1.0);
+    float front = 1.0 - travelK;
+    float fill = smoothstep(front - pulseSoftness, front, heightFrc);
+    float fadeTime = max(0.0, uInteractionPulseSpreadFadeTime);
+    float fade = fadeTime <= 0.0001
+        ? 1.0 - step(travelTime, age)
+        : 1.0 - smoothstep(travelTime, travelTime + fadeTime, age);
+    return fill * fade * strength;
+}
+
+// Выход вычисляется в центрах четырёх соседних клеток и билинейно
+// интерполируется уже готовым. Линейно фильтровать arrival запрещено: смесь
+// сентинела -1 с абсолютными секундами даёт «время в прошлом», и трава за
+// фронтом загорается раньше, чем волна реально до неё дошла.
+float islandSpreadOutputAt(vec2 uv, float travelTime, float pulseSoftness, float heightFrc) {
+    vec2 texel = max(uInteractionPulseSpreadTexelSize, vec2(0.000001));
+    vec2 pos = uv / texel - 0.5;
+    vec2 base = floor(pos);
+    vec2 f = clamp(pos - base, 0.0, 1.0);
+    vec2 minUv = texel * 0.5;
+    vec2 maxUv = vec2(1.0) - texel * 0.5;
+    vec2 uv00 = clamp((base + 0.5) * texel, minUv, maxUv);
+    vec2 uv11 = clamp((base + 1.5) * texel, minUv, maxUv);
+    float s00 = islandSpreadOutputFromState(
+        texture2D(uInteractionPulseSpreadMap, uv00), travelTime, pulseSoftness, heightFrc);
+    float s10 = islandSpreadOutputFromState(
+        texture2D(uInteractionPulseSpreadMap, vec2(uv11.x, uv00.y)), travelTime, pulseSoftness, heightFrc);
+    float s01 = islandSpreadOutputFromState(
+        texture2D(uInteractionPulseSpreadMap, vec2(uv00.x, uv11.y)), travelTime, pulseSoftness, heightFrc);
+    float s11 = islandSpreadOutputFromState(
+        texture2D(uInteractionPulseSpreadMap, uv11), travelTime, pulseSoftness, heightFrc);
+    return clamp(mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y), 0.0, 1.0);
 }
 
 // https://en.wikipedia.org/wiki/Slerp
@@ -559,17 +588,21 @@ void main() {
         vec4 interactionStateCenter = interactionInside
             ? interactionSampleStateAtCenter(interactionUv)
             : interactionState;
+        // B хранит уже вычисленную на CPU силу peak * fade(age), поэтому
+        // аппаратная билинейная фильтрация остаётся непрерывной и в кадр
+        // смерти текселя. Fade в шейдере пересчитывать запрещено.
+        float interactionMixFiltered = clamp(interactionState.z, 0.0, 1.0);
         vec2 interactionDirVec = interactionDirVectorFromState(interactionState);
         vec2 interactionCenterDirVec = interactionDirVectorFromState(interactionStateCenter);
         float interactionDirLen = length(interactionDirVec);
         float interactionCenterDirLen = length(interactionCenterDirVec);
-        float interactionMixLinear = interactionInside
-            ? clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0)
-            : 0.0;
 
         if(uInteractionPulseEnabled > 0.5 || uInteractionPulseSpreadEnabled > 0.5) {
-            float pulsePeak = clamp(interactionStateCenter.z, 0.0, 1.0);
-            float pulseAge = max(0.0, interactionStateCenter.w);
+            // A упакован на CPU: целая часть — peak с шагом 1/255,
+            // дробная — age / 256 c (см. packPeakAge в GrassInteractionField).
+            float pulsePacked = max(0.0, interactionStateCenter.w);
+            float pulsePeak = clamp(floor(pulsePacked) / 255.0, 0.0, 1.0);
+            float pulseAge = fract(pulsePacked) * 256.0;
             float pulsePressureMin = clamp(uInteractionPulsePressureMin, 0.0, 1.0);
             float pulsePressureMax = max(
                 pulsePressureMin + 0.0001,
@@ -597,40 +630,15 @@ void main() {
             }
 
             if(uInteractionPulseSpreadEnabled > 0.5) {
-                vec4 spreadState = texture2D(uInteractionPulseSpreadMap, interactionUv);
-                float spreadArrival = spreadState.r;
-                float spreadStrength = clamp(spreadState.g, 0.0, 1.0);
-                if(
-                    spreadArrival >= 0.0
-                    && spreadStrength > 0.0001
-                    && uInteractionPulseElapsed + 0.0001 >= spreadArrival
-                ) {
-                    float spreadAge = max(0.0, uInteractionPulseElapsed - spreadArrival);
-                    float spreadTravelK = clamp(spreadAge / travelTime, 0.0, 1.0);
-                    float spreadFront = 1.0 - spreadTravelK;
-                    float spreadFill = smoothstep(
-                        spreadFront - pulseSoftness,
-                        spreadFront,
-                        clamp(frc, 0.0, 1.0)
-                    );
-                    float spreadFadeTime = max(0.0, uInteractionPulseSpreadFadeTime);
-                    float spreadFade = spreadFadeTime <= 0.0001
-                        ? 1.0 - step(travelTime, spreadAge)
-                        : 1.0 - smoothstep(
-                            travelTime,
-                            travelTime + spreadFadeTime,
-                            spreadAge
-                        );
-                    vInteractionIslandPulse = spreadFill
-                        * spreadFade
-                        * spreadStrength;
-                }
+                vInteractionIslandPulse = islandSpreadOutputAt(
+                    interactionUv,
+                    travelTime,
+                    pulseSoftness,
+                    clamp(frc, 0.0, 1.0)
+                );
             }
         }
-        // Strength must stay linearly filtered through the entire fade. Sampling
-        // strength at the texel center makes the last part of a trail disappear
-        // one atlas cell at a time, even though the stored age fades smoothly.
-        float interactionMixK = interactionMixLinear;
+        float interactionMixK = interactionMixFiltered;
 
         vec2 linearDir = interactionDirLen > 0.0001
             ? interactionDirVec / interactionDirLen

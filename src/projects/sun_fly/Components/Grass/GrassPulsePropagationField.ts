@@ -2,7 +2,6 @@ import {
     ClampToEdgeWrapping,
     DataTexture,
     FloatType,
-    LinearFilter,
     NearestFilter,
     RGBAFormat,
     Texture,
@@ -37,6 +36,8 @@ export type GrassPulseSpreadDebugSnapshot = {
     seedFieldX: number;
     seedFieldZ: number;
     radius: number;
+    // Фактическая дальность волны: min(radius, speed * life) в world units.
+    reachWorld: number;
     chunkSize: number;
     samplesPerChunk: number;
 };
@@ -161,6 +162,8 @@ export class GrassPulsePropagationField {
         spread_resolution: 0,
         spread_cell_world: 0,
         spread_radius: 0,
+        spread_window_world: 0,
+        spread_reach_world: 0,
         spread_mask_coverage: 0,
         spread_seed_cells: 0,
         spread_reachable_cells: 0,
@@ -176,6 +179,10 @@ export class GrassPulsePropagationField {
 
     get windowSize() {
         return this._windowSize;
+    }
+
+    get resolution() {
+        return this._resolution;
     }
 
     get windowCenterX() {
@@ -212,6 +219,7 @@ export class GrassPulsePropagationField {
             seedFieldX: this._lastSeedFieldX,
             seedFieldZ: this._lastSeedFieldZ,
             radius: this._lastRadius,
+            reachWorld: this.debugState.spread_reach_world,
             chunkSize: this._lastChunkSize,
             samplesPerChunk: this._lastSamplesPerChunk,
         };
@@ -245,8 +253,11 @@ export class GrassPulsePropagationField {
         this._debugMapEnabled = input.config.debug_map_enabled === true;
         this.debugState.spread_enabled = 1;
         this.debugState.spread_radius = this._lastRadius;
+        this.debugState.spread_reach_world = this._getMaxPropagationDuration(input.config)
+            * Math.max(0.1, Number(input.config.speed) || 0.1);
 
         this._syncGrid(input);
+        this.debugState.spread_window_world = this._windowSize;
         this._syncDebugSeedBuffer();
         if (!this.ready) return;
 
@@ -329,6 +340,8 @@ export class GrassPulsePropagationField {
             spread_resolution: 0,
             spread_cell_world: 0,
             spread_radius: 0,
+            spread_window_world: 0,
+            spread_reach_world: 0,
             spread_mask_coverage: 0,
             spread_seed_cells: 0,
             spread_reachable_cells: 0,
@@ -349,7 +362,16 @@ export class GrassPulsePropagationField {
         const chunkSize = Math.max(0.25, Number(input.chunkSize) || 0.25);
         const windowChunks = Math.max(1, Math.round(windowSize / chunkSize));
         const samplesPerChunk = Math.max(2, Math.min(16, Math.round(Number(input.samplesPerChunk) || 4)));
-        const resolution = Math.max(8, Math.min(MAX_RESOLUTION, windowChunks * samplesPerChunk));
+        // Разрешение обязано оставаться кратным числу чанков окна: центр окна
+        // двигается чанковыми шагами, и только целое число клеток на чанк даёт
+        // exactShift ниже. Прежний кламп до MAX_RESOLUTION ломал кратность, и
+        // каждый перецентр окна стирал всю волну.
+        let samplesEffective = Math.min(
+            samplesPerChunk,
+            Math.max(1, Math.floor(MAX_RESOLUTION / windowChunks)),
+        );
+        while (windowChunks * samplesEffective < 8) samplesEffective++;
+        const resolution = Math.min(MAX_RESOLUTION, windowChunks * samplesEffective);
         const centerX = Number(input.windowCenterX) || 0;
         const centerZ = Number(input.windowCenterZ) || 0;
         const maskSignature = `${input.maskKey}|${clamp01(input.config.connect).toFixed(5)}|${resolution}`;
@@ -389,8 +411,15 @@ export class GrassPulsePropagationField {
         }
 
         if (propagationSignature !== this._propagationSignature) {
+            // Изменение radius/speed/life не стирает уже залитый цвет: прежний
+            // полный сброс выглядел как «настройка не работает». Пересобираем
+            // только frontier с новыми параметрами: рост radius продолжает
+            // волну от живых клеток, уменьшение лишь останавливает её.
             this._propagationSignature = propagationSignature;
-            this._clearWaveState();
+            this._queuedEpoch.fill(0);
+            this._queuedArrival.fill(Infinity);
+            this._clearHeap();
+            this._rebuildFrontier(input.config);
         }
     }
 
@@ -426,10 +455,12 @@ export class GrassPulsePropagationField {
         const texture = new DataTexture(this._textureData, resolution, resolution, RGBAFormat, FloatType);
         texture.wrapS = ClampToEdgeWrapping;
         texture.wrapT = ClampToEdgeWrapping;
-        // Arrival is a continuous distance field. Linear sampling removes the
-        // visible cell-sized steps while the shader still gates future arrivals.
-        texture.minFilter = LinearFilter;
-        texture.magFilter = LinearFilter;
+        // Линейная фильтрация arrival запрещена: смесь сентинела -1 с
+        // абсолютными секундами даёт «время в прошлом», и клетка за фронтом
+        // загоралась до прихода волны. Шейдер сам вычисляет выход в центрах
+        // четырёх клеток и интерполирует уже готовое значение.
+        texture.minFilter = NearestFilter;
+        texture.magFilter = NearestFilter;
         texture.flipY = false;
         texture.generateMipmaps = false;
         texture.name = "grass_pulse_island_spread";

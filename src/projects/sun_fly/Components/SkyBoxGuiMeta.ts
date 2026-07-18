@@ -1,7 +1,7 @@
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../base/tweakpane/TweakpaneTools";
 
 export const SKY_BOX_GUI = {
-    folder: "SkyBox",
+    folder: "🌌 SkyBox",
     accent: "#6ee7ff",
 } as const;
 

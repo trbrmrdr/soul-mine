@@ -28,7 +28,7 @@ export const CLOUD_FIELD_BOUNDS_DEBUG_LEGEND: readonly DebugLegendItem[] = [
 ];
 
 export const CLOUD_FIELD_GUI = {
-    folder: "CloudField",
+    folder: "☁ CloudField",
     accent: "#ad8cff",
     renderBudgetFolder: "Render budget",
     stateFieldFolder: "Experimental State Field",

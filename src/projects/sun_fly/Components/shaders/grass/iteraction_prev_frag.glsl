@@ -12,24 +12,7 @@ vec2 decodeDir(vec2 encoded) {
     return encoded * 2.0 - 1.0;
 }
 
-float fadeFromAge(float age, float closeTime) {
-    age = max(0.0, age);
-    if (closeTime <= 0.00001) {
-        return age <= 0.00001 ? 1.0 : 0.0;
-    }
-    float closeTail = max(0.22, min(1.5, closeTime * 0.04));
-    float effectiveCloseTime = closeTime + closeTail;
-    return 1.0 - easeInOutSine01(age / effectiveCloseTime);
-}
-
-float strengthFromState(vec4 data) {
-    float peak = clamp(data.z, 0.0, 1.0);
-    float age = max(0.0, data.w);
-    return peak * fadeFromAge(age, uCloseTime);
-}
-
-float recentFromState(vec4 data) {
-    float age = max(0.0, data.w);
+float recentFromAge(float age) {
     float freshWindow = max(0.15, uOpenTime + min(uCloseTime * 0.25, 1.5));
     if (freshWindow <= 0.00001) {
         return age <= 0.00001 ? 1.0 : 0.0;
@@ -52,13 +35,17 @@ void main() {
     vec2 centerDir = decodeDir(data.xy);
     float weightedDirLen = length(weightedDir);
     float centerDirLen = length(centerDir);
-    float strength = clamp(max(0.0, linearData.z) * fadeFromAge(max(0.0, linearData.w), uCloseTime), 0.0, 1.0);
+    // B — уже вычисленная на CPU сила применения; линейная фильтрация даёт
+    // тот же непрерывный mixK, что и на траве. A упакован: целая часть —
+    // peak с шагом 1/255, дробная — age / 256 c (packPeakAge на CPU).
+    float strength = clamp(linearData.z, 0.0, 1.0);
     vec2 dir = weightedDirLen > 0.0001
         ? weightedDir / weightedDirLen
         : (centerDirLen > 0.0001 ? centerDir / centerDirLen : vec2(0.0));
-    float peak = clamp(data.z, 0.0, 1.0);
-    float age = max(0.0, data.w);
-    float recent = recentFromState(data);
+    float packedState = max(0.0, data.w);
+    float peak = clamp(floor(packedState) / 255.0, 0.0, 1.0);
+    float age = fract(packedState) * 256.0;
+    float recent = recentFromAge(age);
     float closeTail = uCloseTime > 0.00001 ? max(0.22, min(1.5, uCloseTime * 0.04)) : 0.0;
     float effectiveCloseTime = uCloseTime + closeTail;
     float ageNorm = effectiveCloseTime > 0.00001 ? clamp(age / effectiveCloseTime, 0.0, 1.0) : step(0.00001, age);

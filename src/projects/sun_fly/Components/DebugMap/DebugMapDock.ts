@@ -1737,16 +1737,27 @@ export class DebugMapDock {
         if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed && grass?.getPulseSpreadDebugChannels().seed !== false) {
             const source = toMap(grassPulseSnapshot.seedFieldX, grassPulseSnapshot.seedFieldZ);
             const radiusPx = grassPulseSnapshot.radius / Math.max(0.0001, worldSize) * size;
+            const reachPx = grassPulseSnapshot.reachWorld / Math.max(0.0001, worldSize) * size;
             const color = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
+            const seedColor = GRASS_PULSE_SPREAD_DEBUG_COLORS.seed;
             ctx.save();
-            ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},.92)`;
-            ctx.fillStyle = `rgb(${GRASS_PULSE_SPREAD_DEBUG_COLORS.seed.join(",")})`;
+            // Пунктир — конфигурный radius; сплошной — фактическая дальность
+            // min(radius, speed × life). Разрыв колец показывает, что radius
+            // сейчас упёрся в life × speed и слайдер radius ничего не меняет.
+            ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},.55)`;
+            ctx.fillStyle = `rgb(${seedColor.join(",")})`;
             ctx.lineWidth = 1.5;
             ctx.setLineDash([5, 3]);
             ctx.beginPath();
             ctx.arc(source.x, source.y, radiusPx, 0, Math.PI * 2);
             ctx.stroke();
             ctx.setLineDash([]);
+            if (reachPx > 0.5) {
+                ctx.strokeStyle = `rgba(${seedColor[0]},${seedColor[1]},${seedColor[2]},.95)`;
+                ctx.beginPath();
+                ctx.arc(source.x, source.y, reachPx, 0, Math.PI * 2);
+                ctx.stroke();
+            }
             ctx.beginPath();
             ctx.arc(source.x, source.y, 3, 0, Math.PI * 2);
             ctx.fill();

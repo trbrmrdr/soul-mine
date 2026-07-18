@@ -116,8 +116,10 @@ export type MorphMeshGuiContext = {
     ancestors?: FolderApi[];
     surfaceContentFolder?: FolderApi;
     surfaceContentAncestors?: FolderApi[];
+    surfaceObjectTitle?: string;
     worldSystemsFolder?: FolderApi;
     worldSystemsAncestors?: FolderApi[];
+    worldScaleFolder?: FolderApi;
 };
 
 export class MorphMesh extends THREE.Group {
@@ -2515,7 +2517,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
 
         const scaleParent = context.worldSystemsFolder ?? environmentFolder;
-        const scaleFolder = scaleParent.addFolder({
+        const scaleFolder = context.worldScaleFolder ?? scaleParent.addFolder({
             title: context.worldSystemsFolder ? "World Scale" : "Physical Scale (Hummingbird)",
             expanded: false,
         });
@@ -2705,7 +2707,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         const scatter = this.config.environment.scatter;
         const scatterParent = context.surfaceContentFolder ?? environmentFolder;
-        const scatterFolder = this._surfaceObjectsGuiFolder = scatterParent.addFolder({ title: "Surface Objects", expanded: false });
+        const scatterFolder = this._surfaceObjectsGuiFolder = scatterParent.addFolder({
+            title: context.surfaceObjectTitle ?? "Surface Objects",
+            expanded: false,
+        });
         const scatterAncestors = context.surfaceContentFolder
             ? [...(context.surfaceContentAncestors ?? rootAncestors), scatterFolder]
             : [folderWaver, environmentFolder, scatterFolder];

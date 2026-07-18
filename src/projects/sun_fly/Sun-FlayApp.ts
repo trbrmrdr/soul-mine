@@ -976,7 +976,11 @@ export default class SunFlyApp extends BaseApp {
 			throw new Error(`[HeroSpirit GUI] ${detail}`);
 		}
 		const visualWorldFolder = this.options.gui.addFolder({
-			title: "Visual World",
+			title: "🌐 Visual World",
+			expanded: false,
+		});
+		const worldScaleFolder = visualWorldFolder.addFolder({
+			title: "World Scale",
 			expanded: false,
 		});
 		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
@@ -1010,20 +1014,47 @@ export default class SunFlyApp extends BaseApp {
 
 
 		const worldSurfaceFolder = visualWorldFolder.addFolder({
-			title: "World Surface",
+			title: "Layer",
 			expanded: false,
 		});
+		const surfaceContentFolder = visualWorldFolder.addFolder({
+			title: "Content",
+			expanded: false,
+		});
+		const morphFolder = this.morph_mesh?.initGUI({
+			title: "0.1 MorphMesh",
+			parentFolder: worldSurfaceFolder,
+			ancestors: [visualWorldFolder, worldSurfaceFolder],
+			surfaceContentFolder,
+			surfaceContentAncestors: [visualWorldFolder, surfaceContentFolder],
+			surfaceObjectTitle: "Object",
+			worldSystemsFolder: visualWorldFolder,
+			worldSystemsAncestors: [visualWorldFolder],
+			worldScaleFolder,
+		}) ?? null
+		const morphEnvironmentFolder = this.morph_mesh?.environmentGuiFolder ?? null;
+		const morphEnvironmentWindFolder = this.morph_mesh?.environmentWindGuiFolder ?? null;
+		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
+		const surfaceObjectsFolder = this.morph_mesh?.surfaceObjectsGuiFolder ?? null;
 		const islandFolder = this.islandField
-			? worldSurfaceFolder.addFolder({ title: "IslandField", expanded: false })
+			? worldSurfaceFolder.addFolder({ title: "0.2 Island", expanded: false })
 			: null;
 		this._islandGuiAncestors = islandFolder
 			? [visualWorldFolder, worldSurfaceFolder, islandFolder]
 			: [];
 		if (islandFolder) this.islandField?.addGui(islandFolder);
-		const surfaceContentFolder = visualWorldFolder.addFolder({
-			title: "Surface Content",
+		const legacyFolder = visualWorldFolder.addFolder({
+			title: "Legacy",
 			expanded: false,
 		});
+		const legacyVisualFolder = this.worldVisualLab?.initGUI(
+			legacyFolder,
+			[visualWorldFolder, legacyFolder],
+			surfaceContentFolder,
+			[visualWorldFolder, surfaceContentFolder],
+			{ treeTitle: "Tree" },
+		) ?? null;
+		const treesFolder = this.worldVisualLab?.treeGuiFolder ?? null;
 		const grassFolder = this.grass?.initGUI(
 			surfaceContentFolder,
 			[visualWorldFolder, surfaceContentFolder],
@@ -1094,19 +1125,6 @@ export default class SunFlyApp extends BaseApp {
 				tooltip: "Open Hero Spirit flow settings",
 			});
 		}
-		const morphFolder = this.morph_mesh?.initGUI({
-			title: "MorphMesh",
-			parentFolder: worldSurfaceFolder,
-			ancestors: [visualWorldFolder, worldSurfaceFolder],
-			surfaceContentFolder,
-			surfaceContentAncestors: [visualWorldFolder, surfaceContentFolder],
-			worldSystemsFolder: visualWorldFolder,
-			worldSystemsAncestors: [visualWorldFolder],
-		}) ?? null
-		const morphEnvironmentFolder = this.morph_mesh?.environmentGuiFolder ?? null;
-		const morphEnvironmentWindFolder = this.morph_mesh?.environmentWindGuiFolder ?? null;
-		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
-		const surfaceObjectsFolder = this.morph_mesh?.surfaceObjectsGuiFolder ?? null;
 		const worldWindSurfaceFolder = worldWindGui?.consumerFolders.surface ?? null;
 		if (morphFolder && morphEnvironmentFolder && morphEnvironmentWindFolder && worldWindGui && worldWindSurfaceFolder) {
 			addTweakpaneFolderLink({
@@ -1123,13 +1141,6 @@ export default class SunFlyApp extends BaseApp {
 				tooltip: "Open Surface Legacy Wind",
 			});
 		}
-		const experimentalLayersFolder = this.worldVisualLab?.initGUI(
-			visualWorldFolder,
-			[visualWorldFolder],
-			surfaceContentFolder,
-			[visualWorldFolder, surfaceContentFolder],
-		) ?? null;
-		const treesFolder = this.worldVisualLab?.treeGuiFolder ?? null;
 		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
 		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
 			linkTweakpaneFolders({
@@ -1178,12 +1189,12 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.debugMapDock.initGUI(this.cloudField, diagnosticsFolder, [diagnosticsFolder]);
 
-		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder(visualWorldFolder);
+		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder(legacyFolder, true);
 		if (legacyEffectsFolder) {
 			this.particle?.initGUI("Particles (Частицы, Legacy)", legacyEffectsFolder);
 			this.particle2?.initGUI("Lower Particles (Нижние частицы, Legacy)", legacyEffectsFolder);
 		}
-		void experimentalLayersFolder;
+		void legacyVisualFolder;
 		//###########################
 
 			if (this.composer && this.outputPass && this._postEffects) {

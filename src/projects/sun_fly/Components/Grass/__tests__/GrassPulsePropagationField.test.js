@@ -226,3 +226,127 @@ test("Island Influence заранее хранит arrival и не включа�
     assert.ok(((field.sampleDebugPacked(...futureCell) >>> 8) & 255) > 0, "elapsed time activates the scheduled cell");
     field.dispose();
 });
+
+test("изменение radius не стирает залитый цвет и продолжает волну", () => {
+    const field = new GrassPulsePropagationField();
+    const config = { ...islandConfig, radius: 1.2, speed: 20, life: 4 };
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 8,
+        chunkSize: 2,
+        samplesPerChunk: 4,
+        maskKey: "radius-no-wipe",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+    const near = [0.75, 0.25];
+    const far = [3.25, 0.25];
+
+    field.update({ ...common, elapsed: 0, seeds: [0.25, 0.25, 1, 0] });
+    field.update({ ...common, elapsed: 0.05, seeds: [] });
+    field.update({ ...common, elapsed: 0.1, seeds: [] });
+    assert.ok(((field.sampleDebugPacked(...near) >>> 8) & 255) > 0, "near cell is painted");
+    assert.equal((field.sampleDebugPacked(...far) >>> 8) & 255, 0, "far cell is beyond the small radius");
+
+    const grown = { ...config, radius: 8 };
+    field.update({ ...common, config: grown, elapsed: 0.15, seeds: [] });
+    assert.ok(
+        ((field.sampleDebugPacked(...near) >>> 8) & 255) > 0,
+        "radius change must not wipe already painted cells",
+    );
+
+    field.update({ ...common, config: grown, elapsed: 0.2, seeds: [] });
+    field.update({ ...common, config: grown, elapsed: 0.25, seeds: [] });
+    assert.ok(
+        ((field.sampleDebugPacked(...far) >>> 8) & 255) > 0,
+        "grown radius continues the wave from live cells",
+    );
+    field.dispose();
+});
+
+test("кламп разрешения сохраняет кратность чанку и сдвиг окна не стирает волну", () => {
+    const { NearestFilter } = require("three");
+    const field = new GrassPulsePropagationField();
+    const config = { ...islandConfig, speed: 20 };
+    const common = {
+        windowCenterZ: 0,
+        windowSize: 62,
+        chunkSize: 1,
+        samplesPerChunk: 8,
+        maskKey: "clamped-shift",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+    const painted = [0.625, 0.125];
+
+    field.update({ ...common, windowCenterX: 0, elapsed: 0, seeds: [0.125, 0.125, 1, 0] });
+    assert.equal(field.resolution % 62, 0, "resolution stays a multiple of window chunks under the cap");
+    assert.equal(field.texture.minFilter, NearestFilter, "arrival texture must not be linearly filtered");
+    field.update({ ...common, windowCenterX: 0, elapsed: 0.05, seeds: [] });
+    assert.ok(((field.sampleDebugPacked(...painted) >>> 8) & 255) > 0, "cell is painted before the shift");
+
+    const resolutionBefore = field.resolution;
+    field.update({ ...common, windowCenterX: 1, elapsed: 0.1, seeds: [] });
+    assert.equal(field.resolution, resolutionBefore, "chunk shift keeps the grid layout");
+    assert.ok(
+        ((field.sampleDebugPacked(...painted) >>> 8) & 255) > 0,
+        "one-chunk window shift must keep the painted wave",
+    );
+    field.dispose();
+});
+
+test("Island shader вычисляет выход в центрах клеток, а не фильтрует arrival", () => {
+    const grassVertexShader = fs.readFileSync(
+        require.resolve("../../shaders/grass/vertex.glsl"),
+        "utf8",
+    );
+    assert.match(
+        grassVertexShader,
+        /islandSpreadOutputAt\s*\(/,
+        "spread output must be evaluated per cell center and interpolated afterwards",
+    );
+    assert.doesNotMatch(
+        grassVertexShader,
+        /texture2D\s*\(\s*uInteractionPulseSpreadMap\s*,\s*interactionUv\s*\)/,
+        "direct linear sampling of the arrival map lights grass before the front arrives",
+    );
+});
+
+test("Space: cells_per_chunk и reach попадают в debug-состояние и snapshot", () => {
+    const field = new GrassPulsePropagationField();
+    const config = { ...islandConfig, radius: 6, speed: 2, life: 1 };
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 8,
+        chunkSize: 2,
+        samplesPerChunk: 6,
+        maskKey: "space-monitors",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.55,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+
+    field.update({ ...common, elapsed: 0, seeds: [0.5, 0.5, 1, 0] });
+    assert.equal(field.resolution, 24, "resolution = window chunks x cells per chunk");
+    assert.equal(field.debugState.spread_window_world, 8, "window monitor mirrors the inherited window");
+    assert.ok(
+        Math.abs(field.debugState.spread_reach_world - 2) < 1e-6,
+        "reach = min(radius, speed x life) = 2 wu",
+    );
+    const snapshot = field.getDebugSnapshot();
+    assert.ok(Math.abs(snapshot.reachWorld - 2) < 1e-6, "snapshot exposes the effective reach for the dock circles");
+    field.dispose();
+});

@@ -565,6 +565,7 @@ export class WorldVisualLab extends Group {
         ancestors: FolderApi[] = [],
         treeParentFolder: FolderApi | null = null,
         treeAncestors: FolderApi[] = [],
+        layout: { treeTitle?: string } = {},
     ) {
         if (WorldVisualLab.guiFolder) return WorldVisualLab.guiFolder;
 
@@ -728,7 +729,10 @@ export class WorldVisualLab extends Group {
         });
 
         const treeHost = treeParentFolder ?? folder;
-        const treeFolder = this._treeGuiFolder = treeHost.addFolder({ title: "Trees", expanded: false });
+        const treeFolder = this._treeGuiFolder = treeHost.addFolder({
+            title: layout.treeTitle ?? "Trees",
+            expanded: false,
+        });
         const treeNavigationAncestors = treeParentFolder
             ? [...treeAncestors, treeFolder]
             : [...ancestors, folder, treeFolder];
@@ -1074,13 +1078,15 @@ export class WorldVisualLab extends Group {
         return folder;
     }
 
-    getLegacyEffectsGuiFolder(parentFolder: FolderApi | null = null) {
+    getLegacyEffectsGuiFolder(parentFolder: FolderApi | null = null, useParentFolder = false) {
         if (this._legacyEffectsGuiFolder) return this._legacyEffectsGuiFolder;
         const root = parentFolder ?? this.initGUI();
-        const folder = this._legacyEffectsGuiFolder = root.addFolder({
-            title: "Legacy",
-            expanded: false,
-        });
+        const folder = this._legacyEffectsGuiFolder = useParentFolder
+            ? root
+            : root.addFolder({
+                title: "Legacy",
+                expanded: false,
+            });
         addConfigDescriptionList({
             folder,
             expanded: false,

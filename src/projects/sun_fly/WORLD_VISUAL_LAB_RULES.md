@@ -21,7 +21,7 @@
 - старые `Particle` и нижний вариант `Particle 2` остаются независимыми runtime-компонентами, но их GUI живёт в `Visual World / Legacy`;
 - пользовательские названия: `Particles (Частицы, Legacy)` и `Lower Particles (Нижние частицы, Legacy)`; старое имя `Particle bot` больше не используется;
 - перенос GUI не меняет config keys, shader math, update или сохранение этих эффектов;
-- новые визуальные слои не добавлять в legacy-группу: они принадлежат Config/GuiMeta архитектуре World Visual Lab.
+- сохранённые экспериментальные слои World Visual Lab и старые частицы собраны в одной GUI-группе `Visual World / Legacy`; `Experimental Layers` сохраняет внутри неё собственный master Enable, потому что частицы принадлежат независимым runtime-владельцам. Новые production-слои добавлять туда запрещено.
 
 ## Производительность
 
@@ -119,7 +119,9 @@
 - Следовать `CONFIG_META_RULES.md` и `TWEAKPANE_INFO_RULES.md`.
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
-- `WorldVisualLab` монтирует экспериментальные слои в `Visual World / Experimental Layers`, production Trees — в `Visual World / Surface Content / Trees`, а старые частицы — в `Visual World / Legacy`.
+- `Visual World` показывает владельцев в порядке `World Scale`, `SkyBox`, `CloudField`, `Wind`, `Layer`, `Content`, затем `Legacy`.
+- `Layer` содержит `0.1 MorphMesh` и `0.2 Island`; `Content` содержит `Object`, `Tree`, `Grass` и не создаёт вторых config-владельцев.
+- `WorldVisualLab` живёт в `Visual World / Legacy / Experimental Layers`, старые частицы — рядом в общем `Legacy`, а production `Tree` монтируется в `Visual World / Content / Tree`.
 - Пространственные/heavy параметры будущих production-слоёв объявляются общим `ChunkLayerControl` поверх config/apply владельца. Полный builder монтируется локально в визуальной группе и центрально в `Chunks`, а Quick получает только компактные поля; отдельный синхронный config-дубликат запрещён.
 - Цвет заголовка обозначает владельца слоя. Зелёный/жёлтый/красный зарезервированы внутри карт и LOD-контролов для Near/Mid/Far.
 - `Field Debug` остаётся диагностическим consumer-ом `WorldField`; production-слои не читают его debug geometry или его локальные window/resolution параметры.

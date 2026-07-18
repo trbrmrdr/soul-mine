@@ -66,6 +66,9 @@ type TrailDebugState = {
     height_overlap: number;
     stamp_force: number;
     static_hold: number;
+    front_len: number;
+    front_dir_x: number;
+    front_dir_z: number;
     pulse_enabled: number;
     pulse_peak: number;
     pulse_pressure_k: number;
@@ -277,6 +280,17 @@ const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
 const encodeVecX = (value: number) => value * 0.5 + 0.5;
 const encodeVecY = (value: number) => value * 0.5 + 0.5;
 
+// Канал B атласа хранит уже вычисленную силу peak * fade(age): аппаратная
+// билинейная фильтрация тогда непрерывна и в кадр смерти текселя, а GPU не
+// пересчитывает fade. Канал A читается только по центру текселя (pulse,
+// preview stored/age), поэтому peak и age упакованы в одно число: целая
+// часть — peak с шагом 1/255, дробная — age / INTERACTION_AGE_SCALE.
+// Константа масштаба продублирована в grass vertex.glsl и iteraction_prev_frag.glsl.
+const INTERACTION_AGE_SCALE = 256.0;
+const packPeakAge = (peak: number, age: number) =>
+    Math.round(clamp01(peak) * 255)
+    + Math.min(Math.max(0, age) / INTERACTION_AGE_SCALE, 0.9995);
+
 export class GrassInteractionField {
     private readonly _emptyTexture = makeEmptyTexture();
     private readonly _previewMaterial = new ShaderMaterial({
@@ -411,6 +425,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         height_overlap: 0,
         stamp_force: 0,
         static_hold: 0,
+        front_len: 0,
+        front_dir_x: 0,
+        front_dir_z: 0,
         pulse_enabled: 0,
         pulse_peak: 0,
         pulse_pressure_k: 0,
@@ -545,12 +562,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         if (x < 0 || x >= this._textureResolution || z < 0 || z >= this._textureResolution) return 0;
 
         const offset = (z * this._textureResolution + x) * 4;
-        const peak = clamp01(this._trailTextureData[offset + 2]);
-        const age = Math.max(0, this._trailTextureData[offset + 3]);
+        // Контракт атласа: B — уже вычисленная сила, A — упаковка peak/age.
+        const strength = clamp01(this._trailTextureData[offset + 2]);
+        const packed = Math.max(0, this._trailTextureData[offset + 3]);
+        const peak = clamp01(Math.floor(packed) / 255);
+        const age = (packed - Math.floor(packed)) * INTERACTION_AGE_SCALE;
         const trail = peak > EPS;
         const fresh = trail && age <= PULSE_SEED_FRESH_TIME;
         const pressureByte = Math.round(peak * 255);
-        const appliedByte = Math.round(clamp01(strengthFromPeakAge(peak, age, this._lastCloseTime)) * 255);
+        const appliedByte = Math.round(strength * 255);
         let pulseOutput = 0;
         const pressureK = evaluateGrassPressure(peak, {
             min: this._lastPulsePressureMin,
@@ -742,6 +762,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.height_overlap = 0;
         this.debugState.stamp_force = 0;
         this.debugState.static_hold = 0;
+        this.debugState.front_len = 0;
+        this.debugState.front_dir_x = 0;
+        this.debugState.front_dir_z = 0;
 
         if (interactionState) {
             const contactRuntime = this._resolveContactRuntime(interactionState, interactionConfig, grassHeight);
@@ -765,6 +788,19 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this.debugState.speed_blend = speedBlend;
             this.debugState.height_above = contactRuntime.actorBottomHeight;
             this.debugState.static_hold = hasMotion ? 0 : 1;
+
+            // Упреждающий фронт: зона speed * front_fade перед героем разгорается
+            // заранее, поэтому длительность разгорания края не зависит от скорости.
+            // Абсолютный предел ограничивает CPU-стоимость на warp-скоростях.
+            const frontLength = hasMotion
+                ? Math.min(3.0, motionSpeed * Math.max(0, Number(interactionConfig.front_fade) || 0))
+                : 0.0;
+            this.debugState.front_len = frontLength;
+            if (frontLength > EPS) {
+                this._tmpMixedDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
+                this.debugState.front_dir_x = this._tmpMixedDir.x;
+                this.debugState.front_dir_z = this._tmpMixedDir.y;
+            }
 
             this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
             if (this._tmpSegmentDir.lengthSq() > EPS) {
@@ -810,6 +846,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 this._tmpSegmentDir.y,
                 !hasMotion,
                 speedBlend,
+                frontLength,
                 contactRuntime,
                 delta,
                 elapsed,
@@ -1061,13 +1098,14 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
+        frontLength: number,
         contactRuntime: ResolvedInteractionContact,
         delta: number,
         elapsed: number,
         interactionConfig: GrassTrailConfig,
         worldField: WorldField,
     ) {
-        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter);
+        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter + frontLength);
         const minX = Math.min(from.x, to.x) - margin;
         const maxX = Math.max(from.x, to.x) + margin;
         const minZ = Math.min(from.y, to.y) - margin;
@@ -1081,7 +1119,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         for (let chunkZ = chunkMinZ; chunkZ <= chunkMaxZ; chunkZ++) {
             for (let chunkX = chunkMinX; chunkX <= chunkMaxX; chunkX++) {
                 const chunk = this._getOrCreateTrailChunk(chunkX, chunkZ);
-                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, contactRuntime, delta, elapsed, interactionConfig);
+                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, frontLength, contactRuntime, delta, elapsed, interactionConfig);
             }
         }
     }
@@ -1119,6 +1157,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
+        frontLength: number,
         contactRuntime: ResolvedInteractionContact,
         delta: number,
         elapsed: number,
@@ -1128,7 +1167,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const chunkMinX = chunk.centerX - half;
         const chunkMinZ = chunk.centerZ - half;
 
-        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter);
+        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter + frontLength);
         const bboxMinX = Math.max(chunkMinX, Math.min(from.x, to.x) - margin);
         const bboxMaxX = Math.min(chunkMinX + chunk.size, Math.max(from.x, to.x) + margin);
         const bboxMinZ = Math.max(chunkMinZ, Math.min(from.y, to.y) - margin);
@@ -1148,7 +1187,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const fieldZ = chunkMinZ + (iz + 0.5) * chunk.px;
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
-                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, contactRuntime, interactionConfig);
+                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, frontLength, contactRuntime, interactionConfig);
                 const stamp = clamp01(sample.strength * heightFactor * contactRuntime.pressure);
                 if (stamp <= EPS) continue;
                 this.debugState.stamp_force = Math.max(this.debugState.stamp_force, stamp);
@@ -1185,6 +1224,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
+        frontLength: number,
         contactRuntime: ResolvedInteractionContact,
         interactionConfig: GrassTrailConfig,
     ) {
@@ -1218,7 +1258,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const rightY = -segX;
         const relX = x - from.x;
         const relY = z - from.y;
-        const localAlong = Math.max(0.0, Math.min(segLen, relX * segX + relY * segY));
+        const along = relX * segX + relY * segY;
+        const localAlong = Math.max(0.0, Math.min(segLen, along));
 
         this._tmpClosest.set(
             from.x + segX * localAlong,
@@ -1228,7 +1269,18 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const localY = this._tmpLocal.x * rightX + this._tmpLocal.y * rightY;
         const radial = this._tmpLocal.length();
 
-        const mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+        let mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+        if (frontLength > EPS) {
+            const aheadDist = along - segLen;
+            if (aheadDist > 0.0) {
+                // Упреждающий фронт: перед героем маска спадает вдоль движения
+                // на длине frontLength вместо короткой круглой «шапки» капсулы,
+                // поэтому каждый пиксель разгорается за несколько кадров.
+                const frontMask = (1.0 - smoothstep01(radius, radius + edgeSoftness, Math.abs(localY)))
+                    * (1.0 - smoothstep01(0.0, frontLength, aheadDist));
+                mask = Math.max(mask, frontMask);
+            }
+        }
         if (mask <= EPS) {
             return { dirX: 0, dirY: 0, strength: 0 };
         }
@@ -1594,8 +1646,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
                 this._trailTextureData[dstIndex] = encodeVecX(normDirX * strength);
                 this._trailTextureData[dstIndex + 1] = encodeVecY(normDirY * strength);
-                this._trailTextureData[dstIndex + 2] = peak;
-                this._trailTextureData[dstIndex + 3] = age;
+                this._trailTextureData[dstIndex + 2] = strength;
+                this._trailTextureData[dstIndex + 3] = packPeakAge(peak, age);
                 alivePixels++;
             }
         }
