@@ -177,6 +177,43 @@ export const MORPH_MESH_SURFACE_LAYOUT_MONITORS: MonitorListItem[] = [
     { key: "far_width", label: "far world", format: (v: number) => Number(v || 0).toFixed(2) },
 ];
 
+export const MORPH_MESH_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "lod_enabled",
+        desc: "Переключает только topology поверхности между legacy Center/Outer и Near/Mid/Far. WorldField и сохранённые параметры обоих режимов не удаляются.",
+    },
+    {
+        name: "frustum",
+        desc: "Не отправляет в draw готовые сектора вне активной render-camera. Records и height-data при этом сохраняются.",
+    },
+];
+
+export const MORPH_MESH_SURFACE_RESOLUTION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "near_resolution",
+        desc: "Сегменты одной Near-ячейки. Это качество carrier mesh, а не размер чанка или плотность объектов.",
+    },
+    {
+        name: "mid_resolution",
+        desc: "Сегменты одной Mid-ячейки; ограничиваются между Near и Far для бесшовного перехода.",
+    },
+    {
+        name: "far_resolution",
+        desc: "Сегменты одной Far-ячейки. World Map не использует этот PBR mesh и строит отдельную дешёвую проекцию.",
+    },
+];
+
+export const MORPH_MESH_LEGACY_LAYOUT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "legacy_window",
+        desc: "Полное внешнее окно старого Center/Outer режима. Не меняет сохранённые Near/Mid/Far значения.",
+    },
+    {
+        name: "legacy_center",
+        desc: "Полное центральное окно старого режима с отдельным разрешением.",
+    },
+];
+
 export const MORPH_MESH_MATERIAL_INFO: ConfigDescriptionItem[] = [
     {
         name: "color",

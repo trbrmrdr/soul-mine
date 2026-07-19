@@ -484,6 +484,7 @@ export const HERO_FIELD_BODY_LEGACY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_FIELD_MONITORS: MonitorListItem[] = [
+    { key: "surface_available", label: "surface", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "target_phi", label: "ride_phi", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "field_d", label: "ride_d", format: (v: number) => Number(v || 0).toFixed(3) },

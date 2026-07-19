@@ -60,6 +60,7 @@ export class HeroModel {
     private readonly _mountRoot = new Group();
     private readonly _baseRotationRoot = new Group();
     private readonly _scaleRoot = new Group();
+    private readonly _representationRoot = new Group();
     private readonly _sceneRoot = new Group();
     private readonly _zeroAxes = new AxesHelper(0.18);
     private readonly _mountAxes = new AxesHelper(0.28);
@@ -123,6 +124,7 @@ export class HeroModel {
         this._mountRoot.name = "hero_model_mount_root";
         this._baseRotationRoot.name = "hero_model_base_rotation_root";
         this._scaleRoot.name = "hero_model_scale_root";
+        this._representationRoot.name = "hero_model_representation_root";
         this._sceneRoot.name = "hero_model_scene_root";
 
         // В debug показываем:
@@ -134,7 +136,8 @@ export class HeroModel {
         this.root.add(this._mountRoot);
         this._mountRoot.add(this._baseRotationRoot);
         this._baseRotationRoot.add(this._scaleRoot);
-        this._scaleRoot.add(this._sceneRoot);
+        this._scaleRoot.add(this._representationRoot);
+        this._representationRoot.add(this._sceneRoot);
 
         this._debugRoot.add(this._mountLine);
         this._debugRoot.add(this._zeroAxes);
@@ -147,6 +150,15 @@ export class HeroModel {
 
         this._syncAxesVisible();
         this._applyTransform();
+    }
+
+    /** Скрывает только production visual scene; model debug остаётся независимым. */
+    setRepresentationVisible(visible: boolean) {
+        this._representationRoot.visible = visible === true;
+    }
+
+    isRepresentationVisible() {
+        return this._representationRoot.visible;
     }
 
     initGUI(

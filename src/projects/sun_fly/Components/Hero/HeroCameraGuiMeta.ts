@@ -525,7 +525,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     { name: "arm samples", label: "Samples плеча", desc: "Количество проб вдоль collision arm sweep.", showInInfo: false },
     {
         name: "enable",
-        desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию.",
+        desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию. Runtime-monitor surface_available отдельно показывает, подключён ли настоящий surface provider; при 0 сохранённый enable не изменяется, а solver_active равен false.",
         legend: HERO_CAMERA_DEBUG_COLLISION_LEGEND,
     },
     {
@@ -542,7 +542,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug_draw_mode",
-        desc: "Off не рисует world debug. Camera off рисует только при выключенной hero-camera. Always рисует всегда. Числовых collision-monitor-ов в GUI нет.",
+        desc: "Off не рисует world debug. Camera off рисует только при выключенной hero-camera. Always рисует всегда. Availability-monitor-ы показывают наличие поверхности и фактическую активность solver-а.",
     },
     {
         name: "margin",

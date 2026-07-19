@@ -16,6 +16,8 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
+import { createMorphMeshHeroWorldContext } from './Components/MorphMesh/MorphMeshHeroWorldAdapter';
+import type { HeroWorldMotionContext } from './Components/Hero/HeroWorldContext';
 import { SkyBox } from './Components/SkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
 import {
@@ -166,6 +168,7 @@ export default class SunFlyApp extends BaseApp {
 			if (change.commit) options.Set(ISLAND_FIELD_CONFIG_KEY, config);
 		});
 		this.morph_mesh = new MorphMesh(this.worldField);
+		this._heroWorldContext = createMorphMeshHeroWorldContext(this.morph_mesh);
 		const legacyEnvironment = this.morph_mesh.config.environment;
 		const legacyWind = {
 			...legacyEnvironment.wind,
@@ -198,6 +201,7 @@ export default class SunFlyApp extends BaseApp {
 		]
 	}
 	morph_mesh: MorphMesh | null;
+	private _heroWorldContext: HeroWorldMotionContext | null;
 	islandField: IslandField | null;
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
@@ -354,6 +358,7 @@ export default class SunFlyApp extends BaseApp {
 			// остаётся автономным; registry/host получают только read-only providers.
 			this._registerWorldLayerProviders(this.morph_mesh?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.grass?.worldLayerSnapshotProviders);
+			this._registerWorldLayerProviders(this.worldVisualLab?.worldLayerSnapshotProviders);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -966,6 +971,7 @@ export default class SunFlyApp extends BaseApp {
 				this._releaseHudDebugMapObstacle = null;
 			this.heroSpirit?.dispose?.();
 			this.morph_mesh?.dispose?.();
+		this._heroWorldContext = null;
 			this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
 		this.debugGizmoHost?.dispose();
@@ -1228,21 +1234,29 @@ export default class SunFlyApp extends BaseApp {
 			expanded: false,
 		});
 		this.worldField?.initGUI(chunksFolder);
+		const morphChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder
+			?? this.morph_mesh?.surfaceLayoutGuiFolder
+			?? morphFolder;
+		const treeChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? treesFolder;
 
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = initChunkControlPanel({
 			folder: chunksFolder,
 			morphMesh: this.morph_mesh,
-			morphFolder,
-			morphAncestors: [visualWorldFolder, worldSurfaceFolder],
+			morphFolder: morphChunkFolder,
+			morphAncestors: morphChunkFolder !== morphFolder && morphFolder
+				? [visualWorldFolder, worldSurfaceFolder, morphFolder]
+				: [visualWorldFolder, worldSurfaceFolder],
 			grass: this.grass,
 			grassFolder,
 			grassAncestors: [visualWorldFolder, surfaceContentFolder],
 			surfaceObjectsFolder,
 			surfaceObjectsAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldVisualLab: this.worldVisualLab,
-			treesFolder,
-			treesAncestors: [visualWorldFolder, surfaceContentFolder],
+			treesFolder: treeChunkFolder,
+			treesAncestors: treeChunkFolder !== treesFolder && treesFolder
+				? [visualWorldFolder, surfaceContentFolder, treesFolder]
+				: [visualWorldFolder, surfaceContentFolder],
 			worldWind: this.worldWind,
 			islandField: this.islandField,
 			islandFolder,
@@ -1791,8 +1805,8 @@ export default class SunFlyApp extends BaseApp {
 		}
 		this.worldWind?.beginFrame(frameDelta, frameElapsed);
 
-		if (this.hero && this.morph_mesh) {
-			this.hero.prepareFrame(this.morph_mesh, frameCamera, frameDelta);
+		if (this.hero) {
+			this.hero.prepareFrame(this._heroWorldContext, frameCamera, frameDelta);
 			if (xrActive || this.hero.confCamera.enable || this.hero.hasShift || this.hero.hasExternalInput) {
 				allowBaseCameraControl = false;
 			}
@@ -1803,8 +1817,8 @@ export default class SunFlyApp extends BaseApp {
 
 		this.keyboard.controlEnabled = allowBaseCameraControl;
 
-		if (this.hero && this.morph_mesh) {
-			this.hero.finishFrame(this.morph_mesh, frameCamera, frameDelta);
+		if (this.hero) {
+			this.hero.finishFrame(this._heroWorldContext, frameCamera, frameDelta);
 			if (!xrActive) this._syncHeroCameraDevelopmentObserver();
 		}
 		// Когда hero-camera выключена, её игровой ракурс всё равно может жить в

@@ -1,6 +1,5 @@
 import { Quaternion, Vector3 } from "three";
 
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 
 type HeroSurfaceAlignUpdateArgs = {
@@ -10,6 +9,10 @@ type HeroSurfaceAlignUpdateArgs = {
     delta: number;
     isGrounded: boolean;
     alignH: number;
+};
+
+type HeroSurfaceNormalSampler = {
+    sampleNormal(position: Vector3): Vector3;
 };
 
 export class HeroSurfaceAlign {
@@ -45,9 +48,10 @@ export class HeroSurfaceAlign {
         return this._queryPoints;
     }
 
-    resolveNormal(points: Vector3[] | null, morphMesh: MorphMesh, heroPos: Vector3) {
+    /** Legacy-compatible normal query через узкий sampler, без зависимости от renderer-а. */
+    resolveNormal(points: Vector3[] | null, surface: HeroSurfaceNormalSampler, heroPos: Vector3) {
         if (!points || points.length < 5) {
-            this.normal.copy(morphMesh.sampleNormal(heroPos));
+            this.normal.copy(surface.sampleNormal(heroPos));
             return this.normal;
         }
 

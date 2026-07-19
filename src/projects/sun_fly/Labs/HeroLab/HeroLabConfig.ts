@@ -20,6 +20,15 @@ export type HeroLabLightConfig = {
     target: HeroLabVec3;
 };
 
+export type HeroLabMode = "studio" | "motion";
+export type HeroLabViewCamera = "development" | "hero";
+export type HeroLabInputOwner = "inspect" | "hero" | "none";
+
+export type HeroLabMotionConfig = {
+    view_camera: HeroLabViewCamera;
+    input_owner: HeroLabInputOwner;
+};
+
 export type HeroLabAssetProfile = {
     id: string;
     label: string;
@@ -33,6 +42,8 @@ export type HeroLabAssetProfile = {
 
 export type HeroLabConfig = {
     selectedAssetId: string;
+    mode: HeroLabMode;
+    motion: HeroLabMotionConfig;
     role: string;
     clip: string;
     loop: boolean;
@@ -128,6 +139,11 @@ export const HERO_LAB_ASSETS: Record<string, HeroLabAssetProfile> = {
 export function createHeroLabDefaults(): HeroLabConfig {
     return {
         selectedAssetId: "bird",
+        mode: "studio",
+        motion: {
+            view_camera: "development",
+            input_owner: "inspect",
+        },
         role: "idle",
         clip: "",
         loop: true,
@@ -174,6 +190,15 @@ export function createHeroLabDefaults(): HeroLabConfig {
 export function normalizeHeroLabConfig(config: HeroLabConfig) {
     const def = createHeroLabDefaults();
     if (!HERO_LAB_ASSETS[config.selectedAssetId]) config.selectedAssetId = def.selectedAssetId;
+    // Motion существует только у полноценного CharacterProfile; creature всегда Studio.
+    config.mode = config.mode === "motion" && getHeroLabAsset(config.selectedAssetId).kind === "character"
+        ? "motion"
+        : "studio";
+    config.motion = config.motion && typeof config.motion === "object" ? config.motion : { ...def.motion };
+    config.motion.view_camera = config.motion.view_camera === "hero" ? "hero" : "development";
+    config.motion.input_owner = config.motion.input_owner === "hero" || config.motion.input_owner === "none"
+        ? config.motion.input_owner
+        : "inspect";
     config.role = typeof config.role === "string" && config.role ? config.role : def.role;
     config.clip = typeof config.clip === "string" ? config.clip : "";
     config.loop = config.loop !== false;

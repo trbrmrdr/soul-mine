@@ -155,6 +155,22 @@ Enable-флаги фаз: `motion.start.enabled`, `jump.enabled`, `jump.air_lift
    локальный `↺` (правила `TWEAKPANE_INFO_RULES.md`).
 6. Обновить таблицу каналов в этом документе.
 
+## 5.1 Surface availability в лабораториях
+
+- Hero читает поверхность и движение мира через `HeroWorldMotionContext`, а не
+  через concrete MorphMesh. Production integration создаёт
+  `MorphMeshHeroWorldAdapter` в `Components/MorphMesh`; именно он владеет
+  WorldField sampling, WORLD_SCROLL и записью `tmpCameraPos`. Hero этот renderer
+  не импортирует и не хранит compatibility-port.
+- `HERO_STATIC_WORLD_CONTEXT` означает отсутствие поверхности:
+  `surface.available=false`, скорость мира равна нулю, sampling/scroll/camera sync
+  являются no-op. Это не плоскость `y=0` и не источник фиктивного contact debug.
+- При unavailable surface Hero продолжает обычную self-motion/animation
+  симуляцию, но surface/contact/terrain-approach vectors равны нулю, grounded
+  остаётся false, а Terrain Camera collision имеет availability reason.
+- Debug owner не включает сохранённые физические или camera config-флаги ради
+  картинки. Подключение настоящего provider-а восстанавливает каналы автоматически.
+
 ## 6. Связанные документы
 
 - `../../MOVEMENT_RULES.md` — владение движением, air_capability, World Physics

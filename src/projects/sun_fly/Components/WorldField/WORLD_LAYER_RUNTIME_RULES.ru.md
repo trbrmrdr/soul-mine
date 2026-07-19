@@ -1,9 +1,10 @@
 # SunFly: World Layer Runtime Contract
 
 Этот документ фиксирует общий production-контракт слоёв мира между владельцем,
-чанковой системой, debug, Debug Map Dock и будущей World Map Laboratory.
+чанковой системой, debug, Debug Map Dock и World Map Laboratory.
 
-Статус: фундамент реализован, owners ещё не мигрированы.
+Статус: фундамент и первая Morph/Grass/Trees/Hero map-проекция реализованы;
+остальные owners подключаются по тому же контракту отдельно.
 
 - агрегированный snapshot: `WorldLayerSnapshot.ts`;
 - scene-level каталог providers: `WorldLayerSnapshotRegistry.ts`;
@@ -69,8 +70,8 @@ Grass на IslandField не создаёт второй lifecycle. Его snapsh
 `presenceAuthorityOwnerId = IslandField`; трава читает render presence острова и
 добавляет только собственный внутренний spawn/LOD.
 
-Hero не является world-layer и не получает фиктивные чанки. Для него нужны
-`DebugGizmoOwnerSnapshot` и отдельный будущий `MapActorSnapshot`.
+Hero не является world-layer и не получает фиктивные чанки. Для него используются
+`DebugGizmoOwnerSnapshot` и отдельный `HeroMapActorSnapshot`.
 
 ## 3. Snapshot и мировой масштаб
 
@@ -87,6 +88,10 @@ Hero не является world-layer и не получает фиктивны
 `metersPerWorldUnit` в первой интеграции проецируется из канонического Morph
 physical scale. Snapshot не создаёт второй scale config. Все spatial/debug данные
 остаются в world units; перевод в метры выполняет consumer только для подписи.
+Tree ground/island providers получают этот scale от `WorldVisualLab` через
+`MorphMesh.environment.scale.meters_per_unit`. Поле
+`trees.calibration.meters_per_world_unit` остаётся калибровкой tree-ассетов и
+calibration preview; публиковать его как масштаб мира запрещено.
 
 Dense owners не создают JS-object на каждую дальнюю cell. Агрегат возвращается
 одним стабильным объектом; retained records обходятся visitor-ом. Provider может
@@ -190,14 +195,20 @@ tests/dev audit, но никогда не входит в update/render loop.
 - Grass/Trees/Islands вдали показываются картой/records proxy;
 - Hero по умолчанию показывается bounds-блоком, heading и velocity; полная модель
   включается отдельным preview-флагом;
-- free observer использует одну development/free camera лаборатории, а не state
-  machine `HeroCamera` и не второй camera controller;
-- удерживаемый hotkey может временно передавать input настоящему `HeroMotion`.
-  Camera navigation и Hero control — два явных взаимоисключающих input mode;
+- free observer использует единственную BaseApp Development Camera; production
+  `HeroCamera` доступна отдельным `viewCamera=hero`, но второго controller нет;
+- `viewCamera = development | hero` и `inputOwner = inspect | hero | none`
+  независимы. `development + hero` разрешает наблюдать управляемого Hero, а
+  `hero + inspect` нормализуется в `none`;
 - Map camera не пишет transform Hero. Hero получает команды через общий input
   router и обычную симуляцию, поэтому результат совпадает с игрой;
 - camera-dependent gizmo вызывают `prepareRender` непосредственно перед каждым
   pass своей камеры.
+
+Morph публикует `mapProjectionProvider` рядом с world-layer snapshots. Provider
+возвращает только bounds/scale и low-resolution height/density sampling; он не
+создаёт PBR material, geometry, texture, update loop или второй config. Мировой
+scale читается из единственного Morph `environment.scale.meters_per_unit`.
 
 ## 9. Порядок миграции
 
@@ -205,8 +216,8 @@ tests/dev audit, но никогда не входит в update/render loop.
 2. **Готово:** Morph scatter snapshot и retained-record production projection.
 3. **Готово:** Grass ground/island snapshots, outgoing fade/re-entry/transition cap.
 4. **Готово:** Hero DebugGizmo + MapActor adapters без двойного `vec_scale`.
-5. Trees, IslandField и их consumers.
-6. Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
+5. **Готово:** Trees ground/island providers и централизованная регистрация.
+6. IslandField, Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
 
 Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхний Tweakpane
 меняет один integration owner. Component-задачи создают provider/adapter внутри

@@ -5,11 +5,11 @@ import { FolderApi } from "tweakpane";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 import { FieldProfile } from "../../Physics/FieldSample";
 import type { ClosedSolidFieldSource } from "../../Physics/SurfaceFieldAdapter";
 import { BaseHero, createHeroLightDefaults, HERO_INPUT_ACTIONS } from "./BaseHero";
+import type { HeroInputMode } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
@@ -76,6 +76,10 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 import TouchControls from "../../../../base/input/TouchControls";
 import type TouchControlsSettings from "../../../../base/input/TouchControlsConfig";
 import type { Keyboard } from "../../../../base/Keyboard";
+import {
+    resolveHeroWorldContext,
+    type HeroWorldInput,
+} from "./HeroWorldContext";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -84,6 +88,14 @@ export type HeroGuiLayout = {
     travelModeFolder?: FolderApi;
     onResetTravel?: () => void;
 };
+
+export type HeroCameraOwnershipCapability = {
+    setViewActive(active: boolean): void;
+    setInputActive(active: boolean): void;
+    handoffFromDevelopment(camera: Camera, orbitTarget?: Vector3 | null): boolean;
+};
+
+export type HeroRepresentationMode = "proxy" | "full_model_static" | "simulated";
 
 const HERO_FLIGHT_CONTROL_MODES: readonly HeroFlightControlMode[] = [
     "CAMERA_LEVEL",
@@ -111,6 +123,7 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
+    private _representationMode: HeroRepresentationMode = "simulated";
     private readonly _terrainApproachDebug = new HeroTerrainApproachDebugRenderer();
     private _motionDebugRenderer: HeroMotionDebugRenderer | null = null;
     private _motionDebugGizmo: HeroMotionDebugGizmoAdapter | null = null;
@@ -188,6 +201,8 @@ export class Hero extends BaseHero {
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
+    readonly surfaceAvailability: HeroMotion["surfaceAvailability"];
+    readonly cameraSurfaceCollisionAvailability: HeroCamera["surfaceCollisionAvailability"];
     readonly posHero: Vector3;
     readonly posCamera: Vector3;
     private _surfaceDebugObj: Group | null = null;
@@ -213,9 +228,21 @@ export class Hero extends BaseHero {
     private readonly _actorBoundsBox = new Box3();
     private readonly _actorBoundsMin = new Vector3();
     private readonly _actorBoundsMax = new Vector3();
-    private readonly _tmpMorphCameraPos = new Vector3();
     private readonly _cameraFocusPoint = new Vector3();
     private _developmentObserverCompositionHandler: ((xDelta: number, yDelta: number) => void) | null = null;
+    readonly cameraOwnershipCapability: HeroCameraOwnershipCapability = {
+        setViewActive: (active) => {
+            this.setCameraRuntimeMode(active ? "game" : "observer");
+        },
+        setInputActive: (active) => {
+            this.setInputMode(active ? "interactive" : "disabled");
+        },
+        handoffFromDevelopment: (camera) => {
+            if (!(camera instanceof PerspectiveCamera)) return false;
+            this._heroCamera.captureSceneCamera(camera, this._getFocusPoint());
+            return true;
+        },
+    };
     private readonly _tmpActorRight = new Vector3();
     private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
@@ -239,9 +266,10 @@ export class Hero extends BaseHero {
         keyboard: Keyboard | null = null,
         gameHud: GameHudRoot | null = null,
         touchControlsSettings: TouchControlsSettings | null = null,
+        inputMode: HeroInputMode = "interactive",
     ) {
         this.parent = group;
-        this.initInput(canvas, camera, inputRouter, keyboard);
+        this.initInput(canvas, camera, inputRouter, keyboard, inputMode);
         if (gameHud && inputRouter) {
             this._heroMotionHud = new HeroMotionHud(gameHud);
             this._touchControls = new TouchControls({
@@ -288,7 +316,7 @@ export class Hero extends BaseHero {
                 ],
             });
         }
-        this._heroCamera.init();
+        this._heroCamera.init(inputMode);
         this._initLight();
         return this;
     }
@@ -316,6 +344,8 @@ export class Hero extends BaseHero {
         this._heroCamera.adoptLegacyJumpSignalConfig(legacyMotionCameraConfig);
         this.confHero = this._heroMotion.conf;
         this.confCamera = this._heroCamera.conf;
+        this.surfaceAvailability = this._heroMotion.surfaceAvailability;
+        this.cameraSurfaceCollisionAvailability = this._heroCamera.surfaceCollisionAvailability;
         this.posCamera = this._heroCamera.pos;
         this._helperFromMarker = new Mesh(
             new SphereGeometry(0.015),
@@ -907,7 +937,7 @@ export class Hero extends BaseHero {
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
         const lineRadius = (radius: number, min = 0.0012) => Math.max(min, radius);
 
-        if (showMotion) {
+        if (showMotion && this.surfaceAvailability.available) {
             const showCapabilityDebug = this.confHero.debug.motion_capability !== false;
             const showStartDebug = this.confHero.debug.motion_start !== false;
             const alignH = Math.max(0, Number(this.confHero.surface?.align_h) || 0);
@@ -1331,8 +1361,27 @@ export class Hero extends BaseHero {
         return this._heroMotion.getFieldProfile();
     }
 
-    getFieldDebugFocusState(): HeroFieldDebugFocusState {
+    getFieldDebugFocusState(): HeroFieldDebugFocusState | null {
         return this._heroMotion.getFieldDebugFocusState();
+    }
+
+    /**
+     * Меняет только визуальное представление Hero.
+     *
+     * Integration layer отдельно владеет загрузкой ассета, simulation tick и
+     * input ownership. Поэтому этот API не вызывает loadModel/prepareFrame,
+     * не останавливает физику и не меняет Hero.visible. В `proxy` логический
+     * actor и HeroMapActorSnapshot остаются активными; два full-model режима
+     * отличаются только lifecycle-решением вызывающего слоя.
+     */
+    setRepresentationMode(mode: HeroRepresentationMode) {
+        if (this._representationMode === mode) return;
+        this._representationMode = mode;
+        this._heroModel.setRepresentationVisible(mode !== "proxy");
+    }
+
+    getRepresentationMode(): HeroRepresentationMode {
+        return this._representationMode;
     }
 
     /** Provider регистрируется только централизованным integration owner. */
@@ -1416,6 +1465,11 @@ export class Hero extends BaseHero {
         this._heroCamera.setRuntimeMode(mode, this._getFocusPoint());
     }
 
+    override setInputMode(mode: HeroInputMode) {
+        super.setInputMode(mode);
+        this._heroCamera.setInputMode(mode);
+    }
+
     setCameraDebugPreviewEnabled(enabled: boolean) {
         this._heroCamera.setDebugPreviewEnabled(enabled);
     }
@@ -1424,7 +1478,8 @@ export class Hero extends BaseHero {
         this._heroMotion.setClosedSolidFieldSource(source);
     }
 
-    prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {
+    prepareFrame(worldInput: HeroWorldInput, _camera: Camera, delta: number) {
+        const world = resolveHeroWorldContext(worldInput);
         this._heroModel.update(delta);
         this._touchControls?.update(delta);
         this.light_group?.rotation.set(0, ((Date.now() - this._startWork) * 0.0005), 0);
@@ -1453,7 +1508,7 @@ export class Hero extends BaseHero {
             : manualInputActive ? "MANUAL" : "NONE";
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
-            morphMesh,
+            world,
             controlFrame: this._getFlightControlFrame(),
             delta,
             inputDir,
@@ -1470,10 +1525,11 @@ export class Hero extends BaseHero {
         this._inputPulseState.takeoffPressWithShift = true;
     }
 
-    finishFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
+    finishFrame(worldInput: HeroWorldInput, camera: Camera, delta: number) {
+        const world = resolveHeroWorldContext(worldInput);
         const frame = this._heroMotion.finishFrame({
             heroPos: this.posHero,
-            morphMesh,
+            world,
             delta,
         });
         this._terrainApproachDebug.update(
@@ -1491,7 +1547,7 @@ export class Hero extends BaseHero {
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
         this._heroCamera.update(
-            morphMesh,
+            world,
             camera,
             delta,
             focus,
@@ -1501,8 +1557,7 @@ export class Hero extends BaseHero {
 
         const cameraPhys = this._heroCamera.posPhys;
         if (cameraPhys) {
-            this._tmpMorphCameraPos.set(-cameraPhys.x, -cameraPhys.z, cameraPhys.y).add(this.position);
-            morphMesh.tmpCameraPos.copy(morphMesh.worldToLocal(this._tmpMorphCameraPos));
+            world.syncCameraPosition(cameraPhys, this.position);
         }
 
         this._updateSurfaceDebug(delta, frame.intersection, frame.normal, camera);

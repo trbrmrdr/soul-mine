@@ -24,9 +24,13 @@ import {
     ISLAND_FIELD_ISLAND_TYPE_OPTIONS,
     ISLAND_FIELD_ROOT_INFO,
 } from "../IslandField/IslandFieldGuiMeta";
-import { GRASS_ISLAND_SURFACE_INFO } from "../Grass/GrassGuiMeta";
+import {
+    GRASS_DENSITY_MAP_INFO,
+    GRASS_GROUND_MASK_INFO,
+    GRASS_ISLAND_SURFACE_INFO,
+    GRASS_QUICK_FIELDS,
+} from "../Grass/GrassGuiMeta";
 import { WORLD_VISUAL_LAB_TREE_ISLAND_INFO } from "../WorldVisualLab/WorldVisualLabGuiMeta";
-import { GRASS_TRAIL_LIMITS } from "../Grass/GrassTrailConfig";
 import type {
     MorphMeshQuickDisplayMode,
     MorphMeshQuickHeightMode,
@@ -83,7 +87,6 @@ type QuickMasterState = "off" | "mixed" | "on";
 
 const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
 const QUICK_SECTION_AUTO_OPEN_MAX = 9;
-
 type QuickToggleDefinition = {
     label: string;
     value: boolean;
@@ -1118,9 +1121,9 @@ export class SunFlyQuickControls {
                 infoDescription(ISLAND_FIELD_GENERATION_INFO, "spacing_cells"),
             );
         }
-        if (panelId === "grass") {
+		if (panelId === "grass") {
 			this._addToggle(
-				"Grass on Islands",
+				GRASS_QUICK_FIELDS.islandSurfaceEnabled.label,
 				state.grassSettings.islandSurfaceEnabled,
 				(value) => this._registry.setGrassIslandSurface(value),
 				{
@@ -1128,54 +1131,65 @@ export class SunFlyQuickControls {
 					title: infoDescription(GRASS_ISLAND_SURFACE_INFO, "island_grass_enabled"),
 				},
 			);
-            this._addSegments<boolean>("Distribution", state.grassDensityMap, [
-                [false, "All"], [true, "Density"],
-            ], (value) => this._registry.setGrassDensityMap(value), SUNFLY_QUICK_CONTROL_TARGETS.grassDensity);
-            this._addSegments<"off" | "replace" | "multiply">("Ground mask", state.grassGroundMaskMode, [
-                ["off", "Off"], ["replace", "Height"], ["multiply", "Height×Density"],
-            ], (value) => this._registry.setGrassGroundMaskMode(value), SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask);
-            this._addSegments<number>("Quality", state.grassSettings.densityQuality, [
-                [2, "Low"], [4, "Balanced"], [8, "High"], [16, "Ultra"],
-            ], (value) => this._registry.setGrassLayout({ densityQuality: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality);
-            this._addCollapsibleSection("grass-effects", "Effects", () => {
+			this._addSegments<boolean>(GRASS_QUICK_FIELDS.distribution.label, state.grassDensityMap,
+				GRASS_QUICK_FIELDS.distribution.options,
+				(value) => this._registry.setGrassDensityMap(value), SUNFLY_QUICK_CONTROL_TARGETS.grassDensity, false,
+				infoDescription(GRASS_DENSITY_MAP_INFO, "enabled"));
+			this._addSegments<"off" | "replace" | "multiply">(GRASS_QUICK_FIELDS.groundMask.label, state.grassGroundMaskMode,
+				GRASS_QUICK_FIELDS.groundMask.options,
+				(value) => this._registry.setGrassGroundMaskMode(value), SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, false,
+				infoDescription(GRASS_GROUND_MASK_INFO, "mode"));
+			this._addSegments<number>(GRASS_QUICK_FIELDS.densityQuality.label, state.grassSettings.densityQuality,
+				GRASS_QUICK_FIELDS.densityQuality.options,
+                (value) => this._registry.setGrassLayout({ densityQuality: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality,
+                false,
+                infoDescription(GRASS_DENSITY_MAP_INFO, "quality"));
+            this._addCollapsibleSection("grass-effects", GRASS_QUICK_FIELDS.effects.label, () => {
                 const wind = state.grassSettings.wind;
                 const pulseEnabled = state.grassSettings.pressurePulseEnabled;
                 const islandEnabled = state.grassSettings.islandInfluenceEnabled;
                 this._addToggleGrid([
-                    { label: "Grass Wind", value: wind.enabled, onChange: (value) => this._registry.setGrassWind({ enabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled },
-                    { label: "Pressure Pulse", value: pulseEnabled, onChange: (value) => this._registry.setGrassInteraction({ pressurePulseEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled },
+                    { label: GRASS_QUICK_FIELDS.windEnabled.label, value: wind.enabled, onChange: (value) => this._registry.setGrassWind({ enabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled },
+                    { label: GRASS_QUICK_FIELDS.pressurePulseEnabled.label, value: pulseEnabled, onChange: (value) => this._registry.setGrassInteraction({ pressurePulseEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled },
                     {
-                        label: "Island Influence",
+                        label: GRASS_QUICK_FIELDS.islandInfluenceEnabled.label,
                         value: state.grassSettings.islandInfluenceEnabled,
                         onChange: (value) => this._registry.setGrassInteraction({ islandInfluenceEnabled: value }),
                         settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceEnabled,
                     },
-                    { label: "Wind Glow", value: state.grassSettings.windGlowEnabled, onChange: (value) => this._registry.setGrassVisual({ windGlowEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled },
+                    { label: GRASS_QUICK_FIELDS.windGlowEnabled.label, value: state.grassSettings.windGlowEnabled, onChange: (value) => this._registry.setGrassVisual({ windGlowEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled },
                 ]);
-                this._addRange("Local speed", wind.localSpeed, 0, 20, 0.01,
+                const localSpeed = GRASS_QUICK_FIELDS.windLocalSpeed;
+                this._addRange(localSpeed.label, wind.localSpeed, localSpeed.min, localSpeed.max, localSpeed.step,
                     (value) => this._registry.setGrassWind({ local_speed: value }),
                     (value) => this._registry.setGrassWind({ local_speed: value }, false),
-                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed, !wind.enabled);
-                this._addRange("Bend, rad", wind.bendGain, 0, Math.PI / 3, 0.001,
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed);
+                const bendGain = GRASS_QUICK_FIELDS.windBendGain;
+                this._addRange(bendGain.label, wind.bendGain, bendGain.min, bendGain.max, bendGain.step,
                     (value) => this._registry.setGrassWind({ bend_gain: value }),
                     (value) => this._registry.setGrassWind({ bend_gain: value }, false),
-                    (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, !wind.enabled);
-                this._addRange("Pressure mix", state.grassSettings.pressurePulseMix, GRASS_TRAIL_LIMITS.pulseMix.min, GRASS_TRAIL_LIMITS.pulseMix.max, GRASS_TRAIL_LIMITS.pulseMix.step,
+                    (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain);
+                const pulseMix = GRASS_QUICK_FIELDS.pressurePulseMix;
+                this._addRange(pulseMix.label, state.grassSettings.pressurePulseMix, pulseMix.min, pulseMix.max, pulseMix.step,
                     (value) => this._registry.setGrassInteraction({ pressurePulseMix: value }),
                     (value) => this._registry.setGrassInteraction({ pressurePulseMix: value }, false),
-                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix, !pulseEnabled);
-                this._addRange("Island radius", state.grassSettings.islandInfluenceRadius, GRASS_TRAIL_LIMITS.islandRadius.min, GRASS_TRAIL_LIMITS.islandRadius.max, GRASS_TRAIL_LIMITS.islandRadius.step,
+                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix);
+                const islandRadius = GRASS_QUICK_FIELDS.islandInfluenceRadius;
+                this._addRange(islandRadius.label, state.grassSettings.islandInfluenceRadius, islandRadius.min, islandRadius.max, islandRadius.step,
                     (value) => this._registry.setGrassInteraction({ islandInfluenceRadius: value }),
                     (value) => this._registry.setGrassInteraction({ islandInfluenceRadius: value }, false),
-                    (value) => `${value.toFixed(2)} wu`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius, !islandEnabled);
-                this._addRange("Island speed", state.grassSettings.islandInfluenceSpeed, GRASS_TRAIL_LIMITS.islandSpeed.min, GRASS_TRAIL_LIMITS.islandSpeed.max, GRASS_TRAIL_LIMITS.islandSpeed.step,
+                    (value) => `${value.toFixed(2)} wu`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius);
+                const islandSpeed = GRASS_QUICK_FIELDS.islandInfluenceSpeed;
+                this._addRange(islandSpeed.label, state.grassSettings.islandInfluenceSpeed, islandSpeed.min, islandSpeed.max, islandSpeed.step,
                     (value) => this._registry.setGrassInteraction({ islandInfluenceSpeed: value }),
                     (value) => this._registry.setGrassInteraction({ islandInfluenceSpeed: value }, false),
-                    (value) => `${value.toFixed(2)} wu/s`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed, !islandEnabled);
-                this._addRange("Island mix", state.grassSettings.islandInfluenceMix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max, GRASS_TRAIL_LIMITS.islandMix.step,
+                    (value) => `${value.toFixed(2)} wu/s`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed);
+                const islandMix = GRASS_QUICK_FIELDS.islandInfluenceMix;
+                this._addRange(islandMix.label, state.grassSettings.islandInfluenceMix, islandMix.min, islandMix.max, islandMix.step,
                     (value) => this._registry.setGrassInteraction({ islandInfluenceMix: value }),
                     (value) => this._registry.setGrassInteraction({ islandInfluenceMix: value }, false),
-                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix, !islandEnabled);
+                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix);
             });
         }
         if (panelId === "trees") {

@@ -4,15 +4,24 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { FolderApi } from "tweakpane";
 
 import { BaseApp } from "../../../../base/BaseApp";
+import {
+    DebugGizmoHost,
+    type DebugGizmoOwnerProvider,
+} from "../../../../base/debug/DebugGizmoHost";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";
+import { Hero } from "../../Components/Hero/Hero";
 import { HeroModel } from "../../Components/Hero/HeroModel";
+import { HERO_STATIC_WORLD_CONTEXT } from "../../Components/Hero/HeroWorldContext";
 import {
     HERO_LAB_ASSETS,
     HeroLabAssetProfile,
     HeroLabConfig,
     HeroLabLightConfig,
+    HeroLabInputOwner,
+    HeroLabViewCamera,
     createHeroLabDefaults,
     getHeroLabAsset,
     normalizeHeroLabConfig,
@@ -24,6 +33,7 @@ import {
     HERO_LAB_LIGHT_DEBUG_LEGEND,
     HERO_LAB_MATERIAL_INFO,
     HERO_LAB_MODEL_DEBUG_LEGEND,
+    HERO_LAB_MOTION_INFO,
     HERO_LAB_SCENE_INFO,
 } from "./HeroLabGuiMeta";
 import { HERO_LAB_DEBUG_COLORS } from "./HeroLabDebugColors";
@@ -76,8 +86,7 @@ type StudioLightRig = {
     line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
 };
 
-export type HeroLabViewCamera = "development" | "hero";
-export type HeroLabInputOwner = "inspect" | "hero" | "none";
+export type { HeroLabInputOwner, HeroLabViewCamera } from "./HeroLabConfig";
 
 /**
  * Adapter будущего Motion runtime. Он делегирует production Hero/HeroCamera,
@@ -137,6 +146,7 @@ export class HeroLabApp extends BaseApp {
     private _lightRigs: StudioLightRig[] = [];
     private _activeLightRig: StudioLightRig | null = null;
     private _activeLightHandleKind: StudioLightHandleKind | null = null;
+    private _releaseLightKeyboardInput: (() => void) | null = null;
     private _isShiftDown = false;
     private readonly _config: HeroLabConfig;
     private _visualConfig: HeroLabVisualConfig;
@@ -172,6 +182,7 @@ export class HeroLabApp extends BaseApp {
         material_targets: 0,
         material_maps: 0,
         material_shader: "",
+        motion: "off",
     };
     private readonly _cameraOwnership = {
         requestedViewCamera: "development" as HeroLabViewCamera,
@@ -185,6 +196,13 @@ export class HeroLabApp extends BaseApp {
     private _heroCameraCapability: HeroLabHeroCameraCapability | null = null;
     private _heroViewActive = false;
     private _heroInputActive = false;
+    private _debugHost: DebugGizmoHost | null = null;
+    private readonly _motionDebugProviderDisposers: Array<() => void> = [];
+    private _motionHero: Hero | null = null;
+    private _motionSpaceFieldFolder: FolderApi | null = null;
+    private _motionTravelModeFolder: FolderApi | null = null;
+    private _motionAssetRequestId = 0;
+    private _modeBinding: { disabled: boolean; } | null = null;
 
     private _sourceScene: THREE.Object3D | null = null;
     private _sourceAnimations: THREE.AnimationClip[] = [];
@@ -264,6 +282,10 @@ export class HeroLabApp extends BaseApp {
         this._boundsHelper.visible = false;
         this._scene.add(this._floor, this._grid, this._boundsHelper, this._model.root);
 
+        this._debugHost = new DebugGizmoHost(this._scene, {
+            getDebugDrawStyle: () => options.base.debugDraw,
+        });
+
         this._applySceneConfig();
     }
 
@@ -271,7 +293,11 @@ export class HeroLabApp extends BaseApp {
         if (this._started) return;
         this._started = true;
         this.startDraw();
-        this._loadSelectedAsset();
+        if (this._config.mode === "motion") {
+            this._enterMotion();
+        } else {
+            this._loadSelectedAsset();
+        }
     }
 
     /** Вызывается будущим Motion/Play owner после создания production Hero. */
@@ -312,9 +338,12 @@ export class HeroLabApp extends BaseApp {
             this._visualRebuildTimer = null;
         }
         this._loadToken++;
+        this._disposeMotionHero();
         this._setHeroInputActive(false);
         this._setHeroViewActive(false);
         this._heroCameraCapability = null;
+        this._debugHost?.dispose();
+        this._debugHost = null;
         this._disposeStudioLightEditor();
         this._model.save();
         this._saveConfig();
@@ -343,14 +372,18 @@ export class HeroLabApp extends BaseApp {
 
         this._scene.add(this._lightHandleRoot, this._lightTransformHelper);
         this._canvas.addEventListener("pointerdown", this._onLightHandlePointerDown, true);
-        window.addEventListener("keydown", this._onLightKeyDown);
-        window.addEventListener("keyup", this._onLightKeyUp);
+        this._releaseLightKeyboardInput = this.keyboard.subscribeInput({
+            onKeyDown: this._onLightKeyDown,
+            onKeyUp: this._onLightKeyUp,
+            onReset: this._resetLightKeyboardInput,
+        });
     }
 
     private _disposeStudioLightEditor() {
         this._canvas.removeEventListener("pointerdown", this._onLightHandlePointerDown, true);
-        window.removeEventListener("keydown", this._onLightKeyDown);
-        window.removeEventListener("keyup", this._onLightKeyUp);
+        this._releaseLightKeyboardInput?.();
+        this._releaseLightKeyboardInput = null;
+        this._resetLightKeyboardInput();
         this._lightTransform?.detach?.();
         this._lightTransform?.removeEventListener?.("dragging-changed", this._onLightTransformDraggingChanged as any);
         this._lightTransform?.removeEventListener?.("objectChange", this._onLightTransformObjectChange as any);
@@ -415,6 +448,7 @@ export class HeroLabApp extends BaseApp {
     }
 
     private _onLightHandlePointerDown = (event: PointerEvent) => {
+        if (this._cameraOwnership.inputOwner !== "inspect") return;
         if (!this._config.lights.helpers) return;
         const rect = this._canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
@@ -453,7 +487,7 @@ export class HeroLabApp extends BaseApp {
 
     private _onLightTransformDraggingChanged = (event: any) => {
         const dragging = event?.value === true;
-        this._controls.enabled = !dragging;
+        this._controls.enabled = !dragging && this._cameraOwnership.inputOwner === "inspect";
         if (dragging && this._activeLightRig) {
             this._lightDragSourceStart.copy(this._activeLightRig.sourceHandle.position);
             this._lightDragTargetStart.copy(this._activeLightRig.targetHandle.position);
@@ -486,11 +520,16 @@ export class HeroLabApp extends BaseApp {
     }
 
     private _onLightKeyDown = (event: KeyboardEvent) => {
+        if (this._cameraOwnership.inputOwner !== "inspect") return;
         if (event.key === "Shift") this._isShiftDown = true;
     };
 
     private _onLightKeyUp = (event: KeyboardEvent) => {
         if (event.key === "Shift") this._isShiftDown = false;
+    };
+
+    private _resetLightKeyboardInput = () => {
+        this._isShiftDown = false;
     };
 
     private _addHeroLabConfigReset(
@@ -536,8 +575,21 @@ export class HeroLabApp extends BaseApp {
             this._model.save();
             this._activeAssetId = this._config.selectedAssetId;
             this._saveConfig();
-            this._loadSelectedAsset({ fitAfterLoad: this._config.fitOnLoad });
+            this._syncMotionAvailability();
+            if (this._config.mode === "motion") {
+                this._applyMode(true);
+            } else {
+                this._loadSelectedAsset({ fitAfterLoad: this._config.fitOnLoad });
+            }
         });
+        this._modeBinding = this._rootFolder.addInput(this._config, "mode", {
+            label: "mode",
+            options: {
+                Studio: "studio",
+                Motion: "motion",
+            },
+        }).on("change", () => this._applyMode(true)) as unknown as { disabled: boolean; };
+        this._syncMotionAvailability();
         this._rootFolder.addInput(this._config, "fitOnLoad", { label: "fit_on_load" }).on("change", onConfigChange);
         this._rootFolder.addInput(this._config, "autoRotate", { label: "auto_rotate" }).on("change", onConfigChange);
         this._rootFolder.addInput(this._config, "autoRotateSpeed", {
@@ -565,6 +617,7 @@ export class HeroLabApp extends BaseApp {
                 { key: "material_profile", label: "materials" },
                 { key: "material_mode", label: "mat mode" },
                 { key: "material_shader", label: "shader" },
+                { key: "motion", label: "motion" },
                 { key: "warning", label: "warning" },
             ],
             items: HERO_LAB_SCENE_INFO,
@@ -604,6 +657,29 @@ export class HeroLabApp extends BaseApp {
             title: "Camera ownership",
             expanded: false,
         });
+        const onOwnershipChange = () => {
+            this._saveConfig();
+            // В Studio героя нет: сохранённый выбор применится при входе в Motion,
+            // а сейчас оставляем канонический inspect-владельца Base camera.
+            if (this._config.mode === "motion") {
+                this.setCameraOwnership(this._config.motion.view_camera, this._config.motion.input_owner);
+            }
+        };
+        folder.addInput(this._config.motion, "view_camera", {
+            label: "view_camera",
+            options: {
+                Development: "development",
+                Hero: "hero",
+            },
+        }).on("change", onOwnershipChange);
+        folder.addInput(this._config.motion, "input_owner", {
+            label: "input_owner",
+            options: {
+                Inspect: "inspect",
+                Hero: "hero",
+                None: "none",
+            },
+        }).on("change", onOwnershipChange);
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -614,7 +690,14 @@ export class HeroLabApp extends BaseApp {
                 { key: "heroAvailable", label: "hero_available" },
                 { key: "reason", label: "availability" },
             ],
-            items: HERO_LAB_CAMERA_OWNERSHIP_INFO,
+            items: [...HERO_LAB_MOTION_INFO, ...HERO_LAB_CAMERA_OWNERSHIP_INFO],
+        });
+        addConfigResetButton({
+            folder,
+            target: this._config.motion as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults().motion as unknown as Record<string, any>,
+            tooltip: "Reset Camera ownership",
+            onReset: onOwnershipChange,
         });
     }
 
@@ -1546,6 +1629,10 @@ export class HeroLabApp extends BaseApp {
     }
 
     protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        if (this._motionHero) {
+            out.copy(this._motionHero.posHero);
+            return true;
+        }
         if (!this._bounds.isEmpty()) {
             this._bounds.getCenter(out);
         } else {
@@ -1560,6 +1647,7 @@ export class HeroLabApp extends BaseApp {
     }
 
     protected override getDevelopmentCameraResetDistance() {
+        if (this._motionHero) return 4.2;
         if (this._bounds.isEmpty()) return 3.2;
         this._bounds.getSize(this._boundsSize);
         return Math.max(1, this._boundsSize.length() * 1.1);
@@ -1577,28 +1665,37 @@ export class HeroLabApp extends BaseApp {
         return this._heroCameraCapability?.handoffFromDevelopment(camera, orbitTarget) === true;
     }
 
-    protected override beforeMainSceneRender(_camera: THREE.Camera) {
+    protected override beforeMainSceneRender(camera: THREE.Camera) {
         this._syncResolvedCameraOwnership();
         const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
         this._elapsed += delta;
 
-        if (this._config.autoRotate) {
-            this._autoYaw += delta * this._config.autoRotateSpeed;
-            this._model.setMotionYaw(this._autoYaw);
-        }
-
-        if (!this._config.paused) {
-            this._model.update(delta);
+        const hero = this._motionHero;
+        if (hero) {
+            this._syncMotionCharacterFollow();
+            hero.prepareFrame(HERO_STATIC_WORLD_CONTEXT, camera, delta);
+            hero.finishFrame(HERO_STATIC_WORLD_CONTEXT, camera, delta);
+            camera.updateMatrixWorld(true);
+        } else {
+            if (this._config.autoRotate) {
+                this._autoYaw += delta * this._config.autoRotateSpeed;
+                this._model.setMotionYaw(this._autoYaw);
+            }
+            if (!this._config.paused) {
+                this._model.update(delta);
+            }
+            this._syncBounds();
+            this._syncActionRuntime();
         }
         if (this._runtime.status.startsWith("loading")) {
             this._runtime.load_ms = performance.now() - this._loadingStartedAt;
             this._setLoadingOverlay(true);
         }
         this._lightRigs.forEach((rig) => this._syncStudioLightHandleScale(rig));
-        this._syncBounds();
-        this._syncActionRuntime();
         this._syncMaterialRuntime();
         this._materialDetails?.update?.(delta, this._elapsed);
+        this._debugHost?.beginFrame();
+        this._debugHost?.prepareRender(camera);
         this._syncInfo();
     }
 
@@ -1655,6 +1752,7 @@ export class HeroLabApp extends BaseApp {
         this._cameraOwnership.inputOwner = inputOwner;
         this._cameraOwnership.heroAvailable = heroAvailable;
         this._cameraOwnership.reason = reasons.join("; ");
+        if (inputOwner !== "inspect") this._resetLightKeyboardInput();
         this._setHeroViewActive(viewCamera === "hero");
         this._setHeroInputActive(inputOwner === "hero");
     }
@@ -1671,13 +1769,170 @@ export class HeroLabApp extends BaseApp {
         this._heroCameraCapability?.setInputActive(active);
     }
 
+    private _applyMode(save: boolean) {
+        normalizeHeroLabConfig(this._config);
+        this._syncMotionAvailability();
+        if (this._config.mode === "motion") {
+            const asset = getHeroLabAsset(this._config.selectedAssetId);
+            if (!this._motionHero) {
+                this._enterMotion();
+            } else if (options.getCharacterConfigId(asset.id) !== asset.id) {
+                // Смена персонажа внутри Motion: production Hero пересоздаётся
+                // с character-scoped конфигом нового персонажа.
+                this._disposeMotionHero();
+                this._createMotionHero(asset);
+            }
+        } else if (this._motionHero) {
+            this._exitMotion();
+        }
+        if (save) {
+            this._saveConfig();
+            options.gui?.refresh?.();
+        }
+    }
+
+    private _syncMotionAvailability() {
+        const isCharacter = getHeroLabAsset(this._config.selectedAssetId).kind === "character";
+        if (this._modeBinding) this._modeBinding.disabled = !isCharacter;
+        if (!isCharacter) this._runtime.motion = "creature: Motion unavailable";
+        else if (!this._motionHero) this._runtime.motion = "off";
+    }
+
+    private _enterMotion() {
+        const asset = getHeroLabAsset(this._config.selectedAssetId);
+        if (asset.kind !== "character") {
+            this._config.mode = "studio";
+            this._syncMotionAvailability();
+            return;
+        }
+        this._model.save();
+        this._model.root.visible = false;
+        this._boundsHelper.visible = false;
+        this._createMotionHero(asset);
+        this.setCameraOwnership(this._config.motion.view_camera, this._config.motion.input_owner);
+    }
+
+    private _exitMotion() {
+        this._disposeMotionHero();
+        this.setCameraOwnership("development", "inspect");
+        this._model.root.visible = true;
+        this._loadSelectedAsset({ fitAfterLoad: false });
+    }
+
+    private _createMotionHero(asset: HeroLabAssetProfile) {
+        Hero.guiFolder = null;
+        const hero = createHeroByCharacter(asset.id);
+        this._motionHero = hero;
+        (hero as Hero & { setRenderer?: (renderer: THREE.WebGLRenderer | null) => void; })
+            .setRenderer?.(this.webGLRenderer);
+        this.mainGroup.add(hero.init(
+            this.mainGroup,
+            this._canvas,
+            this.perspectCamera,
+            this.inputRouter,
+            this.keyboard,
+            null,
+            null,
+            "disabled",
+        ));
+        // В Hero Lab мир по умолчанию статичен и не имеет scroll-owner.
+        // Сохраняем production-конфиг SunFly нетронутым, но не отправляем
+        // движение героя в intentionally no-op neutral context.
+        hero.setWorldMotionMode("HERO_MOVE", false);
+        this._mountMotionHeroGui(hero);
+        this._registerMotionDebugProviders(hero);
+        this.attachHeroCameraCapability(hero.cameraOwnershipCapability);
+        this._loadMotionHeroAsset(asset, hero);
+    }
+
+    private _disposeMotionHero() {
+        this._motionAssetRequestId++;
+        this._motionDebugProviderDisposers.splice(0).forEach((dispose) => dispose());
+        if (this._heroCameraCapability) this.attachHeroCameraCapability(null);
+        const hero = this._motionHero;
+        this._motionHero = null;
+        if (!hero) return;
+        this.mainGroup.remove(hero);
+        hero.dispose();
+        Hero.guiFolder?.dispose?.();
+        Hero.guiFolder = null;
+        this._motionSpaceFieldFolder?.dispose?.();
+        this._motionSpaceFieldFolder = null;
+        this._motionTravelModeFolder?.dispose?.();
+        this._motionTravelModeFolder = null;
+        this._runtime.motion = "off";
+    }
+
+    private _mountMotionHeroGui(hero: Hero) {
+        this._motionSpaceFieldFolder = options.gui.addFolder({ title: "Space Field", expanded: false });
+        this._motionTravelModeFolder = options.gui.addFolder({ title: "Travel Mode", expanded: false });
+        hero.initGUI({
+            spaceFieldFolder: this._motionSpaceFieldFolder,
+            travelModeFolder: this._motionTravelModeFolder,
+            onResetTravel: () => hero.resetToSpawn(),
+        });
+    }
+
+    private _registerMotionDebugProviders(hero: Hero) {
+        const host = this._debugHost;
+        if (!host) return;
+        const provider = hero.getMotionDebugGizmoProvider();
+        if (!provider) return;
+        const ownerId = provider.setMeta.ownerId;
+        host.registerProvider(provider);
+        hero.setMotionDebugGizmoHostAttached(true);
+        this._motionDebugProviderDisposers.push(() => {
+            host.unregisterProvider(ownerId);
+            hero.setMotionDebugGizmoHostAttached(false);
+        });
+    }
+
+    private _loadMotionHeroAsset(asset: HeroLabAssetProfile, hero: Hero) {
+        const requestId = ++this._motionAssetRequestId;
+        const cached = AssetLoader_sf.assets[asset.assetName];
+        if (cached) {
+            hero.loadModel(cached);
+            this._runtime.motion = `hero ${asset.id} · ready`;
+            return;
+        }
+        this._runtime.motion = `hero ${asset.id} · loading`;
+        AssetLoader_sf.loadCharacter(asset.id)
+            .then((gltf: any) => {
+                if (requestId !== this._motionAssetRequestId || this._motionHero !== hero) return;
+                const resolved = gltf ?? AssetLoader_sf.assets[asset.assetName];
+                if (!resolved) throw new Error(`Hero asset is unavailable: ${asset.assetName}`);
+                hero.loadModel(resolved);
+                this._runtime.motion = `hero ${asset.id} · ready`;
+            })
+            .catch((error: any) => {
+                if (requestId !== this._motionAssetRequestId) return;
+                this._runtime.motion = `error: ${String(error?.message ?? error)}`;
+                console.error(`[HeroLab] motion hero asset failed: ${asset.id}`, error);
+            });
+    }
+
+    private _syncMotionCharacterFollow() {
+        const activeId = options.getCharacterConfigId(this._config.selectedAssetId);
+        if (activeId === this._config.selectedAssetId) return;
+        const asset = HERO_LAB_ASSETS[activeId];
+        if (!asset || asset.kind !== "character") return;
+        // Внутренний селект Hero → Character сменил персонажа сам:
+        // селект лаборатории следует за ним без пересоздания героя.
+        this._config.selectedAssetId = activeId;
+        this._activeAssetId = activeId;
+        this._runtime.motion = `hero ${activeId} · ready`;
+        this._saveConfig();
+        options.gui?.refresh?.();
+    }
+
     private _syncInfo() {
         if (!this._info) return;
         const loading = this._runtime.status.startsWith("loading");
         const state = loading ? null : this._model.getActionState();
         this._info.textContent = [
-            `Hero Lab · ${this._runtime.status}`,
+            `Hero Lab · ${this._motionHero ? "motion" : "studio"} · ${this._runtime.status}`,
             `${this._runtime.asset} · ${this._runtime.kind}`,
+            this._motionHero ? `${this._runtime.motion} · view ${this._cameraOwnership.viewCamera} · input ${this._cameraOwnership.inputOwner}` : "",
             loading ? `${this._runtime.load_source} · ${(this._runtime.load_ms / 1000).toFixed(1)}s` : "",
             `clip: ${state?.name ?? "none"} ${state ? `${state.time.toFixed(2)}/${state.duration.toFixed(2)}s` : ""}`,
             `mesh ${this._runtime.mesh_count} · materials ${this._runtime.material_count} · tris ${this._runtime.triangles}`,

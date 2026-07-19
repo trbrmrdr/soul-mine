@@ -225,6 +225,31 @@ export const WORLD_VISUAL_LAB_TREE_FADE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("LOD blend, sec", "Переход LOD", "Время crossfade только между разными представлениями одного record."),
 ];
 
+export const WORLD_VISUAL_LAB_TREE_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Режим раскладки",
+        "Chunk LOD использует реальные retained records TreeChunkLodRenderer. Выключение режима не создаёт второй map-runtime и сохраняет config для сравнения.",
+    ),
+    fieldInfo("chunk_lod", "Chunk LOD", "Включает production Near/Mid/Far/Preload раскладку деревьев."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_POPULATION_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Бюджет",
+        "Tree Budget ограничивает число стабильных ground roots после density-фильтра. Map показывает те же records дешёвыми proxy, а не загружает GLTF.",
+    ),
+    fieldInfo("count", "Количество деревьев", "Общий предел наземных tree identities во всех активных чанках."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_SPECIAL_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Особые случаи",
+        "Пустой центр и legacy proxy дополняют основной LOD, но не являются отдельными слоями или владельцами lifecycle.",
+    ),
+    fieldInfo("center_exclusion", "Пустой центр", "Исключает candidates рядом с focus в долях базового чанка."),
+    fieldInfo("legacy_proxy", "Legacy Far Proxy", "Диагностическое упрощённое представление; по умолчанию выключено."),
+];
+
 export const WORLD_VISUAL_LAB_TREE_DENSITY_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Назначение",

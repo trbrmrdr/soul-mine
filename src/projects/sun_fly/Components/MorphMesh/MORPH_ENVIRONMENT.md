@@ -151,6 +151,12 @@ owner-side render eligibility после собственного visibility/fru
 Регистрацию providers в scene registry выполняет только integration owner; сам
 MorphMesh в `Sun-FlayApp` не регистрируется.
 
+Дополнительно `mapProjectionProvider` публикует дешёвую проекцию той же
+production-поверхности. Он не загружает PBR и не создаёт texture или geometry:
+World Map получает bounds, канонический `meters_per_unit` и по собственному
+low-resolution budget семплирует текущие WorldField height и Ground Height Mask.
+Второго scale/config/update loop у карты нет.
+
 ## Источник
 
 Идеи biome-слоёв, процедурного terrain и исходные PBR textures адаптированы из

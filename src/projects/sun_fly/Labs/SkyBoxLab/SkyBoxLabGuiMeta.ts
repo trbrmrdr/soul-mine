@@ -9,6 +9,10 @@ export const SKY_BOX_PROBE_DEBUG_LEGEND: DebugLegendItem[] = [
 
 export const SKY_BOX_LAB_INFO: ConfigDescriptionItem[] = [
     {
+        name: "camera",
+        desc: "Используется единственная BaseApp Development Camera. По умолчанию follow actor держит Probe в кадре, а capture input выключен: WASD принадлежит Probe. При включении capture input клавиши переходят инспекционной камере.",
+    },
+    {
         name: "morph",
         desc: "Показывает упрощенную MorphMesh-поверхность. В этой лаборатории она нужна как читаемая опора под точкой.",
     },

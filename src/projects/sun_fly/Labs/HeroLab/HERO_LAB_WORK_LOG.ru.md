@@ -7,7 +7,7 @@
 ## Цель
 
 - Hero Lab хранит героев (bird, whale, cheetah) и просто модели (две медузы) как отдельные категории одного селекта.
-- Новый режим **Motion**: production-герой ровно как в `Sun-FlayApp` (движение, анимации, частицы, камера героя), но без MorphMesh, травы и коллайдеров; герой движется сам по осям (`HERO_MOVE`).
+- Новый режим **Motion**: production-герой ровно как в `Sun-FlayApp` (движение, анимации, частицы, камера героя), но без MorphMesh и травы; герой движется сам по осям (`HERO_MOVE`). При отсутствии surface provider Terrain/Camera collision диагностически недоступны, а их сохранённый config не меняется.
 - Камеры: Studio/Inspect всегда использует общую `BaseApp Development Camera` (`Keyboard + ControlCamera`). В Motion при наличии Hero дополнительным режимом включается production `HeroCamera`; у моделей без Hero остаётся только Base camera.
 - Конфиг каждого персонажа настраивается и сохраняется в лаборатории; конфиг лаборатории **никогда** не использует storage главного проекта — в этом смысл лабораторий.
 - У кита и гепарда свои конфиги, унаследованные от птицы (базовый персонаж имеет все действия, частные — только отличия).
@@ -33,7 +33,7 @@
 - `createHeroByCharacter()` всегда возвращает один класс `BirdHero(profile)`, параметризованный `CharacterProfile` (`CharacterRegistry.ts:7-11`) — дубликаты классов не нужны ни для одной части задачи.
 - `Hero.init(group, canvas, camera, inputRouter?, keyboard?, gameHud?, touchSettings?)` — HUD/router/keyboard опциональны (`Hero.ts:234-294`).
 - Всё Tweakpane-дерево героя (Character motion, Camera, debug-каналы) строит сам Hero → в лаборатории появится «как в проекте» автоматически.
-- Единственная связка с миром: `Hero.prepareFrame(morphMesh, camera, delta)` читает `morphMesh.worldField` (сэмплинг поверхности `HeroMotion.ts:1350`, chunkConfig `:1448,1503`, скорость `:3208-3217`) и `Particle.update(renderer, elapsed, morphMesh, hero)` (`Particle.ts:404`, окно чанков `:141-142`, uniforms/сдвиг поля `:433-437`, позиция `:437`).
+- Hero больше не зависит от concrete `MorphMesh`: `prepareFrame/finishFrame` принимают `HeroWorldInput`, который нормализуется в `HeroWorldMotionContext`. Production MorphMesh подключается structural adapter-ом, а lab без мира использует `HERO_STATIC_WORLD_CONTEXT` (`surface.available=false`, zero motion/no-op sampling). Нулевая поверхность не притворяется плоскостью `y=0`.
 - `conf.move.world_motion = "HERO_MOVE"` уже существует (`HeroMotion.ts:796`) — герой движется сам, мир статичен; это режим лаборатории.
 - Режимы камеры героя уже есть: `HeroCameraRuntimeMode = "game" | "debug" | "observer"` (`HeroCamera.ts:43`), переключение `Hero.setCameraRuntimeMode`. Общая lab camera не берётся из Hero: её создаёт BaseApp; HeroCamera и «Camera control» приезжают вместе с Hero только для Motion/Play.
 
@@ -82,42 +82,48 @@
 
 ### Этап 2 — режим Motion (главная ценность)
 
-**Зависимость:** параллельный чат выделяет коллизию из связки MorphMesh/Hero/HeroCamera
-(нулевой/nullable контракт MorphMesh, Hero импортируется без мира). Подэтапы 2a/2b
-стартуют после фиксации этого контракта и его «верного промпта»; адаптер ниже — это
-временная форма, которую заменит контракт. Подэтапы 2d и этап 3 от контракта не зависят.
+**Зависимость выполнена:** Hero-local `HeroWorldContext` отделяет surface/sampling/world
+motion от renderer-а. Production MorphMesh сохраняет прежний pipeline через adapter;
+отсутствующий provider имеет явный unavailable state и нулевую кадровую работу.
 
-**2a. Каркас Motion и одна общая поверхность**
+**Эталон подключения production Hero в лаборатории** — `Labs/WorldMapLab/WorldMapLabApp.ts`:
+`createHeroByCharacter()` (:117), кадр `hero.prepareFrame/finishFrame(world, camera, delta)`
+(:370-371), выбор `HERO_STATIC_WORLD_CONTEXT` против morph-адаптера (:494),
+`setRepresentationMode` (:501). HeroLab Motion повторяет этот путь со своим селектом персонажа.
 
-- [ ] Переключатель `Studio | Motion` в корне Hero Lab (config лаборатории). Studio = текущий просмотрщик.
-- [ ] Motion: `createHeroByCharacter(selectedAssetId)` + `Hero.init(labGroup, canvas, camera, inputRouter, keyboard)`; использовать Base `Keyboard`/`AppInputRouter`, не копировать.
-- [ ] Одна поверхность без дополнительных моделей: герой стоит/бежит/взлетает/садится на единственной плоскости лаборатории (текущие floor/grid). Surface source возвращает константный `y = floorY` и нормаль вверх; MorphMesh, Grass, деревья, острова не создаются.
-- [ ] Мировая связка: до контракта — тонкий адаптер `{ worldField: минимальный плоский WorldField без визуала, position, config: { shaderMat: { speed } } }` в `prepareFrame`/`Particle.update`; после контракта — его штатная нулевая реализация.
-- [ ] Lab-сид per-character: `world_motion: "HERO_MOVE"`; camera collision off (коллайдеров нет).
+**2a. Каркас Motion и явный surface provider — РЕАЛИЗОВАН 2026-07-19**
 
-**2b. Камеры и input handoff**
+- [x] Переключатель `Studio | Motion` в корне Hero Lab (`config.mode`, disabled с причиной для creature). Studio = текущий просмотрщик; вход/выход через `_applyMode/_enterMotion/_exitMotion`, выход возвращает studio-модель и перезагружает выбранный ассет.
+- [x] Motion: `createHeroByCharacter(selectedAssetId)` + `hero.init(mainGroup, canvas, perspectCamera, inputRouter, keyboard, null, null, "disabled")`; Base `Keyboard`/`AppInputRouter`, ничего не копируется. GUI героя монтируется как в проекте: `Space Field` / `Travel Mode` / `Hero` (initGUI layout + Reset position → resetToSpawn).
+- [x] Studio floor/grid остаются только визуальными helpers. Motion работает в `HERO_STATIC_WORLD_CONTEXT`: нет fake-ground, contact/landing/terrain collision недоступны по availability. Настоящий surface provider — отдельная будущая задача.
+- [x] Мировая граница Hero: `HeroWorldMotionContext` + production MorphMesh adapter + `HERO_STATIC_WORLD_CONTEXT`.
+- [ ] Lab-сид per-character: `world_motion: "HERO_MOVE"` (пока наследуется значение персонажа; отдельный lab-сид не вводился — решить при живой проверке движения).
 
-- [ ] Base Development Camera для Studio/Inspect + HeroCamera `game/debug/observer` через `setCameraRuntimeMode` для Motion/Play; один явный переключатель и один input owner. При входе в Motion Development Camera освобождает capture, при выходе получает input и pose обратно через handoff.
-- [ ] Для creature Motion недоступен с видимой причиной; работает только Base camera.
+**2b. Камеры и input handoff — РЕАЛИЗОВАН 2026-07-19**
 
-**2c. Смена персонажа внутри Motion**
+- [x] Обе стороны контракта готовы: ownership-машина HeroLab + `Hero.cameraOwnershipCapability`.
+- [x] Motion-owner создаёт Hero и вызывает `attachHeroCameraCapability`; GUI `view_camera`/`input_owner` в `Camera ownership` (config `motion.*` под lab namespace, применяется через единый `setCameraOwnership` только в Motion; в Studio сохраняется как предпочтение). Reset — локальный `↺` группы.
+- [x] Для creature Motion недоступен: селект `mode` disabled, монитор `motion` показывает причину; работает только Base camera.
+- [x] Проверено live на state-уровне: `hero/hero` → dev camera off/capture off, HeroCamera `game`, input `interactive`; возврат `development/inspect` → dev camera on+capture, HeroCamera `observer`, input `disabled`.
 
-- [ ] Селект персонажа работает и в Motion: смена пересоздаёт Hero (`createHeroByCharacter` + `useCharacterConfig` переключает namespace конфигов), анимации нового персонажа видны сразу через roleMap профиля.
-- [ ] Аккуратный dispose предыдущего Hero: GUI-folders, listeners, model, debug-providers — без утечек и без второго Tweakpane-дерева.
-- [ ] Решить при реализации: сохранять позицию/камеру при смене или возвращать к spawn (склоняюсь к spawn — чистое сравнение персонажей).
+**2c. Смена персонажа внутри Motion — РЕАЛИЗОВАН 2026-07-19**
 
-**2d. Debug-данные по общему контракту (`src/base/debug/DEBUG_GIZMO_RULES.ru.md`)**
+- [x] Селект лаборатории в Motion пересоздаёт Hero (`createHeroByCharacter` + character namespace); creature в Motion → автоматический выход в Studio с загрузкой модели.
+- [x] Dispose чистый (проверено live): один `BirdHero` в сцене, одна группа `Hero`, folders `Space Field/Travel Mode/Hero` удаляются и пересоздаются без дублей, debug-provider снимается, `Hero.guiFolder = null`.
+- [x] Позиция: новый герой стартует от spawn своего confHero (пересоздание). Внутренний селект `Hero → Character` тоже работает; лаборатория следует за ним через `_syncMotionCharacterFollow` (лаб-селект обновляется без пересоздания героя). Follow-путь ещё не проверен живьём.
 
-- [ ] Один `DebugGizmoHost` в HeroLabApp (scene с единичным transform), `getDebugDrawStyle` из общего `Base → DebugDraw` (`line_w`/`vec_scale`); лаборатория не создаёт второй update-loop и локальные renderer-ы.
-- [ ] Кадр: `host.beginFrame()` после обновления Hero/частиц; `host.prepareRender(camera)` перед render той камерой, которая реально рисует кадр (Base или HeroCamera).
-- [ ] Providers: Hero Motion (`hero.getMotionDebugGizmoProvider()`) регистрирует сама лаборатория централизованно — по образцу `Sun-FlayApp`; при необходимости добавляются terrain-approach/camera debug provider-ы. Компоненты сами себя не регистрируют.
-- [ ] Легенда/каналы: автосборка `createDebugGizmoLegend`/`createDebugGizmoChannelSource` из `setMeta`; D-каналы пишут в тот же debug-config владельца; master `D` Off — строго ноль стоимости; цвета — только общие color tokens.
+**2d. Debug-данные по общему контракту — РЕАЛИЗОВАН 2026-07-19 (базовая часть)**
 
-**2e. Частицы**
+- [x] Один `DebugGizmoHost` в HeroLabApp, `getDebugDrawStyle` из `Base → DebugDraw`; второй update-loop не создаётся.
+- [x] Кадр: `beginFrame()` после героя, `prepareRender(camera)` перед render активной камерой кадра.
+- [x] Провайдер Hero Motion регистрируется лабораторией централизованно при создании героя (`getMotionDebugGizmoProvider` + `setMotionDebugGizmoHostAttached`), снимается при dispose.
+- [ ] Доп. providers (terrain-approach/camera debug) — по мере надобности; D-каналы моушена проверить визуально при живом фокусе вкладки.
 
-- [ ] `Particle`/`Particle2` через тот же адаптер/контракт — частицы героя видны без мира.
+**2e. Частицы — ОТЛОЖЕН**
 
-**Проверка этапа:** взлёт/полёт/посадка кита и птицы на одной плоскости; смена персонажа прямо в Motion; переключение камер с handoff без потери input; D-каналы моушена рисуются общим stage и гаснут в ноль при `D` Off; per-character конфиг переживает reload.
+- [ ] `Particle.update` требует `morphMesh.worldField` (окно чанков, uniforms поля) — при `HERO_STATIC_WORLD_CONTEXT` worldField нет. Частицы подключаются вместе с будущим surface/particle-контрактом, не раньше.
+
+**Проверка этапа:** свободное движение кита и птицы без surface provider не создаёт contact/landing; при подключении отдельного настоящего provider-а посадка работает по его данным; смена персонажа прямо в Motion; переключение камер с handoff без потери input; D-каналы моушена рисуются общим stage и гаснут в ноль при `D` Off; per-character конфиг переживает reload.
 
 ### Этап 3 — анимационный конфиг персонажа
 
@@ -138,7 +144,7 @@
 
 ## Открытые вопросы
 
-1. ~~Пол в Motion~~ — решено: одна общая плоская поверхность лаборатории, без дополнительных моделей.
+1. ~~Пол в Motion~~ — решено: floor/grid остаются только Studio helpers. Motion по умолчанию работает с `surface.available=false`; настоящая посадочная поверхность подключается отдельным provider-ом только когда она действительно нужна сценарию.
 2. ~~Перепаковка всех сразу~~ — решено: перепакованы все шесть, включая platypus.
 3. Нужен ли Motion медузам когда-нибудь (процедурное плавание) — пока вне задачи.
 4. При смене персонажа в Motion: возврат к spawn или сохранение позиции (предварительно spawn).
@@ -146,4 +152,7 @@
 ## Журнал
 
 - 2026-07-19: исследование завершено; фриз кита воспроизведён live и объяснён (monolithic gltf); добавлен `confHero`-сид кита в `WhaleProfile.ts` (наследование от птицы + тяжёлый полёт); подтверждено, что сид гепарда уже существует, селект уже с категориями, `HERO_MOVE` и режимы камеры уже есть в production.
-- 2026-07-19 (позже): этап 0 выполнен и проверен live — перепакованы whale/обе медузы/platypus (новые `runtime/`-URL) и cheetah/sparrow (на месте); данные сверены побайтно; лаборатория открывается и грузит кита/медузу без фриза. Параллельный чат ведёт выделение коллизии из MorphMesh/Hero/HeroCamera; этап 2 переструктурирован в 2a-2e с зависимостью от этого контракта и подэтапом debug-данных по `DEBUG_GIZMO_RULES.ru.md`.
+- 2026-07-19 (позже): этап 0 выполнен и проверен live — перепакованы whale/обе медузы/platypus (новые `runtime/`-URL) и cheetah/sparrow (на месте); данные сверены побайтно; лаборатория открывается и грузит кита/медузу без фриза. Этап 2 переструктурирован в 2a-2e с подэтапом debug-данных по `DEBUG_GIZMO_RULES.ru.md`.
+- 2026-07-19: зафиксирован Hero-local world/input контракт: concrete MorphMesh imports удалены из Hero/Motion/Camera/Collision/FocusRail; neutral surface имеет `available=false`; Terrain Camera collision отключается только runtime availability; input имеет `disabled/external/interactive` без document keyboard fallback; Hero публикует capability для lab camera/input ownership.
+- 2026-07-19: Motion-режим реализован и проверен live (state-уровень; встроенная browser-панель отдаёт `visibilityState=hidden`, поэтому render loop штатно на паузе и визуальный кадр героя нужно подтвердить в обычной вкладке). Изменения: `HeroLabConfig` (+`mode`, +`motion.view_camera/input_owner`, creature-guard в normalize), `HeroLabGuiMeta` (+`HERO_LAB_MOTION_INFO`), `HeroLabApp` (Motion lifecycle, DebugGizmoHost, кадр героя в `HERO_STATIC_WORLD_CONTEXT`, anchor dev-камеры по posHero). Проверены сценарии: вход/выход Motion, повторный вход, смена bird→whale в Motion, ownership `hero/hero` ↔ `development/inspect`. Важно: у кита в lab storage лежал confHero, авто-скопированный с гепарда до появления сида (артефакт зависшей загрузки) — ключи `confHero/confCamera/hero_actor_profile/character_animation_config` namespace кита удалены, при пересоздании применился корректный сид (POWERED_FLIGHT, mass 6.5, медленные acc/dec) поверх наследования от птицы. tsc чист.
+- 2026-07-19: код-ревью выделения поверхности/камеры выполнено. Проверено: контракт `HeroWorldContext.ts` (neutral surface не притворяется y=0, `resolveHeroWorldContext` fallback), production-адаптер `MorphMeshHeroWorldAdapter` (lazy-getters на живой worldField, координатный своп camera-sync сохранён), проводка `Sun-FlayApp` (`_heroWorldContext` в prepare/finishFrame, зануление в dispose), доступность поверхности в `HeroMotion.ts:1231` и Camera GUI, миграция HeroLab на BaseApp (`_controls` → `keyboard.controls`, ownership-машина, anchor/reset-distance по bounds). Полный `tsc --noEmit`: новых ошибок нет (остались только давние Editor.ts/Spline.ts из-за отсутствующей `libs/three.js`). Исправлены 2 ошибки в новой WorldMapLab: приватный `_disposed` конфликтовал с `BaseApp._disposed` (переименован в `_labDisposed`), `rawHero` типизирован `Record<string, unknown>` в normalize. Live-проверка не выполнена: dev-сервер `hero-lab` (порт 3335, `npm run dev:hero`) был остановлен.

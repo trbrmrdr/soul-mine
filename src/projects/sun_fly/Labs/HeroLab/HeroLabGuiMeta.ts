@@ -33,16 +33,31 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
     {
-        name: "viewCamera",
-        desc: "development использует единственную BaseApp Development Camera. hero доступен только после подключения production HeroCamera из Motion runtime.",
+        name: "view_camera",
+        desc: "development использует единственную BaseApp Development Camera. hero доступен только в Motion, когда production HeroCamera подключена как capability героя.",
     },
     {
-        name: "inputOwner",
-        desc: "inspect отдаёт input Base ControlCamera, hero — production Hero, none освобождает оба owner. Одновременный захват запрещён.",
+        name: "input_owner",
+        desc: "inspect отдаёт input Base ControlCamera, hero — production Hero, none освобождает оба owner. Одновременный захват запрещён; hero view + inspect input разрешается в none.",
     },
     {
         name: "handoff",
         desc: "Переход development → hero проходит через BaseApp handoffDevelopmentCameraToGameplay. Возврат включает Base camera на последней общей pose без второго controller.",
+    },
+];
+
+export const HERO_LAB_MOTION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "mode",
+        desc: "Studio — просмотрщик модели: клипы, материалы, студийный свет. Motion — production Hero как в Sun-FlayApp: движение, физика, CharacterAnimationController, HeroCamera. Группы Hero / Space Field / Travel Mode появляются только в Motion. Для creature Motion недоступен: у модели нет CharacterProfile.",
+    },
+    {
+        name: "no surface",
+        desc: "Motion работает в HERO_STATIC_WORLD_CONTEXT: физической поверхности нет (surface.available=false), floor/grid — только визуальные helpers. Contact/landing и terrain camera collision честно недоступны; движение — свободный полёт по осям. Настоящий surface provider подключается отдельной задачей.",
+    },
+    {
+        name: "character switch",
+        desc: "Смена персонажа в Motion пересоздаёт production Hero с character-scoped конфигом (confHero/confCamera/анимации) под lab namespace. Внутренний селект Hero → Character тоже работает; селект лаборатории следует за ним.",
     },
 ];
 

@@ -87,6 +87,9 @@ import {
     WORLD_VISUAL_LAB_SELECTED_TREE_INFO,
     WORLD_VISUAL_LAB_SPACE_INFO,
     WORLD_VISUAL_LAB_TREE_INFO,
+    WORLD_VISUAL_LAB_TREE_LAYOUT_MODE_INFO,
+    WORLD_VISUAL_LAB_TREE_POPULATION_INFO,
+    WORLD_VISUAL_LAB_TREE_SPECIAL_INFO,
     WORLD_VISUAL_LAB_TREE_ISLAND_INFO,
     WORLD_VISUAL_LAB_TREE_ISLAND_MONITORS,
     WORLD_VISUAL_LAB_TREE_SOURCE_INFO,
@@ -105,6 +108,7 @@ import {
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import type { WorldWind } from "../WorldWind/WorldWind";
+import { TreeWorldLayerAdapter } from "./TreeWorldLayerAdapter";
 
 const CONFIG_KEY = "world_visual_lab_config";
 
@@ -165,6 +169,9 @@ export class WorldVisualLab extends Group {
     private readonly _treeRoot = new Group();
     private readonly _treeChunkLod = new TreeChunkLodRenderer();
     private readonly _islandTrees = new IslandTreeRenderer();
+    private readonly _treeWorldLayers = new TreeWorldLayerAdapter();
+    /** Read-only ground/island providers; registry ownership stays in scene integration. */
+    readonly worldLayerSnapshotProviders = this._treeWorldLayers.providers;
     private readonly _treeAssets = new TreeAssetRegistry();
     private readonly _treeCalibrationLab: TreeCalibrationLab;
     private _trees: TreeObject[] = [];
@@ -172,6 +179,7 @@ export class WorldVisualLab extends Group {
     private _boundsHelper: Box3Helper | null = null;
     private _legacyEffectsGuiFolder: FolderApi | null = null;
     private _treeGuiFolder: FolderApi | null = null;
+    private _treeChunkGuiFolder: FolderApi | null = null;
     private _treeChunkLayerControl: ChunkLayerControl | null = null;
     private _cloudLayoutKey = "";
     private _dustLayoutKey = "";
@@ -190,6 +198,11 @@ export class WorldVisualLab extends Group {
     private readonly _tmpPos = new Vector3();
     private readonly _tmpHeroLocal = new Vector3();
     private readonly _treeWindPosition = new Vector3();
+    private readonly _treeLayerOrigin = new Vector3();
+    private readonly _treeLayerOffset = new Vector3();
+    private readonly _treeLayerFocus = new Vector3();
+    private readonly _treeIslandOrigin = new Vector3();
+    private readonly _treeIslandOffset = new Vector3();
     private readonly _tmpAway = new Vector3();
     private readonly _tmpColorA = new Vector3();
     private readonly _tmpColorB = new Vector3();
@@ -433,6 +446,10 @@ export class WorldVisualLab extends Group {
         return this._treeGuiFolder;
     }
 
+    get treeChunkGuiFolder() {
+        return this._treeChunkGuiFolder;
+    }
+
     private _applyGuiChange(rebuild = false) {
         this.saveConfig();
         this.visible = this._isRuntimeVisible();
@@ -523,17 +540,49 @@ export class WorldVisualLab extends Group {
             ],
             sections: [
                 {
-                    id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
+                    id: "mode", title: "Layout Mode (Режим раскладки)",
+                    info: WORLD_VISUAL_LAB_TREE_LAYOUT_MODE_INFO,
+                    reset: {
+                        target: trees as unknown as Record<string, any>,
+                        getDefaults: () => ({ chunk_lod_enabled: createWorldVisualLabConfig().trees.chunk_lod_enabled }),
+                        onReset: () => this._applyTreeLodNow(),
+                        tooltip: "Reset Tree layout mode",
+                    },
+                    fields: [
                         { id: "chunk_lod", label: "Chunk LOD (Чанковый LOD)", model: trees as unknown as Record<string, any>, key: "chunk_lod_enabled", kind: "boolean", onChange: () => this._applyTreeLodNow(), quick: true },
                     ],
                 },
                 {
-                    id: "population", title: "Population (Количество)", fields: [
+                    id: "population", title: "Population (Количество)",
+                    info: WORLD_VISUAL_LAB_TREE_POPULATION_INFO,
+                    reset: {
+                        target: trees as unknown as Record<string, any>,
+                        getDefaults: () => ({ count: createWorldVisualLabConfig().trees.count }),
+                        onReset: () => this._applyTreeLodNow(),
+                        tooltip: "Reset Tree population budget",
+                    },
+                    fields: [
                         { id: "count", label: "Tree Budget (Количество)", model: trees as unknown as Record<string, any>, key: "count", min: 0, max: 1000, step: 1, onChange: schedule, quick: true },
                     ],
                 },
                 {
-                    id: "transition", title: "Edge Transition (Переход края)", foldable: true, fields: [
+                    id: "transition", title: "Edge Transition (Переход края)", foldable: true,
+                    info: WORLD_VISUAL_LAB_TREE_FADE_INFO,
+                    reset: {
+                        target: trees as unknown as Record<string, any>,
+                        getDefaults: () => {
+                            const defaults = createWorldVisualLabConfig().trees;
+                            return {
+                                fade_curve: defaults.fade_curve,
+                                fade_in_s: defaults.fade_in_s,
+                                fade_out_s: defaults.fade_out_s,
+                                lod_crossfade_s: defaults.lod_crossfade_s,
+                            };
+                        },
+                        onReset: apply,
+                        tooltip: "Reset Tree edge transition",
+                    },
+                    fields: [
                         { id: "fade_curve", label: "Fade Curve (Кривая)", model: trees as unknown as Record<string, any>, key: "fade_curve", kind: "select", options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" }, onChange: apply },
                         { id: "fade_in", label: "Appear, sec (Появление)", model: trees as unknown as Record<string, any>, key: "fade_in_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
                         { id: "fade_out", label: "Leave, sec (Исчезновение)", model: trees as unknown as Record<string, any>, key: "fade_out_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
@@ -541,7 +590,21 @@ export class WorldVisualLab extends Group {
                     ],
                 },
                 {
-                    id: "legacy", title: "Special Cases (Особые случаи)", advanced: true, fields: [
+                    id: "legacy", title: "Special Cases (Особые случаи)", advanced: true,
+                    info: WORLD_VISUAL_LAB_TREE_SPECIAL_INFO,
+                    reset: {
+                        target: trees as unknown as Record<string, any>,
+                        getDefaults: () => {
+                            const defaults = createWorldVisualLabConfig().trees;
+                            return {
+                                clear_radius_ch: defaults.clear_radius_ch,
+                                far_proxy_enabled: defaults.far_proxy_enabled,
+                            };
+                        },
+                        onReset: () => this._applyTreeLodNow(),
+                        tooltip: "Reset Tree special cases",
+                    },
+                    fields: [
                         { id: "center_exclusion", label: "Center Exclusion, ch (Пустой центр)", model: trees as unknown as Record<string, any>, key: "clear_radius_ch", min: 0, max: 8, step: 0.05, onChange: schedule },
                         { id: "legacy_proxy", label: "Legacy Far Proxy (Старый proxy)", model: trees as unknown as Record<string, any>, key: "far_proxy_enabled", kind: "boolean", onChange: () => this._applyGuiChange(true) },
                     ],
@@ -745,6 +808,42 @@ export class WorldVisualLab extends Group {
             tooltip: "Создаёт или освобождает runtime-слой деревьев",
             sourceBinding: treeEnabledBinding,
         });
+        addConfigDebugToggle({
+            folder: treeFolder,
+            model: this.config.trees as unknown as Record<string, any>,
+            key: "lod_map_debug",
+            title: "D",
+            tooltip: "Tree retained records: Debug Maps",
+            legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
+            onChange: () => onChange(),
+        });
+        addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
+        addConfigResetButton({
+            folder: treeFolder,
+            target: this.config.trees as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createWorldVisualLabConfig().trees;
+                return {
+                    enabled: defaults.enabled,
+                    density_enabled: defaults.density_enabled,
+                    ground_mask_mode: defaults.ground_mask_mode,
+                    density_seed: defaults.density_seed,
+                    density_scale_ch: defaults.density_scale_ch,
+                    density_coverage: defaults.density_coverage,
+                    density_softness: defaults.density_softness,
+                    density_debug: defaults.density_debug,
+                    lod_map_debug: defaults.lod_map_debug,
+                    count: defaults.count,
+                    scale: defaults.scale,
+                    root_offset: defaults.root_offset,
+                    use_species_scale: defaults.use_species_scale,
+                    species: defaults.species,
+                    calibration: defaults.calibration,
+                } as unknown as Record<string, any>;
+            },
+            tooltip: "Reset Tree visual and distribution settings",
+            onReset: () => onChange(true),
+        });
         const treeCountBinding = treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
@@ -789,7 +888,7 @@ export class WorldVisualLab extends Group {
             onReset: sourceChanged,
         });
 
-        const localTreeChunks = treeFolder.addFolder({
+        const localTreeChunks = this._treeChunkGuiFolder = treeFolder.addFolder({
             title: "Chunk Layout (Чанковая раскладка)",
             expanded: false,
         });
@@ -876,16 +975,6 @@ export class WorldVisualLab extends Group {
             tooltip: "Reset tree vertical LOD",
             onReset: () => onChange(),
         });
-        addConfigDebugToggle({
-            folder: treeFolder,
-            model: this.config.trees as unknown as Record<string, any>,
-            key: "lod_map_debug",
-            title: "D",
-            tooltip: "Tree retained records: Debug Maps",
-            legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
-            onChange: () => onChange(),
-        });
-
         const treeDensityFolder = treeFolder.addFolder({ title: "Density Map", expanded: false });
         const treeDensityEnabledBinding = treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
         addConfigEnableBinding({
@@ -1032,34 +1121,6 @@ export class WorldVisualLab extends Group {
             tooltip: "Reset Tree calibration lab",
             onReset: () => calibrationChanged(),
         });
-        addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
-        addConfigResetButton({
-            folder: treeFolder,
-            target: this.config.trees as unknown as Record<string, any>,
-            getDefaults: () => {
-                const defaults = createWorldVisualLabConfig().trees;
-                return {
-                    enabled: defaults.enabled,
-                    density_enabled: defaults.density_enabled,
-                    ground_mask_mode: defaults.ground_mask_mode,
-                    density_seed: defaults.density_seed,
-                    density_scale_ch: defaults.density_scale_ch,
-                    density_coverage: defaults.density_coverage,
-                    density_softness: defaults.density_softness,
-                    density_debug: defaults.density_debug,
-                    lod_map_debug: defaults.lod_map_debug,
-                    count: defaults.count,
-                    scale: defaults.scale,
-                    root_offset: defaults.root_offset,
-                    use_species_scale: defaults.use_species_scale,
-                    species: defaults.species,
-                    calibration: defaults.calibration,
-                } as unknown as Record<string, any>;
-            },
-            tooltip: "Reset Tree visual and distribution settings",
-            onReset: () => onChange(true),
-        });
-
         const registerTreeTarget = (id: Parameters<typeof registerSunFlyQuickControlTarget>[0], ancestors: FolderApi[], target: { element: HTMLElement }) => {
             this._treeQuickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
@@ -1114,12 +1175,17 @@ export class WorldVisualLab extends Group {
         this._treeCalibrationRuntime.status = this._treeCalibrationLab.status;
         this._treeCalibrationRuntime.loaded = this._treeCalibrationLab.loadedCount;
         this.visible = this._isRuntimeVisible();
+        const speciesIds = this._resolveTreeSpeciesIds(morphMesh);
         if (!this.visible) {
+            this._syncTreeWorldLayers(
+                speciesIds,
+                islandField,
+                morphMesh.config.environment.scale.meters_per_unit,
+            );
             this._syncVisible();
             return;
         }
 
-        const speciesIds = this._resolveTreeSpeciesIds(morphMesh);
         const islandTreesActive = this.config.trees.enabled
             && this._appliedIslandTreeConfig.enabled
             && this._appliedIslandTreeConfig.max_instances > 0
@@ -1191,6 +1257,12 @@ export class WorldVisualLab extends Group {
             this._islandTrees.clearRuntime(true);
         }
 
+        this._syncTreeWorldLayers(
+            speciesIds,
+            islandField,
+            morphMesh.config.environment.scale.meters_per_unit,
+        );
+
         if (!this.config.enabled && !this._isJellyfishRuntimeEnabled()) {
             this._syncVisible();
             return;
@@ -1226,6 +1298,62 @@ export class WorldVisualLab extends Group {
         this._updateJellyfish(delta, elapsed, morphMesh, flow);
     }
 
+    /**
+     * Публикует уже завершённый production tree-frame. Никаких records или
+     * fade здесь не создаётся: оба provider-а только читают renderer owners.
+     */
+    private _syncTreeWorldLayers(
+        speciesIds: readonly string[],
+        islandField: IslandField | null,
+        metersPerWorldUnit: number,
+    ) {
+        const worldField = this.worldField;
+        const chunkSize = Math.max(0.0001, worldField.chunkConfig.chunkSize);
+        const centerX = worldField.chunkDebug.centerChunkX;
+        const centerZ = worldField.chunkDebug.centerChunkZ;
+
+        this._treeLayerOrigin.copy(worldField.origin);
+        worldField.fieldToWorldPosition(0, 0, worldField.origin.y, this._treeLayerOffset);
+        this._treeLayerOffset.sub(this._treeLayerOrigin);
+        worldField.fieldToWorldPosition(
+            centerX * chunkSize,
+            centerZ * chunkSize,
+            worldField.origin.y,
+            this._treeLayerFocus,
+        );
+        this._treeWorldLayers.ground.sync({
+            source: this._treeChunkLod,
+            trees: this.config.trees,
+            metersPerWorldUnit,
+            chunkSize,
+            origin: this._treeLayerOrigin,
+            layoutToWorldOffset: this._treeLayerOffset,
+            focusSource: "custom",
+            focusCellX: centerX,
+            focusCellZ: centerZ,
+            focusWorld: this._treeLayerFocus,
+            activeSpeciesCount: speciesIds.length,
+        });
+
+        this._treeIslandOrigin.copy(worldField.origin);
+        if (islandField) {
+            islandField.getWorldRootPosition(this._treeIslandOffset);
+            this._treeIslandOffset.sub(this._treeIslandOrigin);
+        } else {
+            this._treeIslandOffset.set(0, 0, 0);
+        }
+        this._treeWorldLayers.island.sync({
+            source: this._islandTrees,
+            trees: this.config.trees,
+            metersPerWorldUnit,
+            islandActive: islandField?.config.enabled === true,
+            cellSize: islandField?.getCellSize() ?? chunkSize,
+            origin: this._treeIslandOrigin,
+            layoutToWorldOffset: this._treeIslandOffset,
+            topologyRevision: islandField?.metrics.residencyRevision ?? 0,
+        });
+    }
+
     dispose() {
         if (this._treeLodApplyTimer !== null) {
             clearTimeout(this._treeLodApplyTimer);
@@ -1251,6 +1379,7 @@ export class WorldVisualLab extends Group {
         this._boundsHelper?.dispose?.();
         this._boundsHelper = null;
         this._legacyEffectsGuiFolder = null;
+        this._treeChunkGuiFolder = null;
         this.removeFromParent();
     }
 

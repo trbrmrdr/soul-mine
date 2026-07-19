@@ -44,10 +44,13 @@ import {
     MORPH_MESH_GUI,
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
+    MORPH_MESH_LAYOUT_MODE_INFO,
+    MORPH_MESH_LEGACY_LAYOUT_INFO,
     MORPH_MESH_ROOT_INFO,
     MORPH_MESH_SCATTER_COLORS,
     MORPH_MESH_SURFACE_LAYOUT_INFO,
     MORPH_MESH_SURFACE_LAYOUT_MONITORS,
+    MORPH_MESH_SURFACE_RESOLUTION_INFO,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
 import {
@@ -108,6 +111,7 @@ import {
     MorphWorldLayerAdapter,
     type MorphWorldLayerAggregateState,
 } from "./MorphMeshWorldLayerAdapter";
+import { MorphMeshMapProjectionAdapter } from "./MorphMeshMapProjection";
 
 type MorphMeshHeroLike = unknown;
 export type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
@@ -159,6 +163,7 @@ export class MorphMesh extends THREE.Group {
     private _environmentSunGuiFolder: FolderApi | null = null
     private _surfaceObjectsGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
+    private _localSurfaceLayoutGuiFolder: FolderApi | null = null
     private _surfaceChunkLayerControl: ChunkLayerControl | null = null
     private _surfaceObjectChunkLayerControl: ChunkLayerControl | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
@@ -185,6 +190,13 @@ export class MorphMesh extends THREE.Group {
         this._surfaceWorldLayerSnapshotProvider,
         this._environmentScatter.worldLayerSnapshotProvider,
     ] as const
+    /** Low-resolution height/density source for World Map; no PBR or extra texture. */
+    readonly mapProjectionProvider = new MorphMeshMapProjectionAdapter({
+        getWorldField: () => this.worldField,
+        surfaceLayer: this._surfaceWorldLayerSnapshotProvider,
+        isEnabled: () => this.config.enable === true,
+        getMetersPerWorldUnit: () => this.config.environment.scale.meters_per_unit,
+    })
     private _worldWind: WorldWind | null = null
     private readonly _worldWindSurfaceState: WorldWindResolvedState = {
         velocity: new Vector3(),
@@ -666,6 +678,11 @@ export class MorphMesh extends THREE.Group {
 
     get surfaceLayoutGuiFolder() {
         return this._surfaceLayoutGuiFolder;
+    }
+
+    /** Каноническая object-side проекция; central Chunks mount её не заменяет. */
+    get localSurfaceLayoutGuiFolder() {
+        return this._localSurfaceLayoutGuiFolder;
     }
 
     get surfaceLayoutRuntime() {
@@ -2289,6 +2306,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._terrainTexturePreview = null;
         this._syncEnvironmentGui = null;
         this._surfaceObjectChunkGuiSyncers.clear();
+        this._surfaceLayoutGuiFolder = null;
+        this._localSurfaceLayoutGuiFolder = null;
         this._environmentSunGuiFolder = null;
         this._environmentWindGuiFolder = null;
         this._environmentGuiFolder = null;
@@ -2359,20 +2378,57 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             ],
             sections: [
                 {
-                    id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
+                    id: "mode", title: "Layout Mode (Режим раскладки)",
+                    info: MORPH_MESH_LAYOUT_MODE_INFO,
+                    reset: {
+                        target: lod as unknown as Record<string, any>,
+                        getDefaults: () => {
+                            const defaults = createMorphMeshLodConfig(surface);
+                            return {
+                                enabled: defaults.enabled,
+                                frustum_visibility: defaults.frustum_visibility,
+                            };
+                        },
+                        onReset: () => this.applySurfaceLayoutModeChange(),
+                        tooltip: "Reset MorphMesh layout mode",
+                    },
+                    fields: [
                         { id: "lod_enabled", label: "N / M / F LOD (Три зоны)", model: lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutModeChange(), quick: true },
                         { id: "frustum", label: "Camera Frustum (Камера)", model: lod as unknown as Record<string, any>, key: "frustum_visibility", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },
                 {
-                    id: "resolution", title: "Surface Resolution (Разрешение)", fields: [
+                    id: "resolution", title: "Surface Resolution (Разрешение)",
+                    info: MORPH_MESH_SURFACE_RESOLUTION_INFO,
+                    reset: {
+                        target: lod as unknown as Record<string, any>,
+                        getDefaults: () => {
+                            const defaults = createMorphMeshLodConfig(surface);
+                            return {
+                                near_resolution: defaults.near_resolution,
+                                mid_resolution: defaults.mid_resolution,
+                                far_resolution: defaults.far_resolution,
+                            };
+                        },
+                        onReset: () => this.applySurfaceLayoutResolutionChange("near"),
+                        tooltip: "Reset MorphMesh Near/Mid/Far resolutions",
+                    },
+                    fields: [
                         { id: "near_resolution", label: "Near Resolution (Ближнее)", model: lod as unknown as Record<string, any>, key: "near_resolution", min: 2, max: 300, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("near"), quick: true },
                         { id: "mid_resolution", label: "Mid Resolution (Среднее)", model: lod as unknown as Record<string, any>, key: "mid_resolution", min: 2, max: 240, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("mid"), quick: true },
                         { id: "far_resolution", label: "Far Resolution (Дальнее)", model: lod as unknown as Record<string, any>, key: "far_resolution", min: 2, max: 200, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("far"), quick: true },
                     ],
                 },
                 {
-                    id: "legacy", title: "Legacy Center / Outer (Старые зоны)", advanced: true, fields: [
+                    id: "legacy", title: "Legacy Center / Outer (Старые зоны)", advanced: true,
+                    info: MORPH_MESH_LEGACY_LAYOUT_INFO,
+                    reset: {
+                        target: surface as unknown as Record<string, any>,
+                        getDefaults: () => normalizeMorphMeshSurfaceConfig(null),
+                        onReset: () => this.applyFallbackSurfaceLayoutChange(),
+                        tooltip: "Reset legacy Center / Outer layout",
+                    },
+                    fields: [
                         { id: "legacy_window", label: "Render Window (Окно)", model: surface as unknown as Record<string, any>, key: "ch_size", min: 1, max: 31, step: 2, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
                         { id: "legacy_center", label: "Center Window (Центр)", model: surface as unknown as Record<string, any>, key: "ch_size_c", min: 1, max: 31, step: 2, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
                         { id: "legacy_center_resolution", label: "Center Resolution (Центр)", model: surface as unknown as Record<string, any>, key: "centerResolution", min: 2, max: 300, step: 1, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
@@ -2466,8 +2522,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         return this._surfaceObjectChunkLayerControl;
     }
 
-    addChunkLayoutGui(folder: FolderApi) {
+    addChunkLayoutGui(folder: FolderApi, registerLocal = false) {
         this._surfaceLayoutGuiFolder = folder;
+        if (registerLocal) this._localSurfaceLayoutGuiFolder = folder;
         this.getSurfaceChunkLayerControl().mount(folder);
         return folder;
     }
@@ -2547,7 +2604,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "Chunk Layout (Чанковая раскладка)",
             expanded: false,
         });
-        this.addChunkLayoutGui(localSurfaceChunks);
+        this.addChunkLayoutGui(localSurfaceChunks, true);
         folderWaver.addInput(this.config.environment, "biome", {
             label: "biome",
             options: { Temperate: "temperate", Desert: "desert" },

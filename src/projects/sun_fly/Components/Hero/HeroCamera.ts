@@ -3,10 +3,14 @@ import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
 import { clamp01 } from "../../../../helper/Easing";
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { smoothDampVector3 } from "../../Physics/DampedVector3";
 import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
+import type { HeroInputMode } from "./BaseHero";
+import {
+    hasHeroSurface,
+    type HeroWorldMotionContext,
+} from "./HeroWorldContext";
 import { writeHorizontalControlAxes } from "./HeroControlFrame";
 import {
     getActiveHeroCameraCollisionStrategy,
@@ -70,6 +74,11 @@ export class HeroCamera {
     private _disposeQuickControlTarget: (() => void) | null = null;
     private _disposeCameraPreviewTarget: (() => void) | null = null;
     conf: HeroCameraConfig = createHeroCameraConfigDefaults();
+    readonly surfaceCollisionAvailability = {
+        available: false,
+        active: false,
+        reason: "No Hero surface provider attached" as string | null,
+    };
 
     readonly confConst = {
         rotateSpeed: 2.2,
@@ -236,6 +245,7 @@ export class HeroCamera {
     private _pullInCollisionActive = false;
     private _pullInArmLength = 0;
     private _remoteControlEnabled = false;
+    private _inputEnabled = true;
     private _cameraDragStartYaw = 0;
     private _cameraDragStartPitch = 0;
     private _cameraDragStartedAt = -Infinity;
@@ -259,8 +269,15 @@ export class HeroCamera {
         owner.add(this._debugRenderer.group);
     }
 
-    init() {
-        this._springArm.bindInput();
+    init(inputMode: HeroInputMode = "interactive") {
+        this.setInputMode(inputMode);
+    }
+
+    setInputMode(mode: HeroInputMode) {
+        this._inputEnabled = mode !== "disabled";
+        const directInputEnabled = mode === "interactive";
+        if (directInputEnabled) this._springArm.bindInput();
+        else this._springArm.unbindInput();
     }
 
     setTouchPinchEnabled(enabled: boolean) {
@@ -330,6 +347,7 @@ export class HeroCamera {
             focusDebug: this._focusRail.debug,
             jumpCameraDebug: this._verticalRig.jumpCameraDebug,
             jumpSignalDebug: this._verticalRig.jumpSignalDebug,
+            surfaceCollisionAvailability: this.surfaceCollisionAvailability,
             onCameraChange: () => {
                 // refresh сам нормализует конфиг перед сохранением
                 this.refresh({
@@ -765,7 +783,7 @@ export class HeroCamera {
     }
 
     private _canUseInput() {
-        return this.conf.enable || this._remoteControlEnabled;
+        return this._inputEnabled && (this.conf.enable || this._remoteControlEnabled);
     }
 
     private _getCameraFocus(focus: Vector3) {
@@ -876,7 +894,7 @@ export class HeroCamera {
     }
 
     update(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         camera: Camera,
         delta: number,
         focus: Vector3,
@@ -959,8 +977,15 @@ export class HeroCamera {
         );
         this._lastCameraFocus.copy(cameraFocus);
         this._hasLastCameraFocus = true;
-        const collisionLayerEnabled = this.conf.collision.enable
+        const surfaceAvailable = hasHeroSurface(mesh);
+        const collisionLayerEnabled = surfaceAvailable
+            && this.conf.collision.enable
             && (!cameraLabActive || this.conf.camera_lab.collision);
+        this.surfaceCollisionAvailability.available = surfaceAvailable;
+        this.surfaceCollisionAvailability.active = collisionLayerEnabled;
+        this.surfaceCollisionAvailability.reason = surfaceAvailable
+            ? null
+            : mesh.surface.unavailableReason;
         const collisionStrategy = getActiveHeroCameraCollisionStrategy(
             collisionLayerEnabled,
             this.conf.collision.strategy,
@@ -1481,11 +1506,11 @@ export class HeroCamera {
         return this._collisionSolver.clampCameraRadius(focus, cameraPos);
     }
 
-    private _applyCollisionToOrbit(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3, heightReference: Vector3) {
+    private _applyCollisionToOrbit(mesh: HeroWorldMotionContext, focus: Vector3, desiredCameraPos: Vector3, heightReference: Vector3) {
         return this._collisionSolver.applyCollisionToOrbit(mesh, focus, desiredCameraPos, heightReference);
     }
 
-    private _applyCollisionToOrbitState(mesh: MorphMesh, focus: Vector3, orbitPos: Vector3, heightReference: Vector3) {
+    private _applyCollisionToOrbitState(mesh: HeroWorldMotionContext, focus: Vector3, orbitPos: Vector3, heightReference: Vector3) {
         this._collisionSolver.applyCollisionToOrbitState(mesh, focus, orbitPos, heightReference);
     }
 
@@ -1510,12 +1535,12 @@ export class HeroCamera {
         this.pos.copy(camera.position);
     }
 
-    private _getGroundMinY(mesh: MorphMesh, cameraPos: Vector3) {
+    private _getGroundMinY(mesh: HeroWorldMotionContext, cameraPos: Vector3) {
         return this._collisionSolver.getGroundMinY(mesh, cameraPos);
     }
 
     private _smoothCollisionTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         collisionTarget: Vector3,
         constrained: boolean,
@@ -1742,7 +1767,7 @@ export class HeroCamera {
     }
 
     private _adoptCollisionOrbitState(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         adoptFromSource: Vector3,
         adoptTargetSource: Vector3,
@@ -1799,7 +1824,7 @@ export class HeroCamera {
     }
 
     private _resolveGroundCollisionTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
@@ -1809,7 +1834,7 @@ export class HeroCamera {
     }
 
     private _resolveRayCollisionTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,

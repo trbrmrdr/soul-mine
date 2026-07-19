@@ -1,10 +1,10 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { heroCameraCurveFollowT, HeroCameraConfig } from "./HeroCameraConfig";
 import type { HeroCameraMotionState } from "./HeroMotionTypes";
 import type { HeroCameraTrace } from "./HeroCameraTrace";
+import type { HeroWorldMotionContext } from "./HeroWorldContext";
 
 // FocusRail — "Follow Target" камеры: цепочка rawFocus -> anchor ->
 // visualFocus -> lookAtFocus, mode-машина (REST/ACTIVE/FLOW), stable sleep,
@@ -45,7 +45,7 @@ export type HeroCameraFocusRailConst = {
 // Хост-хуки координатора: rail не знает про collision solver, spring arm и
 // rig напрямую — только читает их состояние через лямбды HeroCamera.
 export type HeroCameraFocusRailHost = {
-    getSurfaceY: (mesh: MorphMesh, point: Vector3) => number;
+    getSurfaceY: (world: HeroWorldMotionContext, point: Vector3) => number;
     // Радиус для адаптивного deadzone: clamped orbit anchor radius
     // (fallback conf.radius, пока anchor не инициализирован).
     getDeadzoneRadius: () => number;
@@ -227,7 +227,7 @@ export class HeroCameraFocusRail {
     }
 
     update(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         heroFocus: Vector3,
         motionState: HeroCameraMotionState | null,
         delta: number,
@@ -970,8 +970,13 @@ export class HeroCameraFocusRail {
         return Math.max(this.conf.focus.world_y_t, this.conf.focus.ground_y_t);
     }
 
-    private _getFocusGroundK(mesh: MorphMesh, heroFocus: Vector3) {
-        if (!this.conf.collision.enable || !this.conf.collision.surface_enable) {
+    private _getFocusGroundK(mesh: HeroWorldMotionContext, heroFocus: Vector3) {
+        if (
+            !mesh.surface.available
+            || !mesh.surface.worldField
+            || !this.conf.collision.enable
+            || !this.conf.collision.surface_enable
+        ) {
             return 0;
         }
 

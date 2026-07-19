@@ -132,5 +132,20 @@
     "port": 3335,
     "openUrls": ["http://localhost:3335/labs/hero/"],
     "command": ["npm", "run", "dev:hero"]
+  },
+  {
+    "id": "world-map-lab",
+    "name": "World Map Lab",
+    "kind": "lab",
+    "projectId": "sun-fly",
+    "sourceRoot": "src/projects/sun_fly/Labs/WorldMapLab",
+    "entry": "src/projects/sun_fly/Labs/WorldMapLab/index.ts",
+    "output": "labs/world-map/world-map-lab.js",
+    "html": "public/labs/world-map/index.html",
+    "webpackConfig": "webpack/webpack.world-map-lab.js",
+    "storageKey": "Sun-Flye-WorldMapLab",
+    "port": 3339,
+    "openUrls": ["http://localhost:3339/labs/world-map/"],
+    "command": ["npm", "run", "dev:world-map"]
   }
 ]

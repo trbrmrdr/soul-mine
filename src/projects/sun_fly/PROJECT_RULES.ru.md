@@ -23,6 +23,8 @@
 - `Components/IslandField` - opt-in sparse XYZ owner закрытых летающих островов.
 - `Components/Grass`, `Particle.ts`, `Components/Three` - локальные визуальные слои поверх общего поля.
 - `Components/WorldVisualLab` - экспериментальные визуальные слои мира.
+- `Components/WorldMap` - read-only 3D-проекция production world-layer/actor snapshots.
+- `Labs/WorldMapLab` - лаборатория сборки Morph/Grass/Trees/Hero в общей карте.
 - `Physics` - полевой контракт, near-field response и debug поля.
 - `Effects` - постпроцессинг проекта.
 
@@ -33,6 +35,8 @@
 - `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md` - реализованный read-only
   `WorldLayerSnapshot`, обратимый `ChunkPresenceLifecycle`, связь с debug/map и
   обязательная классификация owners без фиктивных XYZ-чанков.
+- `Components/WorldMap/WORLD_MAP_RULES.ru.md` - источники, budgets и camera/input
+  контракт первой World Map без второго runtime.
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
 - `Components/CloudField/CLOUD_FIELD_RULES.md` - stable/experimental CloudField, общая палитра, SkyTime, solar debug, Island underside по WorldField mask и opt-in IslandField flow в существующем GPU State Field.
 - `Components/IslandField/ISLAND_FIELD_RULES.md` - отдельный experimental IslandField: stable XYZ identity, Near/Mid/Far/Preload, camera-frustum allocation и zero-cost Off.

@@ -2,8 +2,11 @@ import { Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { HeroInputPulseState } from "./BaseHero";
+import {
+    hasHeroSurface,
+    type HeroWorldMotionContext,
+} from "./HeroWorldContext";
 import {
     CURVE_PRESETS,
     cloneCurve,
@@ -98,7 +101,6 @@ import {
     shouldStartBoostFromExplicitInput,
     shouldStartBoostFromForwardDoubleTap,
 } from "./HeroBoostInput";
-import { setWorldFieldSamplingVelocity } from "../WorldField/WorldFieldSamplingTime";
 import {
     GrassInteractionState,
     HeroCameraJumpKind,
@@ -135,7 +137,7 @@ export type {
 
 type HeroMotionPrepareArgs = {
     heroPos: Vector3;
-    morphMesh: MorphMesh;
+    world: HeroWorldMotionContext;
     controlFrame: HeroMotionControlFrame;
     delta: number;
     inputDir: Vector3;
@@ -149,7 +151,7 @@ type HeroMotionInputSource = "NONE" | "MANUAL" | "AUTO" | "MIXED";
 
 type HeroMotionFinishArgs = {
     heroPos: Vector3;
-    morphMesh: MorphMesh;
+    world: HeroWorldMotionContext;
     delta: number;
 };
 
@@ -235,6 +237,7 @@ export class HeroMotion {
     private readonly _debugVectors = createHeroMotionDebugVectors();
     private readonly _fieldDebugVectors = createHeroMotionDebugVectors();
     private readonly _fieldInfoRuntime = {
+        surface_available: 0,
         phi: 0,
         target_phi: 0,
         field_d: 0,
@@ -644,6 +647,10 @@ export class HeroMotion {
         friction_k: 0,
     };
     private readonly _surfaceFieldSample = createFieldSample();
+    readonly surfaceAvailability = {
+        available: false,
+        reason: "No Hero surface provider attached" as string | null,
+    };
     private readonly _fieldDebugFocusState: HeroFieldDebugFocusState = {
         field: this._surfaceFieldSample,
         vectors: this._fieldDebugVectorList,
@@ -1196,6 +1203,7 @@ export class HeroMotion {
     }
 
     getFieldDebugFocusState() {
+        if (!this.surfaceAvailability.available) return null;
         this._updateFieldDebugVectors();
         this._fieldDebugFocusState.mode = this.conf.field.controller;
         return this._fieldDebugFocusState;
@@ -1203,7 +1211,7 @@ export class HeroMotion {
 
     prepareFrame({
         heroPos,
-        morphMesh,
+        world,
         controlFrame,
         delta,
         inputDir,
@@ -1220,7 +1228,12 @@ export class HeroMotion {
             ? inputDir
             : this._startupNeutralInput.set(0, 0, 0);
         const frameHasShift = inputReady && hasShift;
-        this._prepareDebugTravelFrame(delta, morphMesh);
+        this.surfaceAvailability.available = hasHeroSurface(world);
+        this.surfaceAvailability.reason = this.surfaceAvailability.available
+            ? null
+            : world.surface.unavailableReason;
+        this._fieldInfoRuntime.surface_available = this.surfaceAvailability.available ? 1 : 0;
+        this._prepareDebugTravelFrame(delta, world);
         this._manualDiveHeld = inputReady && manualDiveHeld;
         this._inputSource = inputReady ? inputSource : "NONE";
         const reverseBrakeInput = this._isFlightReverseBrakeInput(frameInputDir, frameHasShift);
@@ -1231,6 +1244,7 @@ export class HeroMotion {
         this._diveHeld = this._landingCommand && this.conf.fall.dive_enabled !== false;
         this._landAssistActive = this._landingCommand
             && this._canPoweredFlight()
+            && this.surfaceAvailability.available
             && heroUsesSpaceField(this.conf)
             && this.conf.landing.assist_enabled !== false
             && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= this.conf.landing.height_range.max;
@@ -1255,7 +1269,7 @@ export class HeroMotion {
         this._groundJumpVisualTime = Math.max(0, this._groundJumpVisualTime - Math.max(0, delta));
 
         const substeps = this._planPhysicsSubsteps(
-            morphMesh,
+            world,
             controlFrame,
             frameInputDir,
             frameHasShift,
@@ -1263,13 +1277,13 @@ export class HeroMotion {
         );
         this._terrainApproachPlanPending = true;
         this._terrainApproachFrameDelta = substeps.simulatedDelta;
-        morphMesh.beginPhysicsSamplingFrame(substeps.simulatedDelta);
+        world.beginSamplingFrame(substeps.simulatedDelta);
         try {
             for (let step = 0; step < substeps.steps; step++) {
-                morphMesh.setPhysicsSamplingProgress((step + 1) / substeps.steps);
+                world.setSamplingProgress((step + 1) / substeps.steps);
                 this._stepSimulation({
                     heroPos,
-                    morphMesh,
+                    world,
                     controlFrame,
                     inputDir: frameInputDir,
                     hasShift: frameHasShift,
@@ -1279,7 +1293,7 @@ export class HeroMotion {
         } finally {
             // Render and every later CPU client must observe the exact final
             // frame phase even if a physics step throws during development.
-            morphMesh.endPhysicsSamplingFrame();
+            world.endSamplingFrame();
         }
 
         this._inputContactReady = true;
@@ -1292,7 +1306,7 @@ export class HeroMotion {
         const normal = fieldSample.normal;
         const surfaceHeight = intersection.y;
 
-        const fieldEnabled = heroUsesSpaceField(this.conf);
+        const fieldEnabled = this.surfaceAvailability.available && heroUsesSpaceField(this.conf);
         this._surfaceAlign.updateTilt({
             normal: fieldEnabled ? normal : this._surfaceAlign.worldUp,
             surfaceHeight,
@@ -1312,12 +1326,12 @@ export class HeroMotion {
         };
     }
 
-    private _stepSimulation({ heroPos, morphMesh, controlFrame, inputDir, hasShift, delta }: HeroMotionStepArgs) {
+    private _stepSimulation({ heroPos, world, controlFrame, inputDir, hasShift, delta }: HeroMotionStepArgs) {
         this._advanceBoost(delta);
-        this._updateMovementVelocity(morphMesh, controlFrame, inputDir, hasShift, delta);
-        this._composeRuntimeMovement(morphMesh);
+        this._updateMovementVelocity(world, controlFrame, inputDir, hasShift, delta);
+        this._composeRuntimeMovement(world);
         if (this._terrainApproachPlanPending) {
-            this._updateTerrainApproachPlan(heroPos, morphMesh);
+            this._updateTerrainApproachPlan(heroPos, world);
             this._terrainApproachPlanPending = false;
         }
         this._applyTerrainApproachGuidance(delta);
@@ -1325,13 +1339,18 @@ export class HeroMotion {
         this._tmpMoveStep.copy(this._appliedMoveVelocity).multiplyScalar(delta);
         if (this._tmpMoveStep.lengthSq() > 0.0000001) {
             if (this.conf.move.world_motion === "WORLD_SCROLL") {
-                morphMesh.applyScroll(this._tmpMoveStep);
+                world.applyWorldScroll(this._tmpMoveStep);
             } else {
                 heroPos.add(this._tmpMoveStep);
             }
         }
 
-        let fieldSample = this._sampleSurfaceField(heroPos, morphMesh);
+        if (!this.surfaceAvailability.available) {
+            this._stepUnavailableSurface(heroPos, delta);
+            return;
+        }
+
+        let fieldSample = this._sampleSurfaceField(heroPos, world);
         const stepGrounded = this._resolveCurrentStepGrounded(fieldSample, delta);
         this._isGrounded = stepGrounded;
         this._updateVerticalMotion(heroPos, delta, stepGrounded, this._stepSurfaceVerticalSpeed);
@@ -1339,18 +1358,19 @@ export class HeroMotion {
             this._closedSolidFieldSource
             && this._closedSolidFieldSource.isSolidFieldActive?.() !== false
         ) {
-            fieldSample = this._sampleSurfaceField(heroPos, morphMesh);
+            fieldSample = this._sampleSurfaceField(heroPos, world);
         } else {
             refreshSurfaceFieldDistance(fieldSample, heroPos.y);
         }
-        this._resolveFieldContact(heroPos, morphMesh, fieldSample, delta);
+        this._resolveFieldContact(heroPos, world, fieldSample, delta);
     }
 
-    private _sampleSurfaceField(heroPos: Vector3, morphMesh: MorphMesh) {
-        const boundaryY = this._surfaceAlign.sampleWorldField(morphMesh.worldField, heroPos);
+    private _sampleSurfaceField(heroPos: Vector3, world: HeroWorldMotionContext) {
+        const worldField = world.surface.worldField!;
+        const boundaryY = this._surfaceAlign.sampleWorldField(worldField, heroPos);
         const profile = this._getSurfaceFieldProfile();
         const fieldSample = sampleSurfaceField(
-            morphMesh.worldField,
+            worldField,
             heroPos,
             profile,
             this._surfaceFieldSample,
@@ -1367,7 +1387,7 @@ export class HeroMotion {
         );
         fieldSample.flow_v.multiplyScalar(this._surfaceSamplingTimeScale);
         this._surfaceFlowVelocity.copy(fieldSample.flow_v);
-        this._getSurfaceSamplingVelocity(morphMesh);
+        this._getSurfaceSamplingVelocity(world);
         this._lastGravityVector.copy(fieldSample.gravity_v);
         this._lastInteractionSurfaceHeight = this._surfaceFieldUsesClosedSolid
 			&& fieldSample.boundary_kind !== "solid_top"
@@ -1383,6 +1403,71 @@ export class HeroMotion {
             )
             : 0;
         return fieldSample;
+    }
+
+    private _stepUnavailableSurface(heroPos: Vector3, delta: number) {
+        const profile = this._getSurfaceFieldProfile();
+        const sample = this._surfaceFieldSample;
+        sample.phi = 0;
+        sample.distance_mode = "height";
+        sample.boundary_kind = "height";
+        sample.boundary_point.copy(heroPos);
+        sample.normal.copy(this._surfaceAlign.worldUp);
+        sample.flow_v.set(0, 0, 0);
+        sample.gravity_v.set(0, 0, 0);
+        sample.field_h = Math.max(0.0001, profile.field_h);
+        sample.field_curve_mode = profile.field_curve_mode;
+        sample.field_curve = profile.field_curve;
+        sample.field_w = 0;
+        sample.near_h = Math.max(0.0001, profile.near_h);
+        sample.boundary_w = 0;
+        sample.hold_k = 0;
+        sample.hold_target_phi = 0;
+        sample.flow_k = 0;
+        sample.block_k = 0;
+        sample.soft_depth = 0;
+        sample.stick_k = 0;
+        sample.drag_k = 0;
+        sample.friction_k = 0;
+
+        this._surfaceFieldUsesClosedSolid = false;
+        this._lastInteractionSurfaceHeight = Number.NaN;
+        this._surfaceAlign.normal.copy(this._surfaceAlign.worldUp);
+        this._surfaceFlowVelocity.set(0, 0, 0);
+        this._surfaceSamplingVelocity.set(0, 0, 0);
+        this._stepSurfaceVerticalSpeed = 0;
+        this._isGrounded = false;
+        this._updateVerticalMotion(heroPos, delta, false, 0);
+        clearNearFieldResponseState(this._contactState, 0);
+        clearArcadeFlowDebugState(this._arcadeFlowDebug);
+        this._arcadeRideActive = false;
+        this._lastGravityVector.copy(profile.gravity_v);
+        this._lastPenetrationAccel.set(0, 0, 0);
+        this._lastHoldAccel.set(0, 0, 0);
+        this._lastFieldFlowAccel.set(0, 0, 0);
+        this._lastFieldNormalAccel.set(0, 0, 0);
+        this._lastBoundaryAccel.set(0, 0, 0);
+        this._lastStickAccel.set(0, 0, 0);
+        this._lastSlopeAccel.set(0, 0, 0);
+        this._lastContactNormalAccel.set(0, 0, 0);
+        this._lastContactTangentAccel.set(0, 0, 0);
+        this._fieldInfoRuntime.phi = 0;
+        this._fieldInfoRuntime.target_phi = 0;
+        this._fieldInfoRuntime.field_d = 0;
+        this._fieldInfoRuntime.field_w = 0;
+        this._fieldInfoRuntime.flow_w = 0;
+        this._fieldInfoRuntime.normal_w = 0;
+        this._fieldInfoRuntime.boundary_w = 0;
+        this._fieldInfoRuntime.hold_acc = 0;
+        this._fieldInfoRuntime.flow_acc = 0;
+        this._fieldInfoRuntime.speed = 0;
+        this._fieldInfoRuntime.speed_w = 0;
+        this._fieldInfoRuntime.capture_w = 0;
+        this._fieldInfoRuntime.support_acc = 0;
+        this._fieldInfoRuntime.layer_acc = 0;
+        this._fieldInfoRuntime.follow_acc = 0;
+        this._fieldInfoRuntime.surface_v_y = 0;
+        this._fieldInfoRuntime.slope_acc = 0;
     }
 
     private _resolveCurrentStepGrounded(fieldSample: FieldSample, delta: number) {
@@ -1406,14 +1491,14 @@ export class HeroMotion {
     }
 
     private _planPhysicsSubsteps(
-        morphMesh: MorphMesh,
+        world: HeroWorldMotionContext,
         controlFrame: HeroMotionControlFrame,
         inputDir: Vector3,
         hasShift: boolean,
         delta: number,
     ) {
-        this._surfaceSamplingTimeScale = morphMesh.getPhysicsSamplingTimeScale(delta);
-        const surfaceFlow = this._getSurfaceSamplingVelocity(morphMesh);
+        this._surfaceSamplingTimeScale = world.getSamplingTimeScale(delta);
+        const surfaceFlow = this._getSurfaceSamplingVelocity(world);
         const environment = this._sampleEnvironmentVelocity();
         const fieldResponseK = heroUsesSpaceField(this.conf) ? 1 : 0;
         const currentRelativeSpeed = Math.hypot(
@@ -1445,9 +1530,7 @@ export class HeroMotion {
                 desired.z * targetScale + (surfaceFlow.z + environment.z) * fieldResponseK,
             );
         const relativeSpeed = Math.max(currentRelativeSpeed, targetRelativeSpeed);
-        const chunkConfig = morphMesh.worldField.chunkConfig;
-        const terrainSampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
-            / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+        const terrainSampleSpacing = world.surface.getSampleSpacing();
         const islandSampleSpacing = this._closedSolidFieldSource?.isSolidFieldActive?.() !== false
             ? this._closedSolidFieldSource?.getCollisionSampleSpacing?.()
             : undefined;
@@ -1461,8 +1544,9 @@ export class HeroMotion {
         });
     }
 
-    private _updateTerrainApproachPlan(heroPos: Vector3, morphMesh: MorphMesh) {
-        if (!heroUsesSpaceField(this.conf)) {
+    private _updateTerrainApproachPlan(heroPos: Vector3, world: HeroWorldMotionContext) {
+        const worldField = world.surface.worldField;
+        if (!this.surfaceAvailability.available || !worldField || !heroUsesSpaceField(this.conf)) {
             this._terrainApproachPlanner.reset();
             this._terrainApproachEnergyError = 0;
             return;
@@ -1500,9 +1584,7 @@ export class HeroMotion {
                 ? this._terrainApproachPlanner.state.approachK
                 : 0,
         }, this._terrainApproachForceSample);
-        const chunkConfig = morphMesh.worldField.chunkConfig;
-        const sampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
-            / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+        const sampleSpacing = world.surface.getSampleSpacing();
         this._terrainApproachRelativeVelocity
             .copy(this._appliedMoveVelocity)
             .add(this._surfaceSamplingVelocity)
@@ -1527,7 +1609,7 @@ export class HeroMotion {
             // every Glide-capable profile. This is steering, not powered lift.
             allowClimb: true,
             delta: this._terrainApproachFrameDelta,
-            sampler: morphMesh.worldField,
+            sampler: worldField,
         });
     }
 
@@ -1619,7 +1701,7 @@ export class HeroMotion {
             .addScaledVector(this._interactionState.forward, dpos.z);
         this._interactionState.heightAboveSurface = Number.isFinite(this._lastInteractionSurfaceHeight)
             ? Math.max(0, this._interactionState.position.y - this._lastInteractionSurfaceHeight)
-            : 0;
+            : Number.POSITIVE_INFINITY;
 
         return this._interactionState;
     }
@@ -2027,7 +2109,7 @@ export class HeroMotion {
     }
 
     private _isLandingBrakeZone() {
-        if (!this._landAssistActive) return false;
+        if (!this.surfaceAvailability.available || !this._landAssistActive) return false;
         const height = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
         return height <= this._getLandingBrakeHeight();
     }
@@ -2533,7 +2615,7 @@ export class HeroMotion {
 
     private _resolveFieldContact(
         heroPos: Vector3,
-        morphMesh: MorphMesh,
+        world: HeroWorldMotionContext,
         fieldSample: FieldSample,
         delta: number,
     ) {
@@ -2606,7 +2688,7 @@ export class HeroMotion {
                 heroPos.x = this._preContactPosition.x;
                 heroPos.z = this._preContactPosition.z;
                 this._contactPositionCorrection.y = 0;
-                morphMesh.applyScroll(this._contactPositionCorrection);
+                world.applyWorldScroll(this._contactPositionCorrection);
             }
         }
 
@@ -2866,7 +2948,7 @@ export class HeroMotion {
     }
 
     private _updateMovementVelocity(
-        morphMesh: MorphMesh,
+        world: HeroWorldMotionContext,
         controlFrame: HeroMotionControlFrame,
         inputDir: Vector3,
         hasShift: boolean,
@@ -2879,7 +2961,7 @@ export class HeroMotion {
         const hasPropulsiveInput = hasHorizontalInput && !reverseBrakeInput;
         this._updateCruiseRuntime(delta, !startActive && (hasPropulsiveInput || this._takeoffCruiseActive));
         const desired = this._calcDesiredMoveVelocity(controlFrame, inputDir, hasShift);
-        const surfaceFlow = this._getSurfaceFlowVelocity(morphMesh);
+        const surfaceFlow = this._getSurfaceFlowVelocity(world);
         const environment = this._sampleEnvironmentVelocity();
         if (startActive) {
             // Start speed_curve уже является временным откликом скорости, поэтому
@@ -2947,15 +3029,13 @@ export class HeroMotion {
         }
     }
 
-    private _prepareDebugTravelFrame(delta: number, morphMesh: MorphMesh) {
+    private _prepareDebugTravelFrame(delta: number, world: HeroWorldMotionContext) {
         const pendingDistance = this._debugTravelPendingDelta.length();
         const hasDelta = pendingDistance > 0.00001;
         this._debugTravelFrameActive = this._debugTravelPointerActive || hasDelta;
         if (hasDelta) {
             const simulatedDelta = Math.max(0.0001, Math.min(0.1, Number(delta) || 0));
-            const chunkConfig = morphMesh.worldField.chunkConfig;
-            const sampleSpacing = Math.max(0.0001, Number(chunkConfig.chunkSize) || 0)
-                / Math.max(1, Number(chunkConfig.chunkResolution) || 1);
+            const sampleSpacing = world.surface.getSampleSpacing();
             const stepDistance = resolveHeroDebugTravelStep({
                 pendingDistance,
                 delta: simulatedDelta,
@@ -3015,6 +3095,7 @@ export class HeroMotion {
     }
 
     private _canStartTakeoffFromForward() {
+        if (!this.surfaceAvailability.available) return false;
         if (this.conf.motion.start.enabled === false) return false;
         if (!this._canPoweredFlight() || !this._isGrounded || this._landingCommand) return false;
         if (this._flightImpulses.length > 0 || this._isStartActive()) return false;
@@ -3204,17 +3285,14 @@ export class HeroMotion {
         return t * t * (3 - 2 * t);
     }
 
-    private _getSurfaceFlowVelocity(morphMesh: MorphMesh) {
-        const speed = morphMesh.worldField?.speed ?? morphMesh.config.shaderMat.speed;
-        const x = Number(speed?.x) || 0;
-        const z = Number(speed?.y) || 0;
-        this._surfaceFlowVelocity.set(x, 0, z).multiplyScalar(this._surfaceSamplingTimeScale);
+    private _getSurfaceFlowVelocity(world: HeroWorldMotionContext) {
+        world.surface.getFlowVelocity(this._surfaceFlowVelocity);
+        this._surfaceFlowVelocity.multiplyScalar(this._surfaceSamplingTimeScale);
         return this._surfaceFlowVelocity;
     }
 
-    private _getSurfaceSamplingVelocity(morphMesh: MorphMesh) {
-        const speed = morphMesh.worldField?.speed ?? morphMesh.config.shaderMat.speed;
-        setWorldFieldSamplingVelocity(speed, this._surfaceSamplingVelocity);
+    private _getSurfaceSamplingVelocity(world: HeroWorldMotionContext) {
+        world.surface.getSamplingVelocity(this._surfaceSamplingVelocity);
         this._surfaceSamplingVelocity.y = 0;
         this._surfaceSamplingVelocity.multiplyScalar(this._surfaceSamplingTimeScale);
         return this._surfaceSamplingVelocity;
@@ -3233,9 +3311,9 @@ export class HeroMotion {
         return this._environmentVelocity;
     }
 
-    private _composeRuntimeMovement(morphMesh: MorphMesh) {
+    private _composeRuntimeMovement(world: HeroWorldMotionContext) {
         this._appliedMoveVelocity.y = 0;
-        const surfaceFlow = this._getSurfaceFlowVelocity(morphMesh);
+        const surfaceFlow = this._getSurfaceFlowVelocity(world);
         const environment = this._sampleEnvironmentVelocity();
         this._rebuildEffectiveVelocity(
             this._appliedMoveVelocity,
@@ -3325,7 +3403,7 @@ export class HeroMotion {
     }
 
     private _getSurfaceFieldProfile() {
-        const fieldEnabled = heroUsesSpaceField(this.conf);
+        const fieldEnabled = this.surfaceAvailability.available && heroUsesSpaceField(this.conf);
         const gravity = heroUsesWorldPhysics(this.conf)
             ? Math.max(0, this.conf.field.gravity)
             : 0;
@@ -3407,7 +3485,9 @@ export class HeroMotion {
             inputDir: this._animationInputDir,
             idleSpeed: this._getAnimationIdleSpeed(),
             verticalSignal: verticalPoseSignal,
-            phi: Number(this._fieldInfoRuntime.phi) || 0,
+            phi: this.surfaceAvailability.available
+                ? Number(this._fieldInfoRuntime.phi) || 0
+                : Number.POSITIVE_INFINITY,
             landHeight: this._getAnimationLandHeight(),
             flightAirTime: this._airTime,
         });
@@ -3490,6 +3570,7 @@ export class HeroMotion {
     }
 
     private _isPoseLandingYawContext() {
+        if (!this.surfaceAvailability.available) return false;
         if (this._landingCommand) return true;
         if (this._locomotionState === "brake" || this._locomotionState === "landing") return true;
         const height = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
@@ -3632,7 +3713,9 @@ export class HeroMotion {
         // Линейка посадки: шкала высоты 0..landMax*1.5, тики на границах height_range.
         const landMax = Math.max(0.001, this.conf.landing.height_range.max);
         const landScale = landMax * 1.5;
-        const phi = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
+        const phi = this.surfaceAvailability.available
+            ? Math.max(0, Number(this._fieldInfoRuntime.phi) || 0)
+            : Number.POSITIVE_INFINITY;
         gauge.land_assist_active = this._landAssistActive;
         gauge.land_marker = Math.min(1, phi / landScale);
         gauge.land_fill = Math.max(0, Math.min(1, 1 - phi / landMax));
@@ -3777,11 +3860,14 @@ export class HeroMotion {
         const maxSpeed = Math.max(0.001, this.conf.motion.cruise.max_speed);
         const appliedHorizontalSpeed = Math.max(0, this._appliedMoveVelocity.length());
         const horizontalSpeed = Math.max(0, this._effectiveMoveVelocity.length());
-        const heightAboveSurface = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
+        const heightAboveSurface = this.surfaceAvailability.available
+            ? Math.max(0, Number(this._fieldInfoRuntime.phi) || 0)
+            : Number.POSITIVE_INFINITY;
         const animationSpeed = horizontalSpeed;
         const idleSpeed = this._getAnimationIdleSpeed();
         const landHeight = this._getAnimationLandHeight();
-        const withinLandingHeight = heroUsesSpaceField(this.conf)
+        const withinLandingHeight = this.surfaceAvailability.available
+            && heroUsesSpaceField(this.conf)
             && heightAboveSurface <= landHeight;
         const verticalSignal = this._getResolvedVerticalMotionSignal();
         const reverseBrakeInput = this._isFlightReverseBrakeInput(this._animationInputDir, this._animationHasShift);
@@ -3816,29 +3902,31 @@ export class HeroMotion {
         // только forward остаётся явным намерением лететь дальше.
         const landingHoldInput = hasHorizontalInput && (!this._landingCommand || forwardHeld);
         const timeToIdleSpeed = estimateHeroTimeToIdleSpeed(this.conf, animationSpeed, idleSpeed, landingHoldInput);
-        const landingEstimate = estimateHeroTimeToLanding({
-            conf: this.conf,
-            fieldRuntime: this._fieldInfoRuntime,
-            heightAboveSurface,
-            landHeight,
-            verticalSpeed: verticalSignal,
-            verticalTakeoffSignal,
-            hasHorizontalInput: landingHoldInput,
-            horizontalSpeed: animationSpeed,
-        });
-        const timeToContact = landingEstimate.time;
+        const landingEstimate = this.surfaceAvailability.available
+            ? estimateHeroTimeToLanding({
+                conf: this.conf,
+                fieldRuntime: this._fieldInfoRuntime,
+                heightAboveSurface,
+                landHeight,
+                verticalSpeed: verticalSignal,
+                verticalTakeoffSignal,
+                hasHorizontalInput: landingHoldInput,
+                horizontalSpeed: animationSpeed,
+            })
+            : null;
+        const timeToContact = landingEstimate?.time ?? Number.POSITIVE_INFINITY;
         const timeToLanding = Math.max(timeToContact, timeToIdleSpeed);
         const predictWindow = getHeroAutoLandingPredictRange(this.conf);
         const timeInsideLandingWindow = Number.isFinite(timeToLanding)
             && timeToLanding >= predictWindow.min
             && timeToLanding <= predictWindow.max;
         const commandLandingBlocked = landingHoldInput && moving && !withinLandingHeight;
-        const landingBlocked = verticalTakeoffSignal || commandLandingBlocked || landingEstimate.blocked;
+        const landingBlocked = verticalTakeoffSignal || commandLandingBlocked || landingEstimate?.blocked !== false;
         const landingBlockReason = verticalTakeoffSignal
             ? "takeoff"
             : commandLandingBlocked
                 ? "input"
-                : landingEstimate.reason;
+                : landingEstimate?.reason ?? "surface_unavailable";
         const landingPredicted = flightActive
             && this.conf.animation.auto_landing.enabled !== false
             && !withinLandingHeight
@@ -3930,7 +4018,7 @@ export class HeroMotion {
         this._animationState.airTime = this._airTime;
         this._animationState.landingPredicted = landingPredicted;
         this._animationState.landingBlocked = landingBlocked;
-        this._animationState.landingPredictSource = landingEstimate.source;
+        this._animationState.landingPredictSource = landingEstimate?.source ?? "surface_unavailable";
         this._animationState.landingBlockReason = landingBlockReason;
         this._animationState.timeToLanding = timeToLanding;
         this._animationState.timeToIdleSpeed = timeToIdleSpeed;
@@ -3942,7 +4030,7 @@ export class HeroMotion {
         this._animationRuntime.land_height = landHeight;
         this._animationRuntime.landing_predicted = landingPredicted ? 1 : 0;
         this._animationRuntime.landing_blocked = landingBlocked ? 1 : 0;
-        this._animationRuntime.landing_source = landingEstimate.source;
+        this._animationRuntime.landing_source = landingEstimate?.source ?? "surface_unavailable";
         this._animationRuntime.landing_reason = landingBlockReason;
         this._animationRuntime.landing_window_min = predictWindow.min;
         this._animationRuntime.landing_window_max = predictWindow.max;
@@ -4014,7 +4102,7 @@ export class HeroMotion {
         self.copy(this._cameraMotionSelfPrepared);
         this._prepareCameraReactionSignal(this._cameraMotionWorldPrepared, this._cameraMotionWorld, this._getCameraWorldSignalLimit());
         world.copy(this._cameraMotionWorldPrepared);
-        const fieldEnabled = heroUsesSpaceField(this.conf);
+        const fieldEnabled = this.surfaceAvailability.available && heroUsesSpaceField(this.conf);
         this._cameraMotionState.jumpRawVelocity = Math.max(0, this._lastJumpLiftV);
         this._cameraMotionState.airLiftSignalVelocity = Math.max(0, this._getAirLiftSignalVelocity());
         // Полевые факты для камеры: сейчас источник — ArcadeFlow, при переходе

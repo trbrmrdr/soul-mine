@@ -173,11 +173,23 @@ runtime anchor к текущему input, поэтому повторное вк
 `Debug` включается также комбинацией `Camera.enable=false` и любого видимого
 camera-debug (`Camera D`, Spring/Collision D либо GPU Preview). Development
 observer получает стабильный `hero position + focus_offset` как actor anchor,
-без procedural pose и внутренних пружин Hero Camera. При движении героя он
-переносит свою position и OrbitControls target на один и тот же world-delta.
-Поэтому угол, радиус и ручная orbit сохраняются, а observer не повторяет
-колебания камеры, которую показывает со стороны. HeroCameraDebugRenderer никогда
-не пишет transform внешней scene-camera: у неё остаётся один владелец.
+без procedural pose и внутренних пружин Hero Camera. В лаборатории этим observer
+всегда является единственная BaseApp Development Camera; локальные OrbitControls,
+keyboard listeners и второй DevelopmentCameraController запрещены.
+HeroCameraDebugRenderer никогда не пишет transform внешней scene-camera: у неё
+остаётся один владелец.
+
+### Lab ownership и input
+
+- `viewCamera = development | hero` выбирает только активный ракурс.
+- `inputOwner = inspect | hero | none` независимо выбирает владельца управления.
+- Production Hero публикует `cameraOwnershipCapability`; lab coordinator вызывает
+  её вместе с Base camera handoff, а не меняет внутренние пружины напрямую.
+- Hero input имеет режимы `disabled / external / interactive`. `disabled` не
+  опрашивает router и не держит DOM input; `external` читает только общий router;
+  `interactive` использует переданный Base Keyboard и production camera input.
+- Если Keyboard не передан, Hero не создаёт fallback `document keydown/keyup`.
+  Поэтому inspect и Hero не могут одновременно захватить WASD.
 
 `FREE_ORBIT` не является выключением камеры: это только frame управления
 персонажем, независимый от camera yaw. `Debug Preview` также не является
@@ -225,6 +237,13 @@ development observer и не меняет рассчитываемую Hero Came
 
 Camera Lab не создаёт альтернативную камеру. Он только пропускает стадии одного
 pipeline и при bypass синхронизирует их state со входом.
+
+Surface collision читает `HeroWorldMotionContext.surface`, а не concrete
+MorphMesh. При `surface.available=false` collision/focus-ground runtime-ветка
+диагностически недоступна, но сохранённые `collision.enable/strategy` не меняются.
+Подключение production `MorphMeshHeroWorldAdapter` возвращает тот же solver без
+миграции config; запись `MorphMesh.tmpCameraPos` остаётся обязанностью integration
+adapter, а не Hero/HeroCamera.
 
 Базовый порядок проверки:
 

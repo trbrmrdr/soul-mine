@@ -49,6 +49,13 @@ export type SkyBoxLabProbeState = {
     };
 };
 
+export type SkyBoxLabProbeInput = {
+    moveX: number;
+    moveZ: number;
+    heightAxis: number;
+    toggleAuto: boolean;
+};
+
 export function createSkyBoxLabProbeDefaults(): SkyBoxLabProbeConfig {
     return {
         auto: false,
@@ -71,24 +78,10 @@ export function createSkyBoxLabProbeDefaults(): SkyBoxLabProbeConfig {
     };
 }
 
-const isEditableTarget = (target: EventTarget | null) => {
-    const el = target instanceof HTMLElement ? target : null;
-    if (!el) return false;
-    if (el.isContentEditable) return true;
-    if (el instanceof HTMLTextAreaElement) return true;
-    if (el instanceof HTMLSelectElement) return true;
-    if (el instanceof HTMLInputElement) {
-        const type = (el.type || "text").toLowerCase();
-        return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
-    }
-    return false;
-};
-
 export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
     readonly config: SkyBoxLabProbeConfig;
     readonly velocity = new Vector3();
 
-    private readonly _keys = new Set<string>();
     private readonly _desiredVelocity = new Vector3();
     private readonly _input = new Vector3();
     private readonly _tmpForward = new Vector3(0, 0, 1);
@@ -161,8 +154,6 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         this._skyArrow = this._createArrow(SKY_BOX_LAB_DEBUG_COLORS.skyVelocity);
         this.add(this._inputArrow, this._velocityArrow, this._skyArrow);
 
-        window.addEventListener("keydown", this._onKeyDown);
-        window.addEventListener("keyup", this._onKeyUp);
     }
 
     getSkyMotionVelocity(out: Vector3 = new Vector3()) {
@@ -231,8 +222,6 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
     }
 
     dispose() {
-        window.removeEventListener("keydown", this._onKeyDown);
-        window.removeEventListener("keyup", this._onKeyUp);
         this._body.geometry.dispose();
         (this._body.material as MeshBasicMaterial).dispose();
         this._heightLineGeometry.dispose();
@@ -243,9 +232,15 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         this.removeFromParent();
     }
 
-    update(delta: number, elapsed: number, camera: Camera, morphMesh: MorphMesh | null) {
+    update(
+        delta: number,
+        elapsed: number,
+        camera: Camera,
+        morphMesh: MorphMesh | null,
+        input: SkyBoxLabProbeInput | null = null,
+    ) {
         const dt = Math.min(Math.max(delta, 0), 0.1);
-        this._readInput(elapsed, dt);
+        this._readInput(elapsed, dt, input);
         this._resolveCameraFrame(camera);
 
         this._desiredVelocity.set(0, 0, 0);
@@ -403,22 +398,23 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         this.debug.sky_speed = this._skyVelocity.length();
     }
 
-    private _readInput(elapsed: number, delta: number) {
+    private _readInput(elapsed: number, delta: number, input: SkyBoxLabProbeInput | null) {
         this._input.set(0, 0, 0);
+
+        if (input?.toggleAuto) {
+            this.config.auto = !this.config.auto;
+        }
 
         if (this.config.auto) {
             this._input.z += 1;
             this._input.x += Math.sin(elapsed * this.config.autoTurnSpeed) * this.config.autoStrafe;
         }
 
-        if (this._keys.has("KeyW") || this._keys.has("ArrowUp")) this._input.z += 1;
-        if (this._keys.has("KeyS") || this._keys.has("ArrowDown")) this._input.z -= 1;
-        if (this._keys.has("KeyD") || this._keys.has("ArrowRight")) this._input.x += 1;
-        if (this._keys.has("KeyA") || this._keys.has("ArrowLeft")) this._input.x -= 1;
+        this._input.x += MathUtils.clamp(Number(input?.moveX) || 0, -1, 1);
+        this._input.z += MathUtils.clamp(Number(input?.moveZ) || 0, -1, 1);
 
         const heightStep = Math.max(0, this.config.verticalSpeed) * delta;
-        if (this._keys.has("KeyE")) this.config.height += heightStep;
-        if (this._keys.has("KeyQ")) this.config.height -= heightStep;
+        this.config.height += MathUtils.clamp(Number(input?.heightAxis) || 0, -1, 1) * heightStep;
         this.config.height = MathUtils.clamp(this.config.height, 0, 8);
     }
 
@@ -438,17 +434,4 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         }
     }
 
-    private _onKeyDown = (event: KeyboardEvent) => {
-        if (isEditableTarget(event.target)) return;
-        if (event.code === "Space" && !event.repeat) {
-            event.preventDefault();
-            this.config.auto = !this.config.auto;
-            return;
-        }
-        this._keys.add(event.code);
-    };
-
-    private _onKeyUp = (event: KeyboardEvent) => {
-        this._keys.delete(event.code);
-    };
 }

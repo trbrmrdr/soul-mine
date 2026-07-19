@@ -15,7 +15,7 @@ import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../he
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade, addTweakpaneFolderLink, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -75,16 +75,28 @@ import {
 	GRASS_CAMERA_TILES_DEBUG_COLORS,
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
+	GRASS_CHUNK_INTERACTION_ATLAS_INFO,
+	GRASS_CHUNK_LAYOUT_MODE_INFO,
+	GRASS_CHUNK_LEGACY_INFO,
+	GRASS_CHUNK_LOD_TRANSITION_INFO,
+	GRASS_CHUNK_POPULATION_INFO,
+	GRASS_CHUNK_STREAM_INFO,
+	GRASS_BLADE_RENDERER_INFO,
+	GRASS_DISTRIBUTION_INFO,
 	GRASS_ISLAND_SURFACE_INFO,
 	GRASS_ISLAND_SURFACE_MONITORS,
 	GRASS_DENSITY_MAP_INFO,
 	GRASS_GROUND_MASK_INFO,
+	GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND,
 	GRASS_ROOT_INFO,
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
+	GRASS_WIND_ADVANCED_INFO,
 	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INFO,
+	GRASS_WIND_LOCAL_INFO,
 	GRASS_WIND_MONITORS,
+	GRASS_WIND_RESPONSE_INFO,
 } from "./GrassGuiMeta";
 import {
 	registerSunFlyQuickControlTarget,
@@ -435,6 +447,7 @@ export default class Grass extends Group {
 
 	static guiFolder: FolderApi | null = null
 	private _surfaceLayoutGuiFolder: FolderApi | null = null;
+	private _localChunkLayoutGuiFolder: FolderApi | null = null;
 	private _chunkLayerControl: ChunkLayerControl | null = null;
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
@@ -792,7 +805,12 @@ export default class Grass extends Group {
 		return this._surfaceLayoutGuiFolder;
 	}
 
+	get localChunkLayoutGuiFolder() {
+		return this._localChunkLayoutGuiFolder;
+	}
+
 	addDistributionGui(folder: FolderApi) {
+		addConfigDescriptionList({ folder, expanded: false, items: GRASS_DISTRIBUTION_INFO });
 		const densityFolder = folder.addFolder({ title: "Density Map", expanded: false });
 		addConfigDescriptionList({ folder: densityFolder, expanded: false, items: GRASS_DENSITY_MAP_INFO });
 		addConfigResetButton({
@@ -889,8 +907,8 @@ export default class Grass extends Group {
 			tabTitle: "Grass",
 			accent: GRASS_GUI.accent,
 			distributionSource: "Density Map × Ground Height Mask",
-			enabled: {
-				id: "enabled", label: "Grass Layer (Слой травы)",
+				enabled: {
+					id: "enabled", label: "Grass Layer",
 				model: tree as unknown as Record<string, any>, key: "enabled", kind: "boolean",
 				onChange: () => this.applyChunkGuiConfig(), quick: true,
 			},
@@ -906,7 +924,7 @@ export default class Grass extends Group {
 				onChange: () => this.saveConfig(),
 				heightOffset: {
 					id: "debug_height_offset",
-					label: "Trace Height Offset, world (Смещение высоты)",
+						label: "Trace Height Offset, world",
 					model: tiles.debug as unknown as Record<string, any>,
 					key: "height_offset",
 					min: -20,
@@ -942,38 +960,82 @@ export default class Grass extends Group {
 				onReset: () => this.applyChunkGuiConfig(),
 				tooltip: "Reset Grass chunk layout (Сбросить чанки травы)",
 			},
-			bands: [
-				{ band: "near", title: "Near (Ближняя)", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("near") },
-				{ band: "mid", title: "Mid (Средняя)", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("mid") },
-				{ band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("far") },
+				bands: [
+					{ band: "near", title: "Near", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("near") },
+					{ band: "mid", title: "Mid", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("mid") },
+					{ band: "far", title: "Far", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("far") },
 			],
 			sections: [
 				{
 					id: "interaction_storage",
-					title: "Interaction Atlas (Карта следа)",
+					title: "Interaction Atlas",
+					info: GRASS_CHUNK_INTERACTION_ATLAS_INFO,
+					reset: {
+						target: interaction as unknown as Record<string, any>,
+						getDefaults: () => {
+							const defaults = createGrassConfigDefaults().tree.interaction;
+							return {
+								atlas_update_mode: defaults.atlas_update_mode,
+								ch_size: defaults.ch_size,
+								resolution: defaults.resolution,
+							};
+						},
+						onReset: interactionStorage,
+						tooltip: "Reset Interaction Atlas",
+					},
 					fields: [
-						{ id: "interaction_atlas_mode", label: "Dirty Chunks (Оптимизация)", model: atlasOptimizationUi as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: interactionStorage },
-						{ id: "interaction_window", label: "Trail Window, ch (Окно)", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
-						{ id: "interaction_resolution", label: "Atlas Resolution (Разрешение)", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
+						{ id: "interaction_atlas_mode", label: "Dirty Chunks", model: atlasOptimizationUi as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: interactionStorage },
+						{ id: "interaction_window", label: "Trail Window, ch", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
+						{ id: "interaction_resolution", label: "Atlas Resolution", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
 					],
 				},
 				{
-					id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
-						{ id: "experimental", label: "N / M / F Layout (Три зоны)", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
-						{ id: "camera_tiles", label: "Camera Tiles (Тайлы камеры)", model: tiles as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig() },
-						{ id: "organic_roots", label: "Organic Roots (Органические корни)", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
+					id: "mode", title: "Layout Mode",
+					info: GRASS_CHUNK_LAYOUT_MODE_INFO,
+					reset: {
+						target: tiles as unknown as Record<string, any>,
+						getDefaults: () => {
+							const defaults = createGrassConfigDefaults().tree.camera_tiles;
+							return {
+								experimental_enabled: defaults.experimental_enabled,
+								enabled: defaults.enabled,
+								organic_roots_enabled: defaults.organic_roots_enabled,
+							};
+						},
+						onReset: () => this.applyChunkGuiConfig(),
+						tooltip: "Reset Grass layout mode",
+					},
+					fields: [
+						{ id: "experimental", label: "N / M / F Layout", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
+						{ id: "camera_tiles", label: "Camera Tiles", model: tiles as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig() },
+						{ id: "organic_roots", label: "Organic Roots", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
 					],
 				},
 					{
-						id: "population", title: "Population (Количество)", fields: [
-						{ id: "near_per_chunk", label: "Near / Chunk (Ближняя)", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "mid_per_chunk", label: "Mid / Chunk (Средняя)", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "far_per_chunk", label: "Far / Chunk (Дальняя)", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
+						id: "population", title: "Population",
+						info: GRASS_CHUNK_POPULATION_INFO,
+						reset: {
+							target: tiles as unknown as Record<string, any>,
+							getDefaults: () => {
+								const defaults = createGrassConfigDefaults().tree.camera_tiles;
+								return {
+									near_per_chunk: defaults.near_per_chunk,
+									mid_per_chunk: defaults.mid_per_chunk,
+									far_per_chunk: defaults.far_per_chunk,
+								};
+							},
+							onReset: () => this.applyChunkGuiConfig(),
+							tooltip: "Reset Grass population",
+						},
+						fields: [
+						{ id: "near_per_chunk", label: "Near / Chunk", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "mid_per_chunk", label: "Mid / Chunk", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "far_per_chunk", label: "Far / Chunk", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
 						],
 					},
 					{
 						id: "island_surface",
-						title: "Grass on Islands (Трава на островах)",
+						title: "Grass on Islands",
 						info: GRASS_ISLAND_SURFACE_INFO,
 						monitors: {
 							model: this._cameraTileMonitor,
@@ -989,33 +1051,63 @@ export default class Grass extends Group {
 							tooltip: "Reset Grass on Islands",
 						},
 						fields: [
-							{ id: "island_grass_enabled", label: "Enabled (Включено)", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
-							{ id: "island_use_density_map", label: "Grass Density Map (Карта плотности)", model: islandSurface as unknown as Record<string, any>, key: "use_density_map", kind: "boolean", onChange: islandSurfaceStorage },
-							{ id: "island_interaction_enabled", label: "Direct Contact (Контакт)", model: islandSurface as unknown as Record<string, any>, key: "interaction_enabled", kind: "boolean", onChange: islandSurfaceStorage },
-							{ id: "island_density_scale", label: "Density Scale (Плотность)", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
-							{ id: "island_edge_inset", label: "Edge Inset (Отступ от края)", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
-							{ id: "island_max_instances", label: "Max Instances (Лимит)", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_grass_enabled", label: "Enabled", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_use_density_map", label: "Grass Density Map", model: islandSurface as unknown as Record<string, any>, key: "use_density_map", kind: "boolean", onChange: islandSurfaceStorage },
+							{ id: "island_interaction_enabled", label: "Direct Contact", model: islandSurface as unknown as Record<string, any>, key: "interaction_enabled", kind: "boolean", onChange: islandSurfaceStorage },
+							{ id: "island_density_scale", label: "Density Scale", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
+							{ id: "island_edge_inset", label: "Edge Inset", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
+							{ id: "island_max_instances", label: "Max Instances", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
 						],
 					},
 				{
-					id: "stream_transition", title: "Streaming Edge (Внешний край)", fields: [
-						{ id: "stream_mode", label: "Driver (Источник)", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { "Time (Время)": "time", "Depth (Глубина)": "depth", "Hybrid (Вместе)": "hybrid" }, onChange: material, quick: true },
-						{ id: "stream_time", label: "Time, s (Время)", model: tiles.stream_fade as unknown as Record<string, any>, key: "time", min: 0, max: 10, step: 0.01, onChange: material, quick: true },
-						{ id: "stream_depth", label: "Depth, ch (Глубина)", model: tiles.stream_fade as unknown as Record<string, any>, key: "depth_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
+					id: "stream_transition", title: "Streaming Edge",
+					info: GRASS_CHUNK_STREAM_INFO,
+					reset: {
+						target: tiles.stream_fade as unknown as Record<string, any>,
+						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.stream_fade }),
+						onReset: () => this.applyChunkGuiConfig(),
+						tooltip: "Reset Grass streaming edge",
+					},
+					fields: [
+						{ id: "stream_mode", label: "Driver", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { Time: "time", Depth: "depth", Hybrid: "hybrid" }, onChange: material, quick: true },
+						{ id: "stream_time", label: "Time, s", model: tiles.stream_fade as unknown as Record<string, any>, key: "time", min: 0, max: 10, step: 0.01, onChange: material, quick: true },
+						{ id: "stream_depth", label: "Depth, ch", model: tiles.stream_fade as unknown as Record<string, any>, key: "depth_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
 					], curves: [
 						{ id: "stream_curve", model: tiles.stream_fade as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
 					],
 				},
 				{
-					id: "lod_transition", title: "LOD Density Transition (Плотность)", fields: [
-						{ id: "transition_blend", label: "Blend, ch (Ширина)", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
+					id: "lod_transition", title: "LOD Density Transition",
+					info: GRASS_CHUNK_LOD_TRANSITION_INFO,
+					reset: {
+						target: tiles as unknown as Record<string, any>,
+						getDefaults: () => {
+							const defaults = createGrassConfigDefaults().tree.camera_tiles;
+							return {
+								transition_blend_ch: defaults.transition_blend_ch,
+								lod_transition: { ...defaults.lod_transition },
+							};
+						},
+						onReset: () => this.applyChunkGuiConfig(),
+						tooltip: "Reset Grass LOD transition",
+					},
+					fields: [
+						{ id: "transition_blend", label: "Blend, ch", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
 					], curves: [
 						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
 					],
 				},
 				{
-					id: "legacy_transition", title: "Legacy Edge (Старый край)", advanced: true, fields: [
-						{ id: "border_blend", label: "Legacy Blend (Смешивание)", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
+					id: "legacy_transition", title: "Legacy Edge", advanced: true,
+					info: GRASS_CHUNK_LEGACY_INFO,
+					reset: {
+						target: tree as unknown as Record<string, any>,
+						getDefaults: () => ({ border_blend: createGrassConfigDefaults().tree.border_blend }),
+						onReset: () => this.applyChunkGuiConfig(),
+						tooltip: "Reset legacy Grass edge",
+					},
+					fields: [
+						{ id: "border_blend", label: "Legacy Blend", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
 					],
 				},
 			],
@@ -1025,6 +1117,7 @@ export default class Grass extends Group {
 
 	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false) {
 		this._surfaceLayoutGuiFolder = folder;
+		if (registerLocalQuickTarget) this._localChunkLayoutGuiFolder = folder;
 		decorateGrassRenderLayoutFolder(folder);
 		const control = this.getChunkLayerControl();
 		control.mount(folder);
@@ -1072,7 +1165,7 @@ export default class Grass extends Group {
 			sourceBinding: grassEnabledBinding,
 		});
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
-		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout (Чанковая раскладка)", expanded: false });
+		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout", expanded: false });
 		this.addChunkLayoutGui(chunkLayoutFolder, true);
 		const distributionFolder = gui.addFolder({
 			title: "Distribution",
@@ -1084,6 +1177,7 @@ export default class Grass extends Group {
 			title: GRASS_GUI.bladeRenderFolder,
 			expanded: false
 		});
+		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: GRASS_BLADE_RENDERER_INFO });
 		let syncBladeRenderMode = () => {};
 		addConfigResetButton({
 			folder: bladeRenderFolder,
@@ -1106,7 +1200,24 @@ export default class Grass extends Group {
 				syncBladeRenderMode();
 			},
 		});
-		addLabeledSectionBlade({ folder: bladeRenderFolder, title: "Geometry", accent: GRASS_GUI.accent });
+		addConfigSectionBlade({
+			folder: bladeRenderFolder,
+			title: "Geometry",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_SHAPE_INFO },
+			reset: {
+				target: this.config.tree as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = createGrassConfigDefaults().tree;
+					return { w: defaults.w, h: defaults.h };
+				},
+				tooltip: "Reset Grass blade geometry",
+				onReset: () => {
+					this.changeSizeWeed();
+					this.saveConfig();
+				},
+			},
+		});
 		const bladeWidthInput = bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 			this.changeSizeWeed();
@@ -1117,7 +1228,33 @@ export default class Grass extends Group {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
-		addLabeledSectionBlade({ folder: bladeRenderFolder, title: "Base Style", accent: GRASS_GUI.accent });
+		const baseStyleFolder = bladeRenderFolder.addFolder({
+			title: "Base Style",
+			expanded: false,
+		});
+		addConfigDescriptionList({
+			folder: baseStyleFolder,
+			expanded: false,
+			items: [...GRASS_APPEARANCE_INFO, ...GRASS_OUTLINE_INFO],
+		});
+		addConfigResetButton({
+			folder: baseStyleFolder,
+			target: this.config.tree as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree;
+				return {
+					fill: defaults.fill,
+					color_b: defaults.color_b,
+					color_t: defaults.color_t,
+					outline: { ...defaults.outline },
+				};
+			},
+			tooltip: "Reset Grass blade style",
+			onReset: () => {
+				this.saveConfig();
+				syncBladeRenderMode();
+			},
+		});
 		const readBladeBaseStyle = () => this.config.tree.outline.enabled
 			? "outline"
 			: this.config.tree.fill ? "gradient" : "texture";
@@ -1132,7 +1269,7 @@ export default class Grass extends Group {
 				if (!outline) thisGrass.config.tree.fill = type === "gradient";
 			},
 		};
-		const baseStyleInput = bladeRenderFolder.addInput(bladeBaseStyle, 'type', {
+		const baseStyleInput = baseStyleFolder.addInput(bladeBaseStyle, 'type', {
 			label: 'type',
 			options: {
 				Texture: "texture",
@@ -1143,19 +1280,14 @@ export default class Grass extends Group {
 			this.saveConfig();
 			syncBladeRenderMode();
 		});
-		const bottomColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
-		const topColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
-		const outlineWidthInput = bladeRenderFolder.addInput(this.config.tree.outline, 'width', { label: 'outline_w', min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
+		const bottomColorInput = baseStyleFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
+		const topColorInput = baseStyleFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		const outlineWidthInput = baseStyleFolder.addInput(this.config.tree.outline, 'width', { label: 'outline_w', min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
 			this.saveConfig();
 		});
-		const outlineColorInput = bladeRenderFolder.addInput(this.config.tree.outline, 'color', { label: 'outline' }).on('change', () => { this.saveConfig(); });
-		const outlineGlowInput = bladeRenderFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: [
-			...GRASS_SHAPE_INFO,
-			...GRASS_APPEARANCE_INFO,
-			...GRASS_OUTLINE_INFO,
-		] });
+		const outlineColorInput = baseStyleFolder.addInput(this.config.tree.outline, 'color', { label: 'outline' }).on('change', () => { this.saveConfig(); });
+		const outlineGlowInput = baseStyleFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
 		syncBladeRenderMode = () => {
 			const type = readBladeBaseStyle();
 			baseStyleInput.refresh();
@@ -1168,19 +1300,20 @@ export default class Grass extends Group {
 			outlineGlowInput.hidden = !outline;
 		};
 		syncBladeRenderMode();
-		const bladeAncestors = [gui, bladeRenderFolder];
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth, bladeAncestors, bladeWidthInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight, bladeAncestors, bladeHeightInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeAncestors, baseStyleInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor, bladeAncestors, bottomColorInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeAncestors, topColorInput);
+		const bladeGeometryAncestors = [gui, bladeRenderFolder];
+		const bladeStyleAncestors = [gui, bladeRenderFolder, baseStyleFolder];
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth, bladeGeometryAncestors, bladeWidthInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight, bladeGeometryAncestors, bladeHeightInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeStyleAncestors, baseStyleInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor, bladeStyleAncestors, bottomColorInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeStyleAncestors, topColorInput);
 
 		const renderModesFolder = gui.addFolder({
 			title: "Color Effects",
 			expanded: false
 		});
 		addConfigDescriptionList({ folder: renderModesFolder, expanded: false, items: GRASS_RENDER_MODES_INFO });
-		const outlineAncestors = [gui, bladeRenderFolder];
+		const outlineAncestors = bladeStyleAncestors;
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, baseStyleInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
@@ -1283,14 +1416,6 @@ export default class Grass extends Group {
 			title: "Interaction",
 			expanded: false
 		});
-		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
-		const interactionShapeFolder = interactionFolder.addFolder({ title: "Contact Footprint", expanded: false });
-		const interactionActorFolder = interactionFolder.addFolder({ title: "Bound iter", expanded: false });
-		this._interactionActorGuiFolder = interactionActorFolder;
-		this._interactionActorGuiAncestors = [gui, interactionFolder];
-		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
-		const interactionPulseFolder = renderModesFolder.addFolder({ title: "Pressure Pulse", expanded: false });
-		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const trail = this.config.tree.interaction;
 		const trailPulse = trail.pulse;
 		const trailPulseIsland = trailPulse.island;
@@ -1319,6 +1444,14 @@ export default class Grass extends Group {
 			sourceBinding: interactionEnabledInput,
 		});
 		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
+		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
+		const interactionShapeFolder = interactionFolder.addFolder({ title: "Contact Footprint", expanded: false });
+		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Bounds & Response", expanded: false });
+		this._interactionActorGuiFolder = interactionActorFolder;
+		this._interactionActorGuiAncestors = [gui, interactionFolder];
+		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
+		const interactionPulseFolder = renderModesFolder.addFolder({ title: "Pressure Pulse", expanded: false });
+		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const atlasOptimizationUi = {
 			get enabled() {
 				return trail.atlas_update_mode === "dirty_chunks";
@@ -1658,6 +1791,7 @@ export default class Grass extends Group {
 			key: "enabled",
 			title: "D",
 			tooltip: "Interaction 3D preview plane and height meter",
+			legend: GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND,
 			onChange: saveTrail,
 		});
 		interactionDebugFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
@@ -1728,26 +1862,71 @@ export default class Grass extends Group {
 			tooltip: "Подключает Grass к локальному или общему источнику ветра",
 			sourceBinding: windEnabledInput,
 		});
-		addLabeledSectionBlade({ folder: windFolder, title: "Local Source", accent: GRASS_GUI.accent });
+		addConfigSectionBlade({
+			folder: windFolder,
+			title: "Local Source",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_WIND_LOCAL_INFO },
+			reset: {
+				target: wind as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = createGrassConfigDefaults().tree.wind;
+					return {
+						local_direction_deg: defaults.local_direction_deg,
+						local_speed: defaults.local_speed,
+					};
+				},
+				tooltip: "Reset local Grass wind source",
+				onReset: saveWind,
+			},
+		});
 		const windDirectionInput = windFolder.addInput(wind, 'local_direction_deg', { min: 0, max: 360, step: 0.1 }).on('change', saveWind);
 		const windSpeedInput = windFolder.addInput(wind, 'local_speed', { min: 0, max: 20, step: 0.01 }).on('change', saveWind);
-		addLabeledSectionBlade({ folder: windFolder, title: "Motion Response", accent: GRASS_GUI.accent });
-		const windBendInput = windFolder.addInput(wind, 'bend_gain', { label: 'bend, rad', min: 0, max: Math.PI / 3, step: 0.001 }).on('change', saveWind);
-		const windVariationInput = windFolder.addInput(wind, 'variation', { label: 'variation', min: 0, max: 1, step: 0.001 }).on('change', saveWind);
-		const windWaveInput = windFolder.addInput(wind, 'wave_scale', { label: 'wave, window', min: 0.02, max: 4, step: 0.001 }).on('change', saveWind);
-		const windSmoothingInput = windFolder.addInput(wind, 'smoothing_time', { label: 'response, s', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
-		addLabeledSectionBlade({ folder: windFolder, title: "Advanced", accent: GRASS_GUI.accent });
+		const windResponseFolder = windFolder.addFolder({ title: "Motion Response", expanded: false });
+		addConfigDescriptionList({ folder: windResponseFolder, expanded: false, items: GRASS_WIND_RESPONSE_INFO });
+		addConfigResetButton({
+			folder: windResponseFolder,
+			target: wind as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.wind;
+				return {
+					bend_gain: defaults.bend_gain,
+					variation: defaults.variation,
+					wave_scale: defaults.wave_scale,
+					smoothing_time: defaults.smoothing_time,
+				};
+			},
+			tooltip: "Reset Grass wind response",
+			onReset: saveWind,
+		});
+		const windBendInput = windResponseFolder.addInput(wind, 'bend_gain', { label: 'bend, rad', min: 0, max: Math.PI / 3, step: 0.001 }).on('change', saveWind);
+		const windVariationInput = windResponseFolder.addInput(wind, 'variation', { label: 'variation', min: 0, max: 1, step: 0.001 }).on('change', saveWind);
+		const windWaveInput = windResponseFolder.addInput(wind, 'wave_scale', { label: 'wave, window', min: 0.02, max: 4, step: 0.001 }).on('change', saveWind);
+		const windSmoothingInput = windResponseFolder.addInput(wind, 'smoothing_time', { label: 'response, s', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
+		addConfigSectionBlade({
+			folder: windFolder,
+			title: "Advanced",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_WIND_ADVANCED_INFO },
+			reset: {
+				target: wind as unknown as Record<string, any>,
+				getDefaults: () => ({ phase_scale: createGrassConfigDefaults().tree.wind.phase_scale }),
+				tooltip: "Reset advanced Grass wind",
+				onReset: saveWind,
+			},
+		});
 		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { label: 'phase', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
 		const windAncestors = [gui, windFolder];
+		const windResponseAncestors = [gui, windFolder, windResponseFolder];
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindRoot, windAncestors, windFolder);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalDirection, windAncestors, windDirectionInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, windAncestors, windBendInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindVariation, windAncestors, windVariationInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindWaveScale, windAncestors, windWaveInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindSmoothingTime, windAncestors, windSmoothingInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, windResponseAncestors, windBendInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindVariation, windResponseAncestors, windVariationInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindWaveScale, windResponseAncestors, windWaveInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindSmoothingTime, windResponseAncestors, windSmoothingInput);
 
 		return gui;
 	}

@@ -158,6 +158,10 @@ export function initChunkControlPanel({
     }
 
     if (grass) {
+        const localGrassLayout = grass.localChunkLayoutGuiFolder;
+        if (grassFolder && localGrassLayout) {
+            decorateTweakpaneFolder(grassFolder, CHUNK_GUI_COLORS.grass);
+        }
         const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
         grass.addChunkLayoutGui(layout);
         const grassControl = grass.getChunkLayerControl();
@@ -196,10 +200,12 @@ export function initChunkControlPanel({
             chunksRoot: folder,
             page: grassPage,
             layout,
-            objectFolder: grassFolder,
-            objectAncestors: grassAncestors,
+            objectFolder: localGrassLayout ?? grassFolder,
+            objectAncestors: localGrassLayout && grassFolder
+                ? [...grassAncestors, grassFolder]
+                : grassAncestors,
             accent: CHUNK_GUI_COLORS.grass,
-            objectTitle: "Grass",
+            objectTitle: "Grass Chunk Layout",
         });
     }
 

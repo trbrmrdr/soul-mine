@@ -5,6 +5,8 @@ export const HERO_MAP_ACTOR_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 /**
  * Дешёвая read-only проекция Hero для World Map. Карта не владеет моделью,
  * физикой или input и по умолчанию рисует bounds-блок и направления.
+ * `active` описывает логический actor и не зависит от representation mode:
+ * proxy скрывает production-модель, но не выключает этот snapshot.
  */
 export type HeroMapActorSnapshot = {
     readonly schemaVersion: typeof HERO_MAP_ACTOR_SNAPSHOT_SCHEMA_VERSION;

@@ -1,4 +1,6 @@
 import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { GRASS_DENSITY_QUALITY_OPTIONS } from "./GrassDensityMap";
+import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 
 export const GRASS_CAMERA_TILES_DEBUG_COLORS = {
     near: "#35d05b",
@@ -107,22 +109,72 @@ export const GRASS_GUI = {
     transitionBlend: "transition blend, ch",
 } as const;
 
+/**
+ * Единственный UI-descriptor компактной Grass-проекции Quick Controls.
+ * Quick не придумывает собственные labels/ranges; production GUI использует
+ * те же канонические limits из Grass config.
+ */
+export const GRASS_QUICK_FIELDS = {
+    islandSurfaceEnabled: { label: "Grass on Islands" },
+    distribution: {
+        label: "Distribution",
+        options: [[false, "All"], [true, "Density"]] as const,
+    },
+    groundMask: {
+        label: "Ground mask",
+        options: [["off", "Off"], ["replace", "Height"], ["multiply", "Height×Density"]] as const,
+    },
+    densityQuality: {
+        label: "Quality",
+        options: Object.entries(GRASS_DENSITY_QUALITY_OPTIONS)
+            .map(([label, value]) => [value, label] as const),
+    },
+    effects: { label: "Effects" },
+    windEnabled: { label: "Grass Wind" },
+    pressurePulseEnabled: { label: "Pressure Pulse" },
+    islandInfluenceEnabled: { label: "Island Influence" },
+    windGlowEnabled: { label: "Wind Glow" },
+    windLocalSpeed: { label: "Local speed", min: 0, max: 20, step: 0.01 },
+    windBendGain: { label: "Bend, rad", min: 0, max: Math.PI / 3, step: 0.001 },
+    pressurePulseMix: { label: "Pressure mix", ...GRASS_TRAIL_LIMITS.pulseMix },
+    islandInfluenceRadius: { label: "Island radius", ...GRASS_TRAIL_LIMITS.islandRadius },
+    islandInfluenceSpeed: { label: "Island speed", ...GRASS_TRAIL_LIMITS.islandSpeed },
+    islandInfluenceMix: { label: "Island mix", ...GRASS_TRAIL_LIMITS.islandMix },
+} as const;
+
 export const GRASS_ROOT_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", desc: "Включает или скрывает весь слой травы." },
+    { name: "enabled", desc: "Включает весь Grass runtime: наземные и островные instance layers, interaction и художественные реакции. При выключении настройки сохраняются для следующего включения." },
+    { name: "Distribution", fieldHelp: false, desc: "Определяет, где разрешены canonical roots: собственная Density Map может дополнительно пересекаться с общей Height Alpha поверхности." },
+    { name: "Chunk Layout", fieldHelp: false, desc: "Управляет одним Grass-owned окном Near/Mid/Far, плотностью на чанк, frustum visibility и мягким streaming/LOD переходом." },
+    { name: "Blade Renderer", fieldHelp: false, desc: "Настраивает геометрию одной травинки и её базовый Texture, Gradient или Outline вид без изменения распределения roots." },
+    { name: "Interaction / Wind", fieldHelp: false, desc: "Interaction хранит bounded след контакта, Grass Wind читает локальный или общий World Wind. Оба слоя используют уже размещённые roots и не создают второй мир." },
+    { name: "performance", fieldHelp: false, desc: "Главная стоимость GPU — submitted instances × сегменты Near/Mid/Far. CPU и память зависят от candidate roots, Density compaction, interaction atlas и временных streaming records." },
+];
+
+export const GRASS_DISTRIBUTION_INFO: ConfigDescriptionItem[] = [
+    { name: "Density Map", fieldHelp: false, desc: "Grass-owned бесшовная карта сначала прореживает candidate roots внутри активного chunk-window." },
+    { name: "Ground Height Mask", fieldHelp: false, desc: "Опционально заменяет или пересекает Density Map с общей Height Alpha MorphMesh/WorldField. Отображение MorphMesh на эту маску не влияет." },
+    { name: "data flow", fieldHelp: false, desc: "Обе маски работают до GPU allocation. Debug-карты только показывают production-данные и не создают второй config или вторую density texture." },
+];
+
+export const GRASS_BLADE_RENDERER_INFO: ConfigDescriptionItem[] = [
+    { name: "render path", fieldHelp: false, desc: "Настройки одной инстансированной травинки. Geometry меняет её размер, Base Style выбирает один базовый material path; распределение и chunk identity остаются прежними." },
 ];
 
 export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
-    { name: "w / h", desc: "Ширина и базовая высота одной травинки до шейдерных изгибов." },
+    { name: "blade_w", desc: "Ширина одной травинки до шейдерных изгибов." },
+    { name: "blade_h", desc: "Базовая высота одной травинки до ветра, контакта и LOD-переходов." },
 ];
 
 export const GRASS_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     { name: "type", desc: "Явно выбирает один базовый вид: Texture, Gradient Fill или Outline. Неактивные настройки скрываются, но их значения сохраняются." },
-    { name: "bottom / top", desc: "Нижний и верхний цвета градиентной заливки травы." },
+    { name: "bottom", desc: "Нижний цвет градиентной заливки травы." },
+    { name: "top", desc: "Верхний цвет градиентной заливки травы." },
 ];
 
 export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
     { name: "outline_w", desc: "Толщина линии окантовки по alpha-маске травинки." },
-    { name: "color", desc: "Основной цвет контура." },
+    { name: "outline", desc: "Основной цвет контура." },
     { name: "glow", desc: "Цвет свечения вдоль контура. Используется поверх обычного цвета окантовки." },
 ];
 
@@ -408,15 +460,64 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
 
 export const GRASS_WIND_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает художественный wind-adapter травы. Consumer mode в World Wind выбирает источник, а этот флаг разрешает или полностью останавливает изгиб и Wind Glow." },
-    { name: "local_direction_deg", label: "Локальное направление", desc: "Направление Local-входа в градусах: 0 идёт по +X, 90 — по +Z. Активный Morph Environment / Surface Legacy Wind может заменить его только в Local/Blend." },
-    { name: "local_speed", label: "Локальная скорость", desc: "Физическая скорость Local-входа в world units/sec. В World она не участвует; в Blend передаётся World Wind как локальная ветка." },
-    { name: "bend", label: "Изгиб", desc: "Базовый угол отклонения в радианах. Итоговый угол жёстко ограничен 60°, поэтому сильный World Wind больше не переворачивает травинку." },
-    { name: "variation", label: "Неравномерность", desc: "0 даёт одинаковый изгиб всему фронту, 1 полностью использует локальную simplex-вариацию. Это безопасная замена технического noise_bias." },
-    { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
-    { name: "response", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
-    { name: "phase", label: "Фаза", desc: "Дополнительный художественный множитель скорости shader-фазы. Он не меняет физическую скорость World Wind." },
     { name: "source contract", fieldHelp: false, desc: "Local сохраняет старый художественный Morph/Grass путь; World использует только resolved World Wind и bend_gain; Blend плавно соединяет оба пути по consumer mix." },
     { name: "world lock", fieldHelp: false, desc: "Процедурная волна всегда использует тот же WorldField shift, что и корни. Удалённый flow_follow больше не может скользить относительно травы." },
+];
+
+export const GRASS_WIND_LOCAL_INFO: ConfigDescriptionItem[] = [
+    { name: "local_direction_deg", label: "Локальное направление", desc: "Направление Local-входа в градусах: 0 идёт по +X, 90 — по +Z. Активный Morph Environment / Surface Legacy Wind может заменить его только в Local/Blend." },
+    { name: "local_speed", label: "Локальная скорость", desc: "Физическая скорость Local-входа в world units/sec. В World она не участвует; в Blend передаётся World Wind как локальная ветка." },
+];
+
+export const GRASS_WIND_RESPONSE_INFO: ConfigDescriptionItem[] = [
+    { name: "bend, rad", label: "Изгиб", desc: "Базовый угол отклонения в радианах. Итоговый угол жёстко ограничен 60°, поэтому сильный World Wind больше не переворачивает травинку." },
+    { name: "variation", label: "Неравномерность", desc: "0 даёт одинаковый изгиб всему фронту, 1 полностью использует локальную simplex-вариацию. Это безопасная замена технического noise_bias." },
+    { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
+    { name: "response, s", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
+];
+
+export const GRASS_WIND_ADVANCED_INFO: ConfigDescriptionItem[] = [
+    { name: "phase", label: "Фаза", desc: "Дополнительный художественный множитель скорости shader-фазы. Он не меняет физическую скорость World Wind." },
+];
+
+export const GRASS_CHUNK_INTERACTION_ATLAS_INFO: ConfigDescriptionItem[] = [
+    { name: "Dirty Chunks", desc: "Обновляет только активные части bounded interaction atlas. Full Atlas остаётся A/B режимом с тем же production-результатом." },
+    { name: "Trail Window, ch", desc: "Размер окна сохраняемого следа вокруг carrier в WorldField-чанках." },
+    { name: "Atlas Resolution", desc: "Полное разрешение карты следа. Влияет на CPU compose, upload и память, но не на плотность Grass roots." },
+];
+
+export const GRASS_CHUNK_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
+    { name: "N / M / F Layout", desc: "Переключает Center/Outer на полноценные Near/Mid/Far зоны без создания второго Grass owner." },
+    { name: "Camera Tiles", desc: "Включает frustum visibility активной игровой камеры; identity и плотность тайлов от этого не меняются." },
+    { name: "Organic Roots", desc: "Использует стабильную WorldField identity для roots, Density Map и streaming вместо legacy render-tile seed." },
+];
+
+export const GRASS_CHUNK_POPULATION_INFO: ConfigDescriptionItem[] = [
+    { name: "Near / Chunk", desc: "Candidate budget одного Near-чанка максимального качества." },
+    { name: "Mid / Chunk", desc: "Candidate budget одного Mid-чанка среднего качества." },
+    { name: "Far / Chunk", desc: "Candidate budget одного Far-чанка минимального качества. Density/Height masks могут уменьшить фактический submitted total; общий hard cap остаётся единым." },
+];
+
+export const GRASS_CHUNK_STREAM_INFO: ConfigDescriptionItem[] = [
+    { name: "Driver", desc: "Time, Depth или Hybrid выбирает источник линейного progress только для входящего/выходящего внешнего края." },
+    { name: "Time, s", desc: "Длительность time-driven появления и ухода внешнего края." },
+    { name: "Depth, ch", desc: "Глубина движения входящего края внутрь окна. MotionCurve применяется один раз после вычисления progress." },
+];
+
+export const GRASS_CHUNK_LOD_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    { name: "Blend, ch", desc: "Пространственная ширина перехода Near↔Mid и Mid↔Far. Stable roots не пересеиваются; меняется только coverage дополнительных roots." },
+    { name: "curve4", desc: "Форма пространственного LOD-перехода. Она не является вторым покадровым fade." },
+];
+
+export const GRASS_CHUNK_LEGACY_INFO: ConfigDescriptionItem[] = [
+    { name: "Legacy Blend", desc: "Совместимый Center/Outer border blend. Используется только когда новый N/M/F layout выключен." },
+];
+
+export const GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    { id: "grass_interaction_preview", label: "Trail preview", description: "Выбранный view production trail atlas на world-space плоскости.", color: "#2d8fff", shape: "area" },
+    { id: "grass_interaction_grid", label: "Chunk grid", description: "Границы active trail chunks и окна памяти.", color: "#6de8ff", shape: "line" },
+    { id: "grass_interaction_height", label: "Height response", description: "Заполнение текущей высотной реакции pressure.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.core, shape: "line" },
+    { id: "grass_interaction_height_marker", label: "Actor height", description: "Текущая высота actor над production surface.", color: GRASS_INTERACTION_CONTACT_DEBUG_COLORS.actor, shape: "line" },
 ];
 
 export const GRASS_WIND_MONITORS: MonitorListItem[] = [

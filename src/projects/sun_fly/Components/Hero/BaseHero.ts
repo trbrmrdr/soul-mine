@@ -56,6 +56,8 @@ export type HeroExternalInputState = {
     boostPressed?: boolean;
 };
 
+export type HeroInputMode = "disabled" | "external" | "interactive";
+
 export function createHeroLightDefaults() {
     return {
         enable: false,
@@ -89,6 +91,7 @@ export class BaseHero extends Group {
     private _releaseInputReset: (() => void) | null = null;
     private _keyboard: Keyboard | null = null;
     private _releaseKeyboardInput: (() => void) | null = null;
+    private _inputMode: HeroInputMode = "interactive";
     private readonly _externalInputSources = new Map<string, AppInputSourceHandle>();
     private _lastRouterPrimaryPressId = 0;
     private _lastRouterDivePressId = 0;
@@ -188,6 +191,7 @@ export class BaseHero extends Group {
         camera: PerspectiveCamera,
         inputRouter: AppInputRouter | null = null,
         keyboard: Keyboard | null = null,
+        inputMode: HeroInputMode = "interactive",
     ) {
         this.canvas = canvas;
         this.camera = camera;
@@ -195,7 +199,28 @@ export class BaseHero extends Group {
         this._ownsInputRouter = inputRouter == null;
         this._keyboard = keyboard;
         this._releaseInputReset = this._inputRouter.subscribeReset(this._resetLegacyInput);
-        this.bindInput();
+        this._inputMode = inputMode;
+        if (inputMode === "interactive") this.bindInput();
+    }
+
+    setInputMode(mode: HeroInputMode) {
+        if (this._inputMode === mode) return;
+        this._inputMode = mode;
+        if (mode === "interactive") {
+            this.bindInput();
+        } else {
+            this.unbindInput();
+        }
+        if (mode === "disabled") {
+            this._externalInputActive = false;
+            this._externalMoveActive = false;
+            this._externalDir.set(0, 0, 0);
+            this._frameInputDir.set(0, 0, 0);
+        }
+    }
+
+    getInputMode(): HeroInputMode {
+        return this._inputMode;
     }
 
     /**
@@ -281,9 +306,6 @@ export class BaseHero extends Group {
                 onKeyUp: this.onKeyUp,
                 onReset: this._resetLegacyInput,
             });
-        } else {
-            document.addEventListener("keydown", this.onKeyDown);
-            document.addEventListener("keyup", this.onKeyUp);
         }
         document.addEventListener("contextmenu", this._onContextMenu);
 
@@ -300,9 +322,6 @@ export class BaseHero extends Group {
         if (this._keyboard) {
             this._releaseKeyboardInput?.();
             this._releaseKeyboardInput = null;
-        } else {
-            document.removeEventListener("keydown", this.onKeyDown);
-            document.removeEventListener("keyup", this.onKeyUp);
         }
         document.removeEventListener("contextmenu", this._onContextMenu);
 
@@ -470,6 +489,11 @@ export class BaseHero extends Group {
     }
 
     protected getFrameInputDir() {
+        if (this._inputMode === "disabled") {
+            this._externalInputActive = false;
+            this._externalMoveActive = false;
+            return this._frameInputDir.set(0, 0, 0);
+        }
         const snapshot = this._inputRouter?.sample() ?? null;
         const lookYawDelta = Number(snapshot?.lookYawDelta) || 0;
         const lookPitchDelta = Number(snapshot?.lookPitchDelta) || 0;
@@ -495,7 +519,11 @@ export class BaseHero extends Group {
             || Math.abs(zoomDelta) > 0.0000001
             || actionPulseActive;
 
-        this._frameInputDir.copy(this._dir).add(this._externalDir);
+        if (this._inputMode === "interactive") {
+            this._frameInputDir.copy(this._dir).add(this._externalDir);
+        } else {
+            this._frameInputDir.copy(this._externalDir);
+        }
         this._frameInputDir.x = Math.max(-1, Math.min(1, this._frameInputDir.x));
         this._frameInputDir.y = Math.max(-1, Math.min(1, this._frameInputDir.y));
         this._frameInputDir.z = Math.max(-1, Math.min(1, this._frameInputDir.z));
@@ -505,7 +533,8 @@ export class BaseHero extends Group {
     protected getFrameHasShift() {
         // Горизонтальный Touch/XR использует тот же move-gate, что и Shift+WASD,
         // но отдельные Jump/Dive actions больше не притворяются Shift.
-        return this.hasShift || this._externalMoveActive;
+        if (this._inputMode === "disabled") return false;
+        return (this._inputMode === "interactive" && this.hasShift) || this._externalMoveActive;
     }
 
     protected getInputPulseState() {

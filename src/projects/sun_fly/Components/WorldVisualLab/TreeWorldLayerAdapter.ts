@@ -23,13 +23,9 @@ import type { TreeFadeCurve } from "./WorldVisualLabConfig";
 // Наземный слой публикует свой реальный линейный fade как presence; island-слой
 // не создаёт второй lifecycle - его presence authority является IslandField.
 //
-// Будущее подключение выполняет один integration owner
-// (WORLD_LAYER_RUNTIME_RULES.ru.md, раздел 9). Одна строка wiring в Sun-FlayApp
-// в общий WorldLayerSnapshotRegistry сцены:
-//   this.worldLayerRegistry && this.visual_lab.treeWorldLayers.providers.forEach(p => this.worldLayerRegistry.register(p));
-// Сам WorldVisualLab при этом вызывает ground.sync(...)/island.sync(...) один
-// раз за кадр после update своих renderer-ов. Эта компонентная задача сознательно
-// не подключает adapter в приложение.
+// WorldVisualLab вызывает ground.sync(...)/island.sync(...) один раз за кадр
+// после update своих renderer-ов и публично отдаёт providers. Регистрацию в
+// scene-level registry по-прежнему выполняет только integration owner.
 
 export const TREE_WORLD_LAYER_OWNER_ID = "world_visual_lab_trees";
 export const TREE_GROUND_WORLD_LAYER_ID = "ground";
@@ -50,9 +46,6 @@ export type TreeWorldLayerConfigView = {
     readonly island_surface: {
         readonly enabled: boolean;
         readonly max_instances: number;
-    };
-    readonly calibration: {
-        readonly meters_per_world_unit: number;
     };
 };
 
@@ -136,6 +129,8 @@ export interface TreeIslandLayerSource {
 export type TreeGroundLayerSyncInput = {
     source: TreeGroundLayerSource;
     trees: TreeWorldLayerConfigView;
+    /** Канонический scale Visual World; не asset calibration деревьев. */
+    metersPerWorldUnit: number;
     chunkSize: number;
     origin: WorldLayerVec3;
     layoutToWorldOffset: WorldLayerVec3;
@@ -149,6 +144,8 @@ export type TreeGroundLayerSyncInput = {
 export type TreeIslandLayerSyncInput = {
     source: TreeIslandLayerSource;
     trees: TreeWorldLayerConfigView;
+    /** Канонический scale Visual World; не asset calibration деревьев. */
+    metersPerWorldUnit: number;
     /** islandField != null && islandField.config.enabled. */
     islandActive: boolean;
     cellSize: number;
@@ -292,8 +289,8 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
         snapshot.available = input.activeSpeciesCount > 0;
         snapshot.unavailableReason = snapshot.available ? "" : "no tree species enabled";
         snapshot.topologyRevision = source.getTopologyRevision();
-        snapshot.metersPerWorldUnit = trees.calibration.meters_per_world_unit > 0
-            ? trees.calibration.meters_per_world_unit
+        snapshot.metersPerWorldUnit = input.metersPerWorldUnit > 0
+            ? input.metersPerWorldUnit
             : null;
         snapshot.focusSource = input.focusSource;
         copyVec3(this._origin, input.origin);
@@ -373,9 +370,11 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             out.cellX = record.chunkX;
             out.cellY = 0;
             out.cellZ = record.chunkZ;
-            out.centerX = record.centerX;
-            out.centerY = 0;
-            out.centerZ = record.centerZ;
+            // WorldLayerRecordSnapshot centers are world-space, одинаково с
+            // Morph/Grass adapters; identity остаётся в cellX/Z.
+            out.centerX = this._origin.x + this._offset.x + record.centerX;
+            out.centerY = this._origin.y + this._offset.y;
+            out.centerZ = this._origin.z + this._offset.z + record.centerZ;
             out.halfX = record.size * 0.5;
             out.halfY = 0;
             out.halfZ = record.size * 0.5;
@@ -461,8 +460,8 @@ export class TreeIslandWorldLayerProvider implements WorldLayerSnapshotProvider 
         snapshot.available = input.islandActive;
         snapshot.unavailableReason = input.islandActive ? "" : "IslandField off";
         snapshot.topologyRevision = input.topologyRevision;
-        snapshot.metersPerWorldUnit = trees.calibration.meters_per_world_unit > 0
-            ? trees.calibration.meters_per_world_unit
+        snapshot.metersPerWorldUnit = input.metersPerWorldUnit > 0
+            ? input.metersPerWorldUnit
             : null;
         copyVec3(this._origin, input.origin);
         copyVec3(this._offset, input.layoutToWorldOffset);
@@ -510,9 +509,9 @@ export class TreeIslandWorldLayerProvider implements WorldLayerSnapshotProvider 
             out.cellX = presence.cellX;
             out.cellY = presence.cellY;
             out.cellZ = presence.cellZ;
-            out.centerX = presence.centerX;
-            out.centerY = presence.centerY;
-            out.centerZ = presence.centerZ;
+            out.centerX = this._origin.x + this._offset.x + presence.centerX;
+            out.centerY = this._origin.y + this._offset.y + presence.centerY;
+            out.centerZ = this._origin.z + this._offset.z + presence.centerZ;
             out.halfX = presence.halfX;
             out.halfY = presence.halfY;
             out.halfZ = presence.halfZ;

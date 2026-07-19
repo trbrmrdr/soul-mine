@@ -1,28 +1,36 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 
-import { PageRenderLifecycleController } from "../../../../base/render/PageRenderLifecycleController";
+import { BaseApp } from "../../../../base/BaseApp";
 import options from "../../options";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { WorldField } from "../../Components/WorldField/WorldField";
 import { SkyBox } from "../../Components/SkyBox";
 import { createSkyBoxConfigDefaults } from "../../Components/SkyBoxConfig";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
-import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState, createSkyBoxLabProbeDefaults } from "./SkyBoxLabProbe";
-import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_DEBUG_LEGEND, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
-import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
-    loadSkyBoxLabProjectSaveCatalog,
-    SKY_BOX_LAB_SAVE_DIRECTORY,
-} from "./saves/ProjectSaveCatalog";
+    addConfigDebugToggle,
+    addConfigDescriptionList,
+    addConfigResetButton,
+    addCustomBezierControl,
+    addLabeledSectionBlade,
+} from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    SkyBoxLabProbe,
+    SkyBoxLabProbeConfig,
+    SkyBoxLabProbeInput,
+    SkyBoxLabProbeState,
+    createSkyBoxLabProbeDefaults,
+} from "./SkyBoxLabProbe";
+import {
+    SKY_BOX_LAB_INFO,
+    SKY_BOX_PROBE_DEBUG_LEGEND,
+    SKY_BOX_PROBE_INFO,
+    SKY_BOX_PROBE_MONITORS,
+} from "./SkyBoxLabGuiMeta";
+import SkyBoxLabOptions from "./SkyBoxLabOptions";
 
-const LAB_STORAGE_KEY = "Sun-Flye-SkyBoxLab";
-const LAB_VERSION = "skybox lab 0.1";
-const LAB_DEFAULTS_VERSION = "star-volume-0.6";
+const LAB_DEFAULTS_VERSION = "base-development-camera-0.7";
 const PROBE_CONFIG_KEY = "sky_box_lab_probe_config";
 const PROBE_STATE_KEY = "sky_box_lab_probe_state";
-const VIEW_STATE_KEY = "sky_box_lab_view_state";
-const LAB_BACK_COLOR = "#02040b";
 
 type LabRuntimeConfig = {
     showMorphMesh: boolean;
@@ -36,60 +44,47 @@ const createLabRuntimeDefaults = (): LabRuntimeConfig => ({
     showGrid: false,
 });
 
-type LabViewState = {
-    cameraPosition: { x: number; y: number; z: number; };
-    controlsTarget: { x: number; y: number; z: number; };
-};
-
-export class SkyBoxLabApp {
-    private readonly _canvas: HTMLCanvasElement;
+export class SkyBoxLabApp extends BaseApp {
     private readonly _info: HTMLElement | null;
     private readonly _renderer: THREE.WebGLRenderer;
-    private readonly _scene = new THREE.Scene();
-    private readonly _camera = new THREE.PerspectiveCamera(68, 1, 0.01, 20000);
-    private readonly _clock = new THREE.Clock(true);
-    private readonly _controls: OrbitControls;
+    private readonly _scene: THREE.Scene;
+    private readonly _camera: THREE.PerspectiveCamera;
     private readonly _worldField: WorldField;
     private readonly _morphMesh: MorphMesh;
     private readonly _skyBox: SkyBox;
     private readonly _probe: SkyBoxLabProbe;
     private readonly _grid = new THREE.GridHelper(120, 24, 0x27485f, 0x172536);
     private readonly _runtimeConfig: LabRuntimeConfig;
-    private readonly _runtimeFooter = new LabRuntimeFooter(options);
+    private readonly _probeInput: SkyBoxLabProbeInput = {
+        moveX: 0,
+        moveZ: 0,
+        heightAxis: 0,
+        toggleAuto: false,
+    };
 
-    private _rafId: number | null = null;
-    private readonly _renderLifecycle = new PageRenderLifecycleController({
-        pause: () => this._pauseRenderLoop(),
-        resume: () => this._resumeRenderLoop(),
-    });
+    private _probeInputEnabled = true;
+    private _lastSpacePressId = 0;
+    private _frameElapsed = 0;
     private _lastStateSaveAt = -1;
     private _lastSavedStateKey = "";
 
     constructor(canvas: HTMLCanvasElement, info: HTMLElement | null = null) {
-        this._canvas = canvas;
-        this._info = info;
+        super({
+            canvas,
+            div_click: canvas.parentElement ?? canvas,
+            options: SkyBoxLabOptions.init(),
+            processLoader: () => undefined,
+            antialias: true,
+            alpha: false,
+        });
 
-        this._configureOptions();
+        this._info = info;
+        this._renderer = this.webGLRenderer;
+        this._scene = this.scene;
+        this._camera = this.camera as THREE.PerspectiveCamera;
         this._seedLabDefaults();
 
-        this._renderer = new THREE.WebGLRenderer({
-            canvas,
-            antialias: true,
-        });
-        this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this._renderer.outputColorSpace = THREE.SRGBColorSpace;
-
-        options.base.backColor = LAB_BACK_COLOR;
-        this._scene.background = new THREE.Color(options.base.backColor);
-
-        this._camera.position.set(0.8, 2.2, 5.8);
-        this._camera.lookAt(0, 0.35, 0);
-
-        this._controls = new OrbitControls(this._camera, canvas);
-        this._controls.target.set(0, 0.35, 0);
-        this._controls.enableDamping = true;
-        this._controls.dampingFactor = 0.08;
-        this._applyViewState(this._readViewState());
 
         this._scene.add(new THREE.AmbientLight(0x8fa5ca, 0.58));
         this._scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x121d34, 0.95));
@@ -116,55 +111,140 @@ export class SkyBoxLabApp {
         this._scene.add(this._grid);
         this._syncRuntimeVisibility();
 
-        this._initGui();
-        this._onResize();
-        window.addEventListener("resize", this._onResize);
-        window.addEventListener("beforeunload", this._saveLabStateNow);
-        window.addEventListener("pagehide", this._saveLabStateNow);
+        this._probeInputEnabled = this.getDevelopmentCameraConfig().captureInput !== true;
+        this._lastSpacePressId = this.keyboard.getKeySnapshot("Space").pressId;
     }
 
     start() {
-        this._renderLifecycle.start();
+        this.startDraw();
     }
 
-    dispose() {
-        this._renderLifecycle.dispose();
-        if (this._rafId != null) {
-            cancelAnimationFrame(this._rafId);
-            this._rafId = null;
-        }
-        window.removeEventListener("resize", this._onResize);
-        window.removeEventListener("beforeunload", this._saveLabStateNow);
-        window.removeEventListener("pagehide", this._saveLabStateNow);
+    override dispose() {
         this._saveLabStateNow();
-        this._controls.dispose();
         this._probe.dispose();
         this._skyBox.dispose();
         this._morphMesh.dispose();
         this._worldField.dispose?.();
-        this._renderer.dispose();
-        options.disposeGui();
+        super.dispose();
     }
 
-    private _configureOptions() {
-        options.disposeGui();
-        options.configureProjectSaveTarget({
-            catalogLoader: loadSkyBoxLabProjectSaveCatalog,
-            directoryPath: SKY_BOX_LAB_SAVE_DIRECTORY,
+    override initGUI() {
+        const lab = options.gui.addFolder({ title: "SkyBox Lab", expanded: true });
+        lab.addInput(this._runtimeConfig, "showMorphMesh", { label: "morph" }).on("change", this._saveRuntimeConfig);
+        lab.addInput(this._runtimeConfig, "showProbe", { label: "probe" }).on("change", this._saveRuntimeConfig);
+        lab.addInput(this._runtimeConfig, "showGrid", { label: "grid" }).on("change", this._saveRuntimeConfig);
+        addConfigDescriptionList({
+            folder: lab,
+            expanded: true,
+            items: SKY_BOX_LAB_INFO,
         });
-        options.mainKey = LAB_STORAGE_KEY;
-        options.name_versiones = LAB_VERSION;
-        options.characterConfigId = null;
-        options._inited = false;
-        options.init();
-        Object.assign(options.base, {
-            hasOrthographicCamera: false,
-            backColor: LAB_BACK_COLOR,
-            scaleResolution: 0.5,
+        addConfigResetButton({
+            folder: lab,
+            target: this._runtimeConfig as unknown as Record<string, any>,
+            getDefaults: () => createLabRuntimeDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset SkyBox Lab",
+            onReset: this._saveRuntimeConfig,
         });
-        options.Set("base", options.base);
-        options.setDebugMode(true, true);
-        options.gui.expanded = true;
+
+        const probe = options.gui.addFolder({ title: "Probe", expanded: true });
+        probe.addInput(this._probe.config, "auto").on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "worldScroll", { label: "world scroll" }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "speedRange", { label: "speed_range", min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "accelTime", { label: "accel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "decelTime", { label: "decel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "turnTimeRange", { label: "turn_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        addCustomBezierControl({
+            folder: probe,
+            model: this._probe.config,
+            curveKey: "speedCurve",
+            presetKey: "speedCurvePreset",
+            labelPreset: "speed curve",
+            labelCurve: "speed ramp",
+            onChange: this._saveProbeConfig,
+        });
+        addLabeledSectionBlade({ folder: probe, title: "Spatial debug", accent: "#36d7ff" });
+        probe.addInput(this._probe.config, "height", { min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "radius", { min: 0.01, max: 0.6, step: 0.005 }).on("change", this._saveProbeConfig);
+        addConfigDebugToggle({
+            folder: probe,
+            model: this._probe.config as unknown as Record<string, any>,
+            key: "showVectors",
+            tooltip: "Probe vectors debug",
+            legend: SKY_BOX_PROBE_DEBUG_LEGEND,
+            onChange: this._saveProbeConfig,
+        });
+        probe.addInput(this._probe.config, "vectorScale", { label: "vector scale", min: 0.2, max: 6, step: 0.05 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._morphMesh.config.shaderMat, "wirframe", { label: "morph wire" }).on("change", this._saveMorphMeshConfig);
+        probe.addInput(this._probe.config, "autoStrafe", { label: "auto strafe", min: 0, max: 1.4, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "autoTurnSpeed", { label: "auto turn", min: 0, max: 3, step: 0.01 }).on("change", this._saveProbeConfig);
+        addConfigDescriptionList({
+            folder: probe,
+            expanded: true,
+            items: SKY_BOX_PROBE_INFO,
+            model: this._probe.debug,
+            monitors: SKY_BOX_PROBE_MONITORS,
+        });
+        addConfigResetButton({
+            folder: probe,
+            target: this._probe.config as unknown as Record<string, any>,
+            getDefaults: () => createSkyBoxLabProbeDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Probe",
+            onReset: this._saveProbeConfig,
+        });
+        this._skyBox.initGUI();
+    }
+
+    protected override getProjectRuntimeToolsExtensions() {
+        return {
+            copyPayloads: [
+                { title: "copy SkyBox config", getValue: () => this._skyBox.config },
+                { title: "copy Probe config", getValue: () => this._probe.config },
+                { title: "copy Probe state", getValue: () => this._probe.getPersistentState() },
+            ],
+        };
+    }
+
+    protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        out.copy(this._probe.position);
+        return true;
+    }
+
+    protected override getDevelopmentCameraUp(out: THREE.Vector3) {
+        out.set(0, 1, 0);
+        return true;
+    }
+
+    protected override getDevelopmentCameraResetDistance() {
+        return 5.8;
+    }
+
+    protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
+        this._probeInputEnabled = !captured;
+    }
+
+    override draw(elapsed = 0.0, skipAnimation = false) {
+        const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
+        this._frameElapsed = elapsed;
+        this._probe.update(
+            delta,
+            elapsed,
+            this._camera,
+            this._morphMesh,
+            this._readProbeInput(),
+        );
+        super.draw(elapsed, skipAnimation);
+    }
+
+    protected override beforeMainSceneRender(camera: THREE.Camera) {
+        const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
+        this._morphMesh.tmpCameraPos.copy(camera.position);
+        this._morphMesh.draw(this._renderer, this._frameElapsed, null as any, this._camera);
+        this._skyBox.update(delta, this._probe, this._camera, this._morphMesh);
+        this._saveLabStateThrottled(this._frameElapsed);
+
+        if (this._info) {
+            this._info.textContent = this._probe.getDebugText();
+        }
     }
 
     private _seedLabDefaults() {
@@ -259,10 +339,6 @@ export class SkyBoxLabApp {
             options.Set(PROBE_STATE_KEY, this._getDefaultProbeState());
         }
 
-        if (!options.Get(VIEW_STATE_KEY, null)) {
-            options.Set(VIEW_STATE_KEY, this._getDefaultViewState());
-        }
-
         if (!options.Get("sky_box_lab_runtime", null)) {
             options.Set("sky_box_lab_runtime", {
                 showMorphMesh: true,
@@ -275,25 +351,7 @@ export class SkyBoxLabApp {
     }
 
     private _getDefaultProbeConfig(): SkyBoxLabProbeConfig {
-        return {
-            auto: false,
-            worldScroll: false,
-            speed: 1.2,
-            speedRange: { min: 0.18, max: 1.2 },
-            accelTime: 1.2,
-            decelTime: 0.75,
-            turnTimeRange: { min: 0.18, max: 0.95 },
-            speedCurve: [0.42, 0.0, 0.58, 1.0],
-            speedCurvePreset: "ease_in_out",
-            acceleration: 10.0,
-            height: 0.55,
-            verticalSpeed: 0.8,
-            radius: 0.18,
-            showVectors: true,
-            vectorScale: 3.2,
-            autoStrafe: 0.0,
-            autoTurnSpeed: 0.0,
-        };
+        return createSkyBoxLabProbeDefaults();
     }
 
     private _readProbeConfig(): Partial<SkyBoxLabProbeConfig> {
@@ -313,33 +371,19 @@ export class SkyBoxLabApp {
         return options.Read(PROBE_STATE_KEY, this._getDefaultProbeState(), true);
     }
 
-    private _getDefaultViewState(): LabViewState {
-        return {
-            cameraPosition: { x: 0.8, y: 2.2, z: 5.8 },
-            controlsTarget: { x: 0, y: 0.35, z: 0 },
-        };
-    }
+    private _readProbeInput(): SkyBoxLabProbeInput | null {
+        const space = this.keyboard.getKeySnapshot("Space");
+        const toggleAuto = this._probeInputEnabled && space.pressId > this._lastSpacePressId;
+        this._lastSpacePressId = space.pressId;
 
-    private _readViewState(): LabViewState {
-        return options.Read(VIEW_STATE_KEY, this._getDefaultViewState(), true);
-    }
+        if (!this._probeInputEnabled) return null;
 
-    private _applyViewState(state: Partial<LabViewState> = {}) {
-        this._copyVectorLike(this._camera.position, state.cameraPosition, this._camera.position);
-        this._copyVectorLike(this._controls.target, state.controlsTarget, this._controls.target);
-        this._camera.lookAt(this._controls.target);
-        this._controls.update();
-    }
-
-    private _copyVectorLike(target: THREE.Vector3, source: any, fallback: THREE.Vector3) {
-        const x = Number(source?.x);
-        const y = Number(source?.y);
-        const z = Number(source?.z);
-        target.set(
-            Number.isFinite(x) ? x : fallback.x,
-            Number.isFinite(y) ? y : fallback.y,
-            Number.isFinite(z) ? z : fallback.z,
-        );
+        const held = (...codes: string[]) => codes.some((code) => this.keyboard.getKeySnapshot(code).held);
+        this._probeInput.moveX = Number(held("KeyD", "ArrowRight")) - Number(held("KeyA", "ArrowLeft"));
+        this._probeInput.moveZ = Number(held("KeyW", "ArrowUp")) - Number(held("KeyS", "ArrowDown"));
+        this._probeInput.heightAxis = Number(held("KeyE")) - Number(held("KeyQ"));
+        this._probeInput.toggleAuto = toggleAuto;
+        return this._probeInput;
     }
 
     private _saveProbeConfig = () => {
@@ -362,12 +406,6 @@ export class SkyBoxLabApp {
             probeState.position.x.toFixed(4),
             probeState.position.z.toFixed(4),
             this._probe.config.height.toFixed(4),
-            this._camera.position.x.toFixed(4),
-            this._camera.position.y.toFixed(4),
-            this._camera.position.z.toFixed(4),
-            this._controls.target.x.toFixed(4),
-            this._controls.target.y.toFixed(4),
-            this._controls.target.z.toFixed(4),
             this._probe.config.auto ? 1 : 0,
         ].join("|");
     }
@@ -375,22 +413,9 @@ export class SkyBoxLabApp {
     private _saveLabStateNow = () => {
         options.Set(PROBE_CONFIG_KEY, this._probe.config);
         options.Set(PROBE_STATE_KEY, this._probe.getPersistentState());
-        const viewState: LabViewState = {
-            cameraPosition: {
-                x: this._camera.position.x,
-                y: this._camera.position.y,
-                z: this._camera.position.z,
-            },
-            controlsTarget: {
-                x: this._controls.target.x,
-                y: this._controls.target.y,
-                z: this._controls.target.z,
-            },
-        };
-        options.Set(VIEW_STATE_KEY, viewState);
         options.tweakpaneStateManager?.flush?.();
         this._lastSavedStateKey = this._getLabStateKey();
-        this._lastStateSaveAt = this._clock.elapsedTime;
+        this._lastStateSaveAt = this._frameElapsed;
     };
 
     private _saveLabStateThrottled(elapsed: number) {
@@ -400,126 +425,9 @@ export class SkyBoxLabApp {
         this._saveLabStateNow();
     }
 
-    private _initGui() {
-        this._runtimeFooter.initGui({
-            expanded: true,
-            renderer: this._renderer,
-            copyPayloads: [
-                { title: "copy SkyBox config", getValue: () => this._skyBox.config },
-                { title: "copy Probe config", getValue: () => this._probe.config },
-                { title: "copy Probe state", getValue: () => this._probe.getPersistentState() },
-            ],
-        });
-        const lab = options.gui.addFolder({ title: "SkyBox Lab", expanded: true });
-        lab.addInput(this._runtimeConfig, "showMorphMesh", { label: "morph" }).on("change", this._saveRuntimeConfig);
-        lab.addInput(this._runtimeConfig, "showProbe", { label: "probe" }).on("change", this._saveRuntimeConfig);
-        lab.addInput(this._runtimeConfig, "showGrid", { label: "grid" }).on("change", this._saveRuntimeConfig);
-        addConfigDescriptionList({
-            folder: lab,
-            expanded: true,
-            items: SKY_BOX_LAB_INFO,
-        });
-        addConfigResetButton({
-            folder: lab,
-            target: this._runtimeConfig as unknown as Record<string, any>,
-            getDefaults: () => createLabRuntimeDefaults() as unknown as Record<string, any>,
-            tooltip: "Reset SkyBox Lab",
-            onReset: this._saveRuntimeConfig,
-        });
-
-        const probe = options.gui.addFolder({ title: "Probe", expanded: true });
-        probe.addInput(this._probe.config, "auto").on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "worldScroll", { label: "world scroll" }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "speedRange", { label: "speed_range", min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "accelTime", { label: "accel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "decelTime", { label: "decel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "turnTimeRange", { label: "turn_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
-        addCustomBezierControl({
-            folder: probe,
-            model: this._probe.config,
-            curveKey: "speedCurve",
-            presetKey: "speedCurvePreset",
-            labelPreset: "speed curve",
-            labelCurve: "speed ramp",
-            onChange: this._saveProbeConfig,
-        });
-        addLabeledSectionBlade({ folder: probe, title: "Spatial debug", accent: "#36d7ff" });
-        probe.addInput(this._probe.config, "height", { min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "radius", { min: 0.01, max: 0.6, step: 0.005 }).on("change", this._saveProbeConfig);
-        addConfigDebugToggle({
-            folder: probe,
-            model: this._probe.config as unknown as Record<string, any>,
-            key: "showVectors",
-            tooltip: "Probe vectors debug",
-            legend: SKY_BOX_PROBE_DEBUG_LEGEND,
-            onChange: this._saveProbeConfig,
-        });
-        probe.addInput(this._probe.config, "vectorScale", { label: "vector scale", min: 0.2, max: 6, step: 0.05 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._morphMesh.config.shaderMat, "wirframe", { label: "morph wire" }).on("change", this._saveMorphMeshConfig);
-        probe.addInput(this._probe.config, "autoStrafe", { label: "auto strafe", min: 0, max: 1.4, step: 0.01 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "autoTurnSpeed", { label: "auto turn", min: 0, max: 3, step: 0.01 }).on("change", this._saveProbeConfig);
-        addConfigDescriptionList({
-            folder: probe,
-            expanded: true,
-            items: SKY_BOX_PROBE_INFO,
-            model: this._probe.debug,
-            monitors: SKY_BOX_PROBE_MONITORS,
-        });
-        addConfigResetButton({
-            folder: probe,
-            target: this._probe.config as unknown as Record<string, any>,
-            getDefaults: () => createSkyBoxLabProbeDefaults() as unknown as Record<string, any>,
-            tooltip: "Reset Probe",
-            onReset: this._saveProbeConfig,
-        });
-        this._skyBox.initGUI();
-    }
-
     private _syncRuntimeVisibility() {
         this._morphMesh.visible = this._runtimeConfig.showMorphMesh === true;
         this._probe.visible = this._runtimeConfig.showProbe === true;
         this._grid.visible = this._runtimeConfig.showGrid === true;
     }
-
-    private _pauseRenderLoop() {
-        if (this._rafId == null) return;
-        cancelAnimationFrame(this._rafId);
-        this._rafId = null;
-    }
-
-    private _resumeRenderLoop() {
-        if (this._rafId != null) return;
-        this._clock.oldTime = performance.now();
-        this._tick();
-    }
-
-    private _tick = () => {
-        this._rafId = requestAnimationFrame(this._tick);
-
-        const delta = Math.min(this._clock.getDelta(), 0.1);
-        const elapsed = this._clock.elapsedTime;
-        this._runtimeFooter.beginFrame(delta);
-
-        this._controls.update();
-        this._probe.update(delta, elapsed, this._camera, this._morphMesh);
-        this._morphMesh.tmpCameraPos.copy(this._camera.position);
-        this._morphMesh.draw(this._renderer, elapsed, null as any, this._camera);
-        this._skyBox.update(delta, this._probe, this._camera, this._morphMesh);
-        this._saveLabStateThrottled(elapsed);
-
-        this._renderer.render(this._scene, this._camera);
-
-        if (this._info) {
-            this._info.textContent = this._probe.getDebugText();
-        }
-        this._runtimeFooter.endFrame();
-    };
-
-    private _onResize = () => {
-        const width = Math.max(1, this._canvas.clientWidth || window.innerWidth || 1);
-        const height = Math.max(1, this._canvas.clientHeight || window.innerHeight || 1);
-        this._camera.aspect = width / height;
-        this._camera.updateProjectionMatrix();
-        this._renderer.setSize(width, height, false);
-    };
 }

@@ -38,7 +38,14 @@
 - `src/projects/sun_fly/Components/WorldField/ChunkPresenceLifecycle.ts`
   Реализованная обратимая линейная фаза retained record без curve/LOD/spawn.
 - `src/projects/sun_fly/Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`
-  Канонические правила snapshot, lifecycle, debug coverage и будущей Map Laboratory.
+  Канонические правила snapshot, lifecycle, debug coverage и World Map Laboratory.
+- `src/projects/sun_fly/Components/WorldMap/WorldMapRuntime.ts`
+  Read-only 3D-проекция production snapshots: low-resolution Morph height/density,
+  retained records Morph/Grass/Trees, зоны Near/Mid/Far/Preload и Hero actor snapshot.
+  Карта не владеет residency, PBR, GLTF, physics или вторым chunk lifecycle.
+- `src/projects/sun_fly/Labs/WorldMapLab`
+  Первая отдельная лаборатория общей карты. Использует единственную BaseApp
+  Development Camera и независимые `viewCamera` / `inputOwner`.
 - `src/projects/sun_fly/Components/IslandField/IslandField.ts`
   Первый production sparse XYZ owner: stable records, Near/Mid/Far/Preload, record cap,
   camera-frustum geometry allocation и закрытые top/side/bottom shell meshes.
@@ -243,13 +250,13 @@ Camera. Camera может запросить визуализацию удалё
 ### Реализованный общий adapter-контракт
 
 `WorldLayerSnapshot`, `WorldLayerSnapshotRegistry` и `ChunkPresenceLifecycle`
-реализованы как общий foundation. В `Sun-FlayApp` уже зарегистрированы Morph
-surface/scatter и Grass ground/island providers. Snapshot не заменяет
+реализованы как общий foundation. В `Sun-FlayApp` зарегистрированы Morph
+surface/scatter, Grass ground/island и Trees ground/island providers. Snapshot не заменяет
 `ChunkLayerControl`: первый публикует production evidence, второй остаётся GUI-проекцией.
 
 Один owner может публиковать несколько независимых `layerId`: Morph surface является
 `carrier/none`, а Morph scatter — `retained_records/record_presence`. Hero не является
-world-layer и подключается к карте отдельным actor adapter. Полный контракт,
+world-layer и подключается к карте отдельным actor snapshot. Полный контракт,
 классификация Grass/Trees/Islands/Wind/Cloud и правила Map находятся в
 `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`.
 

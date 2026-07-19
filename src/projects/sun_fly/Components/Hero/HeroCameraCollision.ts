@@ -1,6 +1,5 @@
 import { MathUtils, Vector3 } from "three";
 
-import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { FieldProfile } from "../../Physics/FieldSample";
 import {
     createSurfaceBoundarySample,
@@ -11,6 +10,7 @@ import type {
     HeroCameraCollisionStrategy,
     HeroCameraConfig,
 } from "./HeroCameraConfig";
+import type { HeroWorldMotionContext } from "./HeroWorldContext";
 
 const HYBRID_SEARCH_SAMPLE_LIMIT = 8;
 const HYBRID_SEARCH_ITERATION_LIMIT = 8;
@@ -191,7 +191,7 @@ export class HeroCameraCollisionSolver {
         return cameraPos;
     }
 
-    applyCollisionToOrbit(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3, heightReference: Vector3 = focus) {
+    applyCollisionToOrbit(mesh: HeroWorldMotionContext, focus: Vector3, desiredCameraPos: Vector3, heightReference: Vector3 = focus) {
         if (!this._conf.collision.enable) {
             return desiredCameraPos;
         }
@@ -228,7 +228,7 @@ export class HeroCameraCollisionSolver {
             : desiredCameraPos;
     }
 
-    applyCollisionToOrbitState(mesh: MorphMesh, focus: Vector3, orbitPos: Vector3, heightReference: Vector3 = focus) {
+    applyCollisionToOrbitState(mesh: HeroWorldMotionContext, focus: Vector3, orbitPos: Vector3, heightReference: Vector3 = focus) {
         if (
             !this._conf.collision.enable
             || this._conf.collision.strategy === "PULL_IN"
@@ -240,12 +240,18 @@ export class HeroCameraCollisionSolver {
         this.resolveGroundCollisionTarget(mesh, focus, orbitPos, orbitPos, heightReference);
     }
 
-    getGroundMinY(mesh: MorphMesh, cameraPos: Vector3) {
-        return mesh.worldField.sampleHeightWorld(cameraPos) + this.getCollisionMargin();
+    getGroundMinY(mesh: HeroWorldMotionContext, cameraPos: Vector3) {
+        const worldField = mesh.surface.worldField;
+        return worldField
+            ? worldField.sampleHeightWorld(cameraPos) + this.getCollisionMargin()
+            : Number.NEGATIVE_INFINITY;
     }
 
-    getSurfaceY(mesh: MorphMesh, cameraPos: Vector3) {
-        return mesh.worldField.sampleHeightWorld(cameraPos);
+    getSurfaceY(mesh: HeroWorldMotionContext, cameraPos: Vector3) {
+        const worldField = mesh.surface.worldField;
+        return worldField
+            ? worldField.sampleHeightWorld(cameraPos)
+            : Number.NEGATIVE_INFINITY;
     }
 
     getCollisionMargin() {
@@ -259,7 +265,7 @@ export class HeroCameraCollisionSolver {
      * видимости идёт от фактического socket, а не от запаздывающего anchor.
      */
     resolveRiderHybridTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
@@ -363,7 +369,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _prepareHybridCandidate(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         _orbitFocus: Vector3,
         candidate: Vector3,
         actorCenter: Vector3 | null,
@@ -391,7 +397,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _resolveHybridLiftTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
@@ -464,7 +470,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _resolveHybridPullTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
@@ -517,7 +523,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _searchHybridPullTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
@@ -588,7 +594,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _isHybridPullRadiusSafe(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         armDirection: Vector3,
@@ -615,7 +621,7 @@ export class HeroCameraCollisionSolver {
         return !rayBlocked;
     }
 
-    private _isHybridEndpointSafe(mesh: MorphMesh, point: Vector3) {
+    private _isHybridEndpointSafe(mesh: HeroWorldMotionContext, point: Vector3) {
         if (!this._conf.collision.surface_enable) return true;
         // Финальный Hybrid endpoint использует тот же вертикальный контракт,
         // что render safety: heightfield + collision margin. Ray slack нужен
@@ -692,7 +698,7 @@ export class HeroCameraCollisionSolver {
      * zoom и намеренно не ограничивает collision arm.
      */
     resolvePullInTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
@@ -828,7 +834,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _completePullInResult(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         out: Vector3,
         result: HeroCameraPullInResolveResult,
         actorCenter: Vector3 | null,
@@ -863,7 +869,7 @@ export class HeroCameraCollisionSolver {
     }
 
     resolveGroundCollisionTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
@@ -913,7 +919,7 @@ export class HeroCameraCollisionSolver {
     }
 
     resolveRayCollisionTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
@@ -946,7 +952,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _findRayBlock(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         captureSamples: boolean,
@@ -974,7 +980,7 @@ export class HeroCameraCollisionSolver {
             // A ray block only needs terrain height. Sampling a full boundary
             // also computes a normal (three extra height reads and temporary
             // vectors), which multiplied the Rider Hybrid startup cost.
-            const groundY = mesh.worldField.sampleHeightWorld(this._tmpCollisionPoint);
+            const groundY = mesh.surface.worldField!.sampleHeightWorld(this._tmpCollisionPoint);
             const depth = groundY - this._tmpCollisionPoint.y;
             const blocksRay = depth > hitEpsilon;
 
@@ -1007,7 +1013,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _resolveRayLiftTarget(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
@@ -1062,7 +1068,7 @@ export class HeroCameraCollisionSolver {
     }
 
     private _refinePullInSafeT(
-        mesh: MorphMesh,
+        mesh: HeroWorldMotionContext,
         focus: Vector3,
         desiredCameraPos: Vector3,
         lowStart: number,
@@ -1121,11 +1127,11 @@ export class HeroCameraCollisionSolver {
         return MathUtils.clamp(margin * 0.04, 0.0005, Math.max(0.0005, Math.min(0.012, margin * 0.5)));
     }
 
-    private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out: SurfaceBoundarySample) {
+    private _sampleBoundary(mesh: HeroWorldMotionContext, posWorld: Vector3, out: SurfaceBoundarySample) {
         this._surfaceProfile.field_h = Math.max(this.getCollisionMargin(), 0.0001);
         this._surfaceProfile.near_h = this._surfaceProfile.field_h;
         return sampleSurfaceBoundary(
-            mesh.worldField,
+            mesh.surface.worldField!,
             posWorld,
             this._surfaceProfile,
             this.getCollisionMargin(),

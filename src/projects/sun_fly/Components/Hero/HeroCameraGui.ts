@@ -89,6 +89,7 @@ export function initHeroCameraGui({
     focusDebug,
     jumpCameraDebug,
     jumpSignalDebug,
+    surfaceCollisionAvailability,
     onCameraChange,
     onCameraFold,
     onPresetSelect,
@@ -107,6 +108,7 @@ export function initHeroCameraGui({
     focusDebug: Record<string, number>;
     jumpCameraDebug: Record<string, number>;
     jumpSignalDebug: Record<string, number>;
+    surfaceCollisionAvailability: Record<string, boolean | string | null>;
     onCameraChange: () => void;
     onCameraFold: () => void;
     onPresetSelect: (id: HeroCameraPresetId) => void;
@@ -1046,6 +1048,12 @@ export function initHeroCameraGui({
     addConfigDescriptionList({
         folder: cameraCollisionFolder,
         expanded: false,
+        model: surfaceCollisionAvailability,
+        monitors: [
+            { key: "available", label: "surface_available" },
+            { key: "active", label: "solver_active" },
+            { key: "reason", label: "availability" },
+        ],
         items: HERO_CAMERA_COLLISION_INFO,
     });
     addConfigDebugToggle({
