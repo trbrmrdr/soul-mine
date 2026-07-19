@@ -2,6 +2,7 @@ import type { FolderApi } from "tweakpane";
 import type { FieldDebugSystem } from "../../Physics/FieldDebugSystem";
 
 import {
+    addTweakpaneFolderCapabilityAction,
     addTweakpaneFolderLink,
     decorateTweakpaneFolder,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -21,6 +22,7 @@ import type { SunFlyQuickControlTargetId } from "../QuickControls/SunFlyQuickCon
 
 export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
+    map: "#58d9ff",
     morph: MORPH_MESH_GUI.accent,
     grass: GRASS_GUI.accent,
     objects: "#b892ff",
@@ -30,8 +32,36 @@ export const CHUNK_GUI_COLORS = {
     field: "#ffad66",
 } as const;
 
-type ChunkGuiInput = {
+export type ChunkGuiOwnerId =
+    | "map"
+    | "morph"
+    | "grass"
+    | "objects"
+    | "trees"
+    | "wind"
+    | "islands"
+    | "field";
+
+/**
+ * Optional navigation-only action for an existing chunk owner header.
+ * For example, World Map can register an action that selects its existing
+ * document/tab without mounting or mirroring any owner config in Chunks.
+ */
+export type ChunkGuiOwnerHeaderCapability = {
+    ownerId: ChunkGuiOwnerId;
+    id: string;
+    label: string;
+    tooltip: string;
+    onActivate: () => void;
+};
+
+export type ChunkGuiInput = {
     folder: FolderApi;
+    worldMap?: {
+        ownerFolder: FolderApi | null;
+        ownerAncestors?: FolderApi[];
+        buildChunkGui: (folder: FolderApi) => void;
+    } | null;
     morphMesh: MorphMesh | null;
     morphFolder: FolderApi | null;
     morphAncestors?: FolderApi[];
@@ -52,6 +82,7 @@ type ChunkGuiInput = {
     fieldDebug?: FieldDebugSystem | null;
     fieldFolder?: FolderApi | null;
     fieldAncestors?: FolderApi[];
+    ownerHeaderCapabilities?: readonly ChunkGuiOwnerHeaderCapability[];
 };
 
 function linkObjectToChunkPage({
@@ -60,37 +91,65 @@ function linkObjectToChunkPage({
     layout,
     objectFolder,
     objectAncestors = [],
+    ownerId,
     accent,
     objectTitle,
+    chunkPath,
+    ownerHeaderCapabilities,
+    navigationDisposers,
 }: {
     chunksRoot: FolderApi;
     page: { selected: boolean };
     layout: FolderApi;
     objectFolder: FolderApi | null | undefined;
     objectAncestors?: FolderApi[];
+    ownerId: ChunkGuiOwnerId;
     accent: string;
     objectTitle: string;
+    chunkPath: string;
+    ownerHeaderCapabilities: readonly ChunkGuiOwnerHeaderCapability[];
+    navigationDisposers: Array<() => void>;
 }) {
     decorateTweakpaneFolder(layout, accent);
     if (!objectFolder) return;
     decorateTweakpaneFolder(objectFolder, accent);
-    addTweakpaneFolderLink({
+    const chunkLink = addTweakpaneFolderLink({
         folder: objectFolder,
         target: layout,
         targetAncestors: [chunksRoot],
         beforeReveal: () => { page.selected = true; },
-        tooltip: `Open ${objectTitle} chunk layout`,
+        title: "▦",
+        tooltip: `Open Chunks → ${chunkPath}`,
+        linkId: `chunks:${ownerId}`,
+        capability: true,
     });
-    addTweakpaneFolderLink({
+    if (chunkLink) navigationDisposers.push(() => chunkLink.dispose());
+
+    ownerHeaderCapabilities.forEach((capability) => {
+        if (capability.ownerId !== ownerId || capability.id.trim().length === 0) return;
+        const action = addTweakpaneFolderCapabilityAction({
+            folder: objectFolder,
+            id: `chunk-owner:${ownerId}:${capability.id}`,
+            label: capability.label,
+            tooltip: capability.tooltip,
+            onActivate: capability.onActivate,
+        });
+        if (action) navigationDisposers.push(() => action.dispose());
+    });
+
+    const ownerLink = addTweakpaneFolderLink({
         folder: layout,
         target: objectFolder,
         targetAncestors: objectAncestors,
         tooltip: `Open ${objectTitle} visual settings`,
+        linkId: `owner:${ownerId}`,
     });
+    if (ownerLink) navigationDisposers.push(() => ownerLink.dispose());
 }
 
 export function initChunkControlPanel({
     folder,
+    worldMap = null,
     morphMesh,
     morphFolder,
     morphAncestors = [],
@@ -111,16 +170,19 @@ export function initChunkControlPanel({
     fieldDebug = null,
     fieldFolder = null,
     fieldAncestors = [],
+    ownerHeaderCapabilities = [],
 }: ChunkGuiInput) {
     decorateTweakpaneFolder(folder, CHUNK_GUI_COLORS.world);
 
     const targetDisposers: Array<() => void> = [];
+    const navigationDisposers: Array<() => void> = [];
     const registerTarget = (...args: Parameters<typeof registerSunFlyQuickControlTarget>) => {
         targetDisposers.push(registerSunFlyQuickControlTarget(...args));
     };
 
     const tabs = folder.addTab({
         pages: [
+            { title: "Map" },
             { title: "Morph" },
             { title: "Grass" },
             { title: "Objects" },
@@ -130,12 +192,30 @@ export function initChunkControlPanel({
             { title: "Field" },
         ],
     });
-    const [morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage, fieldPage] = tabs.pages;
+    const [mapPage, morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage, fieldPage] = tabs.pages;
     registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
         root: folder,
         ancestors: [folder],
         target: folder,
     });
+
+    if (worldMap) {
+        const layout = mapPage.addFolder({ title: "Map Document", expanded: true });
+        worldMap.buildChunkGui(layout);
+        linkObjectToChunkPage({
+            chunksRoot: folder,
+            page: mapPage,
+            layout,
+            objectFolder: worldMap.ownerFolder,
+            objectAncestors: worldMap.ownerAncestors ?? [],
+            ownerId: "map",
+            accent: CHUNK_GUI_COLORS.map,
+            objectTitle: "World Map",
+            chunkPath: "Map / Map Document",
+            ownerHeaderCapabilities,
+            navigationDisposers,
+        });
+    }
 
     if (morphMesh) {
         const layout = morphPage.addFolder({ title: "Surface Layout", expanded: true });
@@ -152,8 +232,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: morphFolder,
             objectAncestors: morphAncestors,
+            ownerId: "morph",
             accent: CHUNK_GUI_COLORS.morph,
             objectTitle: "MorphMesh",
+            chunkPath: "Morph / Surface Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -204,8 +288,12 @@ export function initChunkControlPanel({
             objectAncestors: localGrassLayout && grassFolder
                 ? [...grassAncestors, grassFolder]
                 : grassAncestors,
+            ownerId: "grass",
             accent: CHUNK_GUI_COLORS.grass,
             objectTitle: "Grass Chunk Layout",
+            chunkPath: "Grass / Grass Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -224,8 +312,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: surfaceObjectsFolder,
             objectAncestors: surfaceObjectsAncestors,
+            ownerId: "objects",
             accent: CHUNK_GUI_COLORS.objects,
             objectTitle: "Surface Objects",
+            chunkPath: "Objects / Surface Object Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -244,8 +336,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: treesFolder,
             objectAncestors: treesAncestors,
+            ownerId: "trees",
             accent: CHUNK_GUI_COLORS.trees,
             objectTitle: "Trees",
+            chunkPath: "Trees / Tree Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -264,8 +360,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: windParticlesFolder,
             objectAncestors: windParticlesAncestors,
+            ownerId: "wind",
             accent: CHUNK_GUI_COLORS.wind,
             objectTitle: "Wind Particles",
+            chunkPath: "Wind / Wind Particle Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -326,8 +426,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: islandFolder ?? islandField.guiFolder,
             objectAncestors: islandAncestors,
+            ownerId: "islands",
             accent: CHUNK_GUI_COLORS.islands,
             objectTitle: "IslandField",
+            chunkPath: "Islands / Island Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -340,8 +444,12 @@ export function initChunkControlPanel({
             layout,
             objectFolder: fieldFolder,
             objectAncestors: fieldAncestors,
+            ownerId: "field",
             accent: CHUNK_GUI_COLORS.field,
             objectTitle: "Space Field diagnostics",
+            chunkPath: "Field / Diagnostic Layout",
+            ownerHeaderCapabilities,
+            navigationDisposers,
         });
     }
 
@@ -349,6 +457,7 @@ export function initChunkControlPanel({
     return () => {
         if (disposed) return;
         disposed = true;
+        navigationDisposers.splice(0).reverse().forEach((dispose) => dispose());
         targetDisposers.splice(0).reverse().forEach((dispose) => dispose());
     };
 }

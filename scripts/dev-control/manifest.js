@@ -120,6 +120,13 @@ function validateOpenUrls(target) {
     for (const url of target.openUrls) validateLocalUrl(target, url, "URL");
 }
 
+function validateProjectId(target, { required = false } = {}) {
+    if (target.projectId === undefined && !required) return;
+    if (typeof target.projectId !== "string" || target.projectId.length > 80 || !TARGET_ID_PATTERN.test(target.projectId)) {
+        throw new Error(`Dev target ${target.id}: неверный projectId ${target.projectId}`);
+    }
+}
+
 function validateLocalUrl(target, value, label) {
     if (typeof value !== "string" || !value.trim()) {
         throw new Error(`Dev target ${target.id}: ${label} должен быть непустой строкой URL`);
@@ -142,6 +149,7 @@ function validateLocalUrl(target, value, label) {
 }
 
 function validateVersionedTarget(target, root, packageJson) {
+    validateProjectId(target, { required: true });
     validateCommandShape(target);
     assertPackageScript(target, packageJson, "корневом package.json");
 
@@ -173,6 +181,7 @@ function validateLocalTargetShape(target) {
     if (typeof target.name !== "string" || !target.name.trim()) {
         throw new Error(`Локальный dev target ${target.id}: name не задан`);
     }
+    validateProjectId(target);
     validateCommandShape(target);
     validateOpenUrls(target);
     if (typeof target.healthUrl !== "string" || !target.healthUrl) {

@@ -18,6 +18,10 @@ import {
     createHeroSpiritConfig,
     HERO_SPIRIT_CONFIG_KEY,
 } from "../Components/HeroSpirit/HeroSpiritConfig";
+import {
+    createWorldMapConfig,
+    WORLD_MAP_CONFIG_STORAGE_KEY,
+} from "../Components/WorldMap/WorldMapConfig";
 
 export const SUN_FLY_SAVE_DIRECTORY = "src/projects/sun_fly/saves";
 
@@ -39,6 +43,7 @@ export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) 
     prepared[COLOR_ENERGY_CONFIG_KEY] ??= JSON.stringify(createColorEnergyConfig());
     prepared[WORLD_TRANSITION_CONFIG_KEY] ??= JSON.stringify(createWorldTransitionConfig());
     prepared[ISLAND_FIELD_CONFIG_STORAGE_KEY] ??= JSON.stringify(createIslandFieldConfig());
+    prepared[WORLD_MAP_CONFIG_STORAGE_KEY] ??= JSON.stringify(createWorldMapConfig());
     return prepared;
 }
 

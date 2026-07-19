@@ -10,6 +10,7 @@ import { options } from './options';
 
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
+import type { HeroInputMode } from './Components/Hero/BaseHero';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { FolderApi, TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
@@ -42,6 +43,15 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { WorldLayerSnapshotRegistry } from './Components/WorldField/WorldLayerSnapshotRegistry';
 import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLayerSnapshot';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
+import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
+import {
+	createWorldMapConfig,
+	WORLD_MAP_CONFIG_STORAGE_KEY,
+} from './Components/WorldMap/WorldMapConfig';
+import {
+	addWorldMapGuiFolder,
+	buildWorldMapGui,
+} from './Components/WorldMap/WorldMapGui';
 import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
 import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
@@ -128,6 +138,22 @@ export default class SunFlyApp extends BaseApp {
 	private _releaseHudDebugMapObstacle: (() => void) | null = null;
 	private readonly _quickControlTargetDisposers: Array<() => void> = [];
 	private _disposeChunkControlPanel: (() => void) | null = null;
+	private _worldMap: WorldMapRuntime | null = null;
+	private _worldMapEditorWasActive = false;
+	private _worldMapPreviousHeroCameraEnabled = false;
+	private _worldMapPreviousHeroInputMode: HeroInputMode | null = null;
+	private _worldMapPauseStartedAt: number | null = null;
+	private _worldMapPauseOffset = 0;
+	private _worldMapFrozenElapsed = 0;
+	private readonly _worldMapSimulationFrame = { elapsed: 0, delta: 0 };
+	private readonly _worldMapHiddenProduction = new Map<Object3D, boolean>();
+	private _worldMapEditorFocusPending = false;
+	private _worldMapHasPreviousDevelopmentPose = false;
+	private readonly _worldMapPreviousDevelopmentPosition = new Vector3();
+	private readonly _worldMapPreviousDevelopmentTarget = new Vector3();
+	private _worldMapPreviousDevelopmentZoom = 1;
+	private readonly _worldMapFocusTarget = new Vector3();
+	private readonly _worldMapFocusPosition = new Vector3();
 	private _islandGuiAncestors: FolderApi[] = [];
 	private _disposePresetAdapters: (() => void) | null = null;
 	private _unrealConfigBridge: SunFlyUnrealBridgeRuntime | null = null;
@@ -359,6 +385,19 @@ export default class SunFlyApp extends BaseApp {
 			this._registerWorldLayerProviders(this.morph_mesh?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.grass?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.worldVisualLab?.worldLayerSnapshotProviders);
+			this._worldMap = new WorldMapRuntime({
+				registry: this.worldLayerSnapshots,
+				morphSurface: this.morph_mesh?.mapProjectionProvider ?? null,
+				hero: this.hero,
+			}, options.Read(
+				WORLD_MAP_CONFIG_STORAGE_KEY,
+				createWorldMapConfig(),
+				true,
+			));
+			// The projection is a view of the live owners above, not a second world.
+			// editor.enabled is the host gate, so existing SunFly starts unchanged.
+			this._worldMap.visible = false;
+			this.mainGroup.add(this._worldMap);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -469,6 +508,7 @@ export default class SunFlyApp extends BaseApp {
 				worldTransition: this.worldTransition,
 				worldVisualLab: this.worldVisualLab,
 				worldWind: this.worldWind,
+				worldMap: this._worldMap,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
 			});
 		}
@@ -915,7 +955,148 @@ export default class SunFlyApp extends BaseApp {
 		});
 	}
 
+	private _syncWorldMapEditorOwnership() {
+		const hero = this.hero;
+		const editor = this._worldMap?.config.editor;
+		const active = editor?.enabled === true;
+		if (!hero || !active) {
+			if (hero && this._worldMapEditorWasActive) {
+				if (this._worldMapHasPreviousDevelopmentPose
+					&& !this._worldMapPreviousHeroCameraEnabled) {
+					this.keyboard.setCamera(this.camera, {
+						position: this._worldMapPreviousDevelopmentPosition,
+						target: this._worldMapPreviousDevelopmentTarget,
+						zoom: this._worldMapPreviousDevelopmentZoom,
+					});
+				}
+				hero.confCamera.enable = this._worldMapPreviousHeroCameraEnabled;
+				if (this._worldMapPreviousHeroInputMode) {
+					hero.setInputMode(this._worldMapPreviousHeroInputMode);
+				}
+			}
+			this._worldMapEditorWasActive = false;
+			this._worldMapPreviousHeroInputMode = null;
+			this._worldMapHasPreviousDevelopmentPose = false;
+			this._worldMapEditorFocusPending = false;
+			return;
+		}
+
+		if (!this._worldMapEditorWasActive) {
+			this._worldMapEditorWasActive = true;
+			this._worldMapPreviousHeroCameraEnabled = hero.confCamera.enable;
+			this._worldMapPreviousHeroInputMode = hero.getInputMode();
+			if (!hero.confCamera.enable) {
+				this._worldMapPreviousDevelopmentPosition.copy(this.camera.position);
+				const controlsTarget = this.keyboard.controls?.target;
+				if (controlsTarget) {
+					this._worldMapPreviousDevelopmentTarget.copy(controlsTarget);
+				} else {
+					this.camera.getWorldDirection(this._worldMapPreviousDevelopmentTarget);
+					this._worldMapPreviousDevelopmentTarget
+						.multiplyScalar(Math.max(1, hero.confCamera.radius || 1))
+						.add(this.camera.position);
+				}
+				this._worldMapPreviousDevelopmentZoom = Number((this.camera as PerspectiveCamera | OrthographicCamera).zoom) || 1;
+				this._worldMapHasPreviousDevelopmentPose = true;
+			}
+			this._worldMapEditorFocusPending = editor.view_camera === "development";
+		}
+
+		// Temporary ownership override only: the Hero camera config is not saved
+		// here and is restored verbatim when Map Editor is disabled.
+		hero.confCamera.enable = editor.view_camera === "hero";
+		hero.setInputMode(editor.input_owner === "hero" ? "interactive" : "disabled");
+	}
+
+	private _focusWorldMapDocumentIfNeeded() {
+		if (!this._worldMapEditorFocusPending) return;
+		const layout = this._worldMap?.getDocumentLayout();
+		if (!layout) return;
+		const bounds = layout.bounds;
+		const span = Math.max(1, bounds.sizeX, bounds.sizeY, bounds.sizeZ);
+		this._worldMapFocusTarget.set(bounds.centerX, bounds.centerY, bounds.centerZ);
+		this._worldMapFocusPosition.set(
+			bounds.centerX + span * 0.58,
+			bounds.centerY + span * 0.68,
+			bounds.centerZ + span * 0.78,
+		);
+		this.keyboard.setCamera(this.camera, {
+			position: this._worldMapFocusPosition,
+			target: this._worldMapFocusTarget,
+			zoom: 1,
+		});
+		this._worldMapEditorFocusPending = false;
+	}
+
+	private _commitWorldMapConfig() {
+		const map = this._worldMap;
+		if (!map) return;
+		map.applyConfig(map.config);
+		options.Set(WORLD_MAP_CONFIG_STORAGE_KEY, map.config);
+		(options.gui as any)?.refresh?.();
+	}
+
+	private _resolveWorldMapSimulationFrame(elapsed: number, delta: number) {
+		const paused = this._worldMap?.config.editor.enabled === true
+			&& this._worldMap.config.editor.simulation === "paused";
+		if (paused) {
+			if (this._worldMapPauseStartedAt === null) {
+				this._worldMapPauseStartedAt = elapsed;
+				this._worldMapFrozenElapsed = elapsed - this._worldMapPauseOffset;
+			}
+			this._worldMapSimulationFrame.elapsed = this._worldMapFrozenElapsed;
+			this._worldMapSimulationFrame.delta = 0;
+			return this._worldMapSimulationFrame;
+		}
+		if (this._worldMapPauseStartedAt !== null) {
+			this._worldMapPauseOffset += Math.max(0, elapsed - this._worldMapPauseStartedAt);
+			this._worldMapPauseStartedAt = null;
+		}
+		this._worldMapSimulationFrame.elapsed = elapsed - this._worldMapPauseOffset;
+		this._worldMapSimulationFrame.delta = delta;
+		return this._worldMapSimulationFrame;
+	}
+
+	private _restoreWorldMapProductionVisibility() {
+		this._worldMapHiddenProduction.forEach((visible, object) => {
+			object.visible = visible;
+		});
+		this._worldMapHiddenProduction.clear();
+	}
+
+	private _syncWorldMapPresentation() {
+		const map = this._worldMap;
+		if (!map) return false;
+		const editor = map.config.editor;
+		const showProjection = editor.enabled
+			&& editor.view !== "production"
+			&& map.config.enabled;
+		map.visible = showProjection;
+		const schematic = showProjection && editor.view === "schematic";
+		if (!schematic) return false;
+
+		[
+			this.morph_mesh,
+			this.islandField,
+			this.grass,
+			this.worldVisualLab,
+			this.worldWind,
+			this.hero,
+			this.heroSpirit,
+			this.particle,
+			this.particle2,
+		].forEach((object) => {
+			if (!object) return;
+			this._worldMapHiddenProduction.set(object, object.visible);
+			object.visible = false;
+		});
+		return true;
+	}
+
 	override dispose() {
+		this._restoreWorldMapProductionVisibility();
+		if (this._worldMap) this._worldMap.config.editor.enabled = false;
+		this._syncWorldMapEditorOwnership();
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
 		this._disposePresetAdapters?.();
@@ -954,6 +1135,8 @@ export default class SunFlyApp extends BaseApp {
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
+		this._worldMap?.dispose();
+		this._worldMap = null;
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
 		this._worldLayerProviderDisposers.splice(0).forEach((dispose) => dispose());
 		this.worldLayerSnapshots.clear();
@@ -1055,6 +1238,17 @@ export default class SunFlyApp extends BaseApp {
 			title: "🌐 Visual World",
 			expanded: false,
 		});
+		const worldMapGui = this._worldMap
+			? addWorldMapGuiFolder({
+				parentFolder: visualWorldFolder,
+				title: "🗺 World Map",
+				expanded: false,
+				config: this._worldMap.config,
+				monitors: this._worldMap.monitors,
+				projection: "visual_world",
+				onChange: () => this._commitWorldMapConfig(),
+			})
+			: null;
 		const worldScaleFolder = visualWorldFolder.addFolder({
 			title: "World Scale",
 			expanded: false,
@@ -1242,6 +1436,21 @@ export default class SunFlyApp extends BaseApp {
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = initChunkControlPanel({
 			folder: chunksFolder,
+			worldMap: this._worldMap && worldMapGui
+				? {
+					ownerFolder: worldMapGui.folder,
+					ownerAncestors: [visualWorldFolder],
+					buildChunkGui: (folder) => {
+						buildWorldMapGui({
+							folder,
+							config: this._worldMap!.config,
+							monitors: this._worldMap!.monitors,
+							projection: "chunks",
+							onChange: () => this._commitWorldMapConfig(),
+						});
+					},
+				}
+				: null,
 			morphMesh: this.morph_mesh,
 			morphFolder: morphChunkFolder,
 			morphAncestors: morphChunkFolder !== morphFolder && morphFolder
@@ -1754,11 +1963,16 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override draw(elapsed, skipAnimation) {
+		// Schematic visibility is render-only. Restore owner visibility before
+		// every simulation frame so snapshots stay authoritative.
+		this._restoreWorldMapProductionVisibility();
+		this._syncWorldMapEditorOwnership();
+		const rawFrameDelta = this.delta;
+		const simulationFrame = this._resolveWorldMapSimulationFrame(elapsed, rawFrameDelta);
+		const frameElapsed = simulationFrame.elapsed;
+		const frameDelta = simulationFrame.delta;
 
-		const frameElapsed = elapsed;
-		const frameDelta = this.delta;
-
-		const xrInput = this._xrBridge?.update(frameDelta) ?? null;
+		const xrInput = this._xrBridge?.update(rawFrameDelta) ?? null;
 		const xrActive = xrInput?.active === true;
 		this._syncXrHeroCameraMode(xrActive);
 		this._xrBridge?.syncAnchorProjection(this.perspectCamera);
@@ -1813,6 +2027,11 @@ export default class SunFlyApp extends BaseApp {
 		}
 		if (this._heroCameraCompositionPointerId !== null) {
 			allowBaseCameraControl = false;
+		}
+		const mapEditor = this._worldMap?.config.editor;
+		if (mapEditor?.enabled === true) {
+			allowBaseCameraControl = mapEditor.view_camera === "development"
+				&& mapEditor.input_owner === "inspect";
 		}
 
 		this.keyboard.controlEnabled = allowBaseCameraControl;
@@ -1925,7 +2144,16 @@ export default class SunFlyApp extends BaseApp {
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 
-		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive);
+		// Map reads the already completed production snapshots. It never updates
+		// Morph/Grass/Trees/Hero itself and remains hidden outside Editor mode.
+		const mapProjectionActive = this._worldMap?.config.editor.enabled === true
+			&& this._worldMap.config.editor.view !== "production"
+			&& this._worldMap.config.enabled;
+		if (mapProjectionActive) this._worldMap?.update(elapsed);
+		if (mapProjectionActive) this._focusWorldMapDocumentIfNeeded();
+		const schematicMapView = this._syncWorldMapPresentation();
+
+		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive || schematicMapView);
 		this._syncSpiritPostPass(frameCamera, xrActive);
 
 		// Все owners кадра уже обновлены: providers опрашиваются один раз.

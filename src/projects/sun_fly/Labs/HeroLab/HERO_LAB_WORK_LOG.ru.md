@@ -95,7 +95,7 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 
 - [x] Переключатель `Studio | Motion` в корне Hero Lab (`config.mode`, disabled с причиной для creature). Studio = текущий просмотрщик; вход/выход через `_applyMode/_enterMotion/_exitMotion`, выход возвращает studio-модель и перезагружает выбранный ассет.
 - [x] Motion: `createHeroByCharacter(selectedAssetId)` + `hero.init(mainGroup, canvas, perspectCamera, inputRouter, keyboard, null, null, "disabled")`; Base `Keyboard`/`AppInputRouter`, ничего не копируется. GUI героя монтируется как в проекте: `Space Field` / `Travel Mode` / `Hero` (initGUI layout + Reset position → resetToSpawn).
-- [x] Studio floor/grid остаются только визуальными helpers. Motion работает в `HERO_STATIC_WORLD_CONTEXT`: нет fake-ground, contact/landing/terrain collision недоступны по availability. Настоящий surface provider — отдельная будущая задача.
+- [x] Motion использует lab-only `HeroLabFlatWorldContext`: аналитическая бесконечная поверхность `Y=0`, нормаль вверх, нулевой flow и sampling velocity. Она даёт contact/landing без MorphMesh, чанков, textures и streaming; видимые floor/grid принудительно совпадают с физической плоскостью.
 - [x] Мировая граница Hero: `HeroWorldMotionContext` + production MorphMesh adapter + `HERO_STATIC_WORLD_CONTEXT`.
 - [ ] Lab-сид per-character: `world_motion: "HERO_MOVE"` (пока наследуется значение персонажа; отдельный lab-сид не вводился — решить при живой проверке движения).
 
@@ -121,9 +121,9 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 
 **2e. Частицы — ОТЛОЖЕН**
 
-- [ ] `Particle.update` требует `morphMesh.worldField` (окно чанков, uniforms поля) — при `HERO_STATIC_WORLD_CONTEXT` worldField нет. Частицы подключаются вместе с будущим surface/particle-контрактом, не раньше.
+- [ ] `Particle.update` требует полноценный production worldField (окно чанков и uniforms поля). Аналитический flat sampler намеренно этого не предоставляет; частицы в Hero Lab остаются недоступны и не создают runtime cost.
 
-**Проверка этапа:** свободное движение кита и птицы без surface provider не создаёт contact/landing; при подключении отдельного настоящего provider-а посадка работает по его данным; смена персонажа прямо в Motion; переключение камер с handoff без потери input; D-каналы моушена рисуются общим stage и гаснут в ноль при `D` Off; per-character конфиг переживает reload.
+**Проверка этапа:** кит и птица удерживаются аналитической плоскостью `Y=0` без MorphMesh; смена персонажа прямо в Motion не меняет inspect-ракурс; Studio и Motion не показывают controls чужого живого объекта; D-каналы моушена рисуются общим stage и гаснут в ноль при `D` Off; per-character конфиг переживает reload.
 
 ### Этап 3 — анимационный конфиг персонажа
 
@@ -144,7 +144,7 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 
 ## Открытые вопросы
 
-1. ~~Пол в Motion~~ — решено: floor/grid остаются только Studio helpers. Motion по умолчанию работает с `surface.available=false`; настоящая посадочная поверхность подключается отдельным provider-ом только когда она действительно нужна сценарию.
+1. ~~Пол в Motion~~ — решено: lab-only плоскость `Y=0` является доступной поверхностью без runtime MorphMesh; floor/grid отображают ту же высоту. Настоящий provider заменит её только в лаборатории мира.
 2. ~~Перепаковка всех сразу~~ — решено: перепакованы все шесть, включая platypus.
 3. Нужен ли Motion медузам когда-нибудь (процедурное плавание) — пока вне задачи.
 4. При смене персонажа в Motion: возврат к spawn или сохранение позиции (предварительно spawn).
@@ -156,3 +156,4 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 - 2026-07-19: зафиксирован Hero-local world/input контракт: concrete MorphMesh imports удалены из Hero/Motion/Camera/Collision/FocusRail; neutral surface имеет `available=false`; Terrain Camera collision отключается только runtime availability; input имеет `disabled/external/interactive` без document keyboard fallback; Hero публикует capability для lab camera/input ownership.
 - 2026-07-19: Motion-режим реализован и проверен live (state-уровень; встроенная browser-панель отдаёт `visibilityState=hidden`, поэтому render loop штатно на паузе и визуальный кадр героя нужно подтвердить в обычной вкладке). Изменения: `HeroLabConfig` (+`mode`, +`motion.view_camera/input_owner`, creature-guard в normalize), `HeroLabGuiMeta` (+`HERO_LAB_MOTION_INFO`), `HeroLabApp` (Motion lifecycle, DebugGizmoHost, кадр героя в `HERO_STATIC_WORLD_CONTEXT`, anchor dev-камеры по posHero). Проверены сценарии: вход/выход Motion, повторный вход, смена bird→whale в Motion, ownership `hero/hero` ↔ `development/inspect`. Важно: у кита в lab storage лежал confHero, авто-скопированный с гепарда до появления сида (артефакт зависшей загрузки) — ключи `confHero/confCamera/hero_actor_profile/character_animation_config` namespace кита удалены, при пересоздании применился корректный сид (POWERED_FLIGHT, mass 6.5, медленные acc/dec) поверх наследования от птицы. tsc чист.
 - 2026-07-19: код-ревью выделения поверхности/камеры выполнено. Проверено: контракт `HeroWorldContext.ts` (neutral surface не притворяется y=0, `resolveHeroWorldContext` fallback), production-адаптер `MorphMeshHeroWorldAdapter` (lazy-getters на живой worldField, координатный своп camera-sync сохранён), проводка `Sun-FlayApp` (`_heroWorldContext` в prepare/finishFrame, зануление в dispose), доступность поверхности в `HeroMotion.ts:1231` и Camera GUI, миграция HeroLab на BaseApp (`_controls` → `keyboard.controls`, ownership-машина, anchor/reset-distance по bounds). Полный `tsc --noEmit`: новых ошибок нет (остались только давние Editor.ts/Spline.ts из-за отсутствующей `libs/three.js`). Исправлены 2 ошибки в новой WorldMapLab: приватный `_disposed` конфликтовал с `BaseApp._disposed` (переименован в `_labDisposed`), `rawHero` типизирован `Record<string, unknown>` в normalize. Live-проверка не выполнена: dev-сервер `hero-lab` (порт 3335, `npm run dev:hero`) был остановлен.
+- 2026-07-19: Hero Lab упрощён без изменений Base/camera/production Hero. Добавлены аналитическая плоскость `Y=0`, отдельный `Studio / Asset Inspector`, character-size calibration по каноническому MorphMesh World Scale и штатному `HeroModel.mount.scale`, атомарная смена Studio asset с сохранением предыдущей модели до готовности новой, защита от late-load при входе в Motion и повторное использование уже загруженной Studio-модели при возврате. Автотесты/build не запускались по текущему ограничению разработки; требуется ручная проверка в уже запущенной лаборатории.

@@ -95,6 +95,26 @@ test("versioned и существующий local target объединяютс�
     });
 });
 
+test("local target сохраняет необязательный projectId для группировки Dev Control", () => {
+    withFixture((root) => {
+        createWorkspace(root);
+        writeLocalManifest(root, [localTarget({ projectId: "sun-fly" })]);
+
+        const targets = loadAndValidateTargets({ root });
+        assert.equal(targets[1].projectId, "sun-fly");
+    });
+});
+
+test("local target отклоняет небезопасный projectId до проверки workspace", () => {
+    withFixture((root) => {
+        writeLocalManifest(root, [localTarget({ projectId: "sun-fly/escape" })]);
+        assert.throws(
+            () => loadAndValidateTargets({ root, checkWebpack: false }),
+            /неверный projectId/,
+        );
+    });
+});
+
 test("сырой cwd versioned target всегда заменяется корнем Soulmine", () => {
     withFixture((root) => {
         const manifestPath = path.join(root, "dev-targets.json");

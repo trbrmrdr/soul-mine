@@ -3,6 +3,11 @@ import { CharacterProfiles } from "../../Components/Characters/CharacterProfiles
 import { CreatureProfile } from "../../Components/Creatures/CreatureProfile";
 import { CreatureProfiles } from "../../Components/Creatures/CreatureProfiles";
 import { createRuntimeAssetConfigSeed } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
+import {
+    createHeroLabScaleCalibrationDefaults,
+    HeroLabScaleCalibrationConfig,
+    normalizeHeroLabScaleCalibrationConfig,
+} from "./HeroLabScaleCalibrationConfig";
 
 export type HeroLabAssetKind = "character" | "creature";
 
@@ -55,6 +60,7 @@ export type HeroLabConfig = {
     fitOnLoad: boolean;
     autoRotate: boolean;
     autoRotateSpeed: number;
+    scaleCalibration: HeroLabScaleCalibrationConfig;
     showGrid: boolean;
     showFloor: boolean;
     showBounds: boolean;
@@ -155,13 +161,14 @@ export function createHeroLabDefaults(): HeroLabConfig {
         fitOnLoad: true,
         autoRotate: false,
         autoRotateSpeed: 0.35,
+        scaleCalibration: createHeroLabScaleCalibrationDefaults(),
         showGrid: true,
-        showFloor: false,
+        showFloor: true,
         showBounds: false,
         showSkeleton: false,
         background: "#2b2d32",
         floorColor: "#3c5b95",
-        floorMode: "below_model",
+        floorMode: "manual_zero",
         floorY: 0,
         floorOffset: 0.02,
         floorRadius: 3.2,
@@ -210,6 +217,7 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.fitOnLoad = config.fitOnLoad !== false;
     config.autoRotate = config.autoRotate === true;
     config.autoRotateSpeed = clampNumber(config.autoRotateSpeed, def.autoRotateSpeed, -4, 4);
+    config.scaleCalibration = normalizeHeroLabScaleCalibrationConfig(config.scaleCalibration);
     config.showGrid = config.showGrid !== false;
     config.showFloor = config.showFloor !== false;
     config.showBounds = config.showBounds !== false;

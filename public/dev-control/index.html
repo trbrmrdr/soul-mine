@@ -30,30 +30,42 @@
             </div>
             <div id="control-links" class="network-links"></div>
         </section>
-        <section class="release-panel" aria-labelledby="release-title">
+        <section id="release-panel" class="release-panel" aria-labelledby="release-title">
             <div class="release-head">
                 <div>
                     <p class="eyebrow">RELEASE BUNDLES</p>
                     <h2 id="release-title">Сборки главного сайта</h2>
                     <p id="release-summary" class="release-summary">Проверяю release-файлы и исходники…</p>
                 </div>
-                <p class="release-note">Здесь показаны release bundle на диске. SITE LIVE получает shell из памяти dev-server, а loaded scene revision применяет новый disk bundle отдельно через JS BUNDLE · APPLY/HOLD.</p>
+                <div class="panel-head-actions">
+                    <span id="release-panel-visibility" class="persisted-visibility" hidden>Скрыто локально</span>
+                    <button id="toggle-release-panel" class="button secondary small panel-toggle" type="button" aria-expanded="true" aria-controls="release-panel-content">Свернуть</button>
+                </div>
             </div>
-            <div id="release-bundles" class="release-bundles"></div>
-            <div id="watch-build-control" class="watch-build-control"></div>
-            <div id="build-actions" class="build-actions"></div>
+            <div id="release-panel-content" class="panel-content">
+                <p class="release-note">Здесь показаны release bundle на диске. SITE LIVE получает shell из памяти dev-server, а loaded scene revision применяет новый disk bundle отдельно через JS BUNDLE · APPLY/HOLD.</p>
+                <div id="release-bundles" class="release-bundles"></div>
+                <div id="watch-build-control" class="watch-build-control"></div>
+                <div id="build-actions" class="build-actions"></div>
+            </div>
         </section>
-        <section id="port-report" class="port-report" hidden></section>
-        <section class="targets-panel" aria-labelledby="targets-title">
+        <section id="targets-panel" class="targets-panel" aria-labelledby="targets-title">
             <div class="targets-head">
                 <div>
                     <p class="eyebrow">DEV TARGETS</p>
                     <h2 id="targets-title">Серверы и лаборатории</h2>
                     <p id="targets-summary" class="targets-summary">Проверяю активные процессы…</p>
                 </div>
-                <button id="toggle-stopped" class="button secondary small" type="button">Показать остановленные</button>
+                <div class="panel-head-actions targets-toolbar">
+                    <span id="targets-panel-visibility" class="persisted-visibility" hidden>Скрыто локально</span>
+                    <button id="toggle-stopped" class="button secondary small" type="button">Показать остановленные</button>
+                    <button id="toggle-targets-panel" class="button secondary small panel-toggle" type="button" aria-expanded="true" aria-controls="targets-panel-content">Свернуть</button>
+                </div>
             </div>
-            <div id="targets" class="target-grid" aria-live="polite"></div>
+            <div id="targets-panel-content" class="panel-content">
+                <section id="port-report" class="port-report" hidden></section>
+                <div id="targets" class="target-layout" aria-live="polite"></div>
+            </div>
         </section>
         <section class="console-panel">
             <div class="console-head">
@@ -91,6 +103,24 @@
             </div>
             <p class="owner-info"></p>
         </article>
+    </template>
+
+    <template id="target-group-template">
+        <section class="target-group">
+            <div class="target-group-head">
+                <div class="target-group-copy">
+                    <p class="target-group-kicker">PROJECT GROUP</p>
+                    <h3 class="target-group-name"></h3>
+                    <p class="target-group-meta"></p>
+                    <p class="target-group-members"></p>
+                </div>
+                <div class="target-group-head-actions">
+                    <span class="persisted-visibility target-group-visibility" hidden>Скрыто локально</span>
+                    <button class="button secondary small target-group-toggle" type="button" aria-expanded="true">Скрыть группу</button>
+                </div>
+            </div>
+            <div class="target-group-grid"></div>
+        </section>
     </template>
 
     <script src="/app.js" defer></script>

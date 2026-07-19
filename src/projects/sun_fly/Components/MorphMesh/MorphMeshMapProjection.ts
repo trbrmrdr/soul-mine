@@ -17,6 +17,10 @@ export type MorphMeshMapProjectionSnapshot = {
     readonly densityRevision: string;
     readonly densityAvailable: boolean;
     readonly metersPerWorldUnit: number;
+    /** Canonical WorldField grid reference. It never follows Hero focus. */
+    readonly gridOriginWorld: { x: number; y: number; z: number };
+    readonly baseCellSize: number;
+    /** Live production focus; diagnostics may move independently of the map document. */
     readonly centerWorld: { x: number; y: number; z: number };
     readonly worldSize: { x: number; z: number };
     /** Рекомендация карте; фактический budget остаётся у consumer-а. */
@@ -65,6 +69,8 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
         densityRevision: "off",
         densityAvailable: false,
         metersPerWorldUnit: 1,
+        gridOriginWorld: { x: 0, y: 0, z: 0 },
+        baseCellSize: 1,
         centerWorld: { x: 0, y: 0, z: 0 },
         worldSize: { x: 0, z: 0 },
         resolutionHint: 33,
@@ -76,7 +82,8 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
         const field = this._source.getWorldField();
         const surface = this._source.surfaceLayer.getWorldLayerSnapshot();
         const target = this._snapshot as any;
-        const cellSize = Math.max(0.0001, surface.cellSize?.x ?? field.chunkConfig.chunkSize);
+        const baseCellSize = Math.max(0.0001, field.chunkConfig.chunkSize);
+        const runtimeCellSize = Math.max(0.0001, surface.cellSize?.x ?? baseCellSize);
         const window = surface.windows?.far?.xz
             ?? surface.windows?.mid?.xz
             ?? surface.windows?.near?.xz
@@ -89,11 +96,15 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
         target.densityRevision = field.getGroundHeightMaskKey();
         target.densityAvailable = field.isGroundHeightMaskEnabled();
         target.metersPerWorldUnit = Math.max(0.001, this._source.getMetersPerWorldUnit());
+        target.gridOriginWorld.x = field.origin.x;
+        target.gridOriginWorld.y = field.origin.y;
+        target.gridOriginWorld.z = field.origin.z;
+        target.baseCellSize = baseCellSize;
         target.centerWorld.x = surface.focusWorld?.x ?? field.origin.x;
         target.centerWorld.y = surface.focusWorld?.y ?? field.origin.y;
         target.centerWorld.z = surface.focusWorld?.z ?? field.origin.z;
-        target.worldSize.x = Math.max(cellSize, window * cellSize);
-        target.worldSize.z = Math.max(cellSize, window * cellSize);
+        target.worldSize.x = Math.max(runtimeCellSize, window * runtimeCellSize);
+        target.worldSize.z = Math.max(runtimeCellSize, window * runtimeCellSize);
         return this._snapshot;
     }
 

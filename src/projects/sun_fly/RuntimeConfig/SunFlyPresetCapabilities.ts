@@ -128,6 +128,18 @@ export const SUNFLY_COLOR_ENERGY_PRESET_CAPABILITIES: RuntimeFieldCapabilities =
 
 export const SUNFLY_WORLD_WIND_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {};
 
+/**
+ * World Map is an editor/presentation owner. Document extents are applied
+ * atomically, while visual sampling controls can participate in live preset
+ * transitions without rebuilding any production owner.
+ */
+export const SUNFLY_WORLD_MAP_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
+    "surface_opacity": "continuous",
+    "height_exaggeration": "continuous",
+    "refresh_interval_s": "continuous",
+    "document": { kind: "rebuild", rebuildGroup: "world-map.document" },
+};
+
 export const SUNFLY_HERO_AUTO_MOTION_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
     "forward.curve": "continuous",
     "sequence.vertical.curve": "continuous",

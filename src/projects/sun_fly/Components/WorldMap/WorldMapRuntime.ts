@@ -7,7 +7,6 @@ import {
     DoubleSide,
     DynamicDrawUsage,
     Float32BufferAttribute,
-    GridHelper,
     Group,
     InstancedMesh,
     LineBasicMaterial,
@@ -22,13 +21,25 @@ import {
 
 import type { HeroMapActorSnapshot } from "../Hero/HeroMapActorSnapshot";
 import type {
+    MorphMeshMapProjectionSnapshot,
     MorphMeshMapProjectionProvider,
     MorphMeshMapProjectionSample,
 } from "../MorphMesh/MorphMeshMapProjection";
 import type { WorldLayerSnapshot, WorldLayerSnapshotProvider, WorldLayerTier } from "../WorldField/WorldLayerSnapshot";
 import type { WorldLayerSnapshotRegistry } from "../WorldField/WorldLayerSnapshotRegistry";
 import { WORLD_MAP_COLORS } from "./WorldMapGuiMeta";
-import { normalizeWorldMapConfig, type WorldMapConfig } from "./WorldMapConfig";
+import {
+    applyWorldMapConfigInPlace,
+    normalizeWorldMapConfig,
+    type WorldMapConfig,
+    type WorldMapConfigPatch,
+} from "./WorldMapConfig";
+import {
+    resolveWorldMapDocumentLayout,
+    type WorldMapDocumentGridSource,
+    type WorldMapDocumentLayout,
+    type WorldMapGridReference,
+} from "./WorldMapDocument";
 
 export type WorldMapHeroSource = {
     getMapActorSnapshot(): Readonly<HeroMapActorSnapshot>;
@@ -38,6 +49,8 @@ export type WorldMapRuntimeSources = {
     registry: WorldLayerSnapshotRegistry;
     morphSurface: MorphMeshMapProjectionProvider | null;
     hero: WorldMapHeroSource | null;
+    /** Preferred canonical grid source. Morph snapshot is the compatibility fallback. */
+    documentGrid?: WorldMapDocumentGridSource | null;
 };
 
 type TierMeshMap = Record<"near" | "mid" | "far" | "preload", InstancedMesh>;
@@ -62,9 +75,27 @@ export class WorldMapRuntime extends Group {
         shown_records: 0,
         surface_samples: 0,
         meters_per_unit: 0,
+        base_cell_size: 0,
+        document_pages: 0,
+        document_cells: 0,
+        selected_page: "-",
+        document_size_x: 0,
+        document_size_y: 0,
+        document_size_z: 0,
     };
 
-    private readonly _grid = new GridHelper(1, 24, 0x38627b, 0x203849);
+    private readonly _documentGrid = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: 0x203849, transparent: true, opacity: 0.72 }),
+    );
+    private readonly _pageGrid = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: 0x38627b, transparent: true, opacity: 0.94 }),
+    );
+    private readonly _selectedPage = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: 0x58d9ff, transparent: true, opacity: 1 }),
+    );
     private readonly _axes = new AxesHelper(1);
     private readonly _surface = new Mesh(
         new BufferGeometry(),
@@ -112,6 +143,8 @@ export class WorldMapRuntime extends Group {
     private readonly _zoneColorAttribute = new BufferAttribute(this._zoneColors, 3);
     private _lastRefreshAt = -Infinity;
     private _zoneStateKey = "";
+    private _documentStateKey = "";
+    private _documentLayout: WorldMapDocumentLayout | null = null;
     private readonly _heroProxy = new Mesh(
         new BoxGeometry(1, 1, 1),
         new MeshBasicMaterial({
@@ -131,7 +164,12 @@ export class WorldMapRuntime extends Group {
         super();
         this.name = "WorldMapRuntime";
         this.config = normalizeWorldMapConfig(config);
-        this._grid.name = "WorldMapGrid";
+        this._documentGrid.name = "WorldMapDocumentCellGrid";
+        this._pageGrid.name = "WorldMapDocumentPageGrid";
+        this._selectedPage.name = "WorldMapSelectedPage";
+        this._documentGrid.frustumCulled = false;
+        this._pageGrid.frustumCulled = false;
+        this._selectedPage.frustumCulled = false;
         this._axes.name = "WorldMapOrigin";
         this._surface.name = "WorldMapSurfaceProxy";
 
@@ -167,7 +205,14 @@ export class WorldMapRuntime extends Group {
         this._heroVectors.name = "WorldMapHeroVectors";
         this._heroVectors.frustumCulled = false;
         this._recordMeshes = this._createRecordMeshes(Math.max(1, this.config.record_limit));
-        this.add(this._grid, this._axes, this._surface, this._zones);
+        this.add(
+            this._documentGrid,
+            this._pageGrid,
+            this._selectedPage,
+            this._axes,
+            this._surface,
+            this._zones,
+        );
         TIER_ORDER.forEach(tier => this.add(this._recordMeshes[tier]));
         this.add(this._heroProxy, this._heroVectors);
         this.applyConfig(this.config);
@@ -177,19 +222,25 @@ export class WorldMapRuntime extends Group {
         if (sources.registry) this._sources.registry = sources.registry;
         if (sources.morphSurface !== undefined) this._sources.morphSurface = sources.morphSurface;
         if (sources.hero !== undefined) this._sources.hero = sources.hero;
+        if (sources.documentGrid !== undefined) this._sources.documentGrid = sources.documentGrid;
         this.invalidate();
     }
 
-    applyConfig(config: Partial<WorldMapConfig>) {
-        const normalized = normalizeWorldMapConfig({ ...this.config, ...config });
-        Object.assign(this.config, normalized);
+    applyConfig(config: WorldMapConfigPatch | Partial<WorldMapConfig>) {
+        applyWorldMapConfigInPlace(this.config, config);
         this.visible = this.config.enabled;
         (this._surface.material as MeshBasicMaterial).opacity = this.config.surface_opacity;
         this._surface.visible = this.config.show_surface;
-        this._zones.visible = this.config.show_zones;
-        this._grid.visible = this.config.show_grid;
+        this._zones.visible = this.config.runtime_overlay.enabled && this.config.show_zones;
+        this._documentGrid.visible = this.config.show_grid;
+        this._pageGrid.visible = this.config.show_grid;
+        this._selectedPage.visible = this.config.show_grid;
         this._axes.visible = this.config.show_origin;
-        TIER_ORDER.forEach(tier => { this._recordMeshes[tier].visible = this.config.show_records; });
+        TIER_ORDER.forEach(tier => {
+            this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
+                && this.config.show_records
+                && this.config.runtime_overlay[tier];
+        });
         this._heroProxy.visible = this.config.show_hero;
         this._heroVectors.visible = this.config.show_hero;
         if (this._recordCapacity !== Math.max(1, this.config.record_limit)) {
@@ -201,6 +252,11 @@ export class WorldMapRuntime extends Group {
     invalidate() {
         this._lastRefreshAt = -Infinity;
         this._zoneStateKey = "";
+        this._documentStateKey = "";
+    }
+
+    getDocumentLayout(): Readonly<WorldMapDocumentLayout> | null {
+        return this._documentLayout;
     }
 
     update(elapsed: number) {
@@ -209,8 +265,11 @@ export class WorldMapRuntime extends Group {
         this._syncHero();
         if (elapsed - this._lastRefreshAt < this.config.refresh_interval_s) return;
         this._lastRefreshAt = elapsed;
-        this._refreshSurface();
-        this._refreshWorldLayers();
+        const morphProvider = this._sources.morphSurface;
+        const morphMap = morphProvider?.getMorphMeshMapProjectionSnapshot() ?? null;
+        this._syncDocumentLayout(morphMap);
+        this._refreshSurface(morphProvider, morphMap);
+        this._refreshWorldLayers(morphProvider, morphMap);
     }
 
     dispose() {
@@ -218,8 +277,12 @@ export class WorldMapRuntime extends Group {
         disposeMaterial(this._surface.material);
         this._zones.geometry.dispose();
         disposeMaterial(this._zones.material);
-        this._grid.geometry.dispose();
-        disposeMaterial(this._grid.material);
+        this._documentGrid.geometry.dispose();
+        disposeMaterial(this._documentGrid.material);
+        this._pageGrid.geometry.dispose();
+        disposeMaterial(this._pageGrid.material);
+        this._selectedPage.geometry.dispose();
+        disposeMaterial(this._selectedPage.material);
         this._axes.geometry.dispose();
         disposeMaterial(this._axes.material);
         this._recordGeometry.dispose();
@@ -234,17 +297,173 @@ export class WorldMapRuntime extends Group {
         this.clear();
     }
 
-    private _refreshSurface() {
+    private _syncDocumentLayout(map: Readonly<MorphMeshMapProjectionSnapshot> | null) {
+        const reference = this._readGridReference(map);
+        if (!reference) {
+            this._documentLayout = null;
+            this._documentStateKey = "";
+            this._documentGrid.visible = false;
+            this._pageGrid.visible = false;
+            this._selectedPage.visible = false;
+            this._axes.visible = false;
+            this.monitors.base_cell_size = 0;
+            this.monitors.document_pages = 0;
+            this.monitors.document_cells = 0;
+            this.monitors.selected_page = "-";
+            this.monitors.document_size_x = 0;
+            this.monitors.document_size_y = 0;
+            this.monitors.document_size_z = 0;
+            return;
+        }
+
+        const document = this.config.document;
+        const stateKey = [
+            reference.originWorld.x,
+            reference.originWorld.y,
+            reference.originWorld.z,
+            reference.baseCellSize,
+            document.min_cell_x,
+            document.min_cell_y,
+            document.min_cell_z,
+            document.page_cells,
+            document.page_cells_y,
+            document.pages_x,
+            document.pages_y,
+            document.pages_z,
+            document.selected_page_x,
+            document.selected_page_y,
+            document.selected_page_z,
+        ].join("|");
+        if (stateKey !== this._documentStateKey) {
+            this._documentStateKey = stateKey;
+            this._documentLayout = resolveWorldMapDocumentLayout(document, reference);
+            this._rebuildDocumentLines(this._documentLayout);
+        }
+
+        const layout = this._documentLayout!;
+        this._documentGrid.visible = this.config.show_grid;
+        this._pageGrid.visible = this.config.show_grid;
+        this._selectedPage.visible = this.config.show_grid;
+        this._axes.visible = this.config.show_origin;
+        this._axes.position.set(
+            layout.reference.originWorld.x,
+            layout.reference.originWorld.y,
+            layout.reference.originWorld.z,
+        );
+        this._axes.scale.setScalar(Math.max(
+            0.1,
+            Math.min(layout.bounds.sizeX, layout.bounds.sizeY, layout.bounds.sizeZ) * 0.1,
+        ));
+        this.monitors.base_cell_size = layout.reference.baseCellSize;
+        this.monitors.document_pages = layout.pageCount;
+        this.monitors.document_cells = layout.totalCellsX * layout.totalCellsY * layout.totalCellsZ;
+        this.monitors.selected_page = `${layout.selectedPage.pageX}, ${layout.selectedPage.pageY}, ${layout.selectedPage.pageZ}`;
+        this.monitors.document_size_x = layout.bounds.sizeX;
+        this.monitors.document_size_y = layout.bounds.sizeY;
+        this.monitors.document_size_z = layout.bounds.sizeZ;
+    }
+
+    private _readGridReference(
+        map: Readonly<MorphMeshMapProjectionSnapshot> | null,
+    ): WorldMapGridReference | null {
+        const explicit = this._sources.documentGrid?.getWorldMapGridReference() ?? null;
+        const origin = explicit?.originWorld ?? map?.gridOriginWorld;
+        const baseCellSize = Number(explicit?.baseCellSize ?? map?.baseCellSize);
+        if (!origin || !Number.isFinite(baseCellSize) || baseCellSize <= 0) return null;
+        if (![origin.x, origin.y, origin.z].every(Number.isFinite)) return null;
+        return { originWorld: origin, baseCellSize };
+    }
+
+    private _rebuildDocumentLines(layout: Readonly<WorldMapDocumentLayout>) {
+        const { bounds, selectedPage, reference } = layout;
+        const cellVertices: number[] = [];
+        const pageVertices: number[] = [];
+        const selectedVertices: number[] = [];
+        const sliceY = selectedPage.bounds.centerY;
+        const lift = Math.max(0.005, reference.baseCellSize * 0.001);
+        const writeLine = (
+            target: number[],
+            ax: number,
+            ay: number,
+            az: number,
+            bx: number,
+            by: number,
+            bz: number,
+        ) => target.push(ax, ay, az, bx, by, bz);
+        const writeRectXZ = (target: number[], box: typeof bounds, y: number) => {
+            writeLine(target, box.minX, y, box.minZ, box.maxX, y, box.minZ);
+            writeLine(target, box.maxX, y, box.minZ, box.maxX, y, box.maxZ);
+            writeLine(target, box.maxX, y, box.maxZ, box.minX, y, box.maxZ);
+            writeLine(target, box.minX, y, box.maxZ, box.minX, y, box.minZ);
+        };
+        const writeBox = (target: number[], box: typeof bounds, offset = 0) => {
+            writeRectXZ(target, box, box.minY + offset);
+            writeRectXZ(target, box, box.maxY + offset);
+            writeLine(target, box.minX, box.minY + offset, box.minZ, box.minX, box.maxY + offset, box.minZ);
+            writeLine(target, box.maxX, box.minY + offset, box.minZ, box.maxX, box.maxY + offset, box.minZ);
+            writeLine(target, box.maxX, box.minY + offset, box.maxZ, box.maxX, box.maxY + offset, box.maxZ);
+            writeLine(target, box.minX, box.minY + offset, box.maxZ, box.minX, box.maxY + offset, box.maxZ);
+        };
+
+        for (let x = 0; x <= layout.totalCellsX; x++) {
+            const worldX = bounds.minX + x * reference.baseCellSize;
+            writeLine(cellVertices, worldX, sliceY, bounds.minZ, worldX, sliceY, bounds.maxZ);
+        }
+        for (let z = 0; z <= layout.totalCellsZ; z++) {
+            const worldZ = bounds.minZ + z * reference.baseCellSize;
+            writeLine(cellVertices, bounds.minX, sliceY, worldZ, bounds.maxX, sliceY, worldZ);
+        }
+        writeBox(pageVertices, bounds);
+        for (let pageX = 0; pageX <= this.config.document.pages_x; pageX++) {
+            const worldX = bounds.minX
+                + pageX * this.config.document.page_cells * reference.baseCellSize;
+            writeLine(pageVertices, worldX, bounds.minY, bounds.minZ, worldX, bounds.maxY, bounds.minZ);
+            writeLine(pageVertices, worldX, bounds.minY, bounds.maxZ, worldX, bounds.maxY, bounds.maxZ);
+            writeLine(pageVertices, worldX, bounds.minY, bounds.minZ, worldX, bounds.minY, bounds.maxZ);
+            writeLine(pageVertices, worldX, bounds.maxY, bounds.minZ, worldX, bounds.maxY, bounds.maxZ);
+        }
+        for (let pageY = 0; pageY <= this.config.document.pages_y; pageY++) {
+            const worldY = bounds.minY
+                + pageY * this.config.document.page_cells_y * reference.baseCellSize;
+            writeRectXZ(pageVertices, bounds, worldY);
+        }
+        for (let pageZ = 0; pageZ <= this.config.document.pages_z; pageZ++) {
+            const worldZ = bounds.minZ
+                + pageZ * this.config.document.page_cells * reference.baseCellSize;
+            writeLine(pageVertices, bounds.minX, bounds.minY, worldZ, bounds.maxX, bounds.minY, worldZ);
+            writeLine(pageVertices, bounds.minX, bounds.maxY, worldZ, bounds.maxX, bounds.maxY, worldZ);
+            writeLine(pageVertices, bounds.minX, bounds.minY, worldZ, bounds.minX, bounds.maxY, worldZ);
+            writeLine(pageVertices, bounds.maxX, bounds.minY, worldZ, bounds.maxX, bounds.maxY, worldZ);
+        }
+        writeBox(selectedVertices, selectedPage.bounds, lift);
+        this._replaceLineGeometry(this._documentGrid, cellVertices);
+        this._replaceLineGeometry(this._pageGrid, pageVertices);
+        this._replaceLineGeometry(this._selectedPage, selectedVertices);
+    }
+
+    private _replaceLineGeometry(lines: LineSegments, vertices: number[]) {
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        lines.geometry.dispose();
+        lines.geometry = geometry;
+    }
+
+    private _refreshSurface(
+        provider: MorphMeshMapProjectionProvider | null,
+        map: Readonly<MorphMeshMapProjectionSnapshot> | null,
+    ) {
         if (!this.config.show_surface) {
             this._surface.visible = false;
             this.monitors.surface_samples = 0;
             return;
         }
-        const provider = this._sources.morphSurface;
-        const map = provider?.getMorphMeshMapProjectionSnapshot();
+        const page = this._documentLayout?.selectedPage;
         this._surface.visible = this.config.show_surface && map?.available === true
-            && (map.enabled || this.config.show_disabled_layers);
-        if (!provider || !map || !this._surface.visible) {
+            && (map.enabled || this.config.show_disabled_layers)
+            && page != null;
+        if (!provider || !map || !page || !this._surface.visible) {
             this.monitors.surface_samples = 0;
             return;
         }
@@ -254,21 +473,21 @@ export class WorldMapRuntime extends Group {
         const geometry = this._surface.geometry;
         const positions = geometry.getAttribute("position") as Float32BufferAttribute;
         const colors = geometry.getAttribute("color") as Float32BufferAttribute;
-        const halfX = map.worldSize.x * 0.5;
-        const halfZ = map.worldSize.z * 0.5;
+        const bounds = page.bounds;
+        const heightPivot = this._documentLayout!.reference.originWorld.y;
         let minHeight = Infinity;
         let maxHeight = -Infinity;
         let sampledCount = 0;
 
         for (let z = 0; z < resolution; z++) {
             const tz = resolution <= 1 ? 0.5 : z / (resolution - 1);
-            const worldZ = map.centerWorld.z + (tz * 2 - 1) * halfZ;
+            const worldZ = bounds.minZ + tz * bounds.sizeZ;
             for (let x = 0; x < resolution; x++) {
                 const tx = resolution <= 1 ? 0.5 : x / (resolution - 1);
-                const worldX = map.centerWorld.x + (tx * 2 - 1) * halfX;
+                const worldX = bounds.minX + tx * bounds.sizeX;
                 const index = z * resolution + x;
                 if (!provider.sampleMorphMeshMapPoint(worldX, worldZ, this._surfaceSample)) {
-                    this._surfaceHeights[index] = map.centerWorld.y;
+                    this._surfaceHeights[index] = heightPivot;
                     this._surfaceDensities[index] = 0;
                     continue;
                 }
@@ -285,18 +504,18 @@ export class WorldMapRuntime extends Group {
             this.monitors.surface_samples = 0;
             return;
         }
-        if (!Number.isFinite(minHeight)) minHeight = map.centerWorld.y;
+        if (!Number.isFinite(minHeight)) minHeight = heightPivot;
         if (!Number.isFinite(maxHeight)) maxHeight = minHeight + 1;
         const heightSpan = Math.max(0.0001, maxHeight - minHeight);
         for (let z = 0; z < resolution; z++) {
             const tz = resolution <= 1 ? 0.5 : z / (resolution - 1);
-            const worldZ = map.centerWorld.z + (tz * 2 - 1) * halfZ;
+            const worldZ = bounds.minZ + tz * bounds.sizeZ;
             for (let x = 0; x < resolution; x++) {
                 const tx = resolution <= 1 ? 0.5 : x / (resolution - 1);
-                const worldX = map.centerWorld.x + (tx * 2 - 1) * halfX;
+                const worldX = bounds.minX + tx * bounds.sizeX;
                 const index = z * resolution + x;
-                const worldY = map.centerWorld.y
-                    + (this._surfaceHeights[index] - map.centerWorld.y) * this.config.height_exaggeration;
+                const worldY = heightPivot
+                    + (this._surfaceHeights[index] - heightPivot) * this.config.height_exaggeration;
                 positions.setXYZ(index, worldX, worldY, worldZ);
                 const heightK = (this._surfaceHeights[index] - minHeight) / heightSpan;
                 this._surfaceColor.copy(this._surfaceLowColor).lerp(this._surfaceHighColor, heightK);
@@ -308,24 +527,30 @@ export class WorldMapRuntime extends Group {
         colors.needsUpdate = true;
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
-        this._grid.position.set(map.centerWorld.x, minHeight - 0.03, map.centerWorld.z);
-        this._grid.scale.set(map.worldSize.x, 1, map.worldSize.z);
-        this._axes.position.set(map.centerWorld.x - halfX, minHeight, map.centerWorld.z - halfZ);
-        this._axes.scale.setScalar(Math.max(0.1, Math.min(map.worldSize.x, map.worldSize.z) * 0.08));
         this.monitors.surface_samples = sampledCount;
         this.monitors.meters_per_unit = map.metersPerWorldUnit;
     }
 
-    private _refreshWorldLayers() {
+    private _refreshWorldLayers(
+        morphProvider: MorphMeshMapProjectionProvider | null,
+        morphMap: Readonly<MorphMeshMapProjectionSnapshot> | null,
+    ) {
         const counts = this._recordCounts;
         counts.near = counts.mid = counts.far = counts.preload = 0;
         this.monitors.providers = 0;
         this.monitors.available_layers = 0;
         this.monitors.retained_records = 0;
+        if (!this.config.runtime_overlay.enabled) {
+            this.monitors.shown_records = 0;
+            this._zones.visible = false;
+            TIER_ORDER.forEach(tier => {
+                this._recordMeshes[tier].count = 0;
+                this._recordMeshes[tier].visible = false;
+            });
+            return;
+        }
         let zoneSnapshot: Readonly<WorldLayerSnapshot> | null = null;
         let proxyCount = 0;
-        const morphProvider = this._sources.morphSurface;
-        const morphMap = morphProvider?.getMorphMeshMapProjectionSnapshot() ?? null;
         const canProjectGroundRecords = morphProvider != null
             && morphMap?.available === true
             && (morphMap.enabled || this.config.show_disabled_layers);
@@ -347,6 +572,7 @@ export class WorldMapRuntime extends Group {
                 if (proxyCount >= this.config.record_limit) return;
                 if (record.phase === "hidden") return;
                 const tier = this._normalizeTier(record.tier);
+                if (!this.config.runtime_overlay[tier]) return;
                 const index = counts[tier];
                 if (index >= this._recordCapacity) return;
                 const presence = Math.max(0.04, Math.min(1, record.presenceRender));
@@ -363,8 +589,10 @@ export class WorldMapRuntime extends Group {
                     // The map-only proxy follows the same cheap Morph height sample
                     // as the surface projection; production tree transforms remain
                     // owned by WorldVisualLab and are never changed here.
-                    centerY = morphMap!.centerWorld.y
-                        + (this._surfaceSample.worldY - morphMap!.centerWorld.y)
+                    const pivotY = this._documentLayout?.reference.originWorld.y
+                        ?? morphMap!.gridOriginWorld.y;
+                    centerY = pivotY
+                        + (this._surfaceSample.worldY - pivotY)
                             * this.config.height_exaggeration
                         + 0.012;
                 }
@@ -385,6 +613,7 @@ export class WorldMapRuntime extends Group {
         TIER_ORDER.forEach(tier => {
             const mesh = this._recordMeshes[tier];
             mesh.count = Math.min(counts[tier], this._recordCapacity);
+            mesh.visible = this.config.show_records && this.config.runtime_overlay[tier];
             mesh.instanceMatrix.needsUpdate = true;
             shown += mesh.count;
         });
@@ -393,7 +622,13 @@ export class WorldMapRuntime extends Group {
     }
 
     private _syncZones(snapshot: Readonly<WorldLayerSnapshot> | null) {
-        if (!this.config.show_zones || !snapshot?.windows || !snapshot.focusWorld || !snapshot.cellSize) {
+        if (
+            !this.config.runtime_overlay.enabled
+            || !this.config.show_zones
+            || !snapshot?.windows
+            || !snapshot.focusWorld
+            || !snapshot.cellSize
+        ) {
             this._zones.visible = false;
             return;
         }
@@ -412,15 +647,27 @@ export class WorldMapRuntime extends Group {
             snapshot.windows.mid?.xz,
             snapshot.windows.far?.xz,
             snapshot.windows.preload?.xz,
+            Number(this.config.runtime_overlay.near),
+            Number(this.config.runtime_overlay.mid),
+            Number(this.config.runtime_overlay.far),
+            Number(this.config.runtime_overlay.preload),
         ].join("|");
         if (stateKey === this._zoneStateKey) return;
         this._zoneStateKey = stateKey;
         const y = snapshot.focusWorld.y + Math.max(0.02, snapshot.cellSize.y * 0.02);
         let vertexOffset = 0;
-        vertexOffset = this._writeZoneWindow(snapshot.windows.preload, this._tierColors.preload, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        vertexOffset = this._writeZoneWindow(snapshot.windows.far, this._tierColors.far, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        vertexOffset = this._writeZoneWindow(snapshot.windows.mid, this._tierColors.mid, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        vertexOffset = this._writeZoneWindow(snapshot.windows.near, this._tierColors.near, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
+        if (this.config.runtime_overlay.preload) {
+            vertexOffset = this._writeZoneWindow(snapshot.windows.preload, this._tierColors.preload, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
+        }
+        if (this.config.runtime_overlay.far) {
+            vertexOffset = this._writeZoneWindow(snapshot.windows.far, this._tierColors.far, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
+        }
+        if (this.config.runtime_overlay.mid) {
+            vertexOffset = this._writeZoneWindow(snapshot.windows.mid, this._tierColors.mid, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
+        }
+        if (this.config.runtime_overlay.near) {
+            vertexOffset = this._writeZoneWindow(snapshot.windows.near, this._tierColors.near, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
+        }
         this._zones.geometry.setDrawRange(0, vertexOffset);
         this._zonePositionAttribute.needsUpdate = true;
         this._zoneColorAttribute.needsUpdate = true;
@@ -582,7 +829,9 @@ export class WorldMapRuntime extends Group {
         TIER_ORDER.forEach(tier => previous[tier].removeFromParent());
         this._recordMeshes = this._createRecordMeshes(capacity);
         TIER_ORDER.forEach(tier => {
-            this._recordMeshes[tier].visible = this.config.show_records;
+            this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
+                && this.config.show_records
+                && this.config.runtime_overlay[tier];
             this.add(this._recordMeshes[tier]);
             previous[tier].dispose();
             disposeMaterial(previous[tier].material);

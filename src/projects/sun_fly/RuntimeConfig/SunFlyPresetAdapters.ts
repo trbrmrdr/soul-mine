@@ -24,6 +24,11 @@ import { WORLD_TRANSITION_CONFIG_KEY } from "../Components/WorldTransition/World
 import type { WorldVisualLab } from "../Components/WorldVisualLab/WorldVisualLab";
 import type WorldWind from "../Components/WorldWind/WorldWind";
 import { WORLD_WIND_CONFIG_KEY } from "../Components/WorldWind/WorldWind";
+import type { WorldMapRuntime } from "../Components/WorldMap/WorldMapRuntime";
+import {
+    normalizeWorldMapConfig,
+    WORLD_MAP_CONFIG_STORAGE_KEY,
+} from "../Components/WorldMap/WorldMapConfig";
 import { options } from "../options";
 import {
     SUNFLY_CAMERA_PRESET_CAPABILITIES,
@@ -39,6 +44,7 @@ import {
     SUNFLY_MORPH_MESH_PRESET_CAPABILITIES,
     SUNFLY_POST_EFFECTS_PRESET_CAPABILITIES,
     SUNFLY_WORLD_TRANSITION_PRESET_CAPABILITIES,
+    SUNFLY_WORLD_MAP_PRESET_CAPABILITIES,
     SUNFLY_WORLD_VISUAL_PRESET_CAPABILITIES,
     SUNFLY_WORLD_WIND_PRESET_CAPABILITIES,
 } from "./SunFlyPresetCapabilities";
@@ -58,6 +64,7 @@ export type SunFlyPresetAdapterOwners = {
     worldTransition: WorldTransitionSystem | null;
     worldVisualLab: WorldVisualLab | null;
     worldWind: WorldWind | null;
+    worldMap: WorldMapRuntime | null;
     register: (adapter: RuntimeConfigAdapter) => () => void;
 };
 
@@ -316,6 +323,24 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
             normalize: (value) => overlayDefinedProjectSaveConfig(target, value),
             apply: () => owners.worldWind?.commitConfig(false),
             rollback: () => owners.worldWind?.commitConfig(false),
+            refreshGui: refreshProjectGui,
+        }));
+    }
+
+    if (owners.worldMap) {
+        const target = owners.worldMap.config as unknown as Record<string, any>;
+        release.push(owners.register({
+            id: "sunfly.world-map",
+            storageKey: WORLD_MAP_CONFIG_STORAGE_KEY,
+            target,
+            priority: 120,
+            capabilities: SUNFLY_WORLD_MAP_PRESET_CAPABILITIES,
+            defaultCapability: "discrete",
+            normalize: (value) => normalizeWorldMapConfig(
+                overlayDefinedProjectSaveConfig(target, value) as any,
+            ),
+            apply: () => owners.worldMap?.applyConfig(owners.worldMap.config),
+            rollback: () => owners.worldMap?.applyConfig(owners.worldMap.config),
             refreshGui: refreshProjectGui,
         }));
     }

@@ -27,7 +27,40 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "camera ownership",
-        desc: "В Studio камерой, Orbit и WASD владеет BaseApp. При будущем Motion-режиме production HeroCamera становится дополнительной камерой Hero и получает input только после явного handoff.",
+        desc: "В Studio камерой, Orbit и WASD владеет BaseApp. В Motion production HeroCamera является дополнительной камерой Hero и получает input только после явного handoff.",
+    },
+];
+
+export const HERO_LAB_STUDIO_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Studio / Asset Inspector",
+        desc: "Изолированный режим настройки модели, raw-клипов, материалов и света. Его controls скрываются в Motion, чтобы Studio HeroModel не путался с живым production Hero.",
+    },
+    {
+        name: "Frame selected",
+        desc: "Явно помещает выбранную Studio-модель в кадр, сохраняя текущее направление обзора. Автоматическое кадрирование управляется frame after load.",
+    },
+    {
+        name: "World Scale / Character Size",
+        desc: "Показывает габариты модели в world units и метрах относительно канонического MorphMesh World Scale. Fit меняет существующий character-scoped Model mount.scale и сохраняется штатным путём TwinBake.",
+    },
+    {
+        name: "fitOnLoad",
+        label: "Кадрировать после загрузки",
+        desc: "После готовности нового asset помещает его в кадр, сохраняя текущее направление обзора.",
+        showInInfo: false,
+    },
+    {
+        name: "autoRotate",
+        label: "Автовращение модели",
+        desc: "Вращает только Studio-модель для осмотра; production Motion Hero и камера не изменяются.",
+        showInInfo: false,
+    },
+    {
+        name: "autoRotateSpeed",
+        label: "Скорость автовращения",
+        desc: "Задаёт скорость и знак вращения Studio-модели вокруг вертикальной оси.",
+        showInInfo: false,
     },
 ];
 
@@ -52,8 +85,8 @@ export const HERO_LAB_MOTION_INFO: ConfigDescriptionItem[] = [
         desc: "Studio — просмотрщик модели: клипы, материалы, студийный свет. Motion — production Hero как в Sun-FlayApp: движение, физика, CharacterAnimationController, HeroCamera. Группы Hero / Space Field / Travel Mode появляются только в Motion. Для creature Motion недоступен: у модели нет CharacterProfile.",
     },
     {
-        name: "no surface",
-        desc: "Motion работает в HERO_STATIC_WORLD_CONTEXT: физической поверхности нет (surface.available=false), floor/grid — только визуальные helpers. Contact/landing и terrain camera collision честно недоступны; движение — свободный полёт по осям. Настоящий surface provider подключается отдельной задачей.",
+        name: "flat lab ground",
+        desc: "Motion получает дешёвую аналитическую поверхность Y=0 с нормалью вверх и нулевым flow. Она поддерживает contact/landing без MorphMesh, чанков, textures и streaming; видимые floor/grid совпадают с физической плоскостью.",
     },
     {
         name: "character switch",

@@ -626,7 +626,7 @@ addConfigSectionBlade({
 
 ## 6.4 Связанные canonical-проекции и mirror-группы
 
-Связанная секция принадлежит одному component owner и строится его публичным builder-методом. Для обычной настройки builder монтируется один раз. Chunk-aware owner использует специальный `ChunkLayerControl`: один builder и один config допускают локальную проекцию внутри объекта, центральную проекцию в `Chunks` и компактную Quick-проекцию. Это не разрешает mirror-config или отдельные callbacks. Кнопка `↗` связывает локальную и центральную проекции.
+Связанная секция принадлежит одному component owner и строится его публичным builder-методом. Для обычной настройки builder монтируется один раз. Chunk-aware owner использует специальный `ChunkLayerControl`: один builder и один config допускают локальную проекцию внутри объекта, центральную проекцию в `Chunks` и компактную Quick-проекцию. Это не разрешает mirror-config или отдельные callbacks. В заголовке локальной chunk-aware Folder кнопка capability `▦` ведёт в точный tab/layout верхнеуровневого `Chunks`; обратная ссылка из `Chunks` к owner остаётся `↗`.
 
 Обязательный контракт:
 - canonical строится публичным builder-методом владельца, например `addChunkLayoutGui(folder)`;
@@ -636,7 +636,11 @@ addConfigSectionBlade({
 - config object и его вложенные объекты после создания binding-ов не заменяются: normalize/reset изменяют их in-place;
 - canonical-секция называется по ответственности (`Surface Layout`, `Grass Layout`, `Tree Layout`), а compact tab — по объекту (`Morph`, `Grass`, `Objects`, `Trees`);
 - canonical и внешняя feature-папка получают один accent из общего `*GuiMeta.ts`;
-- ссылки создаются в обе стороны через `addTweakpaneFolderLink(...)` с полными цепочками ancestors; для tab-link сначала выбирается целевая page;
+- локальная ссылка в `Chunks` создаётся через `addTweakpaneFolderLink(...)` с `title: "▦"`, стабильным owner-specific `linkId` и capability-стилем; перед reveal она выбирает точную целевую page;
+- обратная ссылка из layout `Chunks` в локальную Folder использует `↗` и полную цепочку ancestors;
+- stable action id позволяет `▦`, `↗` и дополнительным capability-командам сосуществовать в одном заголовке, не удаляя друг друга; каждый возвращённый handle освобождается вместе с GUI owner-а;
+- внешний документ, например `World Map`, подключается coordinator-ом либо к уже созданному target, либо через его канонический projection-builder с тем же config/onChange; callback не создаёт второй config, локальный набор limits/callbacks или mirror-runtime. `▦` всегда выбирает точный tab (`Chunks / Map` в случае карты);
+- `▦` является Tweakpane capability и визуально оформляется как компактная круглая header-кнопка рядом с `ⓘ / D / ↺ / ⏻`; новую owner-кнопку `CHK` в QuickPanel для этого перехода создавать запрещено;
 - переход раскрывает родителей, открывает целевую папку, прокручивает и подсвечивает её;
 - если другому разделу нужен выбранный набор параметров, этот набор сначала выделяется в builder владельца;
 - переносить DOM/`FolderApi` между родителями и поддерживать две ручные версии списка запрещено;
@@ -653,6 +657,17 @@ addTweakpaneFolderLink({
     target: layout,
     targetAncestors: [chunksRoot],
     beforeReveal: () => { page.selected = true; },
+    title: "▦",
+    tooltip: "Open Chunks → Trees / Tree Layout",
+    linkId: "chunks:trees",
+    capability: true,
+});
+addTweakpaneFolderLink({
+    folder: layout,
+    target: visualFolder,
+    targetAncestors: visualAncestors,
+    tooltip: "Open Trees visual settings",
+    linkId: "owner:trees",
 });
 ```
 

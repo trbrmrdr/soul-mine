@@ -116,7 +116,9 @@ const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
 const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
 const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
+const FOLDER_HEADER_ACTION_CLASS = "tp-folder-header-action";
 const FOLDER_LINK_CLASS = "tp-folder-link";
+const FOLDER_CAPABILITY_ACTION_CLASS = "tp-folder-capability-action";
 const LINKED_NUMBER_CLASS = "tp-linked-number";
 const LINKED_NUMBER_ACTIVE_CLASS = "tp-linked-number-active";
 const LINKED_NUMBER_FLASH_CLASS = "tp-linked-number-flash";
@@ -621,7 +623,8 @@ function ensureDescModuleStyle() {
     color: var(--tp-folder-accent);
     font-weight: 750;
 }
-.tp-folder-link {
+.tp-folder-header-action {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -642,8 +645,16 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         box-shadow 0.15s ease;
 }
-.tp-folder-link:hover,
-.tp-folder-link:focus-visible {
+.tp-folder-header-action + .tp-folder-header-action {
+    margin-left: 3px;
+}
+.tp-folder-capability-action {
+    border: 1px solid color-mix(in srgb, var(--tp-folder-accent) 42%, transparent);
+    background: color-mix(in srgb, var(--tp-folder-accent) 20%, transparent);
+    opacity: 0.94;
+}
+.tp-folder-header-action:hover,
+.tp-folder-header-action:focus-visible {
     opacity: 1;
     background: color-mix(in srgb, var(--tp-folder-accent) 26%, transparent);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--tp-folder-accent) 48%, transparent);
@@ -1509,6 +1520,109 @@ function revealTweakpaneFolder(target: FolderApi, targetAncestors: readonly Fold
     return true;
 }
 
+export type TweakpaneFolderHeaderActionHandle = {
+    readonly element: HTMLElement;
+    dispose(): void;
+};
+
+function addTweakpaneFolderHeaderAction({
+    folder,
+    id,
+    label,
+    tooltip,
+    onActivate,
+    capability = false,
+}: {
+    folder: FolderApi;
+    id: string;
+    label: string;
+    tooltip: string;
+    onActivate: () => void;
+    capability?: boolean;
+}): TweakpaneFolderHeaderActionHandle | null {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return null;
+
+    const titleEl = getFolderTitleElement(folder);
+    const actionId = id.trim();
+    if (!titleEl || !actionId) return null;
+
+    const existing = Array.from(titleEl.children).find((child) => {
+        return child instanceof HTMLElement
+            && child.classList.contains(FOLDER_HEADER_ACTION_CLASS)
+            && child.dataset.tpFolderActionId === actionId;
+    });
+    existing?.remove();
+
+    const actionEl = document.createElement("span");
+    actionEl.classList.add(FOLDER_HEADER_ACTION_CLASS);
+    if (capability) actionEl.classList.add(FOLDER_CAPABILITY_ACTION_CLASS);
+    actionEl.dataset.tpFolderActionId = actionId;
+    actionEl.textContent = label;
+    actionEl.title = tooltip;
+    actionEl.setAttribute("role", "button");
+    actionEl.setAttribute("aria-label", tooltip);
+    actionEl.tabIndex = 0;
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+    const activate = () => onActivate();
+
+    actionEl.addEventListener("pointerdown", stopHeaderToggle);
+    actionEl.addEventListener("mousedown", stopHeaderToggle);
+    actionEl.addEventListener("dblclick", stopHeaderToggle);
+    actionEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        activate();
+    });
+    actionEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        activate();
+    });
+
+    titleEl.appendChild(actionEl);
+    let disposed = false;
+    return {
+        element: actionEl,
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            actionEl.remove();
+        },
+    };
+}
+
+/**
+ * Регистрирует компактную capability-команду в заголовке Folder без config,
+ * binding или mirror-runtime. Подходит для внешнего document/map owner-а:
+ * callback только открывает уже существующий target.
+ */
+export function addTweakpaneFolderCapabilityAction({
+    folder,
+    id,
+    label,
+    tooltip,
+    onActivate,
+}: {
+    folder: FolderApi;
+    id: string;
+    label: string;
+    tooltip: string;
+    onActivate: () => void;
+}) {
+    return addTweakpaneFolderHeaderAction({
+        folder,
+        id,
+        label,
+        tooltip,
+        onActivate,
+        capability: true,
+    });
+}
+
 export function addTweakpaneFolderLink({
     folder,
     target,
@@ -1516,6 +1630,8 @@ export function addTweakpaneFolderLink({
     beforeReveal,
     title = "↗",
     tooltip = "Open linked settings",
+    linkId = "linked-settings",
+    capability = false,
 }: {
     folder: FolderApi;
     target: FolderApi;
@@ -1523,50 +1639,23 @@ export function addTweakpaneFolderLink({
     beforeReveal?: () => void;
     title?: string;
     tooltip?: string;
+    linkId?: string;
+    capability?: boolean;
 }) {
-    ensureDescModuleStyle();
-    if (typeof document === "undefined") return false;
-
-    const titleEl = getFolderTitleElement(folder);
-    if (!titleEl || !getFolderRootElement(target)) return false;
-
-    const existing = Array.from(titleEl.children).find((child) => {
-        return child instanceof HTMLElement && child.classList.contains(FOLDER_LINK_CLASS);
+    if (!getFolderRootElement(target)) return null;
+    const handle = addTweakpaneFolderHeaderAction({
+        folder,
+        id: linkId,
+        label: title,
+        tooltip,
+        capability,
+        onActivate: () => {
+            beforeReveal?.();
+            revealTweakpaneFolder(target, targetAncestors);
+        },
     });
-    existing?.remove();
-
-    const linkEl = document.createElement("span");
-    linkEl.className = FOLDER_LINK_CLASS;
-    linkEl.textContent = title;
-    linkEl.title = tooltip;
-    linkEl.setAttribute("role", "button");
-    linkEl.setAttribute("aria-label", tooltip);
-    linkEl.tabIndex = 0;
-
-    const stopHeaderToggle = (ev: Event) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-    };
-    const reveal = () => {
-        beforeReveal?.();
-        return revealTweakpaneFolder(target, targetAncestors);
-    };
-
-    linkEl.addEventListener("pointerdown", stopHeaderToggle);
-    linkEl.addEventListener("mousedown", stopHeaderToggle);
-    linkEl.addEventListener("dblclick", stopHeaderToggle);
-    linkEl.addEventListener("click", (ev) => {
-        stopHeaderToggle(ev);
-        reveal();
-    });
-    linkEl.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Enter" && ev.key !== " ") return;
-        stopHeaderToggle(ev);
-        reveal();
-    });
-
-    titleEl.appendChild(linkEl);
-    return true;
+    handle?.element.classList.add(FOLDER_LINK_CLASS);
+    return handle;
 }
 
 export function linkTweakpaneFolders({
@@ -1601,7 +1690,7 @@ export function linkTweakpaneFolders({
         targetAncestors: canonicalAncestors,
         tooltip: mirrorTooltip,
     });
-    return canonicalLinked && mirrorLinked;
+    return canonicalLinked !== null && mirrorLinked !== null;
 }
 
 export type LinkedNumberBindingControl = {
