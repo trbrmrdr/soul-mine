@@ -7,7 +7,11 @@ import {
     Texture,
 } from "three";
 import type { GrassPulseSeedBuffer } from "./GrassInteractionField";
-import { evaluateGrassPressure, getGrassIslandTailFadeTime } from "./GrassInteractionMath";
+import {
+    evaluateGrassPressure,
+    getGrassIslandFullReachWorld,
+    getGrassIslandReachWorld,
+} from "./GrassInteractionMath";
 import type { GrassInteractionIslandSpreadConfig } from "./GrassTrailConfig";
 
 export type GrassPulsePropagationUpdateInput = {
@@ -32,6 +36,7 @@ export type GrassPulseSpreadCircleSnapshot = {
     fieldZ: number;
     radius: number;
     reachWorld: number;
+    fullReachWorld: number;
     // 1 — сессия только что началась, 0 — волна доживает последние кадры.
     lifeK: number;
 };
@@ -47,6 +52,8 @@ export type GrassPulseSpreadDebugSnapshot = {
     radius: number;
     // Фактическая дальность волны: min(radius, speed * life) в world units.
     reachWorld: number;
+    // Граница полной силы; после неё начинается внешний spatial falloff.
+    fullReachWorld: number;
     chunkSize: number;
     samplesPerChunk: number;
     // История кругов сессий контакта: круг живёт, пока его волна может быть
@@ -111,7 +118,7 @@ export class GrassPulsePropagationField {
     private _mask = new Uint8Array(0);
     private _epoch = new Uint32Array(0);
     private _arrival = new Float32Array(0);
-    private _origin = new Float32Array(0);
+    private _distance = new Float32Array(0);
     private _strength = new Float32Array(0);
     private _queuedEpoch = new Uint32Array(0);
     private _queuedArrival = new Float32Array(0);
@@ -129,18 +136,18 @@ export class GrassPulsePropagationField {
     private _scratchMask = new Uint8Array(0);
     private _scratchEpoch = new Uint32Array(0);
     private _scratchArrival = new Float32Array(0);
-    private _scratchOrigin = new Float32Array(0);
+    private _scratchDistance = new Float32Array(0);
     private _scratchStrength = new Float32Array(0);
 
     private readonly _heapIndex: number[] = [];
     private readonly _heapArrival: number[] = [];
-    private readonly _heapOrigin: number[] = [];
+    private readonly _heapDistance: number[] = [];
     private readonly _heapEpoch: number[] = [];
     private readonly _heapStrength: number[] = [];
     private _heapSize = 0;
     private _poppedIndex = 0;
     private _poppedArrival = 0;
-    private _poppedOrigin = 0;
+    private _poppedDistance = 0;
     private _poppedEpoch = 0;
     private _poppedStrength = 0;
 
@@ -159,7 +166,11 @@ export class GrassPulsePropagationField {
     private _nextUpdateTime = 0;
     private _lastElapsed = 0;
     private _lastTravelTime = 0.55;
-    private _lastFadeTime = 0.9;
+    private _lastFadeInTime = 0.25;
+    private _lastReleaseTime = 0.9;
+    private _lastEndFalloffWidth = 3.6;
+    private _lastReachWorld = 8;
+    private _lastFullReachWorld = 4.4;
     private _lastPulseSoftness = 0.1;
     private _lastRadius = 8;
     private _lastChunkSize = 1;
@@ -178,6 +189,7 @@ export class GrassPulsePropagationField {
         dieAt: number;
         radius: number;
         reach: number;
+        fullReach: number;
     }> = [];
 
     readonly debugState = {
@@ -188,6 +200,7 @@ export class GrassPulsePropagationField {
         spread_radius: 0,
         spread_window_world: 0,
         spread_reach_world: 0,
+        spread_full_reach_world: 0,
         spread_mask_coverage: 0,
         spread_seed_cells: 0,
         spread_reachable_cells: 0,
@@ -244,6 +257,7 @@ export class GrassPulsePropagationField {
             seedFieldZ: this._lastSeedFieldZ,
             radius: this._lastRadius,
             reachWorld: this.debugState.spread_reach_world,
+            fullReachWorld: this.debugState.spread_full_reach_world,
             chunkSize: this._lastChunkSize,
             samplesPerChunk: this._lastSamplesPerChunk,
             circles: this._circles.map((circle) => ({
@@ -251,6 +265,7 @@ export class GrassPulsePropagationField {
                 fieldZ: circle.z,
                 radius: circle.radius,
                 reachWorld: circle.reach,
+                fullReachWorld: circle.fullReach,
                 lifeK: clamp01(
                     (circle.dieAt - this._lastElapsed)
                     / Math.max(EPS, circle.dieAt - circle.start),
@@ -279,16 +294,20 @@ export class GrassPulsePropagationField {
             : 0;
         this._lastElapsed = Math.max(0, Number(input.elapsed) || 0);
         this._lastTravelTime = Math.max(0.01, Number(input.pulseTravelTime) || 0.01);
-        this._lastFadeTime = getGrassIslandTailFadeTime(input.config);
+        this._lastFadeInTime = Math.max(0, Number(input.config.fade_in_time) || 0);
+        this._lastReleaseTime = Math.max(0, Number(input.config.release_time) || 0);
+        this._lastEndFalloffWidth = Math.max(0, Number(input.config.end_falloff_width) || 0);
         this._lastPulseSoftness = Math.max(0.001, Number(input.pulseSoftness) || 0.001);
         this._lastRadius = Math.max(0.25, Number(input.config.radius) || 0.25);
+        this._lastReachWorld = getGrassIslandReachWorld(input.config);
+        this._lastFullReachWorld = getGrassIslandFullReachWorld(input.config);
         this._lastChunkSize = Math.max(0.25, Number(input.chunkSize) || 0.25);
         this._lastSamplesPerChunk = Math.max(1, Math.round(Number(input.samplesPerChunk) || 1));
         this._debugMapEnabled = input.config.debug_map_enabled === true;
         this.debugState.spread_enabled = 1;
         this.debugState.spread_radius = this._lastRadius;
-        this.debugState.spread_reach_world = this._getMaxPropagationDuration(input.config)
-            * Math.max(0.1, Number(input.config.speed) || 0.1);
+        this.debugState.spread_reach_world = this._lastReachWorld;
+        this.debugState.spread_full_reach_world = this._lastFullReachWorld;
 
         this._syncGrid(input);
         this.debugState.spread_window_world = this._windowSize;
@@ -341,7 +360,7 @@ export class GrassPulsePropagationField {
         this._mask = new Uint8Array(0);
         this._epoch = new Uint32Array(0);
         this._arrival = new Float32Array(0);
-        this._origin = new Float32Array(0);
+        this._distance = new Float32Array(0);
         this._strength = new Float32Array(0);
         this._queuedEpoch = new Uint32Array(0);
         this._queuedArrival = new Float32Array(0);
@@ -354,7 +373,7 @@ export class GrassPulsePropagationField {
         this._scratchMask = new Uint8Array(0);
         this._scratchEpoch = new Uint32Array(0);
         this._scratchArrival = new Float32Array(0);
-        this._scratchOrigin = new Float32Array(0);
+        this._scratchDistance = new Float32Array(0);
         this._scratchStrength = new Float32Array(0);
         this._resolution = 0;
         this._windowSize = 1;
@@ -383,6 +402,7 @@ export class GrassPulsePropagationField {
             spread_radius: 0,
             spread_window_world: 0,
             spread_reach_world: 0,
+            spread_full_reach_world: 0,
             spread_mask_coverage: 0,
             spread_seed_cells: 0,
             spread_reachable_cells: 0,
@@ -477,7 +497,7 @@ export class GrassPulsePropagationField {
         this._mask = new Uint8Array(count);
         this._epoch = new Uint32Array(count);
         this._arrival = new Float32Array(count);
-        this._origin = new Float32Array(count);
+        this._distance = new Float32Array(count);
         this._strength = new Float32Array(count);
         this._queuedEpoch = new Uint32Array(count);
         this._queuedArrival = new Float32Array(count);
@@ -485,13 +505,11 @@ export class GrassPulsePropagationField {
         this._scratchMask = new Uint8Array(count);
         this._scratchEpoch = new Uint32Array(count);
         this._scratchArrival = new Float32Array(count);
-        this._scratchOrigin = new Float32Array(count);
+        this._scratchDistance = new Float32Array(count);
         this._scratchStrength = new Float32Array(count);
         this._arrival.fill(-1);
-        this._origin.fill(-1);
         this._queuedArrival.fill(Infinity);
         this._scratchArrival.fill(-1);
-        this._scratchOrigin.fill(-1);
         this._textureData = new Float32Array(count * 4);
         const texture = new DataTexture(this._textureData, resolution, resolution, RGBAFormat, FloatType);
         texture.wrapS = ClampToEdgeWrapping;
@@ -542,7 +560,7 @@ export class GrassPulsePropagationField {
         this._scratchMask.fill(0);
         this._scratchEpoch.fill(0);
         this._scratchArrival.fill(-1);
-        this._scratchOrigin.fill(-1);
+        this._scratchDistance.fill(0);
         this._scratchStrength.fill(0);
         const minX = centerX - this._windowSize * 0.5;
         const minZ = centerZ - this._windowSize * 0.5;
@@ -560,7 +578,7 @@ export class GrassPulsePropagationField {
                     this._scratchMask[nextIndex] = this._mask[oldIndex];
                     this._scratchEpoch[nextIndex] = this._epoch[oldIndex];
                     this._scratchArrival[nextIndex] = this._arrival[oldIndex];
-                    this._scratchOrigin[nextIndex] = this._origin[oldIndex];
+                    this._scratchDistance[nextIndex] = this._distance[oldIndex];
                     this._scratchStrength[nextIndex] = this._strength[oldIndex];
                 } else {
                     const fieldX = minX + (x + 0.5) * this._cellSize;
@@ -573,7 +591,7 @@ export class GrassPulsePropagationField {
         [this._mask, this._scratchMask] = [this._scratchMask, this._mask];
         [this._epoch, this._scratchEpoch] = [this._scratchEpoch, this._epoch];
         [this._arrival, this._scratchArrival] = [this._scratchArrival, this._arrival];
-        [this._origin, this._scratchOrigin] = [this._scratchOrigin, this._origin];
+        [this._distance, this._scratchDistance] = [this._scratchDistance, this._distance];
         [this._strength, this._scratchStrength] = [this._scratchStrength, this._strength];
         this._windowCenterX = centerX;
         this._windowCenterZ = centerZ;
@@ -593,7 +611,7 @@ export class GrassPulsePropagationField {
     private _clearWaveState() {
         this._epoch.fill(0);
         this._arrival.fill(-1);
-        this._origin.fill(-1);
+        this._distance.fill(0);
         this._strength.fill(0);
         this._queuedEpoch.fill(0);
         this._queuedArrival.fill(Infinity);
@@ -614,7 +632,7 @@ export class GrassPulsePropagationField {
             const offset = index * 4;
             this._textureData[offset] = this._arrival[index];
             this._textureData[offset + 1] = this._strength[index];
-            this._textureData[offset + 2] = this._origin[index];
+            this._textureData[offset + 2] = this._distance[index];
             this._textureData[offset + 3] = this._mask[index];
         }
     }
@@ -679,6 +697,7 @@ export class GrassPulsePropagationField {
                     dieAt: this._lastElapsed,
                     radius: this._lastRadius,
                     reach: this.debugState.spread_reach_world,
+                    fullReach: this.debugState.spread_full_reach_world,
                 });
                 if (this._circles.length > MAX_SESSION_CIRCLES) this._circles.shift();
             }
@@ -686,19 +705,20 @@ export class GrassPulsePropagationField {
             if (sessionCircle) {
                 sessionCircle.dieAt = this._lastElapsed
                     + this._getMaxPropagationDuration(input.config)
-                    + this._lastTravelTime
-                    + this._lastFadeTime;
+                    + Math.max(this._lastTravelTime, this._lastFadeInTime)
+                    + this._lastReleaseTime;
                 sessionCircle.radius = this._lastRadius;
                 sessionCircle.reach = this.debugState.spread_reach_world;
+                sessionCircle.fullReach = this.debugState.spread_full_reach_world;
             }
             this._lastFreshSeedTime = this._lastElapsed;
             this._queueEvent(
                 index,
                 this._lastElapsed,
-                this._lastElapsed,
+                0,
                 this._epochCounter,
                 strength,
-                this._getMaxPropagationDuration(input.config),
+                this._lastReachWorld,
             );
             if (this._seedUntil) {
                 this._seedUntil[index] = this._lastElapsed + 0.24;
@@ -834,7 +854,7 @@ export class GrassPulsePropagationField {
 
     private _scheduleReachableEvents(config: GrassInteractionIslandSpreadConfig) {
         const speed = Math.max(0.1, Number(config.speed) || 0.1);
-        const maxDuration = this._getMaxPropagationDuration(config);
+        const maxDistance = getGrassIslandReachWorld(config);
         const stepTime = this._cellSize / speed;
         const eventBudget = Math.max(2048, Math.min(32768, this._mask.length));
         let processed = 0;
@@ -847,31 +867,31 @@ export class GrassPulsePropagationField {
             processed++;
             const index = this._poppedIndex;
             const arrival = this._poppedArrival;
-            const origin = this._poppedOrigin;
+            const distance = this._poppedDistance;
             const epoch = this._poppedEpoch;
             const strength = this._poppedStrength;
-            if (this._mask[index] === 0 || arrival - origin > maxDuration + EPS) continue;
+            if (this._mask[index] === 0 || distance > maxDistance + EPS) continue;
             if (this._epoch[index] > epoch) continue;
             if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) continue;
 
             this._epoch[index] = epoch;
             this._arrival[index] = arrival;
-            this._origin[index] = origin;
+            this._distance[index] = distance;
             this._strength[index] = strength;
             const textureOffset = index * 4;
             this._textureData[textureOffset] = arrival;
             this._textureData[textureOffset + 1] = strength;
-            this._textureData[textureOffset + 2] = origin;
+            this._textureData[textureOffset + 2] = distance;
             this._textureData[textureOffset + 3] = 1;
             changed = true;
 
             this._queuePropagationNeighbors(
                 index,
                 arrival,
-                origin,
+                distance,
                 epoch,
                 strength,
-                maxDuration,
+                maxDistance,
                 stepTime,
             );
         }
@@ -880,21 +900,21 @@ export class GrassPulsePropagationField {
 
     private _rebuildFrontier(config: GrassInteractionIslandSpreadConfig) {
         const speed = Math.max(0.1, Number(config.speed) || 0.1);
-        const maxDuration = this._getMaxPropagationDuration(config);
+        const maxDistance = getGrassIslandReachWorld(config);
         const stepTime = this._cellSize / speed;
         for (let index = 0; index < this._mask.length; index++) {
             const epoch = this._epoch[index];
             const arrival = this._arrival[index];
-            const origin = this._origin[index];
-            if (epoch === 0 || arrival < 0 || arrival - origin > maxDuration + EPS) continue;
+            const distance = this._distance[index];
+            if (epoch === 0 || arrival < 0 || distance > maxDistance + EPS) continue;
             const strength = this._strength[index];
             this._queuePropagationNeighbors(
                 index,
                 arrival,
-                origin,
+                distance,
                 epoch,
                 strength,
-                maxDuration,
+                maxDistance,
                 stepTime,
             );
         }
@@ -903,10 +923,10 @@ export class GrassPulsePropagationField {
     private _queuePropagationNeighbors(
         index: number,
         arrival: number,
-        origin: number,
+        distance: number,
         epoch: number,
         strength: number,
-        maxDuration: number,
+        maxDistance: number,
         stepTime: number,
     ) {
         const x = index % this._resolution;
@@ -916,30 +936,36 @@ export class GrassPulsePropagationField {
             const target = this._resolveTraversableNeighbor(x, z, neighbor.dx, neighbor.dz);
             if (target < 0) continue;
             const nextArrival = arrival + stepTime * neighbor.cost;
-            this._queueEvent(target, nextArrival, origin, epoch, strength, maxDuration);
+            const nextDistance = distance + this._cellSize * neighbor.cost;
+            this._queueEvent(target, nextArrival, nextDistance, epoch, strength, maxDistance);
         }
     }
 
     private _getMaxPropagationDuration(config: GrassInteractionIslandSpreadConfig) {
         const speed = Math.max(0.1, Number(config.speed) || 0.1);
-        const radius = Math.max(0.25, Number(config.radius) || 0.25);
-        const life = Math.max(0.1, Number(config.life) || 0.1);
-        return Math.max(EPS, Math.min(life, radius / speed));
+        return Math.max(EPS, getGrassIslandReachWorld(config) / speed);
     }
 
-    private _queueEvent(index: number, arrival: number, origin: number, epoch: number, strength: number, maxDuration: number) {
+    private _queueEvent(
+        index: number,
+        arrival: number,
+        distance: number,
+        epoch: number,
+        strength: number,
+        maxDistance: number,
+    ) {
         if (index < 0 || index >= this._mask.length || this._mask[index] === 0) return;
-        if (arrival - origin > maxDuration + EPS) return;
+        if (distance > maxDistance + EPS) return;
         if (this._epoch[index] > epoch) return;
         if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) return;
         if (this._queuedEpoch[index] > epoch) return;
         if (this._queuedEpoch[index] === epoch && this._queuedArrival[index] <= arrival + EPS) return;
         this._queuedEpoch[index] = epoch;
         this._queuedArrival[index] = arrival;
-        this._pushHeap(index, arrival, origin, epoch, strength);
+        this._pushHeap(index, arrival, distance, epoch, strength);
     }
 
-    private _pushHeap(index: number, arrival: number, origin: number, epoch: number, strength: number) {
+    private _pushHeap(index: number, arrival: number, distance: number, epoch: number, strength: number) {
         let cursor = this._heapSize++;
         while (cursor > 0) {
             const parent = (cursor - 1) >> 1;
@@ -949,7 +975,7 @@ export class GrassPulsePropagationField {
         }
         this._heapIndex[cursor] = index;
         this._heapArrival[cursor] = arrival;
-        this._heapOrigin[cursor] = origin;
+        this._heapDistance[cursor] = distance;
         this._heapEpoch[cursor] = epoch;
         this._heapStrength[cursor] = strength;
     }
@@ -957,7 +983,7 @@ export class GrassPulsePropagationField {
     private _popHeap() {
         this._poppedIndex = this._heapIndex[0];
         this._poppedArrival = this._heapArrival[0];
-        this._poppedOrigin = this._heapOrigin[0];
+        this._poppedDistance = this._heapDistance[0];
         this._poppedEpoch = this._heapEpoch[0];
         this._poppedStrength = this._heapStrength[0];
         const last = --this._heapSize;
@@ -965,7 +991,7 @@ export class GrassPulsePropagationField {
 
         const lastIndex = this._heapIndex[last];
         const lastArrival = this._heapArrival[last];
-        const lastOrigin = this._heapOrigin[last];
+        const lastDistance = this._heapDistance[last];
         const lastEpoch = this._heapEpoch[last];
         const lastStrength = this._heapStrength[last];
         let cursor = 0;
@@ -980,7 +1006,7 @@ export class GrassPulsePropagationField {
         }
         this._heapIndex[cursor] = lastIndex;
         this._heapArrival[cursor] = lastArrival;
-        this._heapOrigin[cursor] = lastOrigin;
+        this._heapDistance[cursor] = lastDistance;
         this._heapEpoch[cursor] = lastEpoch;
         this._heapStrength[cursor] = lastStrength;
     }
@@ -988,7 +1014,7 @@ export class GrassPulsePropagationField {
     private _copyHeapSlot(from: number, to: number) {
         this._heapIndex[to] = this._heapIndex[from];
         this._heapArrival[to] = this._heapArrival[from];
-        this._heapOrigin[to] = this._heapOrigin[from];
+        this._heapDistance[to] = this._heapDistance[from];
         this._heapEpoch[to] = this._heapEpoch[from];
         this._heapStrength[to] = this._heapStrength[from];
     }
@@ -997,7 +1023,7 @@ export class GrassPulsePropagationField {
         this._heapSize = 0;
         this._heapIndex.length = 0;
         this._heapArrival.length = 0;
-        this._heapOrigin.length = 0;
+        this._heapDistance.length = 0;
         this._heapEpoch.length = 0;
         this._heapStrength.length = 0;
     }
@@ -1007,16 +1033,17 @@ export class GrassPulsePropagationField {
         const strength = this._strength[index];
         if (arrival < 0 || strength <= EPS || elapsed + EPS < arrival) return 0;
         const age = Math.max(0, elapsed - arrival);
-        const fade = age <= this._lastTravelTime
+        const activation = this._lastFadeInTime <= EPS
             ? 1
-            : this._lastFadeTime <= EPS
+            : clamp01(age / this._lastFadeInTime);
+        const releaseStart = Math.max(this._lastTravelTime, this._lastFadeInTime);
+        const release = age < releaseStart
+            ? 1
+            : this._lastReleaseTime <= EPS
                 ? 0
-                : 1 - smoothstep01(
-                    this._lastTravelTime,
-                    this._lastTravelTime + this._lastFadeTime,
-                    age,
-                );
-        if (fade <= EPS) return 0;
+                : 1 - clamp01((age - releaseStart) / this._lastReleaseTime);
+        const edgeStrength = this._edgeStrengthAtDistance(this._distance[index]);
+        if (activation <= EPS || release <= EPS || edgeStrength <= EPS) return 0;
         const travelK = clamp01(age / this._lastTravelTime);
         const front = 1 - travelK;
         let verticalFill = 0;
@@ -1028,7 +1055,15 @@ export class GrassPulsePropagationField {
                 frc,
             );
         }
-        return strength * fade * verticalFill / 5;
+        return strength * edgeStrength * activation * release * verticalFill / 5;
+    }
+
+    private _edgeStrengthAtDistance(distance: number) {
+        const path = Math.max(0, Number(distance) || 0);
+        if (path > this._lastReachWorld + EPS) return 0;
+        const falloff = Math.min(this._lastReachWorld, this._lastEndFalloffWidth);
+        if (falloff <= EPS) return 1;
+        return clamp01((this._lastReachWorld - path) / falloff);
     }
 
     private _syncMetrics(startedAt: number) {

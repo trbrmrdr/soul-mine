@@ -55,7 +55,7 @@ export const GRASS_INTERACTION_PULSE_DEBUG_LEGEND: readonly DebugLegendItem[] = 
 export const GRASS_INTERACTION_ISLAND_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     { id: "grass_island_passable", label: "Mask", description: "Production Density × Ground Mask, по которой разрешено распространение.", color: "#464c52", shape: "area" },
     { id: "grass_island_reachable", label: "Island", description: "Связная область, достижимая от текущего seed в пределах radius/life.", color: "#529167", shape: "area" },
-    { id: "grass_island_seed", label: "Seed", description: "Свежий контакт, запустивший островную волну.", color: "#ffffff", shape: "point" },
+    { id: "grass_island_seed", label: "Seed / Reach", description: "Свежий контакт и его кольца: radius, полная сила, внешний spatial falloff и фактический reach.", color: "#ffffff", shape: "point" },
     { id: "grass_island_frontier", label: "Front", description: "Следующие клетки production-фронта распространения.", color: "#2de2ff", shape: "line" },
     { id: "grass_island_active", label: "Output", description: "Текущая интенсивность, которую читает шейдер травы.", color: "#ca48ff", shape: "area" },
 ];
@@ -175,27 +175,61 @@ export const GRASS_INTERACTION_PULSE_MONITORS: MonitorListItem[] = [
     { key: "pulse_pixels", label: "source px", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
 ];
 
-export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает отдельный островной цветовой слой от свежего production-контакта. Локальный Pressure Pulse может работать независимо; при выключении Island CPU-поле и texture освобождаются." },
-    { name: "radius", desc: "Предельный радиус влияния в world units от точки контакта. Птица и trail не ограничиваются: параметр управляет только цветовой волной." },
-    { name: "speed", desc: "Скорость фронта в world units/sec. Она меняет только цветовую волну и не влияет на bend, trail или физику травы." },
-    { name: "life", desc: "Предохранитель времени жизни фронта. Фактическая дальность ограничена меньшим из radius и speed × life." },
-    { name: "tail", desc: "Длина плавно исчезающего хвоста за фронтом в world units. Время затухания вычисляется автоматически как tail / speed." },
-    { name: "color", desc: "Фоновый цвет островной волны. В месте реального контакта его перекрывает цвет Pressure Pulse." },
-    { name: "connect", desc: "Порог связности effective Density × Ground Mask. Нулевые разрывы не пересекаются; повышение порога разделяет мягкие перешейки." },
-    { name: "mix", desc: "Сила отдельного островного канала. Pressure threshold и tip-to-base travel общие, но color, mix и visual enable независимы." },
-    { name: "D", desc: "Включает Island Influence в общем Debug Map Dock. Легенда управляет production mask, достижимым островом, seed, frontier и shader output." },
-    { name: "runtime", fieldHelp: false, desc: "Поле работает событийно до 30 Hz только при включённом Island Influence. Корни травы делают одну выборку готовой texture; выключенный эффект держит только 1×1 fallback." },
+export const GRASS_INTERACTION_ISLAND_INFO: ConfigDescriptionItem[] = [
     {
-        name: "performance",
+        name: "system",
         fieldHelp: false,
-        desc: "Круги-сессии (circles) — бесплатные debug-метаданные: кольцевой буфер на 8 записей, рисуются только на debug-карте. Стоимость системы определяет не их число, а:",
-        bullets: [
-            "площадь живых волн — смотри active cells, frontier и update ms",
-            "загрузка texture на GPU при изменении волны (до 30 раз/с, пока волна жива) — не зависит от числа кругов",
-            "выборки в шейдере травы — константа на вершину, тоже не зависят от числа кругов",
-            "жёсткого лимита одновременных волн нет: их естественно ограничивают время жизни (min(radius/speed, life) + travel + tail/speed) и пауза сессии 0.16 s",
-        ],
+        desc: "Свежий production-контакт запускает цветовую волну по связной Density × Ground Mask. Она меняет только материал травы и не ограничивает героя, trail или геометрию.",
+    },
+    {
+        name: "composition",
+        fieldHelp: false,
+        desc: "Island Influence является фоновым слоем: в реально придавленной траве приоритет остаётся у локального Pressure Pulse, поэтому цвета не складываются выше допустимой яркости.",
+    },
+    {
+        name: "cost",
+        fieldHelp: false,
+        desc: "CPU-фронт работает событийно до 30 Hz. При выключении полноразмерное поле и texture освобождаются, остаётся только 1×1 fallback.",
+    },
+];
+
+export const GRASS_INTERACTION_ISLAND_PROPAGATION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "propagation",
+        fieldHelp: false,
+        desc: "Фронт идёт по реальному пути связной маски. Его максимальная дальность равна min(radius, speed × life).",
+    },
+    { name: "radius", showInInfo: false, desc: "Максимальная дальность цветовой волны от seed в world units. Параметр не влияет на движение героя и форму травы." },
+    { name: "speed", showInInfo: false, desc: "Скорость продвижения фронта по связным клеткам в world units/sec. Больше значение быстрее зажигает удалённые участки." },
+    { name: "life", showInInfo: false, desc: "Временной предел распространения фронта. Если speed × life меньше radius, именно life раньше остановит волну." },
+];
+
+export const GRASS_INTERACTION_ISLAND_ENVELOPE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "envelope",
+        fieldHelp: false,
+        desc: "Временная огибающая управляет появлением и уходом каждой клетки, а edge fade отдельно уменьшает максимальную силу у внешней границы волны.",
+    },
+    { name: "fade_in", label: "Появление", showInInfo: false, desc: "Линейное время разгорания клетки после прихода фронта. Убирает мгновенную вспышку на первом кадре контакта." },
+    { name: "edge_fade", label: "Внешний градиент", showInInfo: false, desc: "Ширина внешнего пространственного пояса в world units. Внутри него достижимая максимальная яркость линейно падает от полной до нулевой." },
+    { name: "release", label: "Уход", showInInfo: false, desc: "Линейное время исчезновения клетки после завершения её появления и прохода заливки от кончика к основанию." },
+];
+
+export const GRASS_INTERACTION_ISLAND_APPEARANCE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "appearance",
+        fieldHelp: false,
+        desc: "Собственный цвет и общий коэффициент слоя применяются после spatial/time envelope; локальный Pressure Pulse сохраняет приоритет.",
+    },
+    { name: "color", fieldHelp: true, showInInfo: false, desc: "Цвет фоновой островной волны до смешивания с локальным Pressure Pulse." },
+    { name: "mix", showInInfo: false, desc: "Максимальная сила подмешивания Island Influence к текущему Blade Renderer." },
+];
+
+export const GRASS_INTERACTION_ISLAND_DIAGNOSTICS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "runtime",
+        fieldHelp: false,
+        desc: "Метрики создаются только пока открыт этот Info. D и его легенда отдельно управляют production mask, reachable area, seed, frontier и фактическим shader output в Debug Map Dock.",
     },
 ];
 
@@ -212,23 +246,20 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
 
 export const GRASS_INTERACTION_ISLAND_SPACE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "window",
+        name: "space",
         fieldHelp: false,
-        desc: "Окно карты волны всегда совпадает с окном Interaction: его задаёт Interaction / Space / ch_size (максимум 31 — лимит chunk-окна WorldField, см. CHUNK_SYSTEM.md). Кнопка ↗ в заголовке Island Influence ведёт к источнику.",
+        desc: "Связность читает production Density × Ground Mask. Окно карты наследуется от Interaction / Space / ch_size; кнопка ↗ ведёт к этому владельцу.",
     },
+    { name: "connect", showInInfo: false, desc: "Порог проходимости effective Density × Ground Mask. Повышение значения разрывает слабые перешейки; нулевые разрывы волна не пересекает." },
     {
         name: "cells_ch",
         label: "Клеток на чанк",
+        showInInfo: false,
         desc: "Плотность клеток карты волны на один чанк окна. 0 = авто: берётся samples_per_chunk из Density Map.",
         bullets: [
             "итоговое разрешение = чанки окна × клетки, потолок 256",
             "потолок уменьшает клетки-на-чанк, сохраняя кратность чанку — иначе сдвиг окна стирал бы волну",
         ],
-    },
-    {
-        name: "reach",
-        fieldHelp: false,
-        desc: "Фактическая дальность волны = min(radius, speed × life) и не дальше половины окна. Если reach упёрся в life × speed, слайдер radius ничего не меняет — поднимай life или speed.",
     },
 ];
 
@@ -238,6 +269,7 @@ export const GRASS_INTERACTION_ISLAND_SPACE_MONITORS: MonitorListItem[] = [
     { key: "spread_cell_world", label: "cell world", format: (v: number) => Number(v || 0).toFixed(4) },
     { key: "spread_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "spread_reach_world", label: "reach wu", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "spread_full_reach_world", label: "full color wu", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "spread_mask_coverage", label: "mask coverage", view: "graph", min: 0, max: 1 },
 ];
 

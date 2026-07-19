@@ -23,7 +23,9 @@ const islandConfig = {
     radius: 6,
     speed: 20,
     life: 1,
-    tail_width: 18,
+    fade_in_time: 0.25,
+    end_falloff_width: 3,
+    release_time: 0.9,
     connect: 0.12,
     mix: 0.8,
     debug_map_enabled: true,
@@ -227,7 +229,7 @@ test("Island Influence заранее хранит arrival и не включа�
     field.dispose();
 });
 
-test("изменение radius не стирает залитый цвет и продолжает волну", () => {
+test("рост radius сохраняет залитый цвет и продолжает волну", () => {
     const field = new GrassPulsePropagationField();
     const config = { ...islandConfig, radius: 1.2, speed: 20, life: 4 };
     const common = {
@@ -319,6 +321,47 @@ test("Island shader вычисляет выход в центрах клеток
         /texture2D\s*\(\s*uInteractionPulseSpreadMap\s*,\s*interactionUv\s*\)/,
         "direct linear sampling of the arrival map lights grass before the front arrives",
     );
+    assert.match(grassVertexShader, /pathDistance\s*=\s*max\(0\.0,\s*state\.b\)/);
+    assert.match(grassVertexShader, /activation\s*=\s*fadeInTime/);
+    assert.match(grassVertexShader, /\(reach\s*-\s*pathDistance\)\s*\/\s*endFalloff/);
+});
+
+test("внешний spatial falloff уменьшает максимум без жёсткого обрыва", () => {
+    const field = new GrassPulsePropagationField();
+    const config = {
+        ...islandConfig,
+        radius: 4,
+        speed: 20,
+        life: 1,
+        fade_in_time: 0,
+        end_falloff_width: 2,
+        release_time: 10,
+    };
+    const common = {
+        windowCenterX: 0,
+        windowCenterZ: 0,
+        windowSize: 8,
+        chunkSize: 2,
+        samplesPerChunk: 4,
+        maskKey: "edge-falloff",
+        pulsePressureMin: 0.08,
+        pulsePressureMax: 0.2,
+        pulseTravelTime: 0.1,
+        pulseSoftness: 0.1,
+        config,
+        sampleEffectiveDensity: () => 1,
+    };
+
+    field.update({ ...common, elapsed: 0, seeds: [-3.25, 0.25, 1, 0] });
+    field.update({ ...common, elapsed: 0.4, seeds: [] });
+
+    const full = (field.sampleDebugPacked(-1.75, 0.25) >>> 8) & 255;
+    const edge = (field.sampleDebugPacked(-0.25, 0.25) >>> 8) & 255;
+    const boundary = (field.sampleDebugPacked(0.75, 0.25) >>> 8) & 255;
+    assert.ok(full > edge, "inside full reach the attainable color is stronger");
+    assert.ok(edge > 0, "the outer band remains partially visible");
+    assert.equal(boundary, 0, "the exact maximum reach resolves to zero without a hard colored rim");
+    field.dispose();
 });
 
 test("Space: cells_per_chunk и reach попадают в debug-состояние и snapshot", () => {
@@ -348,12 +391,13 @@ test("Space: cells_per_chunk и reach попадают в debug-состояни
     );
     const snapshot = field.getDebugSnapshot();
     assert.ok(Math.abs(snapshot.reachWorld - 2) < 1e-6, "snapshot exposes the effective reach for the dock circles");
+    assert.equal(snapshot.fullReachWorld, 0, "falloff wider than reach starts at the seed");
     field.dispose();
 });
 
 test("история кругов: сессии контакта остаются и умирают по своей жизни", () => {
     const field = new GrassPulsePropagationField();
-    const config = { ...islandConfig, radius: 6, speed: 20, life: 1, tail_width: 18 };
+    const config = { ...islandConfig, radius: 6, speed: 20, life: 1, release_time: 0.9 };
     const common = {
         windowCenterX: 0,
         windowCenterZ: 0,

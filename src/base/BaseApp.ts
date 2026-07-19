@@ -2325,6 +2325,14 @@ export class BaseApp {
     }
 
     checkIntersect(): boolean { return false; }
+
+    /**
+     * Последняя точка перед основным render pass, после обновления development
+     * camera и keyboard controls. Проектные camera-dependent render helpers
+     * переопределяют hook, не дублируя BaseApp draw pipeline.
+     */
+    protected beforeMainSceneRender(_camera: Camera) { }
+
     _checkMakeTransform() {
         try {
             if (!this.options.hasDebug || !this.options.gui.expanded) {
@@ -2368,6 +2376,10 @@ export class BaseApp {
         this.syncWorldAxes();
 
         this.saveCamera();
+        // Orbit/keyboard controls могли изменить transform без явного matrix update.
+        // Camera-dependent helpers должны читать тот же базис, который увидит renderer.
+        this.camera.updateMatrixWorld(true);
+        this.beforeMainSceneRender(this.camera);
         if (this.composer) {
             this.composer.render()
         } else {

@@ -143,6 +143,10 @@
 - Если файл ассета заменён без изменения URL, использовать `npm run release:reset-assets`, а не менять версию Service Worker вручную.
 - Новые loader/helper-слои добавлять рядом с существующими базовыми загрузчиками, если они переиспользуются.
 - Все новые приложения и лаборатории по умолчанию наследуются от `BaseApp` и используют его render lifecycle.
+- Camera-dependent scene helpers переопределяют `BaseApp.beforeMainSceneRender(camera)`:
+  hook вызывается после development/keyboard camera controls и обновления `matrixWorld`
+  непосредственно перед основным render. Готовить billboard/gizmo заранее перед
+  `super.draw()` запрещено; каждый дополнительный camera pass готовит их отдельно.
 - Render loop обязан останавливаться при `document.hidden` и потере фокуса окна, сбрасывать input и безопасно возобновляться без большого delta-time.
 - Если специальная лаборатория не может наследоваться от `BaseApp`, она обязана использовать общий `PageRenderLifecycleController`. Собственная копия visibility/focus lifecycle запрещена.
 

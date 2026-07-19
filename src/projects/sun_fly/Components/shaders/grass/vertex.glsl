@@ -46,7 +46,10 @@ uniform float uInteractionPulsePressureMax;
 uniform float uInteractionPulseSpreadEnabled;
 uniform sampler2D uInteractionPulseSpreadMap;
 uniform vec2 uInteractionPulseSpreadTexelSize;
-uniform float uInteractionPulseSpreadFadeTime;
+uniform float uInteractionPulseSpreadFadeInTime;
+uniform float uInteractionPulseSpreadEndFalloffWidth;
+uniform float uInteractionPulseSpreadReleaseTime;
+uniform float uInteractionPulseSpreadReach;
 uniform float uInteractionPulseElapsed;
 uniform float uCenterHalf;
 uniform float uMidHalf;
@@ -221,18 +224,33 @@ float islandSpreadOutputFromState(
 ) {
     float arrival = state.r;
     float strength = clamp(state.g, 0.0, 1.0);
+    float pathDistance = max(0.0, state.b);
     if (arrival < 0.0 || strength <= 0.0001 || uInteractionPulseElapsed + 0.0001 < arrival) {
         return 0.0;
     }
     float age = max(0.0, uInteractionPulseElapsed - arrival);
+    float fadeInTime = max(0.0, uInteractionPulseSpreadFadeInTime);
+    float activation = fadeInTime <= 0.0001
+        ? 1.0
+        : clamp(age / fadeInTime, 0.0, 1.0);
     float travelK = clamp(age / travelTime, 0.0, 1.0);
     float front = 1.0 - travelK;
     float fill = smoothstep(front - pulseSoftness, front, heightFrc);
-    float fadeTime = max(0.0, uInteractionPulseSpreadFadeTime);
-    float fade = fadeTime <= 0.0001
-        ? 1.0 - step(travelTime, age)
-        : 1.0 - smoothstep(travelTime, travelTime + fadeTime, age);
-    return fill * fade * strength;
+    float releaseStart = max(travelTime, fadeInTime);
+    float releaseTime = max(0.0, uInteractionPulseSpreadReleaseTime);
+    float release = age < releaseStart
+        ? 1.0
+        : releaseTime <= 0.0001
+            ? 0.0
+            : 1.0 - clamp((age - releaseStart) / releaseTime, 0.0, 1.0);
+    float reach = max(0.0, uInteractionPulseSpreadReach);
+    float endFalloff = min(reach, max(0.0, uInteractionPulseSpreadEndFalloffWidth));
+    float edgeStrength = pathDistance > reach + 0.0001
+        ? 0.0
+        : endFalloff <= 0.0001
+            ? 1.0
+            : clamp((reach - pathDistance) / endFalloff, 0.0, 1.0);
+    return fill * activation * release * edgeStrength * strength;
 }
 
 // Выход вычисляется в центрах четырёх соседних клеток и билинейно

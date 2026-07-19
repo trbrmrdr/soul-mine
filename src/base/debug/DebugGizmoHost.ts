@@ -5,20 +5,25 @@ import { DebugGizmoStage } from "./DebugGizmoStage";
 import type { DebugGizmoChannelSource, DebugGizmoStageFrame } from "./DebugGizmoStage";
 
 // Канонический scene host Debug Gizmo Contract — один на сцену.
-// Host владеет единственным DebugGizmoStage, собирает read-only снапшоты только
-// включённых провайдеров и передаёт кадру ту же активную камеру, которой
-// рисуется игровой кадр. SunFly и standalone-лаборатории используют один API:
+// Host владеет единственным DebugGizmoStage и разделяет кадр на две фазы:
+// сбор read-only снапшотов включённых провайдеров (один раз за кадр, после
+// обновления всех owners) и camera-specific подготовку stage (по разу на каждый
+// render pass). SunFly и standalone-лаборатории используют один API:
 //
 //     const host = new DebugGizmoHost(scene, {
 //         getDebugDrawStyle: () => options.base.debugDraw,
 //     });
-//     host.registerProvider(provider);   // владелец, один раз
-//     host.update(frameCamera);          // приложение, один вызов за кадр
-//     host.dispose();                    // вместе со сценой
+//     host.registerProvider(provider);      // владелец, один раз
+//     // приложение, каждый кадр после обновления owners:
+//     host.beginFrame();                    // providers опрошены один раз
+//     host.prepareRender(frameCamera);      // перед основным render
+//     host.prepareRender(previewCamera);    // перед preview render, без re-poll
+//     host.dispose();                       // вместе со сценой
 //
-// Host не выбирает камеру, не читает config владельцев и не имеет собственного
-// update-loop: провайдер публикует физические значения (без visual vec_scale),
-// масштаб отображения применяет stage из Base → DebugDraw.
+// update(camera) остаётся короткой формой beginFrame() + prepareRender(camera)
+// для приложений с одним render pass. Host не выбирает камеру, не читает config
+// владельцев и не имеет собственного update-loop: провайдер публикует физические
+// значения (без visual vec_scale), масштаб отображения применяет stage.
 
 /**
  * Контракт владельца world-debug. Регистрируется один раз; далее host сам
@@ -98,10 +103,11 @@ export class DebugGizmoHost {
     }
 
     /**
-     * Один вызов за кадр из draw() приложения. camera — та же активная камера,
-     * которой рисуется игровой кадр (XR/preview-aware); host камеру не выбирает.
+     * Сбор снапшотов — один раз за кадр, после обновления всех owners.
+     * При isEnabled()=false провайдер не опрашивается (D Off — строго ноль);
+     * пустой host не выполняет никакой работы.
      */
-    update(camera: Camera) {
+    beginFrame() {
         const snapshots = this._snapshots;
         snapshots.length = 0;
         for (let i = 0; i < this._providers.length; i++) {
@@ -110,7 +116,15 @@ export class DebugGizmoHost {
             const snapshot = provider.getSnapshot();
             if (snapshot) snapshots.push(snapshot);
         }
+    }
 
+    /**
+     * Camera-specific подготовка stage из уже собранных снапшотов; вызывается
+     * по разу перед каждым render pass кадра (основной frameCamera, затем
+     * preview-камеры). Провайдеры повторно НЕ опрашиваются: все pass-ы кадра
+     * перепроецируют один и тот же cached snapshot.
+     */
+    prepareRender(camera: Camera) {
         const style = this._getStyle ? this._getStyle() : null;
         const lineWidth = Number(style?.line_w);
         const vectorScale = Number(style?.vec_scale);
@@ -118,6 +132,12 @@ export class DebugGizmoHost {
         this._frame.lineScale = Number.isFinite(lineWidth) ? Math.max(0.05, lineWidth) : 1;
         this._frame.vectorScale = Number.isFinite(vectorScale) ? Math.max(0, vectorScale) : 1;
         this.stage.update(this._frame);
+    }
+
+    /** Короткая форма для одного render pass: beginFrame() + prepareRender(camera). */
+    update(camera: Camera) {
+        this.beginFrame();
+        this.prepareRender(camera);
     }
 
     /** Освобождает stage и снимает его со сцены; host после dispose не используется. */

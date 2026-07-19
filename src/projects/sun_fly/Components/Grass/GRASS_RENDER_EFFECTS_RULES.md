@@ -71,6 +71,17 @@ production trail-memory.
 - `Interaction` → storage/contact/timing/debug;
 - `Grass Wind` → только движение травинок от ветра.
 
+`Island Influence` внутри `Color Effects` разделён Section Blade:
+
+- `Propagation` — `radius`, `speed`, `life`;
+- `Color Envelope` — `fade_in_time`, `end_falloff_width`, `release_time`;
+- `Appearance` — собственные `color`, `mix`;
+- `Connectivity & Grid` — production-mask threshold и плотность клеток;
+- `Diagnostics` — ленивые runtime-метрики без повторения словаря полей.
+
+Group Info объясняет поток данных и стоимость. Назначение каждого неочевидного control
+живёт только в его Field Help; Section Blade имеет собственный локальный Reset.
+
 У каждой самостоятельной сохраняемой группы есть локальный Reset. Header Enable является
 единственным каноническим переключателем группы. `D` включает только принадлежащую группе
 диагностику и не включает сам эффект.

@@ -686,7 +686,11 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     delete (interaction as Record<string, unknown>).speedEnd;
     delete (interactionPulse as unknown as Record<string, unknown>).threshold;
     delete (interactionPulseIsland as unknown as Record<string, unknown>).fade;
+    delete (interactionPulseIsland as unknown as Record<string, unknown>).tail_width;
     delete (interactionPulseIsland as unknown as Record<string, unknown>).tailWidth;
+    delete (interactionPulseIsland as unknown as Record<string, unknown>).fadeInTime;
+    delete (interactionPulseIsland as unknown as Record<string, unknown>).endFalloffWidth;
+    delete (interactionPulseIsland as unknown as Record<string, unknown>).releaseTime;
     tree.interaction = interaction;
 
     return {

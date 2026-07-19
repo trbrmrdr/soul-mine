@@ -1750,13 +1750,15 @@ export class DebugMapDock {
             ctx.save();
             // Каждый круг — одна сессия контакта; прозрачность гаснет вместе
             // с остатком жизни волны. Пунктир — конфигурный radius; сплошной —
-            // фактическая дальность min(radius, speed × life). Разрыв колец
-            // показывает, что radius упёрся в life × speed.
+            // фактическая дальность min(radius, speed × life). Внутреннее
+            // кольцо показывает конец полной силы, полоса до внешнего кольца —
+            // настраиваемый spatial falloff.
             for (let i = 0; i < grassPulseSnapshot.circles.length; i++) {
                 const circle = grassPulseSnapshot.circles[i];
                 const center = toMap(circle.fieldX, circle.fieldZ);
                 const radiusPx = circle.radius / Math.max(0.0001, worldSize) * size;
                 const reachPx = circle.reachWorld / Math.max(0.0001, worldSize) * size;
+                const fullReachPx = circle.fullReachWorld / Math.max(0.0001, worldSize) * size;
                 const lifeK = Math.max(0, Math.min(1, circle.lifeK));
                 const fade = 0.2 + 0.8 * lifeK;
                 ctx.lineWidth = 1.5;
@@ -1767,6 +1769,28 @@ export class DebugMapDock {
                 ctx.stroke();
                 ctx.setLineDash([]);
                 if (reachPx > 0.5) {
+                    if (reachPx > fullReachPx + 0.5) {
+                        const gradient = ctx.createRadialGradient(
+                            center.x,
+                            center.y,
+                            Math.max(0, fullReachPx),
+                            center.x,
+                            center.y,
+                            reachPx,
+                        );
+                        gradient.addColorStop(0, `rgba(${color[0]},${color[1]},${color[2]},${(0.16 * fade).toFixed(3)})`);
+                        gradient.addColorStop(1, `rgba(${color[0]},${color[1]},${color[2]},0)`);
+                        ctx.fillStyle = gradient;
+                        ctx.beginPath();
+                        ctx.arc(center.x, center.y, reachPx, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    if (fullReachPx > 0.5) {
+                        ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},${(0.9 * fade).toFixed(3)})`;
+                        ctx.beginPath();
+                        ctx.arc(center.x, center.y, fullReachPx, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
                     ctx.strokeStyle = `rgba(${seedColor[0]},${seedColor[1]},${seedColor[2]},${(0.95 * fade).toFixed(3)})`;
                     ctx.beginPath();
                     ctx.arc(center.x, center.y, reachPx, 0, Math.PI * 2);

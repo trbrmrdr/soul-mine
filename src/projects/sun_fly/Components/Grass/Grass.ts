@@ -29,7 +29,7 @@ import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./Gra
 import type { GrassExtractionEventBatch } from "./GrassExtractionEvents";
 import { GrassPulsePropagationField, type GrassPulseSpreadDebugSnapshot } from "./GrassPulsePropagationField";
 import type { GrassInteractionState } from "../Hero/Hero";
-import { getGrassIslandTailFadeTime } from "./GrassInteractionMath";
+import { getGrassIslandReachWorld } from "./GrassInteractionMath";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import {
 	createGrassConfigDefaults,
@@ -49,7 +49,11 @@ import {
 	GRASS_INTERACTION_INFO,
 	GRASS_INTERACTION_CONTACT_DEBUG_LEGEND,
 	GRASS_INTERACTION_SPACE_MONITORS,
-	GRASS_INTERACTION_ISLAND_SPREAD_INFO,
+	GRASS_INTERACTION_ISLAND_INFO,
+	GRASS_INTERACTION_ISLAND_PROPAGATION_INFO,
+	GRASS_INTERACTION_ISLAND_ENVELOPE_INFO,
+	GRASS_INTERACTION_ISLAND_APPEARANCE_INFO,
+	GRASS_INTERACTION_ISLAND_DIAGNOSTICS_INFO,
 	GRASS_INTERACTION_ISLAND_DEBUG_LEGEND,
 	GRASS_INTERACTION_ISLAND_SPREAD_MONITORS,
 	GRASS_INTERACTION_ISLAND_SPACE_INFO,
@@ -1514,23 +1518,89 @@ export default class Grass extends Group {
 			tooltip: "Reset Island Influence",
 			onReset: saveTrail,
 		});
+		addConfigDescriptionList({
+			folder: interactionPulseIslandFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_ISLAND_INFO,
+		});
+		const getIslandDefaults = () => createGrassConfigDefaults().tree.interaction.pulse.island;
+		addConfigSectionBlade({
+			folder: interactionPulseIslandFolder,
+			title: "Propagation",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_INTERACTION_ISLAND_PROPAGATION_INFO },
+			reset: {
+				target: trailPulseIsland as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = getIslandDefaults();
+					return { radius: defaults.radius, speed: defaults.speed, life: defaults.life };
+				},
+				tooltip: "Reset Island propagation",
+				onReset: saveTrail,
+			},
+		});
 		const interactionPulseIslandRadiusInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'radius', { label: 'radius, wu', min: GRASS_TRAIL_LIMITS.islandRadius.min, max: GRASS_TRAIL_LIMITS.islandRadius.max, step: GRASS_TRAIL_LIMITS.islandRadius.step }).on('change', saveTrail);
 		const interactionPulseIslandSpeedInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'speed', { label: 'speed, wu/s', min: GRASS_TRAIL_LIMITS.islandSpeed.min, max: GRASS_TRAIL_LIMITS.islandSpeed.max, step: GRASS_TRAIL_LIMITS.islandSpeed.step }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'life', { label: 'life, s', min: GRASS_TRAIL_LIMITS.islandLife.min, max: GRASS_TRAIL_LIMITS.islandLife.max, step: GRASS_TRAIL_LIMITS.islandLife.step }).on('change', saveTrail);
-		interactionPulseIslandFolder.addInput(trailPulseIsland, 'tail_width', { label: 'tail, wu', min: GRASS_TRAIL_LIMITS.islandTailWidth.min, max: GRASS_TRAIL_LIMITS.islandTailWidth.max, step: GRASS_TRAIL_LIMITS.islandTailWidth.step }).on('change', saveTrail);
+		addConfigSectionBlade({
+			folder: interactionPulseIslandFolder,
+			title: "Color Envelope",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_INTERACTION_ISLAND_ENVELOPE_INFO },
+			reset: {
+				target: trailPulseIsland as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = getIslandDefaults();
+					return {
+						fade_in_time: defaults.fade_in_time,
+						end_falloff_width: defaults.end_falloff_width,
+						release_time: defaults.release_time,
+					};
+				},
+				tooltip: "Reset Island color envelope",
+				onReset: saveTrail,
+			},
+		});
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'fade_in_time', { label: 'fade_in, s', min: GRASS_TRAIL_LIMITS.islandFadeIn.min, max: GRASS_TRAIL_LIMITS.islandFadeIn.max, step: GRASS_TRAIL_LIMITS.islandFadeIn.step }).on('change', saveTrail);
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'end_falloff_width', { label: 'edge_fade, wu', min: GRASS_TRAIL_LIMITS.islandEndFalloff.min, max: GRASS_TRAIL_LIMITS.islandEndFalloff.max, step: GRASS_TRAIL_LIMITS.islandEndFalloff.step }).on('change', saveTrail);
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'release_time', { label: 'release, s', min: GRASS_TRAIL_LIMITS.islandRelease.min, max: GRASS_TRAIL_LIMITS.islandRelease.max, step: GRASS_TRAIL_LIMITS.islandRelease.step }).on('change', saveTrail);
+		addConfigSectionBlade({
+			folder: interactionPulseIslandFolder,
+			title: "Appearance",
+			accent: GRASS_GUI.accent,
+			info: { items: GRASS_INTERACTION_ISLAND_APPEARANCE_INFO },
+			reset: {
+				target: trailPulseIsland as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = getIslandDefaults();
+					return { color: defaults.color, mix: defaults.mix };
+				},
+				tooltip: "Reset Island appearance",
+				onReset: saveTrail,
+			},
+		});
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'color', { label: 'color' }).on('change', saveTrail);
-		interactionPulseIslandFolder.addInput(trailPulseIsland, 'connect', { label: 'connect', min: GRASS_TRAIL_LIMITS.islandConnect.min, max: GRASS_TRAIL_LIMITS.islandConnect.max, step: GRASS_TRAIL_LIMITS.islandConnect.step }).on('change', saveTrail);
 		const interactionPulseIslandMixInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.islandMix.min, max: GRASS_TRAIL_LIMITS.islandMix.max, step: GRASS_TRAIL_LIMITS.islandMix.step }).on('change', saveTrail);
 		addConfigSectionBlade({
 			folder: interactionPulseIslandFolder,
-			title: "Space",
+			title: "Connectivity & Grid",
 			accent: GRASS_GUI.accent,
 			info: {
 				items: GRASS_INTERACTION_ISLAND_SPACE_INFO,
 				model: this._pulsePropagationField.debugState,
 				monitors: GRASS_INTERACTION_ISLAND_SPACE_MONITORS,
 			},
+			reset: {
+				target: trailPulseIsland as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = getIslandDefaults();
+					return { connect: defaults.connect, cells_per_chunk: defaults.cells_per_chunk };
+				},
+				tooltip: "Reset Island connectivity and grid",
+				onReset: saveTrail,
+			},
 		});
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'connect', { label: 'connect', min: GRASS_TRAIL_LIMITS.islandConnect.min, max: GRASS_TRAIL_LIMITS.islandConnect.max, step: GRASS_TRAIL_LIMITS.islandConnect.step }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'cells_per_chunk', { label: 'cells_ch', min: GRASS_TRAIL_LIMITS.islandCellsPerChunk.min, max: GRASS_TRAIL_LIMITS.islandCellsPerChunk.max, step: GRASS_TRAIL_LIMITS.islandCellsPerChunk.step }).on('change', saveTrail);
 		addTweakpaneFolderLink({
 			folder: interactionPulseIslandFolder,
@@ -1546,19 +1616,20 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandRadiusInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandSpeedInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandMixInput);
-		const interactionPulseIslandInfo = addConfigDescriptionList({
+		const interactionPulseIslandDiagnostics = addConfigSectionBlade({
 			folder: interactionPulseIslandFolder,
-			expanded: false,
-			items: GRASS_INTERACTION_ISLAND_SPREAD_INFO,
-			model: this._pulsePropagationField.debugState,
-			monitors: GRASS_INTERACTION_ISLAND_SPREAD_MONITORS,
-			lazyMonitors: true,
-			includeGraphs: true,
+			title: "Diagnostics",
+			accent: GRASS_GUI.accent,
+			info: {
+				items: GRASS_INTERACTION_ISLAND_DIAGNOSTICS_INFO,
+				model: this._pulsePropagationField.debugState,
+				monitors: GRASS_INTERACTION_ISLAND_SPREAD_MONITORS,
+			},
 		});
 		const syncIslandMetrics = () => {
-			this._pulsePropagationField.setMetricsEnabled(interactionPulseIslandInfo.expanded === true);
+			this._pulsePropagationField.setMetricsEnabled(interactionPulseIslandDiagnostics.infoFolder?.expanded === true);
 		};
-		interactionPulseIslandInfo.on('fold', syncIslandMetrics);
+		interactionPulseIslandDiagnostics.infoFolder?.on('fold', syncIslandMetrics);
 		syncIslandMetrics();
 		addConfigDebugToggle({
 			folder: interactionDebugFolder,
@@ -2000,7 +2071,10 @@ export default class Grass extends Group {
 					uInteractionPulseSpreadMap: { value: this._pulsePropagationField.texture },
 					uInteractionPulseSpreadTexelSize: { value: new Vector2(1, 1) },
 					uInteractionPulseSpreadMix: { value: this.config.tree.interaction.pulse.island.mix },
-					uInteractionPulseSpreadFadeTime: { value: getGrassIslandTailFadeTime(this.config.tree.interaction.pulse.island) },
+					uInteractionPulseSpreadFadeInTime: { value: this.config.tree.interaction.pulse.island.fade_in_time },
+					uInteractionPulseSpreadEndFalloffWidth: { value: this.config.tree.interaction.pulse.island.end_falloff_width },
+					uInteractionPulseSpreadReleaseTime: { value: this.config.tree.interaction.pulse.island.release_time },
+					uInteractionPulseSpreadReach: { value: getGrassIslandReachWorld(this.config.tree.interaction.pulse.island) },
 					uInteractionPulseElapsed: { value: 0 },
 
 					uAmbientPulseTime: { value: this._ambientPulseTime },
@@ -2553,7 +2627,10 @@ export default class Grass extends Group {
 					1 / pulseSpreadResolution,
 				);
 				this.green_mat.uniforms.uInteractionPulseSpreadMix.value = pulseIsland.mix;
-				this.green_mat.uniforms.uInteractionPulseSpreadFadeTime.value = getGrassIslandTailFadeTime(pulseIsland);
+				this.green_mat.uniforms.uInteractionPulseSpreadFadeInTime.value = pulseIsland.fade_in_time;
+				this.green_mat.uniforms.uInteractionPulseSpreadEndFalloffWidth.value = pulseIsland.end_falloff_width;
+				this.green_mat.uniforms.uInteractionPulseSpreadReleaseTime.value = pulseIsland.release_time;
+				this.green_mat.uniforms.uInteractionPulseSpreadReach.value = getGrassIslandReachWorld(pulseIsland);
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;
 
 		this._updateWindUniforms(this.green_mat, delta, morphMesh, heroInteraction, worldWind);

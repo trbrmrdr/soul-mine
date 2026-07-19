@@ -31,6 +31,12 @@
   `WorldField`, без создания production instances.
 - `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
   Центральные tabs `Morph / Grass / Objects / Trees / Wind / Islands` и двусторонняя навигация.
+- `src/projects/sun_fly/Components/WorldField/WorldLayerSnapshot.ts`
+  Реализованный read-only runtime-срез владельца для Chunks, debug, карт и MapEditor.
+- `src/projects/sun_fly/Components/WorldField/ChunkPresenceLifecycle.ts`
+  Реализованная обратимая линейная фаза retained record без curve/LOD/spawn.
+- `src/projects/sun_fly/Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`
+  Канонические правила snapshot, lifecycle, debug coverage и будущей Map Laboratory.
 - `src/projects/sun_fly/Components/IslandField/IslandField.ts`
   Первый production sparse XYZ owner: stable records, Near/Mid/Far/Preload, record cap,
   camera-frustum geometry allocation и закрытые top/side/bottom shell meshes.
@@ -231,6 +237,23 @@ Camera. Camera может запросить визуализацию удалё
 - `global_analytic` — физика World Wind. Она доступна в любой позиции без streaming;
   volume chunks сначала управляют только визуализацией/debug. Генерируемый cache ветра
   добавляется лишь при доказанной необходимости persistence или gameplay state.
+
+### Реализованный общий adapter-контракт
+
+`WorldLayerSnapshot` и `ChunkPresenceLifecycle` уже реализованы как pure foundation,
+но сами production owners мигрируют отдельно. Snapshot не заменяет
+`ChunkLayerControl`: первый публикует production evidence, второй остаётся GUI-проекцией.
+
+Один owner может публиковать несколько независимых `layerId`: Morph surface является
+`carrier/none`, а Morph scatter — `retained_records/record_presence`. Hero не является
+world-layer и подключается к карте отдельным actor adapter. Полный контракт,
+классификация Grass/Trees/Islands/Wind/Cloud и правила Map находятся в
+`Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`.
+
+У retained record четыре render-фазы: `hidden / entering / resident / retiring`.
+`planned/preload/prepared` остаются отдельными eligibility/resource состояниями;
+released record уже не публикуется. Frustum меняет только submission, LOD — только
+качество, `SeamlessSpawnContract` — только появление объектов внутри record.
 
 ### Общий snapshot будущего volume-control
 

@@ -170,6 +170,105 @@ test("host: камера и lineScale/vec_scale передаются без вы
     assert.equal(bareFrames[0].vectorScale, 1, "без источника стиля vec_scale=1");
 });
 
+test("host: beginFrame опрашивает провайдера один раз на кадр при любом числе render pass", () => {
+    const scene = new Group();
+    const host = new DebugGizmoHost(scene);
+    const cameraMain = makeCamera();
+    const cameraPreview = makeCamera();
+
+    const { provider, state } = makeProvider("owner_a");
+    host.registerProvider(provider);
+
+    host.beginFrame();
+    host.prepareRender(cameraMain);
+    host.prepareRender(cameraPreview);
+    assert.equal(state.snapshotCalls, 1, "два render pass — один вызов getSnapshot");
+    assert.equal(host.stage.visible, true, "preview pass рисует из cached snapshot");
+
+    host.beginFrame();
+    host.prepareRender(cameraMain);
+    assert.equal(state.snapshotCalls, 2, "следующий кадр опрашивает заново");
+
+    host.update(cameraMain);
+    assert.equal(state.snapshotCalls, 3, "update = beginFrame + prepareRender");
+
+    host.dispose();
+});
+
+test("host: две камеры получают две подготовки stage из одного снапшота", () => {
+    const scene = new Group();
+    const host = new DebugGizmoHost(scene);
+
+    // Основная камера смотрит на -Z (right = +X), preview развёрнута на 180° (right = -X).
+    const cameraMain = makeCamera();
+    const cameraPreview = new PerspectiveCamera();
+    cameraPreview.position.set(0, 0, -5);
+    cameraPreview.lookAt(0, 0, 0);
+    cameraPreview.updateMatrixWorld(true);
+
+    const state = { snapshotCalls: 0 };
+    host.registerProvider({
+        setMeta: {
+            ownerId: "owner_a",
+            items: [{
+                key: "speed_k",
+                kind: "scalar",
+                space: "CAMERA_BILLBOARD",
+                anchor: { kind: "screen_stack", slot: 0 },
+                unit: "world_units_per_s",
+                color: "#00ffcc",
+                cost: "cheap",
+            }],
+        },
+        isEnabled: () => true,
+        getSnapshot: () => {
+            state.snapshotCalls++;
+            return {
+                ownerId: "owner_a",
+                origin: { x: 0, y: 0, z: 0 },
+                yaw: 0,
+                data: [{
+                    key: "speed_k",
+                    visible: true,
+                    datum: { kind: "scalar", current: 5, range: { min: 0, max: 10 } },
+                }],
+            };
+        },
+    });
+
+    host.beginFrame();
+    host.prepareRender(cameraMain);
+    const bar = host.stage.children[0];
+    const mainX = bar.position.x;
+    assert.ok(mainX > 0.01, "стек шкал уходит вправо от основной камеры (+X)");
+
+    host.prepareRender(cameraPreview);
+    const previewX = bar.position.x;
+    assert.ok(previewX < -0.01, "preview-камера перепроецирует стек в свой right (-X)");
+    assert.ok(Math.abs(Math.abs(previewX) - Math.abs(mainX)) < 0.000001, "та же раскладка, другой базис");
+    assert.equal(state.snapshotCalls, 1, "обе подготовки построены из одного снапшота");
+
+    host.dispose();
+});
+
+test("host: пустой host не обходит providers и stage pool", () => {
+    const scene = new Group();
+    const host = new DebugGizmoHost(scene);
+    const camera = makeCamera();
+
+    let hidePasses = 0;
+    host.stage._hideAllEntries = () => hidePasses++;
+
+    for (let i = 0; i < 3; i++) {
+        host.beginFrame();
+        host.prepareRender(camera);
+    }
+    assert.equal(hidePasses, 0, "без провайдеров пул не обходится ни разу");
+    assert.equal(host.stage.visible, false);
+
+    host.dispose();
+});
+
 test("host: повторная регистрация ownerId заменяет провайдера", () => {
     const scene = new Group();
     const host = new DebugGizmoHost(scene);

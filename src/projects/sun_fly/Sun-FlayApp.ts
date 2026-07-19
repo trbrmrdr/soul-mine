@@ -210,6 +210,7 @@ export default class SunFlyApp extends BaseApp {
 	worldTransition: WorldTransitionSystem | null = null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
 	debugGizmoHost: DebugGizmoHost | null = null;
+	private _debugGizmoFrameCamera: THREE.Camera | null = null;
 
 
 
@@ -1644,6 +1645,12 @@ export default class SunFlyApp extends BaseApp {
 
 	protected override usesExternalDevelopmentCameraControl() { return true; }
 
+	protected override beforeMainSceneRender(camera: THREE.Camera) {
+		const renderCamera = this._debugGizmoFrameCamera ?? camera;
+		renderCamera.updateMatrixWorld(true);
+		this.debugGizmoHost?.prepareRender(renderCamera);
+	}
+
 	private _syncXrHeroCameraMode(active: boolean) {
 		if (!this.hero) return;
 
@@ -1812,8 +1819,6 @@ export default class SunFlyApp extends BaseApp {
 
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
-		// Той же камерой, которой рисуется игровой кадр; провайдеры регистрируются позже.
-		this.debugGizmoHost?.update(frameCamera);
 
 		this.worldVisualLab?.update(
 			frameDelta,
@@ -1860,6 +1865,12 @@ export default class SunFlyApp extends BaseApp {
 		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive);
 		this._syncSpiritPostPass(frameCamera, xrActive);
 
+		// Все owners кадра уже обновлены: providers опрашиваются один раз.
+		// Camera-specific подготовка выполняется в beforeMainSceneRender после
+		// Base development/free-camera controls и непосредственно перед render.
+		// Preview pass перепроецирует этот же снапшот в _renderHeroCameraPreview.
+		this.debugGizmoHost?.beginFrame();
+		this._debugGizmoFrameCamera = frameCamera;
 
 		this.webGLRenderer.setRenderTarget(frameRenderTarget);
 		this.webGLRenderer.clear();
@@ -1887,6 +1898,7 @@ export default class SunFlyApp extends BaseApp {
 		try {
 			super.draw(elapsed, skipAnimation);
 		} finally {
+			this._debugGizmoFrameCamera = null;
 			if (prevComposer && prevComposerRender) {
 				prevComposer.render = prevComposerRender;
 			}
@@ -1923,6 +1935,10 @@ export default class SunFlyApp extends BaseApp {
 			previewCamera.aspect = w / h;
 			previewCamera.updateProjectionMatrix();
 		}
+
+		// Тот же кадровый снапшот перепроецируется для preview-камеры;
+		// провайдеры повторно не опрашиваются (beginFrame уже был в draw()).
+		this.debugGizmoHost?.prepareRender(previewCamera);
 
 		const prevAutoClear = renderer.autoClear;
 		renderer.autoClear = true;

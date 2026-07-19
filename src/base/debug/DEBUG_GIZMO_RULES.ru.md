@@ -20,8 +20,9 @@ provider в host, не меняя update-loop приложения.
 2. **Read-only runtime snapshot** (`DebugGizmoOwnerSnapshot`) — заполняется владельцем
    в одной точке кадра только при включённом debug. Буферы переиспользуются
    (ноль аллокаций на кадр); потребители читают без мутации.
-3. **Renderer** — отдельный слой (будущий общий пул поверх `DebugDrawGizmos`).
-   Он читает 1 и 2 и не пишет ни в один из них.
+3. **Renderer** — `DebugGizmoStage` (общий пул поверх примитивов
+   `DebugDrawGizmos`), которым владеет scene host `DebugGizmoHost`.
+   Renderer читает 1 и 2 и не пишет ни в один из них.
 
 Ключ датума (`meta.key`) — контракт: по нему живут пул renderer-а, канал легенды и
 coverage ledger. Ключи не переименовываются; новый смысл получает новый ключ.
@@ -133,7 +134,8 @@ coverage ledger. Ключи не переименовываются; новый 
 ## 7. Coverage ledger владельца
 
 Каждый owner world-debug составляет ledger (`DebugCoverageLedger`) — таблицу
-`field → runtime consumer → debug datum → status`:
+`field → runtime consumer → backend → debug datum → status`. Типы находятся в
+`DebugGizmoContracts.ts`, dev/test-аудит — в `DebugCoverageLedger.ts`.
 
 - `active` — поле читается runtime-ом и показано собственным датумом;
 - `dependent` — поле влияет через формулу/другое поле; показывается составным
@@ -145,11 +147,41 @@ coverage ledger. Ключи не переименовываются; новый 
 
 - живёт рядом с `GuiMeta` владельца и обновляется вместе с изменением config или
   набора датумов;
-- строка `active` обязана ссылаться на существующие consumer и `meta.key`;
+- backend задаётся явно: `gizmo / map / dense / monitor / legend / info / none`;
+- строка `active/dependent` обязана ссылаться на существующий consumer;
+- `gizmo/map/dense` дополнительно обязаны ссылаться на существующий `meta.key`;
+- `monitor/info/legend` не создают ложный world datum только ради прохождения аудита;
+- `legacy/unused` используют backend `none`; рабочее поле не может иметь `none`;
 - ledger — вход аудита («у какого поля нет debug», «какой датум ничего не
   показывает»), а не runtime-данные: он не читается в update/render loop;
 - поле `owner` у датума — диагностическая принадлежность и тоже не читается
   солвером.
+
+`auditDebugCoverageLedger(ledger, setMeta, { expectedFields })` вызывается в pure
+tests или dev audit. `expectedFields` перечисляет полный набор значимых config/runtime
+полей owner-а; поэтому новое поле не может молча остаться без классификации. Audit
+проверяет owner, повторные fields/keys, отсутствующие consumer/datum и metadata без
+строки ledger. Он не запускается на кадр.
+
+### 7.1 Как классифицировать настройки
+
+Тип TypeScript `number` ничего не говорит о визуализации. Семантика задаётся явно:
+
+- force/velocity/direction/normal → `vector`/стрелка;
+- yaw/pitch/bank → `angle`/дуга в заявленном пространстве;
+- elapsed/duration/state timing → `phase`/progress gauge;
+- threshold/window → `scalar` или `interval` с тиками;
+- radius/height/extents → `bounds`;
+- count + capacity → `count`; число без capacity остаётся monitor;
+- easing/MotionCurve → одна нормализованная фаза и один eased response; сам график
+  живёт в локальном `ⓘ`, если он нужен по профильному контракту;
+- плотные cells/density/records → Debug Map или специализированный dense backend;
+- material/color/boolean/mode → legend/info/preview, если мировой gizmo не объясняет
+  их пользовательский эффект.
+
+World gizmo показывает текущую величину, диапазон и направление. История чисел и
+график функции принадлежат Tweakpane Info/monitor, а пространственное распределение —
+Debug Map. Один backend не имитирует другой.
 
 ## 8. Renderer: DebugGizmoStage
 
@@ -214,8 +246,10 @@ update-loop.
 const host = new DebugGizmoHost(this.scene, {
     getDebugDrawStyle: () => this.options.base.debugDraw, // line_w + vec_scale
 });
-// приложение (каждый кадр, та же камера, которой рисуется игровой кадр):
-host.update(frameCamera);
+// приложение, каждый кадр ПОСЛЕ обновления всех owners:
+host.beginFrame();                 // providers опрошены ровно один раз
+host.prepareRender(frameCamera);   // перед основным render (XR-aware камера кадра)
+host.prepareRender(previewCamera); // перед каждым доп. render pass, без re-poll
 // приложение (вместе со сценой):
 host.dispose();
 
@@ -231,22 +265,43 @@ host.unregisterProvider("owner_id"); // в dispose владельца
 
 Правила host:
 
+- кадр разделён на две фазы: `beginFrame()` собирает снапшоты один раз за кадр,
+  `prepareRender(camera)` выполняет только camera-specific подготовку stage и
+  вызывается по разу перед каждым render pass. `update(camera)` — короткая форма
+  для приложений с единственным pass;
+- `beginFrame()` вызывается после обновления всех owners кадра (Hero, Grass,
+  WorldVisualLab, particles, …): providers публикуют состояние уже завершённого
+  кадра симуляции;
+- в `BaseApp` camera-specific `prepareRender` вызывается из
+  `beforeMainSceneRender(camera)`, после development/keyboard camera controls и
+  `camera.updateMatrixWorld(true)`, непосредственно перед фактическим render;
+  вызывать его заранее перед `super.draw()` запрещено — billboard/scale будут
+  отставать на кадр;
+- multi-camera: каждый следующий pass (Hero preview и другие) перепроецирует
+  тот же cached snapshot через `prepareRender(previewCamera)`;
+  `provider.getSnapshot()` в preview pass не вызывается;
 - host собирает снапшоты только включённых провайдеров: при `isEnabled() === false`
-  `getSnapshot()` не вызывается вовсе (D Off — строго ноль);
+  `getSnapshot()` не вызывается вовсе (D Off — строго ноль); пустой host не
+  обходит ни providers, ни пул stage;
 - активная камера передаётся снаружи и является той же камерой, которой рисуется
-  игровой кадр (XR/preview-aware); host камеру не выбирает и не хранит;
+  соответствующий render pass (XR/preview-aware); host камеру не выбирает и не хранит;
 - `line_w`/`vec_scale` читаются из существующего `Base → DebugDraw` config через
   `getDebugDrawStyle`; host не создаёт собственный стиль-config;
 - **provider публикует физические значения** (скорости, силы, углы) без visual
   `vec_scale` и других масштабов отображения — масштаб применяет stage;
+- снапшот обязан быть стабильным до конца кадра: его буферы переиспользуются
+  владельцем между кадрами, но не мутируют между render pass-ами одного кадра;
 - повторная регистрация того же `ownerId` заменяет провайдера; `unregister`
   освобождает пул владельца; `dispose` снимает stage со сцены;
 - ноль аллокаций на кадр: массив снапшотов и frame-объект переиспользуются.
 
 В SunFly host создан в `Sun-FlayApp` (`this.debugGizmoHost`, stage на
-`this.scene`), обновляется в `draw()` той же `frameCamera` и освобождается в
-`dispose()`. Owner adapters (Hero, Space Field, Grass, лаборатории) — отдельные
-задачи: они только вызывают `registerProvider(...)`.
+`this.scene`): `beginFrame()` стоит в `draw()` после обновления всех owners,
+`beforeMainSceneRender` готовит stage после camera controls перед основным render,
+а `_renderHeroCameraPreview` перепроецирует тот же кадр через
+`prepareRender(previewCamera)` перед preview render.
+Owner adapters (Hero, Space Field, Grass, лаборатории) — отдельные задачи: они
+только вызывают `registerProvider(...)`.
 
 ## 9. Автосборка GUI-контракта из metadata
 

@@ -22,7 +22,9 @@ export type GrassInteractionIslandSpreadConfig = {
     radius: number;
     speed: number;
     life: number;
-    tail_width: number;
+    fade_in_time: number;
+    end_falloff_width: number;
+    release_time: number;
     connect: number;
     mix: number;
     // Плотность клеток карты волны на один чанк окна; 0 = авто из
@@ -126,7 +128,9 @@ export const GRASS_TRAIL_LIMITS = {
     islandRadius: { min: 0.25, max: 40.0, step: 0.05 },
     islandSpeed: { min: 0.1, max: 20.0, step: 0.05 },
     islandLife: { min: 0.1, max: 12.0, step: 0.05 },
-    islandTailWidth: { min: 0.0, max: 40.0, step: 0.05 },
+    islandFadeIn: { min: 0.0, max: 4.0, step: 0.01 },
+    islandEndFalloff: { min: 0.0, max: 40.0, step: 0.05 },
+    islandRelease: { min: 0.0, max: 12.0, step: 0.01 },
     islandConnect: { min: 0.0, max: 1.0, step: 0.005 },
     islandMix: { min: 0.0, max: 1.0, step: 0.001 },
     islandCellsPerChunk: { min: 0, max: 16, step: 1 },
@@ -179,7 +183,9 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
             radius: 8.0,
             speed: 4.0,
             life: 3.0,
-            tail_width: 3.6,
+            fade_in_time: 0.25,
+            end_falloff_width: 3.6,
+            release_time: 0.9,
             connect: 0.12,
             mix: 0.8,
             cells_per_chunk: 0,
@@ -309,13 +315,27 @@ export class GrassTrailConfigModel {
         );
         const legacyIslandFade = clampNumber(
             islandRaw.fade,
-            defaults.pulse.island.tail_width / defaults.pulse.island.speed,
+            defaults.pulse.island.release_time,
             0,
             6,
         );
-        const migratedTailWidth = islandRaw.fade == null
-            ? defaults.pulse.island.tail_width
-            : legacyIslandFade * islandSpeed;
+        const legacyTailWidthRaw = islandRaw.tail_width ?? islandRaw.tailWidth;
+        const legacyTailWidth = clampNumber(
+            legacyTailWidthRaw,
+            defaults.pulse.island.end_falloff_width,
+            GRASS_TRAIL_LIMITS.islandEndFalloff.min,
+            GRASS_TRAIL_LIMITS.islandEndFalloff.max,
+        );
+        const migratedEndFalloff = legacyTailWidthRaw != null
+            ? legacyTailWidth
+            : islandRaw.fade != null
+                ? legacyIslandFade * islandSpeed
+                : defaults.pulse.island.end_falloff_width;
+        const migratedReleaseTime = islandRaw.fade != null
+            ? legacyIslandFade
+            : legacyTailWidthRaw != null
+                ? legacyTailWidth / islandSpeed
+                : defaults.pulse.island.release_time;
 
         return {
             enabled: raw.enabled !== false,
@@ -383,11 +403,23 @@ export class GrassTrailConfigModel {
                     radius: clampNumber(islandRaw.radius, defaults.pulse.island.radius, GRASS_TRAIL_LIMITS.islandRadius.min, GRASS_TRAIL_LIMITS.islandRadius.max),
                     speed: islandSpeed,
                     life: clampNumber(islandRaw.life, defaults.pulse.island.life, GRASS_TRAIL_LIMITS.islandLife.min, GRASS_TRAIL_LIMITS.islandLife.max),
-                    tail_width: clampNumber(
-                        islandRaw.tail_width ?? islandRaw.tailWidth,
-                        migratedTailWidth,
-                        GRASS_TRAIL_LIMITS.islandTailWidth.min,
-                        GRASS_TRAIL_LIMITS.islandTailWidth.max,
+                    fade_in_time: clampNumber(
+                        islandRaw.fade_in_time ?? islandRaw.fadeInTime,
+                        defaults.pulse.island.fade_in_time,
+                        GRASS_TRAIL_LIMITS.islandFadeIn.min,
+                        GRASS_TRAIL_LIMITS.islandFadeIn.max,
+                    ),
+                    end_falloff_width: clampNumber(
+                        islandRaw.end_falloff_width ?? islandRaw.endFalloffWidth,
+                        migratedEndFalloff,
+                        GRASS_TRAIL_LIMITS.islandEndFalloff.min,
+                        GRASS_TRAIL_LIMITS.islandEndFalloff.max,
+                    ),
+                    release_time: clampNumber(
+                        islandRaw.release_time ?? islandRaw.releaseTime,
+                        migratedReleaseTime,
+                        GRASS_TRAIL_LIMITS.islandRelease.min,
+                        GRASS_TRAIL_LIMITS.islandRelease.max,
                     ),
                     connect: clampNumber(islandRaw.connect, defaults.pulse.island.connect, GRASS_TRAIL_LIMITS.islandConnect.min, GRASS_TRAIL_LIMITS.islandConnect.max),
                     mix: clampNumber(islandRaw.mix, defaults.pulse.island.mix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max),

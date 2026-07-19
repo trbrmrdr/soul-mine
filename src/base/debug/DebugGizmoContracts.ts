@@ -415,15 +415,25 @@ export type DebugGizmoOwnerSnapshot = {
 
 /**
  * Статус поля в coverage ledger владельца:
- * - active — поле читается runtime-ом и показано собственным датумом;
- * - dependent — поле влияет через формулу/другое поле; показывается составным
- *   датумом (какой именно — в note);
+ * - active — поле читается runtime-ом и имеет явный debug backend;
+ * - dependent — поле влияет через формулу/другое поле и читается через
+ *   составное представление (какое именно — в backend/datum/note);
  * - legacy — поле живёт только ради миграции/совместимости save; runtime не читает;
  * - unused — поле нигде не читается: кандидат на удаление, а не на визуализацию.
  */
 export type DebugCoverageStatus = "active" | "dependent" | "legacy" | "unused";
 
-/** Одна строка ledger: field → runtime consumer → debug datum → статус. */
+/** Где пользователь действительно читает эффект поля. */
+export type DebugCoverageBackend =
+    | "gizmo"
+    | "map"
+    | "dense"
+    | "monitor"
+    | "legend"
+    | "info"
+    | "none";
+
+/** Одна строка ledger: field → runtime consumer → backend/datum → статус. */
 export type DebugCoverageEntry = {
     /** Путь поля в config/state владельца ("motion.glide.enabled", "spd_from"). */
     readonly field: string;
@@ -431,6 +441,8 @@ export type DebugCoverageEntry = {
     readonly consumer: string | null;
     /** key датума (meta.key), который показывает эффект поля; null = не показан. */
     readonly datum: string | null;
+    /** Gizmo — не универсальный ответ: dense/map/monitor/info фиксируются явно. */
+    readonly backend: DebugCoverageBackend;
     readonly status: DebugCoverageStatus;
     readonly note?: string;
 };
@@ -438,7 +450,8 @@ export type DebugCoverageEntry = {
 /**
  * Coverage ledger владельца. Живёт рядом с GuiMeta, обновляется вместе с
  * изменением config/датумов и служит входом аудита: каждая строка со статусом
- * active обязана ссылаться на существующие consumer и datum.
+ * active/dependent обязана ссылаться на consumer, а gizmo/map/dense — ещё и
+ * на существующий datum metadata.
  */
 export type DebugCoverageLedger = {
     readonly ownerId: string;

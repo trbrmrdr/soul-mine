@@ -30,6 +30,9 @@
 
 - `CHUNK_SYSTEM.md` - текущая XZ chunk-архитектура, surface texture и проектируемый
   контракт мировой XYZ-residency для объёмных владельцев.
+- `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md` - реализованный read-only
+  `WorldLayerSnapshot`, обратимый `ChunkPresenceLifecycle`, связь с debug/map и
+  обязательная классификация owners без фиктивных XYZ-чанков.
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
 - `Components/CloudField/CLOUD_FIELD_RULES.md` - stable/experimental CloudField, общая палитра, SkyTime, solar debug, Island underside по WorldField mask и opt-in IslandField flow в существующем GPU State Field.
 - `Components/IslandField/ISLAND_FIELD_RULES.md` - отдельный experimental IslandField: stable XYZ identity, Near/Mid/Far/Preload, camera-frustum allocation и zero-cost Off.
@@ -96,6 +99,8 @@
 2. Построить canonical Tweakpane владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
 3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
 4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: owner builder → локальная группа → `Chunks` → компактный `CHK` → navigation targets/dispose.
+   Production owner дополнительно публикует `WorldLayerSnapshot`; retained-record
+   слой использует `ChunkPresenceLifecycle`, не смешивая его с LOD/frustum/spawn.
 5. Если нужна карта, выполнить checklist `DEBUG_MAP_DOCK.md`: production provider/records → owner flag → availability → Dock → точная кнопка и ссылка в `DBG`. 2D/GPU map и 3D trace остаются независимыми.
 6. Для сложной физики, streaming, распределения или shader-связей создать профильный `*_RULES.md` рядом с владельцем и добавить сюда ссылку. Для простого adapter/wrapper отдельный документ не создавать.
 7. Перед приёмкой проверить `?tweakpaneAudit=1`, Quick target/dispose, Reset in-place, hidden/disabled reason, debug-off cost и сохранение после reload.

@@ -115,19 +115,38 @@ test("legacy Grass speed и pulse threshold мигрируют в canonical inte
     assert.equal("threshold" in normalized.tree.interaction.pulse, false);
 });
 
-test("legacy Island fade мигрирует в длину хвоста", () => {
+test("legacy Island fade мигрирует во внешний градиент и release", () => {
     const config = createGrassConfigDefaults();
     const island = config.tree.interaction.pulse.island;
     island.speed = 2.5;
     island.fade = 1.2;
-    delete island.tail_width;
+    delete island.fade_in_time;
+    delete island.end_falloff_width;
+    delete island.release_time;
     delete island.color;
 
     const normalized = normalizeGrassConfig(config);
 
-    assert.ok(Math.abs(normalized.tree.interaction.pulse.island.tail_width - 3) < 1e-9);
+    assert.ok(Math.abs(normalized.tree.interaction.pulse.island.end_falloff_width - 3) < 1e-9);
+    assert.ok(Math.abs(normalized.tree.interaction.pulse.island.release_time - 1.2) < 1e-9);
+    assert.equal(normalized.tree.interaction.pulse.island.fade_in_time, 0.25);
     assert.equal(normalized.tree.interaction.pulse.island.color, "#7d5cff");
     assert.equal("fade" in normalized.tree.interaction.pulse.island, false);
+});
+
+test("текущий Island tail_width мигрирует без скачка внешнего вида", () => {
+    const config = createGrassConfigDefaults();
+    const island = config.tree.interaction.pulse.island;
+    island.speed = 2;
+    island.tail_width = 4;
+    delete island.end_falloff_width;
+    delete island.release_time;
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.equal(normalized.tree.interaction.pulse.island.end_falloff_width, 4);
+    assert.equal(normalized.tree.interaction.pulse.island.release_time, 2);
+    assert.equal("tail_width" in normalized.tree.interaction.pulse.island, false);
 });
 
 test("Grass Island Surface ограничивает отдельный budget", () => {
