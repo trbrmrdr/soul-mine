@@ -355,6 +355,7 @@ export class WorldMapRuntime extends Group {
             Math.min(layout.bounds.sizeX, layout.bounds.sizeY, layout.bounds.sizeZ) * 0.1,
         ));
         this.monitors.base_cell_size = layout.reference.baseCellSize;
+        this.monitors.meters_per_unit = layout.reference.metersPerWorldUnit;
         this.monitors.document_pages = layout.pageCount;
         this.monitors.document_cells = layout.totalCellsX * layout.totalCellsY * layout.totalCellsZ;
         this.monitors.selected_page = `${layout.selectedPage.pageX}, ${layout.selectedPage.pageY}, ${layout.selectedPage.pageZ}`;
@@ -369,9 +370,13 @@ export class WorldMapRuntime extends Group {
         const explicit = this._sources.documentGrid?.getWorldMapGridReference() ?? null;
         const origin = explicit?.originWorld ?? map?.gridOriginWorld;
         const baseCellSize = Number(explicit?.baseCellSize ?? map?.baseCellSize);
+        const metersPerWorldUnit = Math.max(
+            0.001,
+            Number(explicit?.metersPerWorldUnit ?? map?.metersPerWorldUnit) || 1,
+        );
         if (!origin || !Number.isFinite(baseCellSize) || baseCellSize <= 0) return null;
         if (![origin.x, origin.y, origin.z].every(Number.isFinite)) return null;
-        return { originWorld: origin, baseCellSize };
+        return { originWorld: origin, baseCellSize, metersPerWorldUnit };
     }
 
     private _rebuildDocumentLines(layout: Readonly<WorldMapDocumentLayout>) {

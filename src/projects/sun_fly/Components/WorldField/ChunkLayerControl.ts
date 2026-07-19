@@ -53,6 +53,8 @@ export type ChunkLayerSection = {
 
 export type ChunkLayerMountOptions = {
     includeEnabled?: boolean;
+    /** Inline owner drawer reuses the owner's header tools. */
+    includeHeaderTools?: boolean;
 };
 
 export type ChunkLayerMountedTarget = {
@@ -152,36 +154,38 @@ export class ChunkLayerControl {
 
     mount(folder: FolderApi, options: ChunkLayerMountOptions = {}) {
         const definition = this.definition;
-        addConfigDescriptionList({
-            folder,
-            expanded: false,
-            items: definition.info,
-            model: definition.monitors?.model,
-            monitors: definition.monitors?.items,
-            lazyMonitors: true,
-        });
-        addConfigDebugToggle({
-            folder,
-            model: definition.debug.model,
-            key: definition.debug.key,
-            title: "D",
-            tooltip: definition.debug.tooltip,
-            legend: definition.debug.legend,
-            onChange: (enabled) => {
-                definition.debug.onChange(enabled);
-                this.refresh();
-            },
-        });
-        addConfigResetButton({
-            folder,
-            target: definition.reset.target,
-            getDefaults: definition.reset.getDefaults,
-            onReset: () => {
-                definition.reset.onReset();
-                this.refresh();
-            },
-            tooltip: definition.reset.tooltip,
-        });
+        if (options.includeHeaderTools !== false) {
+            addConfigDescriptionList({
+                folder,
+                expanded: false,
+                items: definition.info,
+                model: definition.monitors?.model,
+                monitors: definition.monitors?.items,
+                lazyMonitors: true,
+            });
+            addConfigDebugToggle({
+                folder,
+                model: definition.debug.model,
+                key: definition.debug.key,
+                title: "D",
+                tooltip: definition.debug.tooltip,
+                legend: definition.debug.legend,
+                onChange: (enabled) => {
+                    definition.debug.onChange(enabled);
+                    this.refresh();
+                },
+            });
+            addConfigResetButton({
+                folder,
+                target: definition.reset.target,
+                getDefaults: definition.reset.getDefaults,
+                onReset: () => {
+                    definition.reset.onReset();
+                    this.refresh();
+                },
+                tooltip: definition.reset.tooltip,
+            });
+        }
 
         addLabeledSectionBlade({ folder, title: "Layer Status (Статус слоя)", accent: definition.accent });
         if (options.includeEnabled !== false) {

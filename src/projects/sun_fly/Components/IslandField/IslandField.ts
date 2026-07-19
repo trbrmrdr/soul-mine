@@ -47,6 +47,8 @@ import {
     type IslandFieldSolidSample,
     type IslandFieldSolidSource,
 } from "./IslandFieldSolid";
+import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
+import { IslandFieldWorldLayerAdapter } from "./IslandFieldWorldLayerAdapter";
 import {
     ISLAND_FIELD_APPEARANCE_INFO,
     ISLAND_FIELD_FADE_MODE_OPTIONS,
@@ -400,6 +402,18 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 
     forEachRecord(visitor: (record: IslandFieldRecordView) => void) {
         this._records.forEach(visitor);
+    }
+
+    private _worldLayerProviders: readonly WorldLayerSnapshotProvider[] | null = null;
+
+    /** Read-only snapshot-провайдеры для общего registry; создаются лениво. */
+    get worldLayerSnapshotProviders(): readonly WorldLayerSnapshotProvider[] {
+        if (!this._worldLayerProviders) {
+            this._worldLayerProviders = [
+                new IslandFieldWorldLayerAdapter(this, this._worldField),
+            ];
+        }
+        return this._worldLayerProviders;
     }
 
     getCellSize() {

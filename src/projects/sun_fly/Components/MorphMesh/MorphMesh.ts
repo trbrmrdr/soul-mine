@@ -13,6 +13,8 @@ import {
     addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneInlineFolderDrawer,
+    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
@@ -42,6 +44,7 @@ import {
 } from "./MorphMeshLodConfig";
 import {
     MORPH_MESH_GUI,
+    MORPH_MESH_CHUNK_REPRESENTATION_INFO,
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
     MORPH_MESH_LAYOUT_MODE_INFO,
@@ -53,6 +56,7 @@ import {
     MORPH_MESH_SURFACE_RESOLUTION_INFO,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
+import { MorphMeshChunkRepresentationAdapter } from "./MorphMeshChunkRepresentation";
 import {
     applyMorphMeshEnvironmentConfigInPlace,
     createMorphMeshEnvironmentConfig,
@@ -164,6 +168,7 @@ export class MorphMesh extends THREE.Group {
     private _surfaceObjectsGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
     private _localSurfaceLayoutGuiFolder: FolderApi | null = null
+    private _surfaceChunkDrawer: TweakpaneInlineFolderDrawerControl | null = null
     private _surfaceChunkLayerControl: ChunkLayerControl | null = null
     private _surfaceObjectChunkLayerControl: ChunkLayerControl | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
@@ -195,6 +200,7 @@ export class MorphMesh extends THREE.Group {
         getWorldField: () => this.worldField,
         surfaceLayer: this._surfaceWorldLayerSnapshotProvider,
         isEnabled: () => this.config.enable === true,
+        isProductionDrawRequested: () => this._shouldBuildSurfaceMeshes(),
         getMetersPerWorldUnit: () => this.config.environment.scale.meters_per_unit,
     })
     private _worldWind: WorldWind | null = null
@@ -275,11 +281,38 @@ export class MorphMesh extends THREE.Group {
         }
     };
 
+    /** Неизменяемый срез для локального и центрального Chunk-представления. */
+    readonly chunkRepresentationProvider = new MorphMeshChunkRepresentationAdapter({
+        isEnabled: () => this.config.enable === true,
+        isWorldFieldAvailable: () => this.worldField.chunkConfig.enabled === true,
+        getTopologyMode: () => this.config.lod.enabled ? "near_mid_far" : "center_outer",
+        getDisplayMode: () => this._getSurfaceDisplayMode(),
+        getNearResolution: () => this.config.lod.enabled
+            ? this.config.lod.near_resolution
+            : this.config.surface.centerResolution,
+        getMidResolution: () => this.config.lod.enabled
+            ? this.config.lod.mid_resolution
+            : this.config.surface.outerResolution,
+        getFarResolution: () => this.config.lod.enabled
+            ? this.config.lod.far_resolution
+            : this.config.surface.outerResolution,
+        getProductionMeshCount: () => this._surfaceMeshes.length,
+        getVisibleMeshCount: () => {
+            let visible = 0;
+            this._surfaceMeshes.forEach(mesh => {
+                if (mesh.visible) visible++;
+            });
+            return visible;
+        },
+        getTopologyRevision: () => this._surfaceStateKey || 0,
+    });
+
      saveConfig() {
         this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
         this._normalizeShaderConfigInPlace();
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
+        this.chunkRepresentationProvider.refresh();
         options.Set('morphMesh_config', this.config);
         this._configListeners.forEach(listener => listener());
     }
@@ -674,6 +707,7 @@ export class MorphMesh extends THREE.Group {
         this._surfaceLayoutRuntime.near_width = layout.nearWindow * chunkSize;
         this._surfaceLayoutRuntime.mid_width = this.config.lod.enabled ? layout.midWindow * chunkSize : 0;
         this._surfaceLayoutRuntime.far_width = layout.farWindow * chunkSize;
+        this.chunkRepresentationProvider.refresh();
     }
 
     get surfaceLayoutGuiFolder() {
@@ -688,6 +722,10 @@ export class MorphMesh extends THREE.Group {
     get surfaceLayoutRuntime() {
         this._syncSurfaceLayoutRuntime();
         return this._surfaceLayoutRuntime;
+    }
+
+    getMorphMeshChunkRepresentationSnapshot() {
+        return this.chunkRepresentationProvider.getMorphMeshChunkRepresentationSnapshot();
     }
 
     private _writeSurfaceWorldLayerAggregate(target: MorphWorldLayerAggregateState) {
@@ -2308,6 +2346,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._surfaceObjectChunkGuiSyncers.clear();
         this._surfaceLayoutGuiFolder = null;
         this._localSurfaceLayoutGuiFolder = null;
+        this._surfaceChunkDrawer?.dispose();
+        this._surfaceChunkDrawer = null;
         this._environmentSunGuiFolder = null;
         this._environmentWindGuiFolder = null;
         this._environmentGuiFolder = null;
@@ -2395,6 +2435,54 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     fields: [
                         { id: "lod_enabled", label: "N / M / F LOD (Три зоны)", model: lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutModeChange(), quick: true },
                         { id: "frustum", label: "Camera Frustum (Камера)", model: lod as unknown as Record<string, any>, key: "frustum_visibility", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                    ],
+                },
+                {
+                    id: "representation",
+                    title: "Representation (Отображение)",
+                    info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
+                    fields: [
+                        {
+                            id: "production_lod",
+                            label: "Production LOD · Active / Max",
+                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
+                            key: "production_lod",
+                            kind: "select",
+                            options: {
+                                "Center / Outer · 2 / 3": "center_outer_2_of_3",
+                                "Near / Mid / Far · 3 / 3": "near_mid_far_3_of_3",
+                            },
+                            disabled: () => true,
+                            onChange: () => {},
+                        },
+                        {
+                            id: "mesh_representation",
+                            label: "Mesh Representation (Меш)",
+                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
+                            key: "mesh_representation",
+                            kind: "select",
+                            options: {
+                                "Solid carrier mesh": "solid",
+                                "Wireframe carrier mesh": "wireframe",
+                                "Hidden (no surface draw)": "hidden",
+                                "Owner Off (runtime released)": "owner_off",
+                            },
+                            disabled: () => true,
+                            onChange: () => {},
+                        },
+                        {
+                            id: "map_representation",
+                            label: "Map Representation (Гизмо)",
+                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
+                            key: "map_representation",
+                            kind: "select",
+                            options: {
+                                "Height / Density map gizmo": "height_density_gizmo",
+                                "Unavailable · WorldField Off": "unavailable",
+                            },
+                            disabled: () => true,
+                            onChange: () => {},
+                        },
                     ],
                 },
                 {
@@ -2522,10 +2610,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         return this._surfaceObjectChunkLayerControl;
     }
 
-    addChunkLayoutGui(folder: FolderApi, registerLocal = false) {
+    addChunkLayoutGui(
+        folder: FolderApi,
+        registerLocal = false,
+        inlineOwnerDrawer = false,
+    ) {
         this._surfaceLayoutGuiFolder = folder;
         if (registerLocal) this._localSurfaceLayoutGuiFolder = folder;
-        this.getSurfaceChunkLayerControl().mount(folder);
+        this.getSurfaceChunkLayerControl().mount(folder, inlineOwnerDrawer
+            ? { includeEnabled: false, includeHeaderTools: false }
+            : undefined);
         return folder;
     }
 
@@ -2586,6 +2680,29 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Создаёт или освобождает поверхность MorphMesh",
             sourceBinding: morphEnabledBinding,
         });
+        // Chunk capability belongs to the Morph owner header. It reveals the
+        // complete local projection and never navigates away by itself.
+        this._surfaceChunkDrawer?.dispose();
+        this._surfaceChunkDrawer = addTweakpaneInlineFolderDrawer({
+            folder: folderWaver,
+            panelTitle: "MorphMesh Chunks",
+            label: "▦",
+            tooltip: "Показать настройки чанков MorphMesh",
+            buildPanel: (panel) => this.addChunkLayoutGui(panel, true, true),
+        });
+        const surfaceChunkDefinition = this.getSurfaceChunkLayerControl().definition;
+        addConfigDebugToggle({
+            folder: folderWaver,
+            model: surfaceChunkDefinition.debug.model,
+            key: surfaceChunkDefinition.debug.key,
+            title: "D",
+            tooltip: surfaceChunkDefinition.debug.tooltip,
+            legend: surfaceChunkDefinition.debug.legend,
+            onChange: (enabled) => {
+                surfaceChunkDefinition.debug.onChange(enabled);
+                this.getSurfaceChunkLayerControl().refresh();
+            },
+        });
         const displayBinding = folderWaver.addInput(this.config.shaderMat, 'display', {
             label: "display type",
             options: {
@@ -2600,11 +2717,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             label: "surface material",
             options: { Legacy: "legacy", "Environment PBR": "environment" },
         }).on("change", () => this._applyMaterialSourceChange());
-        const localSurfaceChunks = folderWaver.addFolder({
-            title: "Chunk Layout (Чанковая раскладка)",
-            expanded: false,
-        });
-        this.addChunkLayoutGui(localSurfaceChunks, true);
         folderWaver.addInput(this.config.environment, "biome", {
             label: "biome",
             options: { Temperate: "temperate", Desert: "desert" },

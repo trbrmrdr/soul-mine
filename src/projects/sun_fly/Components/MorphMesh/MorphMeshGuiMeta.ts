@@ -203,6 +203,34 @@ export const MORPH_MESH_SURFACE_RESOLUTION_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const MORPH_MESH_CHUNK_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "representation role",
+        desc: "Блок показывает доказуемые способы отображения одного MorphMesh owner-а. Он не переключает production runtime и не выдаёт planned D-сетку за LOD.",
+        fieldHelp: false,
+        bullets: [
+            "Production Mesh — реальные sector meshes: максимум три LOD-ступени (индексы 0…2).",
+            "Simplified Mesh — те же identities и material path с меньшим Mid/Far resolution, а не отдельная модель.",
+            "Map Gizmo — дешёвые height/density samples без PBR, texture owner и второго Morph lifecycle.",
+        ],
+    },
+    {
+        name: "production_lod",
+        desc: "Read-only активная topology и число используемых ступеней относительно реального максимума 3.",
+        showInInfo: false,
+    },
+    {
+        name: "mesh_representation",
+        desc: "Read-only текущий production display: solid carrier, wireframe или hidden. Материал Legacy/PBR на число LOD не влияет.",
+        showInInfo: false,
+    },
+    {
+        name: "map_representation",
+        desc: "Read-only schematic evidence карты: WorldField height/density gizmo без production PBR mesh.",
+        showInInfo: false,
+    },
+];
+
 export const MORPH_MESH_LEGACY_LAYOUT_INFO: ConfigDescriptionItem[] = [
     {
         name: "legacy_window",

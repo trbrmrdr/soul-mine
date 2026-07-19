@@ -1,6 +1,8 @@
 export type WorldMapGridReference = {
     readonly originWorld: { x: number; y: number; z: number };
     readonly baseCellSize: number;
+    /** Canonical physical calibration owned by World Scale, not by Map. */
+    readonly metersPerWorldUnit: number;
 };
 
 export interface WorldMapDocumentGridSource {
@@ -135,6 +137,7 @@ export function resolveWorldMapDocumentLayout(
             z: reference.originWorld.z,
         },
         baseCellSize: reference.baseCellSize,
+        metersPerWorldUnit: reference.metersPerWorldUnit,
     };
     return {
         reference: stableReference,

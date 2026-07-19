@@ -157,6 +157,26 @@ World Map получает bounds, канонический `meters_per_unit` и
 low-resolution budget семплирует текущие WorldField height и Ground Height Mask.
 Второго scale/config/update loop у карты нет.
 
+## Доказательства представлений чанков
+
+`chunkRepresentationProvider` публикует отдельный read-only snapshot способов
+отображения MorphMesh. Он не входит в save и не создаёт режим принудительного LOD:
+
+- максимум production-поверхности — три ступени (`LOD 0…2`) только в реальном
+  `Near / Mid / Far`; fallback `Center / Outer` использует две ступени;
+- упрощённый вид не является второй моделью: те же sector identities и тот же
+  material path получают меньше сегментов в Mid/Far;
+- `flat / wireframe / hidden` является display production mesh и не меняет число
+  LOD-ступеней;
+- schematic-вид карты — существующий `MorphMeshMapProjectionAdapter`, который
+  семплирует height/density без PBR, GLTF и production mesh;
+- planned `D`-сетка объясняет границы layout и не считается ни production mesh,
+  ни schematic-моделью карты.
+
+Локальная и центральная Chunk-проекции читают один descriptor/snapshot. Если
+будущий общий preview-selector не умеет безопасно форсировать конкретную стадию,
+она остаётся read-only с явной причиной; скрытый второй runtime запрещён.
+
 ## Источник
 
 Идеи biome-слоёв, процедурного terrain и исходные PBR textures адаптированы из

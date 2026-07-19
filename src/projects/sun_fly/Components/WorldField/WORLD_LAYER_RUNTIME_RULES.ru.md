@@ -217,7 +217,11 @@ scale читается из единственного Morph `environment.scale.
 3. **Готово:** Grass ground/island snapshots, outgoing fade/re-entry/transition cap.
 4. **Готово:** Hero DebugGizmo + MapActor adapters без двойного `vec_scale`.
 5. **Готово:** Trees ground/island providers и централизованная регистрация.
-6. IslandField, Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
+6. **Готово:** IslandField `volume_3d` provider (`IslandFieldWorldLayerAdapter`):
+   pull-модель поверх metrics/records, XYZ Near/Mid/Far/Preload окна, обход
+   records через scratch-snapshot и консервативные bounds из production
+   `getIslandFieldSurfaceBounds`; второй lifecycle не создаётся.
+7. Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
 
 Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхний Tweakpane
 меняет один integration owner. Component-задачи создают provider/adapter внутри

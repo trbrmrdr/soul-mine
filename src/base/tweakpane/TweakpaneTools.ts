@@ -107,6 +107,10 @@ const DESC_INLINE_PARENT_CLASS = "tp-desc-parent-inline";
 const DESC_INLINE_TOGGLE_CLASS = "tp-desc-inline-toggle";
 const DESC_INLINE_TOGGLE_ACTIVE_CLASS = "tp-desc-inline-toggle-active";
 const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
+const INLINE_DRAWER_PARENT_CLASS = "tp-inline-drawer-parent";
+const INLINE_DRAWER_TOGGLE_CLASS = "tp-inline-drawer-toggle";
+const INLINE_DRAWER_TOGGLE_ACTIVE_CLASS = "tp-inline-drawer-toggle-active";
+const INLINE_SERVICE_FOLDER_CLASS = "tp-inline-service-folder";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
 const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
@@ -135,6 +139,10 @@ const ENABLE_INLINE_TOGGLE_MIXED_CLASS = "tp-enable-inline-toggle-mixed";
 const ENABLE_FOLDER_ACTIVE_CLASS = "tp-enable-folder-active";
 const ENABLE_FOLDER_MIXED_CLASS = "tp-enable-folder-mixed";
 const ENABLE_SOURCE_BINDING_CLASS = "tp-enable-source-binding";
+const INLINE_CHUNK_SERVICE_ORDER = 10;
+const INLINE_DESCRIPTION_SERVICE_ORDER = 20;
+const INLINE_DRAWER_CONTROLS = new WeakMap<object, TweakpaneInlineFolderDrawerControl>();
+let inlineDrawerId = 0;
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -359,6 +367,30 @@ function ensureDescModuleStyle() {
         color 0.15s ease,
         box-shadow 0.15s ease;
 }
+.tp-inline-drawer-toggle {
+    position: absolute;
+    top: 3px;
+    left: 27px;
+    z-index: 3;
+    width: 20px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--tp-folder-accent, currentColor) 42%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--tp-folder-accent, currentColor) 12%, transparent);
+    color: var(--tp-folder-accent, var(--tp-label-foreground-color, rgba(187, 188, 196, 0.78)));
+    font-size: 11px;
+    font-weight: 900;
+    line-height: 16px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.88;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease,
+        box-shadow 0.15s ease;
+}
 .tp-enable-source-binding {
     display: none !important;
 }
@@ -394,11 +426,19 @@ function ensureDescModuleStyle() {
     outline: none;
 }
 .tp-enable-inline-toggle:hover,
-.tp-enable-inline-toggle:focus-visible {
+.tp-enable-inline-toggle:focus-visible,
+.tp-inline-drawer-toggle:hover,
+.tp-inline-drawer-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
     outline: none;
+}
+.tp-inline-drawer-toggle-active {
+    background: color-mix(in srgb, var(--tp-folder-accent, #30e3ff) 22%, transparent);
+    color: var(--tp-folder-accent, #30e3ff);
+    box-shadow: inset 0 -2px 0 currentColor;
+    opacity: 1;
 }
 .tp-enable-inline-toggle-active {
     background: color-mix(in srgb, #2dd4a7 18%, transparent);
@@ -607,10 +647,13 @@ function ensureDescModuleStyle() {
     white-space: nowrap;
 }
 .tp-desc-inline-folder > .tp-fldv_b,
-.tp-desc-inline-folder > .tp-fldv_i {
+.tp-desc-inline-folder > .tp-fldv_i,
+.tp-inline-service-folder > .tp-fldv_b,
+.tp-inline-service-folder > .tp-fldv_i {
     display: none !important;
 }
-.tp-desc-inline-folder > .tp-fldv_c {
+.tp-desc-inline-folder > .tp-fldv_c,
+.tp-inline-service-folder > .tp-fldv_c {
     padding-left: 0 !important;
 }
 .tp-linked-folder {
@@ -733,6 +776,9 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
     if (!rootEl) return;
     const directButton = (className: string) => findDirectChildByClass<HTMLElement>(rootEl, className);
     const enableControl = directButton(ENABLE_INLINE_TOGGLE_CLASS);
+    const drawerControl = directButton(INLINE_DRAWER_TOGGLE_CLASS);
+    const leftControls = [enableControl, drawerControl]
+        .filter((item): item is HTMLElement => item != null && item.style.display !== "none");
     const controls = [
         directButton(DESC_INLINE_TOGGLE_CLASS),
         directButton(DEBUG_INLINE_TOGGLE_CLASS),
@@ -752,10 +798,53 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
 
     const titleEl = rootEl.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
     if (titleEl) {
-        const hasVisibleEnable = enableControl != null && enableControl.style.display !== "none";
-        titleEl.style.paddingLeft = hasVisibleEnable ? "26px" : "";
+        let left = 3;
+        leftControls.forEach((control) => {
+            control.style.left = `${left}px`;
+            const explicitWidth = Number.parseFloat(control.style.width);
+            const width = Number.isFinite(explicitWidth) && explicitWidth > 0
+                ? explicitWidth
+                : control === enableControl || control === drawerControl
+                    ? 20
+                    : 18;
+            left += width + 4;
+        });
+        titleEl.style.paddingLeft = leftControls.length > 0 ? `${left + 1}px` : "";
         titleEl.style.paddingRight = controls.length > 0 ? `${right + 4}px` : "";
     }
+}
+
+function placeInlineServiceFolder({
+    owner,
+    service,
+    order,
+}: {
+    owner: FolderApi;
+    service: FolderApi;
+    order: number;
+}) {
+    const ownerRootEl = getFolderRootElement(owner);
+    const serviceRootEl = getFolderRootElement(service);
+    const contentEl = ownerRootEl ? getDirectFolderContent(ownerRootEl) : null;
+    if (!contentEl || !serviceRootEl || serviceRootEl.parentElement !== contentEl) return false;
+
+    serviceRootEl.classList.add(INLINE_SERVICE_FOLDER_CLASS);
+    serviceRootEl.dataset.tpInlineServiceOrder = String(order);
+
+    const serviceElements = Array.from(contentEl.children)
+        .filter((child): child is HTMLElement => {
+            return child instanceof HTMLElement && child.classList.contains(INLINE_SERVICE_FOLDER_CLASS);
+        })
+        .sort((a, b) => {
+            const aOrder = Number(a.dataset.tpInlineServiceOrder ?? 100);
+            const bOrder = Number(b.dataset.tpInlineServiceOrder ?? 100);
+            return aOrder - bOrder;
+        });
+    const firstRegularElement = Array.from(contentEl.children).find((child) => {
+        return !(child instanceof HTMLElement && child.classList.contains(INLINE_SERVICE_FOLDER_CLASS));
+    }) ?? null;
+    serviceElements.forEach((element) => contentEl.insertBefore(element, firstRegularElement));
+    return true;
 }
 
 export function refreshTweakpaneBindings(folder: FolderApi) {
@@ -1623,6 +1712,140 @@ export function addTweakpaneFolderCapabilityAction({
     });
 }
 
+export type TweakpaneInlineFolderDrawerControl = {
+    readonly element: HTMLButtonElement;
+    readonly panel: FolderApi;
+    setExpanded(expanded: boolean): void;
+    sync(): void;
+    dispose(): void;
+};
+
+/**
+ * Монтирует capability владельца как скрытую верхнюю Folder-панель. Кнопка
+ * остаётся слева сразу после Enable и только раскрывает локальную панель;
+ * навигационную ссылку внутрь неё при необходимости добавляет сам builder.
+ */
+export function addTweakpaneInlineFolderDrawer({
+    folder,
+    panelFolder,
+    buildPanel,
+    panelTitle = "Chunks",
+    label = "▦",
+    tooltip = "Показать настройки чанков",
+    expanded = false,
+    serviceOrder = INLINE_CHUNK_SERVICE_ORDER,
+}: {
+    folder: FolderApi;
+    panelFolder?: FolderApi;
+    buildPanel?: (panel: FolderApi) => void;
+    panelTitle?: string;
+    label?: string;
+    tooltip?: string;
+    expanded?: boolean;
+    serviceOrder?: number;
+}): TweakpaneInlineFolderDrawerControl | null {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return null;
+
+    const ownerRootEl = getFolderRootElement(folder);
+    if (!ownerRootEl || !getFolderHeaderButton(folder)) return null;
+
+    INLINE_DRAWER_CONTROLS.get(folder as any)?.dispose();
+
+    const ownsPanel = panelFolder == null;
+    const panel = panelFolder ?? folder.addFolder({
+        title: panelTitle,
+        expanded,
+        index: 0,
+    } as any);
+    const panelRootEl = getFolderRootElement(panel);
+    const contentEl = getDirectFolderContent(ownerRootEl);
+    if (!panelRootEl || !contentEl || panelRootEl.parentElement !== contentEl) {
+        if (ownsPanel) panel.dispose();
+        return null;
+    }
+
+    panel.title = panelTitle;
+    panel.expanded = expanded;
+    panelRootEl.id = panelRootEl.id || `tp-inline-drawer-${++inlineDrawerId}`;
+    placeInlineServiceFolder({ owner: folder, service: panel, order: serviceOrder });
+    buildPanel?.(panel);
+    // Builder может добавить Description или другую service-панель. Повторная
+    // раскладка гарантирует служебный порядок независимо от места вызова.
+    placeInlineServiceFolder({ owner: folder, service: panel, order: serviceOrder });
+
+    ownerRootEl.classList.add(INLINE_DRAWER_PARENT_CLASS);
+    findDirectChildByClass<HTMLButtonElement>(ownerRootEl, INLINE_DRAWER_TOGGLE_CLASS)?.remove();
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = INLINE_DRAWER_TOGGLE_CLASS;
+    toggleEl.textContent = label;
+    toggleEl.title = tooltip;
+    toggleEl.setAttribute("aria-label", tooltip);
+    toggleEl.setAttribute("aria-controls", panelRootEl.id);
+
+    let disposed = false;
+    const sync = () => {
+        if (disposed) return;
+        const isExpanded = panel.expanded === true;
+        toggleEl.classList.toggle(INLINE_DRAWER_TOGGLE_ACTIVE_CLASS, isExpanded);
+        toggleEl.setAttribute("aria-pressed", isExpanded ? "true" : "false");
+        placeInlineServiceFolder({ owner: folder, service: panel, order: serviceOrder });
+        layoutFolderHeaderTools(ownerRootEl);
+    };
+    const setExpanded = (nextExpanded: boolean) => {
+        if (disposed) return;
+        if (nextExpanded && folder.expanded !== true) folder.expanded = true;
+        panel.expanded = nextExpanded;
+        sync();
+    };
+    const stopHeaderToggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const toggle = (event: Event) => {
+        stopHeaderToggle(event);
+        setExpanded(panel.expanded !== true);
+    };
+    toggleEl.addEventListener("pointerdown", stopHeaderToggle);
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", toggle);
+    toggleEl.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        toggle(event);
+    });
+    panel.on("fold", sync);
+    ownerRootEl.appendChild(toggleEl);
+
+    const control: TweakpaneInlineFolderDrawerControl = {
+        element: toggleEl,
+        panel,
+        setExpanded,
+        sync,
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            toggleEl.remove();
+            ownerRootEl.classList.remove(INLINE_DRAWER_PARENT_CLASS);
+            if (ownsPanel) {
+                panel.dispose();
+            } else {
+                panelRootEl.classList.remove(INLINE_SERVICE_FOLDER_CLASS);
+                delete panelRootEl.dataset.tpInlineServiceOrder;
+            }
+            if (INLINE_DRAWER_CONTROLS.get(folder as any) === control) {
+                INLINE_DRAWER_CONTROLS.delete(folder as any);
+            }
+            layoutFolderHeaderTools(ownerRootEl);
+        },
+    };
+    INLINE_DRAWER_CONTROLS.set(folder as any, control);
+    sync();
+    return control;
+}
+
 export function addTweakpaneFolderLink({
     folder,
     target,
@@ -1656,6 +1879,31 @@ export function addTweakpaneFolderLink({
     });
     handle?.element.classList.add(FOLDER_LINK_CLASS);
     return handle;
+}
+
+/**
+ * Обычная навигационная строка внутри раскрытого service drawer. В отличие от
+ * header-link она остаётся частью содержимого и не подменяет capability-toggle.
+ */
+export function addTweakpaneFolderNavigationButton({
+    folder,
+    target,
+    targetAncestors = [],
+    beforeReveal,
+    title = "Открыть связанные настройки ↗",
+}: {
+    folder: FolderApi;
+    target: FolderApi;
+    targetAncestors?: FolderApi[];
+    beforeReveal?: () => void;
+    title?: string;
+}) {
+    const button = folder.addButton({ title });
+    button.on("click", () => {
+        beforeReveal?.();
+        revealTweakpaneFolder(target, targetAncestors);
+    });
+    return button;
 }
 
 export function linkTweakpaneFolders({
@@ -2098,6 +2346,11 @@ function attachInlineDescriptionToggle({
 
     parentRootEl.classList.add(DESC_INLINE_PARENT_CLASS);
     infoRootEl.classList.add(DESC_INLINE_FOLDER_CLASS);
+    placeInlineServiceFolder({
+        owner: folder,
+        service: infoFolder,
+        order: INLINE_DESCRIPTION_SERVICE_ORDER,
+    });
 
     const existingToggle = Array.from(parentRootEl.children).find((child) => {
         return child instanceof HTMLButtonElement && child.classList.contains(DESC_INLINE_TOGGLE_CLASS);

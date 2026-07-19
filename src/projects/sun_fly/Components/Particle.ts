@@ -3,17 +3,23 @@ import { BufferGeometry, Group } from "three"
 import type { FolderApi } from "tweakpane";
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
-import { MorphMesh } from './MorphMesh/MorphMesh';
 import { conf_many, normalizeChSize } from '../config';
 
 
 import { PI_HALF } from '../../../helper/Math';
 import { easeOutCirc, sinft } from '../../../helper/Easing';
-import { Hero } from './Hero/Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from './WorldField/WorldFieldTypes';
-import { getChunkWindowWidth } from './ChunkHelper';
+import {
+    PARTICLE_STATIC_WORLD_CONTEXT,
+    resolveParticleWorldContext,
+    type ParticleWorldContext,
+    type ParticleWorldInput,
+} from './ParticleWorldContext';
 import { addConfigEnableBinding } from '../../../base/tweakpane/TweakpaneTools';
+
+/** Узкий якорь героя: частицам нужна только мировая позиция. */
+export type ParticleHeroAnchor = { readonly position: THREE.Vector3 } | null | undefined;
 
 export default class Particle extends Group {
 
@@ -123,6 +129,8 @@ export default class Particle extends Group {
 
     spawnWidth = 100
     private _layoutKey = "";
+    private _world: ParticleWorldContext = PARTICLE_STATIC_WORLD_CONTEXT;
+    private readonly _anchorPosition = new THREE.Vector3();
 
     private _getDefaultCount() {
         return this._normalizeCount(this.has_bottom ? conf_many.CNT_PARTICLES_b : conf_many.CNT_PARTICLES_t, 1000);
@@ -138,8 +146,8 @@ export default class Particle extends Group {
         return this.config.particle.enabled !== false;
     }
 
-    private _getWindowWidth(morphMesh: MorphMesh) {
-        return getChunkWindowWidth(morphMesh.worldField, this.config.particle.ch_size, 1);
+    private _getWindowWidth() {
+        return this._world.getWindowWidth(this.config.particle.ch_size);
     }
 
     private _disposeCurrentGeometry() {
@@ -202,16 +210,17 @@ export default class Particle extends Group {
         };
     }
 
-    private _rebuildGeometry(morphMesh: MorphMesh) {
+    private _rebuildGeometry() {
         const nextCount = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
-        const nextSpawnWidth = this._getWindowWidth(morphMesh);
+        const nextSpawnWidth = this._getWindowWidth();
         const nextLayoutKey = `${nextCount}|${nextSpawnWidth.toFixed(6)}`;
         const built = this._buildGeometry(nextCount, nextSpawnWidth);
         this._applyGeometry(built.geometry, built.points, nextCount, nextSpawnWidth);
         this._layoutKey = nextLayoutKey;
     }
 
-    init(morpMesh: MorphMesh, count: number | null = null) {
+    init(world: ParticleWorldInput, count: number | null = null) {
+        this._world = resolveParticleWorldContext(world);
         if (count != null) {
             this.config.particle.count = this._normalizeCount(count, this.config.particle.count);
         }
@@ -221,7 +230,7 @@ export default class Particle extends Group {
         this.visible = this._isEnabled();
         this._layoutKey = "";
         if (this._isEnabled()) {
-            this._rebuildGeometry(morpMesh);
+            this._rebuildGeometry();
         }
         return this;
     }
@@ -233,7 +242,7 @@ export default class Particle extends Group {
     rtTexture: THREE.WebGLRenderTarget | null = null
     rtMesh_particleProc: THREE.Mesh
 
-    initRTTexture(morpMesh: MorphMesh) {
+    initRTTexture() {
         // this.rtTexture = new THREE.WebGLRenderTarget(
         //     RESOLUTION, RESOLUTION,
         //     {
@@ -401,7 +410,7 @@ export default class Particle extends Group {
     once = true
     uTimeStart_prc = -1;
     _flowOffset = new THREE.Vector2()
-    update(renderer: THREE.WebGLRenderer, elapsed: number, morphMesh: MorphMesh, hero: Hero) {
+    update(renderer: THREE.WebGLRenderer, elapsed: number, hero: ParticleHeroAnchor = null) {
         const enabled = this._isEnabled();
         this.visible = enabled;
         if (!enabled) {
@@ -409,12 +418,12 @@ export default class Particle extends Group {
             return;
         }
 
-        const nextSpawnWidth = this._getWindowWidth(morphMesh);
+        const nextSpawnWidth = this._getWindowWidth();
         const nextCount = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
         const nextLayoutKey = `${nextCount}|${nextSpawnWidth.toFixed(6)}`;
         if (!this.points || this._layoutKey !== nextLayoutKey) {
             try {
-                this._rebuildGeometry(morphMesh);
+                this._rebuildGeometry();
             } catch (ex) {
                 console.error("Particle rebuild failed", ex);
                 this._layoutKey = nextLayoutKey;
@@ -430,11 +439,10 @@ export default class Particle extends Group {
         this.material.uniforms.uScaleHeight.value = this.config.particle.ScaleHeight;
 
 
-        morphMesh.worldField.bindMaterialUniforms(this.material);
-        const flow = morphMesh.worldField.getFieldShiftWorld(1.0);
-        this._flowOffset.set(flow.x, flow.z);
+        this._world.bindMaterialUniforms(this.material);
+        this._world.getFlowOffset(this._flowOffset);
         this.material.uniforms.uFlowOffset.value.copy(this._flowOffset);
-        this.position.copy(morphMesh.position);
+        this.position.copy(this._world.getAnchorPosition(this._anchorPosition));
 
         this.material.uniforms.uHeight.value = this.config.particle.Height;
         this.material.uniforms.uParticleWindowSize.value = this.spawnWidth;

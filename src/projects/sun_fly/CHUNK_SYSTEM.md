@@ -545,6 +545,25 @@ MorphMesh не управляют сроком жизни этих production-д
 - `World Map / Map Document` использует только канонические `WorldField origin + base cell size` из Morph adapter-а как метрическую ссылку. Размер документа, страницы X/Y/Z и выбранная страница принадлежат карте и не двигаются вслед за Hero или Near/Mid/Far MorphMesh.
 - Дешёвая Morph map-проекция семплирует height/density только на выбранной XZ-странице, без PBR, второго texture owner и второго Morph lifecycle. Выключение Map Editor возвращает обычный MorphMesh без изменения его production config.
 
+### Map-scale: страничная сетка карты
+
+- Карта мира использует общую адресацию решётки, но не residency: базовая клетка
+  карты всегда равна `WorldField.chunkSize`, укрупнённая единица — страница
+  `WorldMapDocument` как агрегат целых базовых кубов
+  (`page_cells × page_cells × page_cells_y`). Отдельный map cell size, дробные
+  страницы и второй chunk-lifecycle для карты запрещены.
+- Документ карты фиксирован: страницы и их identity не следуют за Hero focus и
+  Near/Mid/Far. Симуляция прохода героя рисует его окна поверх документа отдельным
+  overlay и не сдвигает страницы.
+- Будущая подгрузка карты выполняется страничным кольцом: полностью отрисовывается
+  выбранная страница и её соседи, дальние страницы остаются рамками/агрегатами. Это
+  render-detail политика самой карты, а не production residency; полный
+  chunk-lifecycle для карты не создаётся.
+- Schematic-содержимое страниц строится из `Representation`-стадий владельцев и
+  дешёвых production-сэмплеров (height/density/hash) без создания production
+  instances. Объект без реализованной schematic-стадии показывается своим
+  record-proxy, а его переключатель стадии — disabled с причиной.
+
 ### Общий контракт слоя
 
 Обязательная одинаковая часть каждого нового chunk-aware объекта:
@@ -554,6 +573,13 @@ MorphMesh не управляют сроком жизни этих production-д
 - `Population` — количество или budget, если слой создаёт instances;
 - `Distribution Source` — только описание реального источника Density/Height/custom map, без второй общей texture;
 - `Edge Transition` — fade/blend, если он поддержан runtime владельца;
+- `Representation` — декларация стадий вида владельца: `production / simplified /
+  schematic`. Schematic-стадия строится из тех же records и production-сэмплеров
+  простыми примитивами (боксы, эллипсоиды, точки, density-плоскости) без загрузки
+  GLTF, PBR-текстур и animation mixer. Превью-переключатель в chunk-группе владельца
+  форсирует выбранную стадию для визуального теста и не меняет production config.
+  Нереализованная стадия показывается disabled с причиной, а не скрывается. Карта
+  мира читает schematic-стадию владельца и не создаёт свою копию;
 - `D` — полная planned-layout сетка, не включающая production master;
 - `Debug Display / Trace Height Offset, world` — отдельное сохраняемое смещение
   сетки по Y для каждого владельца, диапазон `-20…20`, шаг `0.05`. Поле есть в
@@ -580,7 +606,7 @@ MorphMesh не управляют сроком жизни этих production-д
 
 1. Назначить production owner и источник истины: config, runtime records/instances, distribution sampler и обычный apply/save/rebuild callback. Debug и GUI не становятся источниками production-данных.
 2. Выбрать стабильный `ChunkLayerId`, accent/color tokens и создать один `ChunkLayerControl` поверх config владельца.
-3. Owner builder обязан содержать полный `Layer Status / Window Bands или Active Window / Population / Distribution Source / Edge Transition / D / Trace Height Offset`, применимый к этому слою, а также локальные `ⓘ` и `↺`.
+3. Owner builder обязан содержать полный `Layer Status / Window Bands или Active Window / Population / Distribution Source / Edge Transition / Representation / D / Trace Height Offset`, применимый к этому слою, а также локальные `ⓘ` и `↺`.
 4. Смонтировать один и тот же builder локально у объекта и центрально в `Chunks`; coordinator создаёт только Folder/tab, точный переход `▦` owner → `Chunks` и обратный `↗`, не повторяя labels, limits или callbacks.
 5. Добавить Tweakpane capability `▦` через coordinator. Новую owner-кнопку `CHK` в QuickPanel не создавать. Если владелец уже представлен в общем Quick `CHK`, его descriptor может содержать только часто используемые spatial/budget поля, читать snapshot/actions владельца и не создавать config, mirror values или отдельный rebuild path.
 6. Явно назвать реальный `Distribution Source`: `Off / Height / Density / Height×Density / custom production sampler`. Ground Height читает общий `WorldField`/Morph Terrain Alpha; debug-представление не создаёт вторую texture/map.

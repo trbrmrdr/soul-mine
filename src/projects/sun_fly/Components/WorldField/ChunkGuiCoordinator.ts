@@ -4,6 +4,7 @@ import type { FieldDebugSystem } from "../../Physics/FieldDebugSystem";
 import {
     addTweakpaneFolderCapabilityAction,
     addTweakpaneFolderLink,
+    addTweakpaneFolderNavigationButton,
     decorateTweakpaneFolder,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import type Grass from "../Grass/Grass";
@@ -22,7 +23,6 @@ import type { SunFlyQuickControlTargetId } from "../QuickControls/SunFlyQuickCon
 
 export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
-    map: "#58d9ff",
     morph: MORPH_MESH_GUI.accent,
     grass: GRASS_GUI.accent,
     objects: "#b892ff",
@@ -33,7 +33,6 @@ export const CHUNK_GUI_COLORS = {
 } as const;
 
 export type ChunkGuiOwnerId =
-    | "map"
     | "morph"
     | "grass"
     | "objects"
@@ -57,13 +56,9 @@ export type ChunkGuiOwnerHeaderCapability = {
 
 export type ChunkGuiInput = {
     folder: FolderApi;
-    worldMap?: {
-        ownerFolder: FolderApi | null;
-        ownerAncestors?: FolderApi[];
-        buildChunkGui: (folder: FolderApi) => void;
-    } | null;
     morphMesh: MorphMesh | null;
     morphFolder: FolderApi | null;
+    morphInlineChunkFolder?: FolderApi | null;
     morphAncestors?: FolderApi[];
     grass: Grass | null;
     grassFolder: FolderApi | null;
@@ -90,6 +85,7 @@ function linkObjectToChunkPage({
     page,
     layout,
     objectFolder,
+    inlineChunkFolder = null,
     objectAncestors = [],
     ownerId,
     accent,
@@ -102,6 +98,7 @@ function linkObjectToChunkPage({
     page: { selected: boolean };
     layout: FolderApi;
     objectFolder: FolderApi | null | undefined;
+    inlineChunkFolder?: FolderApi | null;
     objectAncestors?: FolderApi[];
     ownerId: ChunkGuiOwnerId;
     accent: string;
@@ -113,17 +110,29 @@ function linkObjectToChunkPage({
     decorateTweakpaneFolder(layout, accent);
     if (!objectFolder) return;
     decorateTweakpaneFolder(objectFolder, accent);
-    const chunkLink = addTweakpaneFolderLink({
-        folder: objectFolder,
-        target: layout,
-        targetAncestors: [chunksRoot],
-        beforeReveal: () => { page.selected = true; },
-        title: "▦",
-        tooltip: `Open Chunks → ${chunkPath}`,
-        linkId: `chunks:${ownerId}`,
-        capability: true,
-    });
-    if (chunkLink) navigationDisposers.push(() => chunkLink.dispose());
+    if (inlineChunkFolder) {
+        const chunkLink = addTweakpaneFolderNavigationButton({
+            folder: inlineChunkFolder,
+            target: layout,
+            targetAncestors: [chunksRoot],
+            beforeReveal: () => { page.selected = true; },
+            title: `Открыть в Chunks → ${objectTitle}`,
+        });
+        navigationDisposers.push(() => chunkLink.dispose());
+    } else {
+        // Compatibility path for owners not yet migrated to the inline drawer.
+        const chunkLink = addTweakpaneFolderLink({
+            folder: objectFolder,
+            target: layout,
+            targetAncestors: [chunksRoot],
+            beforeReveal: () => { page.selected = true; },
+            title: "▦",
+            tooltip: `Open Chunks → ${chunkPath}`,
+            linkId: `chunks:${ownerId}`,
+            capability: true,
+        });
+        if (chunkLink) navigationDisposers.push(() => chunkLink.dispose());
+    }
 
     ownerHeaderCapabilities.forEach((capability) => {
         if (capability.ownerId !== ownerId || capability.id.trim().length === 0) return;
@@ -149,9 +158,9 @@ function linkObjectToChunkPage({
 
 export function initChunkControlPanel({
     folder,
-    worldMap = null,
     morphMesh,
     morphFolder,
+    morphInlineChunkFolder = null,
     morphAncestors = [],
     grass,
     grassFolder,
@@ -182,7 +191,6 @@ export function initChunkControlPanel({
 
     const tabs = folder.addTab({
         pages: [
-            { title: "Map" },
             { title: "Morph" },
             { title: "Grass" },
             { title: "Objects" },
@@ -192,30 +200,12 @@ export function initChunkControlPanel({
             { title: "Field" },
         ],
     });
-    const [mapPage, morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage, fieldPage] = tabs.pages;
+    const [morphPage, grassPage, objectsPage, treesPage, windPage, islandsPage, fieldPage] = tabs.pages;
     registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
         root: folder,
         ancestors: [folder],
         target: folder,
     });
-
-    if (worldMap) {
-        const layout = mapPage.addFolder({ title: "Map Document", expanded: true });
-        worldMap.buildChunkGui(layout);
-        linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: mapPage,
-            layout,
-            objectFolder: worldMap.ownerFolder,
-            objectAncestors: worldMap.ownerAncestors ?? [],
-            ownerId: "map",
-            accent: CHUNK_GUI_COLORS.map,
-            objectTitle: "World Map",
-            chunkPath: "Map / Map Document",
-            ownerHeaderCapabilities,
-            navigationDisposers,
-        });
-    }
 
     if (morphMesh) {
         const layout = morphPage.addFolder({ title: "Surface Layout", expanded: true });
@@ -231,6 +221,7 @@ export function initChunkControlPanel({
             page: morphPage,
             layout,
             objectFolder: morphFolder,
+            inlineChunkFolder: morphInlineChunkFolder,
             objectAncestors: morphAncestors,
             ownerId: "morph",
             accent: CHUNK_GUI_COLORS.morph,

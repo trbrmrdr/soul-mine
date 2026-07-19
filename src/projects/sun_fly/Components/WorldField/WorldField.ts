@@ -2,7 +2,7 @@ import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Texture, Un
 import { FolderApi } from "tweakpane";
 import options from "../../options";
 
-import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
+import { HeightParams, heightAtWorld, heightValueStatic } from "../MorphMesh/heightField";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { morphMeshTerrainConfigKey } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
@@ -617,6 +617,28 @@ export class WorldField {
         if (chunk) return chunk.sampleHeightWorld(fieldX, fieldZ);
         const worldPos = this.fieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
         return this.sampleHeight(worldPos, this.origin) - this.origin.y;
+    }
+
+    /**
+     * Canonical authored/layout sample without camera focus, runtime time phase
+     * or WORLD_SCROLL presentation offset. World Map uses this path so a fixed
+     * document address always resolves to the same terrain value.
+     */
+    sampleStaticHeightField(fieldX: number, fieldZ: number) {
+        return heightValueStatic(
+            fieldX,
+            fieldZ,
+            this.amplitude,
+            this.frequency,
+            this._terrainConfig,
+        );
+    }
+
+    sampleStaticGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
+        return sampleGroundHeightMask(
+            this.sampleStaticHeightField(fieldX, fieldZ),
+            this._groundHeightMask,
+        );
     }
 
     samplePointWorld(posWorld: Vector3) {

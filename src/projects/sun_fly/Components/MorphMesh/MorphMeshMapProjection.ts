@@ -1,4 +1,4 @@
-import { Vector2, Vector3 } from "three";
+import { Vector2 } from "three";
 
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
@@ -58,7 +58,6 @@ export type MorphMeshMapProjectionSource = {
  */
 export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProvider {
     private readonly _field = new Vector2();
-    private readonly _world = new Vector3();
     private readonly _snapshot: MorphMeshMapProjectionSnapshot = {
         ownerId: "morph_mesh",
         layerId: "surface_map",
@@ -118,12 +117,20 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
         if (!this._snapshot.available) return false;
 
         const field = this._source.getWorldField();
-        this._world.set(worldX, field.origin.y, worldZ);
+        // Map document coordinates are canonical layout coordinates. They must
+        // not inherit the moving runtime phase or WORLD_SCROLL presentation.
+        this._field.set(
+            worldX - field.origin.x,
+            worldZ - field.origin.z,
+        );
         target.worldX = worldX;
-        target.worldY = field.sampleHeightWorld(this._world);
+        target.worldY = field.origin.y
+            + field.sampleStaticHeightField(this._field.x, this._field.y);
         target.worldZ = worldZ;
-        field.worldToFieldXZ(worldX, worldZ, this._field);
-        target.density = field.sampleGroundHeightMaskAtField(this._field.x, this._field.y);
+        target.density = field.sampleStaticGroundHeightMaskAtField(
+            this._field.x,
+            this._field.y,
+        );
         return true;
     }
 }

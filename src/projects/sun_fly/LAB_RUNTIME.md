@@ -34,7 +34,9 @@ integration API допускает отсутствие provider-а, объек�
 empty/no-op provider: пустой snapshot, ноль records и ноль runtime cost. Такая
 заглушка не создаёт scene objects, config/storage, sampling, update/render loop,
 таймеры или отдельного runtime-owner. Локальные fake chunks, debug values и
-lab-specific mirror adapters запрещены.
+lab-specific mirror adapters запрещены. Zero/no-op контракт закрывает только
+runtime-сторону: в UI раздел недоступной возможности показывается disabled с
+причиной по корневому стандарту GUI (`RULES.txt`), а не исчезает.
 
 ## Классификация объектов при композиции
 
