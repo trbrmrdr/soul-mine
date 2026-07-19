@@ -125,6 +125,32 @@ GUI намеренно разделён по ответственности, н�
   Выключение или скрытие MorphMesh снимает только его собственный demand; texture
   освобождается лишь когда она больше не нужна ни MorphMesh, ни CloudField Island.
 
+## World layer snapshots
+
+MorphMesh публикует две независимые read-only проекции через публичное поле
+`worldLayerSnapshotProviders`:
+
+- `morph_mesh / surface` — `surface_shell / carrier / none`; реальные окна
+  Near/Mid/Far, carrier counts и текущая production topology поверхности;
+- `morph_mesh / environment_scatter` —
+  `surface_shell / retained_records / record_presence`; реальные Near/Mid/Preload
+  records, population, вход/выход существующего scale-fade и visitor по retained
+  identities. Отдельной Far-зоны у production scatter сейчас нет, поэтому adapter
+  не создаёт её искусственно.
+
+Snapshot, вложенные counts/windows и один record scratch-view переиспользуются.
+Adapter не входит в Project Save, не создаёт mirror config и не меняет PBR,
+density, seed, LOD или fade. Обычное освобождение outgoing record остаётся у
+`MorphMeshEnvironmentScatter`; adapter лишь публикует его текущую фазу. Немедленные
+`owner_disabled / topology_reset / dispose` отражаются агрегированным счётчиком.
+
+Точное post-render GPU submission Three.js не возвращает owner-у. Поэтому
+`submitted/frustumVisible` поверхности и scatter сейчас обозначают фактическую
+owner-side render eligibility после собственного visibility/frustum этапа; при
+делегированном штатном frustum culling Three.js это не profiler draw-call counter.
+Регистрацию providers в scene registry выполняет только integration owner; сам
+MorphMesh в `Sun-FlayApp` не регистрируется.
+
 ## Источник
 
 Идеи biome-слоёв, процедурного terrain и исходные PBR textures адаптированы из

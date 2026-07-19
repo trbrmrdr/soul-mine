@@ -428,7 +428,12 @@ export default class BaseOptions {
             };
         }
         this.base.debugDraw.line_w = Math.max(0.05, Number(this.base.debugDraw.line_w) || 1);
-        this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
+        const vectorScale = Number(this.base.debugDraw.vec_scale);
+        // Ноль — валидный способ полностью скрыть длины debug-векторов. `|| 1`
+        // ломал сохранённое значение после reload и расходился с DebugGizmoHost.
+        this.base.debugDraw.vec_scale = Number.isFinite(vectorScale)
+            ? Math.max(0, vectorScale)
+            : 1;
         this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
         this.base.debugDraw.show_axes = this.base.debugDraw.show_axes === true;
         this.base.debugDraw.show_grid = this.base.debugDraw.show_grid !== false;

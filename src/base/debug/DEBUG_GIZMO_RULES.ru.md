@@ -7,10 +7,12 @@ Soulmine. Типы контракта: `src/base/debug/DebugGizmoContracts.ts`. 
 Статус: контракт, renderer и scene host реализованы. Renderer: `DebugGizmoStage.ts`
 (пул примитивов по стабильным key), scene host: `DebugGizmoHost.ts` (один stage на
 сцену, канонический provider-API), автосборка легенды/каналов: `DebugGizmoAuto.ts`,
-разрешение пространств: `DebugGizmoSpaceMath.ts`. Hero, Space Field и Grass пока
-остаются на своих существующих renderer-ах до отдельных задач миграции; новый
-debug-код обязан описывать свои данные в терминах этого контракта и регистрировать
-provider в host, не меняя update-loop приложения.
+разрешение пространств: `DebugGizmoSpaceMath.ts`. Hero Motion и sparse Grass
+Contact уже публикуются через общий host; их прежние renderer-ы сохранены только
+как fallback и подавляются после подключения provider. Space Field пока остаётся
+на специализированном renderer-е до отдельной миграции. Новый debug-код обязан
+описывать данные в терминах этого контракта и регистрировать provider в host, не
+создавая второй update-loop приложения.
 
 ## 1. Три слоя
 
@@ -300,8 +302,10 @@ host.unregisterProvider("owner_id"); // в dispose владельца
 `beforeMainSceneRender` готовит stage после camera controls перед основным render,
 а `_renderHeroCameraPreview` перепроецирует тот же кадр через
 `prepareRender(previewCamera)` перед preview render.
-Owner adapters (Hero, Space Field, Grass, лаборатории) — отдельные задачи: они
-только вызывают `registerProvider(...)`.
+`Sun-FlayApp` централизованно регистрирует Hero Motion и Grass Contact providers и
+там же снимает их до dispose владельцев. Компоненты не регистрируют себя сами.
+Space Field и лаборатории подключаются последующими owner-adapter задачами через
+тот же путь.
 
 ## 9. Автосборка GUI-контракта из metadata
 
@@ -319,14 +323,15 @@ Owner adapters (Hero, Space Field, Grass, лаборатории) — отдел
   (master `D` не стирает маску, renderer не зависит от существования GUI)
   выполняется автоматически.
 
-Тесты контракта, пула, разрешения пространств и host:
-`__tests__/DebugGizmoContracts.test.js`, `__tests__/DebugGizmoStage.test.js`,
-`__tests__/DebugGizmoHost.test.js` (`node --test`, без браузера).
+Автоматический аудит контракта относится к отдельной dev/release-задаче. Он не
+добавляется автоматически в каждую итерацию визуальной разработки и никогда не
+входит в runtime/update-loop.
 
 ## 10. Чего контракт пока не делает
 
-- Hero (`HeroMotionDebugRenderer`), Space Field (`FieldDebugSystem`) и Grass не
-  мигрируются, пока миграция не поставлена отдельной задачей; их существующие
-  файлы не меняются этим контрактом.
+- Space Field (`FieldDebugSystem`) пока не мигрирован: его dense node/vector/surface
+  backend остаётся специализированным, а sparse provider будет отдельной задачей.
+- Legacy Hero/Grass renderers не удалены: они являются fallback для сцены без
+  `DebugGizmoHost`, но двойной sparse-render после подключения host запрещён.
 - Автопроверка coverage ledger (сверка с config владельца) — вместе с общим
   audit-механизмом (`?tweakpaneAudit=1`).

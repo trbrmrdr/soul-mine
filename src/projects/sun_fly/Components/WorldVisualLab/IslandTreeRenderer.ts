@@ -18,12 +18,18 @@ import TreeObject from "../Three/Three";
 import type { WorldVolumeResidencyTier } from "../WorldWind/WorldVolumeGrid";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
+import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type {
     TreeAssetModel,
     TreeAssetTier,
 } from "./TreeAssetRegistry";
 import { resolveTreeRuntimeScale } from "./TreeChunkLodRenderer";
-import type { TreeFadeCurve, WorldVisualLabConfig } from "./WorldVisualLabConfig";
+import type {
+    TreeIslandLayerSource,
+    TreeIslandRecordPresence,
+    TreeIslandRecordSource,
+} from "./TreeWorldLayerAdapter";
+import type { WorldVisualLabConfig } from "./WorldVisualLabConfig";
 
 export type IslandTreeBand = "near" | "mid" | "far";
 
@@ -72,6 +78,8 @@ type IslandTreeRecord = {
     allocation: number;
     group: Group;
     entries: IslandTreeEntry[];
+    /** Read-only слепок presence authority (IslandField) для snapshot adapter. */
+    presence: TreeIslandRecordPresence;
 };
 
 export type IslandTreeUpdateInput = {
@@ -96,13 +104,6 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 const tierToBand = (tier: WorldVolumeResidencyTier): IslandTreeBand | null => {
     if (tier === "near" || tier === "mid" || tier === "far") return tier;
     return null;
-};
-
-const applyFadeCurve = (value: number, curve: TreeFadeCurve) => {
-    const t = clamp01(value);
-    if (curve === "linear") return t;
-    if (curve === "smoothstep") return t * t * (3 - 2 * t);
-    return t * t * t * (t * (t * 6 - 15) + 10);
 };
 
 export function resolveIslandTreeCandidateSpecies(
@@ -236,7 +237,14 @@ export function createIslandTreeCandidates(
 }
 
 /** WorldVisualLab-owned adapter from IslandField records to shared tree assets. */
-export class IslandTreeRenderer extends Group {
+export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
+    /** Island records near/mid/far c mesh до tree-allocation; для snapshot adapter. */
+    plannedRecordCount = 0;
+    requestedInstanceCount = 0;
+    grantedInstanceCount = 0;
+    /** Cumulative счётчик немедленных освобождений ещё видимых records (Off/dispose). */
+    forcedReleaseRecords = 0;
+
     readonly runtime = {
         records: 0,
         visible_records: 0,
@@ -367,6 +375,8 @@ export class IslandTreeRenderer extends Group {
             retiringCanonicalCount += runtimeRecord.entries.length;
         });
         const requestedTotal = requests.reduce((sum, request) => sum + request.requested, 0);
+        this.plannedRecordCount = requests.length;
+        this.requestedInstanceCount = requestedTotal;
         const allocations = allocateIslandTreeBudget(
             requests.map(request => ({
                 key: request.record.key,
@@ -403,6 +413,23 @@ export class IslandTreeRenderer extends Group {
                 && record.renderFade > 0.0001
                 && !hiddenBelow;
             if (runtimeRecord.group.visible) visibleRecords++;
+            const presence = runtimeRecord.presence;
+            presence.renderFade = record.renderFade;
+            presence.lodProgress = record.lodProgress;
+            presence.frustumVisible = record.frustumVisible;
+            presence.visible = runtimeRecord.group.visible;
+            presence.retained = record.retained && tierToBand(record.tier) !== null;
+            presence.cellX = record.cellX;
+            presence.cellY = record.cellY;
+            presence.cellZ = record.cellZ;
+            presence.centerX = record.localX;
+            presence.centerY = record.localY;
+            presence.centerZ = record.localZ;
+            presence.halfX = record.shape.radiusXCells * cellSize;
+            presence.halfY = cellSize * 0.5;
+            presence.halfZ = record.shape.radiusZCells * cellSize;
+            presence.submittedClones = 0;
+            presence.waitingAssets = 0;
 
             runtimeRecord.entries.forEach(entry => {
                 let bindingReady = !syncAssets;
@@ -450,10 +477,19 @@ export class IslandTreeRenderer extends Group {
                     Math.max(0, Math.min(0.1, delta)),
                     input.config,
                 );
-                if (!ready || (desiredSpeciesId != null && !bindingReady)) waitingAssets++;
+                if (!ready || (desiredSpeciesId != null && !bindingReady)) {
+                    waitingAssets++;
+                    presence.waitingAssets++;
+                }
                 if (entry.retiringTree) transitions++;
-                if (runtimeRecord.group.visible && entry.tree?.visible) visibleInstances++;
-                if (runtimeRecord.group.visible && entry.retiringTree?.visible) visibleInstances++;
+                if (runtimeRecord.group.visible && entry.tree?.visible) {
+                    visibleInstances++;
+                    presence.submittedClones++;
+                }
+                if (runtimeRecord.group.visible && entry.retiringTree?.visible) {
+                    visibleInstances++;
+                    presence.submittedClones++;
+                }
             });
         };
 
@@ -480,6 +516,8 @@ export class IslandTreeRenderer extends Group {
             runtimeRecord.band = band;
             updateRuntimeRecord(runtimeRecord, record, true);
         });
+
+        this.grantedInstanceCount = allocated;
 
         retiringRecords.forEach(record => {
             const runtimeRecord = this._records.get(record.key);
@@ -524,9 +562,20 @@ export class IslandTreeRenderer extends Group {
             || this.runtime.pooled_models > 0
             || this.runtime.transitions > 0
             || this.runtime.preload_requests > 0
-            || this.runtime.budget_limited !== "no";
+            || this.runtime.budget_limited !== "no"
+            || this.plannedRecordCount > 0
+            || this.requestedInstanceCount > 0
+            || this.grantedInstanceCount > 0;
         const hasPool = this._pool.size > 0;
         if (!hasRuntime && (!releasePool || !hasPool)) return;
+        // Немедленное освобождение ещё видимой записи (owner Off / dispose) -
+        // forced release; штатный уход через retiring сюда не попадает.
+        this._records.forEach(record => {
+            if (record.presence.renderFade > 0.0001) this.forcedReleaseRecords++;
+        });
+        this.plannedRecordCount = 0;
+        this.requestedInstanceCount = 0;
+        this.grantedInstanceCount = 0;
         Array.from(this._records.values()).forEach(record => this._removeRecord(record));
         this._records.clear();
         if (releasePool) this._clearPool();
@@ -598,7 +647,30 @@ export class IslandTreeRenderer extends Group {
             allocation,
             group,
             entries,
+            presence: {
+                renderFade: record.renderFade,
+                lodProgress: record.lodProgress,
+                frustumVisible: record.frustumVisible,
+                visible: false,
+                retained: record.retained && tierToBand(record.tier) !== null,
+                cellX: record.cellX,
+                cellY: record.cellY,
+                cellZ: record.cellZ,
+                centerX: record.localX,
+                centerY: record.localY,
+                centerZ: record.localZ,
+                halfX: record.shape.radiusXCells * cellSize,
+                halfY: cellSize * 0.5,
+                halfZ: record.shape.radiusZCells * cellSize,
+                submittedClones: 0,
+                waitingAssets: 0,
+            },
         };
+    }
+
+    /** Read-only обход runtime records для WorldLayerSnapshot adapter. */
+    forEachRecordSource(visitor: (record: TreeIslandRecordSource) => void) {
+        this._records.forEach(record => visitor(record));
     }
 
     private _syncEntryModel(

@@ -19,6 +19,20 @@ import {
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 import type { WorldField } from "../WorldField/WorldField";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
+import {
+    advanceChunkPresence,
+    canReleaseChunkPresence,
+    createChunkPresence,
+    getChunkPresencePhase,
+    raiseChunkPresence,
+    retargetChunkPresence,
+    type ChunkPresenceState,
+} from "../WorldField/ChunkPresenceLifecycle";
+import type {
+    WorldLayerReleaseReason,
+    WorldLayerRecordSnapshot,
+    WorldLayerRecordVisitor,
+} from "../WorldField/WorldLayerSnapshot";
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
 import { evalCurve, type Curve4 } from "../../../../base/tweakpane/MotionCurve";
 import { GrassDensityField } from "./GrassDensityField";
@@ -27,6 +41,9 @@ import type { GrassStreamFadeMode } from "./GrassConfig";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
 
 type GrassTileBand = "near" | "mid" | "far";
+type MutableWorldLayerRecordSnapshot = {
+    -readonly [Key in keyof WorldLayerRecordSnapshot]: WorldLayerRecordSnapshot[Key];
+};
 
 export type GrassLodDebugTile = {
     relativeChunkX: number;
@@ -43,6 +60,10 @@ export type GrassLodDebugSnapshot = {
     tileSize: number;
     fieldCenterX: number;
     fieldCenterZ: number;
+    rawFieldCenterX: number;
+    rawFieldCenterZ: number;
+    wrapDeltaX: number;
+    wrapDeltaZ: number;
     fieldPeriod: number;
     gridOriginLocalX: number;
     gridOriginLocalZ: number;
@@ -68,10 +89,14 @@ type GrassTileEntry = {
     fade: number;
     streamAge: number;
     streamStartRadius: number;
+    streamDepthBaseK: number;
     streamTimeK: number;
     streamDepthK: number;
-    targetFade: number;
     retained: boolean;
+    presence: ChunkPresenceState;
+    retireOrder: number;
+    frustumVisible: boolean;
+    releaseReason: WorldLayerReleaseReason | null;
 };
 
 type GrassOrganicRootBucket = {
@@ -114,6 +139,7 @@ export type GrassCameraTileUpdateInput = {
     nearInstances: number;
     midInstances: number;
     farInstances: number;
+    maxInstances: number;
     lodTransitionBlendWorld: number;
     amplitude: number;
     bladeW: number;
@@ -127,6 +153,12 @@ const TILE_JOINTS: Record<GrassTileBand, number> = {
 };
 
 const TILE_BANDS: readonly GrassTileBand[] = ["near", "mid", "far"];
+
+/** Одна ограниченная исходящая оболочка поверх steady XZ-окна. */
+export const getGrassTransitionRecordCap = (windowTiles: number) => {
+    const width = Math.max(1, Math.floor(Number(windowTiles) || 1));
+    return width <= 1 ? 1 : width * width - (width - 2) * (width - 2);
+};
 
 // Первые N элементов R2-последовательности всегда являются стабильным
 // подмножеством первых M элементов (N <= M). Поэтому смена плотности не
@@ -197,6 +229,24 @@ export class GrassCameraTileRenderer extends Group {
         stream_active: 0,
         stream_k: 1,
     };
+    readonly worldLayerState = {
+        topologyRevision: 0,
+        transitionRecordCap: 1,
+        forcedReleaseRecords: 0,
+        retainedRecordCount: 0,
+        enteringRecords: 0,
+        retiringRecords: 0,
+        candidateInstances: 0,
+        acceptedInstances: 0,
+        residentInstances: 0,
+        rawFieldCenterX: 0,
+        rawFieldCenterZ: 0,
+        unwrappedFieldCenterX: 0,
+        unwrappedFieldCenterZ: 0,
+        wrapDeltaX: 0,
+        wrapDeltaZ: 0,
+        lastForcedReleaseReason: null as WorldLayerReleaseReason | null,
+    };
 
     private readonly _uniforms: AnyUniformMap;
     private readonly _material: RawShaderMaterial;
@@ -226,11 +276,46 @@ export class GrassCameraTileRenderer extends Group {
     private _lastFieldCenterZ = 0;
     private _unwrappedFieldCenterX = 0;
     private _unwrappedFieldCenterZ = 0;
+    private _rawFieldCenterX = 0;
+    private _rawFieldCenterZ = 0;
+    private _wrapDeltaX = 0;
+    private _wrapDeltaZ = 0;
     private _debugTileSize = 1;
     private _debugWindowTiles = 1;
     private _debugCenterTiles = 1;
     private _debugMidTiles = 1;
     private _debugTransitionBlendWorld = 0;
+    private _topologyRevision = 0;
+    private _retireSequence = 0;
+    private _forcedReleaseRecords = 0;
+    private _transitionRecordCap = 1;
+    private _lastWorldField: WorldField | null = null;
+    private _lastAmplitude = 0;
+    private _lastBladeHeight = 0;
+    private readonly _recordCenter = new Vector3();
+    private readonly _recordSnapshot: WorldLayerRecordSnapshot = {
+        key: "",
+        topologyRevision: 0,
+        cellX: 0,
+        cellY: 0,
+        cellZ: 0,
+        centerX: 0,
+        centerY: 0,
+        centerZ: 0,
+        halfX: 0,
+        halfY: 0,
+        halfZ: 0,
+        tier: "none",
+        phase: "hidden",
+        presenceLinear: 0,
+        presenceRender: 0,
+        lodProgress: 1,
+        prepared: false,
+        frustumVisible: false,
+        submitted: false,
+        population: 0,
+        releaseReason: null,
+    };
 
     private readonly _lodPerChunk = new Vector3();
 
@@ -282,6 +367,12 @@ export class GrassCameraTileRenderer extends Group {
         const farTileCount = experimentalEnabled
             ? Math.max(0, totalTileCount - midTiles * midTiles)
             : 0;
+        this._forcedReleaseRecords = 0;
+        this.worldLayerState.lastForcedReleaseReason = null;
+        this._transitionRecordCap = getGrassTransitionRecordCap(windowTiles);
+        this._lastWorldField = input.worldField;
+        this._lastAmplitude = input.amplitude;
+        this._lastBladeHeight = input.bladeH;
         this._uniforms.uOrganicRootsEnabled.value = input.organicRootsEnabled === true ? 1 : 0;
         const layoutKey = [
             tileSize.toFixed(5),
@@ -308,6 +399,10 @@ export class GrassCameraTileRenderer extends Group {
 
         this._uniforms.uGrassTileSize.value = tileSize;
         const fieldCenter = this._getUnwrappedFieldCenter(input);
+        this._rawFieldCenterX = input.organicRootsEnabled ? Number(input.fieldCenterX) || 0 : 0;
+        this._rawFieldCenterZ = input.organicRootsEnabled ? Number(input.fieldCenterZ) || 0 : 0;
+        this._wrapDeltaX = fieldCenter.x - this._rawFieldCenterX;
+        this._wrapDeltaZ = fieldCenter.z - this._rawFieldCenterZ;
         const normalizedInput = {
             ...input,
             tileSize,
@@ -366,6 +461,30 @@ export class GrassCameraTileRenderer extends Group {
         this._syncBounds(tileSize, input.amplitude, input.bladeH);
         this._updateCameraVisibility(input.frustumCullingEnabled ? input.camera : null);
         this._updateDebugVisibility(input.debugEnabled === true, tileSize, input.amplitude, input.bladeH);
+        this.worldLayerState.topologyRevision = this._topologyRevision;
+        this.worldLayerState.transitionRecordCap = this._transitionRecordCap;
+        this.worldLayerState.forcedReleaseRecords = this._forcedReleaseRecords;
+        this.worldLayerState.retainedRecordCount = this._entries.length;
+        let candidateInstances = 0;
+        let acceptedInstances = 0;
+        let residentInstances = 0;
+        for (let index = 0; index < this._entries.length; index++) {
+            const entry = this._entries[index];
+            if (entry.retained) {
+                candidateInstances += entry.candidateInstances;
+                acceptedInstances += entry.instances;
+            }
+            residentInstances += entry.instances;
+        }
+        this.worldLayerState.candidateInstances = candidateInstances;
+        this.worldLayerState.acceptedInstances = acceptedInstances;
+        this.worldLayerState.residentInstances = residentInstances;
+        this.worldLayerState.rawFieldCenterX = this._rawFieldCenterX;
+        this.worldLayerState.rawFieldCenterZ = this._rawFieldCenterZ;
+        this.worldLayerState.unwrappedFieldCenterX = this._unwrappedFieldCenterX;
+        this.worldLayerState.unwrappedFieldCenterZ = this._unwrappedFieldCenterZ;
+        this.worldLayerState.wrapDeltaX = this._wrapDeltaX;
+        this.worldLayerState.wrapDeltaZ = this._wrapDeltaZ;
     }
 
     getLodDebugSnapshot(): GrassLodDebugSnapshot {
@@ -375,6 +494,10 @@ export class GrassCameraTileRenderer extends Group {
             tileSize: this._debugTileSize,
             fieldCenterX: this._unwrappedFieldCenterX,
             fieldCenterZ: this._unwrappedFieldCenterZ,
+            rawFieldCenterX: this._rawFieldCenterX,
+            rawFieldCenterZ: this._rawFieldCenterZ,
+            wrapDeltaX: this._wrapDeltaX,
+            wrapDeltaZ: this._wrapDeltaZ,
             fieldPeriod: this._fieldPeriod,
             gridOriginLocalX: centerChunkX * this._debugTileSize - this._unwrappedFieldCenterX,
             gridOriginLocalZ: centerChunkZ * this._debugTileSize - this._unwrappedFieldCenterZ,
@@ -398,6 +521,49 @@ export class GrassCameraTileRenderer extends Group {
         };
     }
 
+    /**
+     * Read-only обход production tile records. Используется world-layer/map
+     * adapter-ами и передаёт один scratch view: consumer не сохраняет ссылку.
+     */
+    forEachWorldLayerRecord(visit: WorldLayerRecordVisitor) {
+        const worldField = this._lastWorldField;
+        if (!worldField) return;
+        const halfXZ = this._debugTileSize * 0.5;
+        const halfY = Math.max(0.01, Math.abs(this._lastAmplitude) + Math.abs(this._lastBladeHeight));
+        const record = this._recordSnapshot as MutableWorldLayerRecordSnapshot;
+        for (let index = 0; index < this._entries.length; index++) {
+            const entry = this._entries[index];
+            worldField.fieldToWorldPosition(
+                entry.chunkX * this._debugTileSize - this._wrapDeltaX,
+                entry.chunkZ * this._debugTileSize - this._wrapDeltaZ,
+                worldField.origin.y,
+                this._recordCenter,
+            );
+            record.key = entry.key;
+            record.topologyRevision = this._topologyRevision;
+            record.cellX = entry.chunkX;
+            record.cellY = 0;
+            record.cellZ = entry.chunkZ;
+            record.centerX = this._recordCenter.x;
+            record.centerY = this._recordCenter.y;
+            record.centerZ = this._recordCenter.z;
+            record.halfX = halfXZ;
+            record.halfY = halfY;
+            record.halfZ = halfXZ;
+            record.tier = entry.band;
+            record.phase = getChunkPresencePhase(entry.presence);
+            record.presenceLinear = entry.presence.linearPresence;
+            record.presenceRender = entry.fade;
+            record.lodProgress = 1;
+            record.prepared = true;
+            record.frustumVisible = entry.frustumVisible;
+            record.submitted = entry.mesh.visible;
+            record.population = entry.instances;
+            record.releaseReason = entry.releaseReason;
+            visit(record);
+        }
+    }
+
     private _rebuild(input: GrassCameraTileUpdateInput) {
         this.monitors.rebuilds++;
         this._disposeEntries();
@@ -416,6 +582,7 @@ export class GrassCameraTileRenderer extends Group {
     }
 
     private _syncEntries(input: GrassCameraTileUpdateInput, immediateNew: boolean) {
+        this._topologyRevision++;
         const windowRadius = Math.floor(input.windowTiles * 0.5);
         const centerRadius = Math.floor(input.centerTiles * 0.5);
         const midRadius = Math.floor(input.midTiles * 0.5);
@@ -437,21 +604,14 @@ export class GrassCameraTileRenderer extends Group {
             mid: Math.max(0, Math.floor(input.midInstances)),
             far: Math.max(0, Math.floor(input.farInstances)),
         };
-        // The outgoing outer edge is already outside the configured render
-        // window. Release it before allocating the incoming edge so repeated
-        // fast crossings cannot stack fading rows above the 500k safety cap.
-        // The visible transition is handled by growing the incoming edge.
-        [...this._entries].forEach(entry => {
-            if (Math.abs(entry.chunkX - centerChunkX) > windowRadius
-                || Math.abs(entry.chunkZ - centerChunkZ) > windowRadius) {
-                this._removeEntry(entry);
-            }
-        });
         this._entries.forEach(entry => {
             entry.retained = false;
-            entry.targetFade = 0;
+            entry.releaseReason = "outside_window";
         });
 
+        // Сначала помечаем полное desired-окно. Capacity pressure ниже имеет
+        // право освобождать только действительно outgoing records, а не ещё не
+        // посещённую retained-запись текущего окна.
         for (let z = -windowRadius; z <= windowRadius; z++) {
             for (let x = -windowRadius; x <= windowRadius; x++) {
                 const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
@@ -465,12 +625,34 @@ export class GrassCameraTileRenderer extends Group {
                 const chunkZ = centerChunkZ + z;
                 const key = `${chunkX}|${chunkZ}`;
                 const existing = this._entryByKey.get(key);
+                if (existing && candidateInstances > 0) {
+                    existing.retained = true;
+                    existing.releaseReason = null;
+                }
+            }
+        }
+
+        // Retained identities обновляются до создания нового края. Это сначала
+        // применяет возможное уменьшение LOD/population и освобождает budget.
+        for (let z = -windowRadius; z <= windowRadius; z++) {
+            for (let x = -windowRadius; x <= windowRadius; x++) {
+                const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
+                const isFar = input.experimentalEnabled && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
+                const band: GrassTileBand = isNear ? "near" : isFar ? "far" : "mid";
+                const candidateInstances = getStablePerTileCount(
+                    bandInstances[band],
+                    bandTileCounts[band],
+                );
+                const chunkX = centerChunkX + x;
+                const chunkZ = centerChunkZ + z;
+                const existing = this._entryByKey.get(`${chunkX}|${chunkZ}`);
+                if (!existing) continue;
                 if (existing
                     && candidateInstances > 0
                     && existing.band === band
                     && existing.candidateInstances === candidateInstances) {
                     existing.retained = true;
-                    existing.targetFade = 1;
+                    existing.releaseReason = null;
                     continue;
                 }
                 const roots = input.organicRootsEnabled && candidateInstances > 0
@@ -478,70 +660,123 @@ export class GrassCameraTileRenderer extends Group {
                     : null;
                 const count = input.organicRootsEnabled ? roots?.count ?? 0 : candidateInstances;
                 if (count <= 0) {
-                    if (existing) {
-                        existing.retained = false;
-                        existing.targetFade = 0;
-                    }
+                    existing.retained = false;
+                    existing.releaseReason = "outside_window";
                     continue;
                 }
 
-                if (existing) {
-                    existing.retained = true;
-                    existing.targetFade = 1;
-                    if (existing.band !== band || existing.candidateInstances !== candidateInstances) {
+                existing.retained = true;
+                existing.releaseReason = null;
+                if (existing.band !== band || existing.candidateInstances !== candidateInstances) {
+                    const additional = Math.max(0, count - existing.instances);
+                    if (this._ensureInstanceCapacity(additional, input.maxInstances)) {
                         this._replaceEntryGeometry(existing, input, band, candidateInstances, roots);
                     }
+                }
+            }
+        }
+
+        // Только теперь создаётся incoming edge. Geometry не выделяется, пока
+        // steady + transition buffers не помещаются в общий hard instance cap.
+        for (let z = -windowRadius; z <= windowRadius; z++) {
+            for (let x = -windowRadius; x <= windowRadius; x++) {
+                const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
+                const isFar = input.experimentalEnabled && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
+                const band: GrassTileBand = isNear ? "near" : isFar ? "far" : "mid";
+                const candidateInstances = getStablePerTileCount(
+                    bandInstances[band],
+                    bandTileCounts[band],
+                );
+                if (candidateInstances <= 0) continue;
+                const chunkX = centerChunkX + x;
+                const chunkZ = centerChunkZ + z;
+                const key = `${chunkX}|${chunkZ}`;
+                if (this._entryByKey.has(key)) continue;
+                const roots = input.organicRootsEnabled
+                    ? this._createCanonicalRootBucket(input, chunkX, chunkZ, candidateInstances)
+                    : null;
+                const count = input.organicRootsEnabled ? roots?.count ?? 0 : candidateInstances;
+                if (count <= 0 || !this._ensureInstanceCapacity(count, input.maxInstances)) {
                     continue;
                 }
-
-                const geometry = this._createGeometry(
-                    band,
-                    count,
-                    input.tileSize * 0.5,
-                    hashTileSeed(chunkX, chunkZ, 0x47),
-                    roots,
-                );
-                const mesh = new Mesh(geometry, this._material);
-                const centerX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
-                const centerZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
-                const entry: GrassTileEntry = {
+                this._addEntry(
+                    input,
                     key,
                     chunkX,
                     chunkZ,
-                    mesh,
-                    geometry,
                     band,
                     candidateInstances,
-                    instances: count,
-                    fade: immediateNew ? 1 : 0,
-                    streamAge: immediateNew ? Number.POSITIVE_INFINITY : 0,
-                    streamStartRadius: Math.max(
-                        Math.abs(chunkX - centerX),
-                        Math.abs(chunkZ - centerZ),
-                    ),
-                    streamTimeK: immediateNew ? 1 : 0,
-                    streamDepthK: immediateNew ? 1 : 0,
-                    targetFade: 1,
-                    retained: true,
-                };
-                mesh.name = `GrassFieldTile_${chunkX}_${chunkZ}`;
-                mesh.frustumCulled = false;
-                mesh.onBeforeRender = () => {
-                    this._uniforms.uGrassChunkFade.value = entry.fade;
-                    this._uniforms.uGrassSourcePerChunk.value = entry.candidateInstances;
-                    // Meshes share one material, while these two uniforms are
-                    // draw-local. Force Three.js to upload them for every tile;
-                    // otherwise all following draws can reuse the first tile's
-                    // fade/source threshold and blink as one large block.
-                    this._material.uniformsNeedUpdate = true;
-                };
-                this.add(mesh);
-                this._entries.push(entry);
-                this._entryByKey.set(key, entry);
+                    count,
+                    roots,
+                    immediateNew,
+                );
             }
         }
+        this._entries.forEach(entry => {
+            this._retargetEntryPresence(entry, entry.retained ? 1 : 0, input);
+        });
+        this._enforceTransitionReserve();
+        this._ensureInstanceCapacity(0, input.maxInstances);
         this._boundsKey = "";
         this._debugCapacityKey = "";
+    }
+
+    private _addEntry(
+        input: GrassCameraTileUpdateInput,
+        key: string,
+        chunkX: number,
+        chunkZ: number,
+        band: GrassTileBand,
+        candidateInstances: number,
+        count: number,
+        roots: GrassOrganicRootBucket | null,
+        immediateNew: boolean,
+    ) {
+        const geometry = this._createGeometry(
+            band,
+            count,
+            input.tileSize * 0.5,
+            hashTileSeed(chunkX, chunkZ, 0x47),
+            roots,
+        );
+        const mesh = new Mesh(geometry, this._material);
+        const centerX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
+        const centerZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
+        const entry: GrassTileEntry = {
+            key,
+            chunkX,
+            chunkZ,
+            mesh,
+            geometry,
+            band,
+            candidateInstances,
+            instances: count,
+            fade: immediateNew ? 1 : 0,
+            streamAge: immediateNew ? Number.POSITIVE_INFINITY : 0,
+            streamStartRadius: Math.max(
+                Math.abs(chunkX - centerX),
+                Math.abs(chunkZ - centerZ),
+            ),
+            streamDepthBaseK: immediateNew ? 1 : 0,
+            streamTimeK: immediateNew ? 1 : 0,
+            streamDepthK: immediateNew ? 1 : 0,
+            retained: true,
+            presence: createChunkPresence(immediateNew ? 1 : 0),
+            retireOrder: 0,
+            frustumVisible: true,
+            releaseReason: null,
+        };
+        mesh.name = `GrassFieldTile_${chunkX}_${chunkZ}`;
+        mesh.frustumCulled = false;
+        mesh.onBeforeRender = () => {
+            this._uniforms.uGrassChunkFade.value = entry.fade;
+            this._uniforms.uGrassSourcePerChunk.value = entry.candidateInstances;
+            // Эти uniforms относятся к конкретному draw одного tile.
+            this._material.uniformsNeedUpdate = true;
+        };
+        this.add(mesh);
+        this._entries.push(entry);
+        this._entryByKey.set(key, entry);
     }
 
     private _createCanonicalRootBucket(
@@ -622,6 +857,9 @@ export class GrassCameraTileRenderer extends Group {
         roots: GrassOrganicRootBucket | null,
     ) {
         const count = input.organicRootsEnabled ? roots?.count ?? 0 : candidateInstances;
+        // Старый buffer освобождается до новой LOD geometry: даже краткий
+        // synchronous replacement не должен обходить общий instance hard cap.
+        entry.geometry.dispose();
         const geometry = this._createGeometry(
             band,
             count,
@@ -629,7 +867,6 @@ export class GrassCameraTileRenderer extends Group {
             hashTileSeed(entry.chunkX, entry.chunkZ, 0x47),
             roots,
         );
-        entry.geometry.dispose();
         entry.geometry = geometry;
         entry.mesh.geometry = geometry;
         entry.band = band;
@@ -642,12 +879,19 @@ export class GrassCameraTileRenderer extends Group {
 
     private _syncEntryPositions(input: GrassCameraTileUpdateInput) {
         this._entries.forEach(entry => {
-            const shiftX = input.organicRootsEnabled ? -input.fieldCenterX : 0;
-            const shiftZ = input.organicRootsEnabled ? -input.fieldCenterZ : 0;
+            // Identity остаётся в непрерывном unwrapped field. Для визуальной
+            // позиции сначала возвращаем её в wrapped domain, затем вычитаем
+            // тот же raw center: (identity - wrapDelta) - rawCenter.
+            const wrappedFieldX = input.organicRootsEnabled
+                ? entry.chunkX * input.tileSize - this._wrapDeltaX
+                : entry.chunkX * input.tileSize;
+            const wrappedFieldZ = input.organicRootsEnabled
+                ? entry.chunkZ * input.tileSize - this._wrapDeltaZ
+                : entry.chunkZ * input.tileSize;
             entry.mesh.position.set(
-                entry.chunkX * input.tileSize + shiftX,
+                wrappedFieldX - this._rawFieldCenterX,
                 0,
-                entry.chunkZ * input.tileSize + shiftZ,
+                wrappedFieldZ - this._rawFieldCenterZ,
             );
         });
     }
@@ -656,7 +900,15 @@ export class GrassCameraTileRenderer extends Group {
         const rawX = Number(input.fieldCenterX) || 0;
         const rawZ = Number(input.fieldCenterZ) || 0;
         const period = Math.max(0, Number(input.densityPeriod) || 0);
-        if (!input.organicRootsEnabled) return { x: 0, z: 0 };
+        if (!input.organicRootsEnabled) {
+            this._hasFieldCenter = false;
+            this._fieldPeriod = 0;
+            this._lastFieldCenterX = 0;
+            this._lastFieldCenterZ = 0;
+            this._unwrappedFieldCenterX = 0;
+            this._unwrappedFieldCenterZ = 0;
+            return { x: 0, z: 0 };
+        }
         if (!this._hasFieldCenter || Math.abs(period - this._fieldPeriod) > 0.0001) {
             this._hasFieldCenter = true;
             this._fieldPeriod = period;
@@ -684,11 +936,13 @@ export class GrassCameraTileRenderer extends Group {
         const depthChunks = Math.max(0, Number(input.streamFade.depthCh) || 0);
         const centerChunkX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
         const centerChunkZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
-        const remove: GrassTileEntry[] = [];
         let streamActive = 0;
         let streamMinK = 1;
-        this._entries.forEach(entry => {
-            if (entry.targetFade > 0.5 && entry.fade < 0.9999) {
+        let enteringRecords = 0;
+        let retiringRecords = 0;
+        for (let index = this._entries.length - 1; index >= 0; index--) {
+            const entry = this._entries[index];
+            if (entry.presence.target === 1 && entry.presence.linearPresence < 0.9999) {
                 entry.streamAge += delta;
                 entry.streamTimeK = duration <= 0 ? 1 : Math.min(1, entry.streamAge / duration);
                 const radius = Math.max(
@@ -700,29 +954,134 @@ export class GrassCameraTileRenderer extends Group {
                 // появления. Поэтому новый внешний ряд всегда начинает с 0,
                 // а Hybrid не перескакивает через time-fade в первый же кадр.
                 const travelledInward = Math.max(0, entry.streamStartRadius - radius);
-                const nextDepthK = depthChunks <= 0 ? 1 : Math.min(1, travelledInward / depthChunks);
+                const nextDepthK = depthChunks <= 0
+                    ? 1
+                    : Math.min(1, entry.streamDepthBaseK + travelledInward / depthChunks);
                 entry.streamDepthK = Math.max(entry.streamDepthK, nextDepthK);
                 const linearK = input.streamFade.mode === "time"
                     ? entry.streamTimeK
                     : input.streamFade.mode === "depth"
                         ? entry.streamDepthK
                         : Math.max(entry.streamTimeK, entry.streamDepthK);
-                entry.fade = evalCurve(input.streamFade.curve, linearK);
+                raiseChunkPresence(entry.presence, linearK);
+                entry.fade = evalCurve(input.streamFade.curve, entry.presence.linearPresence);
                 if (entry.fade < 0.9999) {
                     streamActive++;
                     streamMinK = Math.min(streamMinK, entry.fade);
                 } else {
                     entry.fade = 1;
                 }
-            } else if (entry.targetFade <= 0.5 && entry.fade > 0) {
+            } else if (entry.presence.target === 0 && entry.presence.linearPresence > 0) {
                 const releaseStep = duration <= 0 ? 1 : delta / duration;
-                entry.fade = Math.max(0, entry.fade - releaseStep);
+                advanceChunkPresence(entry.presence, releaseStep);
+                entry.fade = evalCurve(input.streamFade.curve, entry.presence.linearPresence);
+                if (entry.fade > 0.0001) {
+                    streamActive++;
+                    streamMinK = Math.min(streamMinK, entry.fade);
+                }
             }
-            if (!entry.retained && entry.fade <= 0.0001) remove.push(entry);
-        });
-        remove.forEach(entry => this._removeEntry(entry));
+            if (canReleaseChunkPresence(entry.presence, entry.retained)) this._removeEntry(entry);
+        }
+        for (let index = 0; index < this._entries.length; index++) {
+            const phase = getChunkPresencePhase(this._entries[index].presence);
+            if (phase === "entering") enteringRecords++;
+            if (phase === "retiring") retiringRecords++;
+        }
+        this.worldLayerState.enteringRecords = enteringRecords;
+        this.worldLayerState.retiringRecords = retiringRecords;
         this.monitors.stream_active = streamActive;
         this.monitors.stream_k = streamActive > 0 ? streamMinK : 1;
+    }
+
+    private _retargetEntryPresence(
+        entry: GrassTileEntry,
+        target: 0 | 1,
+        input: GrassCameraTileUpdateInput,
+    ) {
+        const previous = entry.presence.target;
+        retargetChunkPresence(entry.presence, target);
+        if (previous === target) return;
+        if (target === 0) {
+            entry.retireOrder = ++this._retireSequence;
+            entry.releaseReason = "outside_window";
+            return;
+        }
+        entry.releaseReason = null;
+
+        // Re-entry продолжает существующую фазу без reseed. Time/Depth drivers
+        // получают текущую linearPresence как новую базу и не могут дать pop.
+        const current = entry.presence.linearPresence;
+        const duration = Math.max(0, Number(input.streamFade.time) || 0);
+        const depthChunks = Math.max(0, Number(input.streamFade.depthCh) || 0);
+        const centerChunkX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
+        const centerChunkZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
+        entry.streamAge = duration > 0 ? current * duration : 0;
+        entry.streamTimeK = current;
+        entry.streamDepthK = current;
+        entry.streamDepthBaseK = depthChunks > 0 ? current : 1;
+        entry.streamStartRadius = Math.max(
+            Math.abs(entry.chunkX - centerChunkX),
+            Math.abs(entry.chunkZ - centerChunkZ),
+        );
+    }
+
+    private _enforceTransitionReserve() {
+        let outgoing = 0;
+        for (let index = 0; index < this._entries.length; index++) {
+            if (!this._entries[index].retained) outgoing++;
+        }
+        while (outgoing > this._transitionRecordCap) {
+            let victim: GrassTileEntry | null = null;
+            for (let index = 0; index < this._entries.length; index++) {
+                const entry = this._entries[index];
+                if (entry.retained) continue;
+                if (!victim
+                    || entry.presence.linearPresence < victim.presence.linearPresence
+                    || (entry.presence.linearPresence === victim.presence.linearPresence
+                        && entry.retireOrder < victim.retireOrder)) {
+                    victim = entry;
+                }
+            }
+            if (!victim) break;
+            this._forceReleaseOutgoing(victim);
+            outgoing--;
+        }
+    }
+
+    /** Освобождает outgoing buffers до выделения incoming geometry. */
+    private _ensureInstanceCapacity(additionalInstances: number, maxInstances: number) {
+        const cap = Math.max(0, Math.floor(Number(maxInstances) || 0));
+        const additional = Math.max(0, Math.floor(Number(additionalInstances) || 0));
+        let resident = 0;
+        for (let index = 0; index < this._entries.length; index++) {
+            resident += this._entries[index].instances;
+        }
+        while (resident + additional > cap) {
+            let victim: GrassTileEntry | null = null;
+            for (let index = 0; index < this._entries.length; index++) {
+                const entry = this._entries[index];
+                if (entry.retained) continue;
+                if (!victim
+                    || entry.presence.linearPresence < victim.presence.linearPresence
+                    || (entry.presence.linearPresence === victim.presence.linearPresence
+                        && entry.retireOrder < victim.retireOrder)) {
+                    victim = entry;
+                }
+            }
+            if (!victim) return false;
+            resident -= victim.instances;
+            this._forceReleaseOutgoing(victim);
+        }
+        return true;
+    }
+
+    private _forceReleaseOutgoing(entry: GrassTileEntry) {
+        if (entry.retained) return false;
+        entry.releaseReason = "budget_pressure";
+        this.worldLayerState.lastForcedReleaseReason = entry.releaseReason;
+        this._forcedReleaseRecords++;
+        this._removeEntry(entry);
+        return true;
     }
 
     private _syncMonitors() {
@@ -886,11 +1245,13 @@ export class GrassCameraTileRenderer extends Group {
             // A newly streamed edge exists in memory before it has grown in.
             // Do not submit or count a zero-scale tile during that frame: besides
             // keeping the monitors honest, this avoids a useless full instance draw.
-            let visible = entry.fade > 0.0001;
-            if (visible && camera && entry.geometry.boundingSphere) {
+            let frustumVisible = true;
+            if (camera && entry.geometry.boundingSphere) {
                 this._tmpSphere.copy(entry.geometry.boundingSphere).applyMatrix4(entry.mesh.matrixWorld);
-                visible = this._frustum.intersectsSphere(this._tmpSphere);
+                frustumVisible = this._frustum.intersectsSphere(this._tmpSphere);
             }
+            entry.frustumVisible = frustumVisible;
+            const visible = entry.fade > 0.0001 && frustumVisible;
             entry.mesh.visible = visible;
             if (visible) {
                 visibleTiles++;

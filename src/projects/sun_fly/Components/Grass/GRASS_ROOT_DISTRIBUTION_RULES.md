@@ -75,12 +75,23 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 12. Preview Density Map живёт слоем общей `World / Morph / Grass` карты и включается существующим Grass `D`, без отдельного canvas/WebGL renderer.
 13. Density Map периодична тем же `WorldField.getWorldPeriod()`, а preview использует точный `getHeightTextureCenterField()` той height texture, поверх которой рисуется.
 14. Far identities являются prefix Mid, Mid — prefix Near. Density-фильтр не меняет root order; только дополнительные roots масштабируются `0 → 1`.
-15. При edge-stream сначала освобождается уже вышедший из render window край, затем выделяется входящий. Fade применяется к входящему краю; старые ряды не имеют права накапливаться поверх safety cap.
+15. При edge-stream входящий и исходящий края используют один обратимый
+    `ChunkPresenceLifecycle`: исходящий record остаётся до нулевого presence,
+    re-entry меняет target той же identity без reseed. Временный reserve ограничен
+    одним периметром steady-окна; при превышении deterministic budget-pressure
+    освобождает самый слабый/старый outgoing record и отражается в snapshot.
+    Instance hard cap проверяется до создания incoming geometry: если transition
+    headroom отсутствует, только действительно outgoing record немедленно получает
+    `releaseReason=budget_pressure`, увеличивает `forcedReleaseRecords` и освобождается.
 16. Трёхоктавный Density noise не вычисляется для каждого candidate root. Raw noise хранится в `GrassDensityField` по canonical WorldField-чанкам, а root получает значение билинейной выборкой.
 17. Кэш Density покрывает render window и автоматическую кромку в один чанк. При переходе границы переиспользуется пересечение и генерируется только новая внешняя полоса.
 18. `coverage` и `softness` применяются после интерполяции raw noise. Их изменение не регенерирует samples карты, но может один раз пересобрать accepted root buffers.
 19. Разрешение карты допускает только `2 / 4 / 8 / 16 samples per chunk`; нормальный runtime-дефолт — `4`. Качество меняет карту, но не root identity и не WorldField.
-20. Внешний stream edge и внутренний LOD density transition — разные системы. Stream edge может масштабировать входящую геометрию по `Time / Depth / Hybrid` и общей MotionCurve. Внутренний N/M/F переход использует только spatial blend и свою MotionCurve, без таймера.
+20. Внешний stream edge и внутренний LOD density transition — разные системы.
+    Stream edge проявляет входящую и обратимо гасит исходящую геометрию через
+    общий linear presence и одну MotionCurve; `Time / Depth / Hybrid` остаются
+    входными driver-ами появления. Внутренний N/M/F переход использует только
+    spatial blend и свою MotionCurve, без второго presence-таймера.
 21. `Depth` stream-fade начинается с нуля для каждого нового внешнего tile и растёт по фактически пройденной им глубине внутрь окна. Значение монотонно и не должно откатываться при смене направления.
 22. Per-chunk population вычисляется одинаковым floor для всей band. Остаток zone total не раздаётся по camera-relative ordinal, иначе сохранённый мировой chunk менял бы root count при сдвиге окна.
 23. `Grass LOD Transition` в Debug Map Dock читает только production tile/curve/fade. При выключенной карте sampling и canvas update для неё отсутствуют; её флаг не включает Grass Density или 3D chunk trace.
@@ -93,6 +104,19 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 30. IslandField LOD/frustum/fade не входят во второй Grass residency solver. Один island record соответствует максимум одному island-grass mesh, пока отдельное batching-измерение не докажет пользу объединения.
 31. Переключение `Grass on Islands` не имеет права пересобирать обычную наземную Grass; изменение density/edge/cap затрагивает только IslandGrassRenderer.
 32. InstanceGeometry острова не владеет shared blade index/position/uv. Перед её dispose shared attributes отсоединяются; template освобождается только owner-renderer.
+33. Grass публикует два стабильных read-only `WorldLayerSnapshotProvider`:
+    `ground_tiles` (`surface_shell / retained_records / record_presence`) и
+    `island_surface`. Snapshot и record scratch-view переиспользуются; создавать
+    кадровый массив records для Map/Chunks запрещено.
+34. `ground_tiles` владеет своей presence-фазой. Для `island_surface`
+    `presenceAuthorityOwnerId = island_field`: Grass только копирует IslandField
+    fade/LOD/frustum и не создаёт второй lifecycle.
+35. Ground tile identity хранится в непрерывном unwrapped field. Единственное
+    преобразование в текущий wrapped world domain использует
+    `wrapDelta = unwrappedCenter - rawCenter`: record center применяет
+    `identity - wrapDelta`, а snapshot публикует
+    `layoutToWorldOffset = fieldShift - wrapDelta`. `focusCell` остаётся unwrapped,
+    `focusWorld` обязан совпадать с этой же формулой.
 
 ## Проверка перед приёмкой
 

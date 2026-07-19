@@ -23,10 +23,18 @@ import {
 } from "../IslandField/IslandFieldGenerator";
 import type { WorldVolumeResidencyTier } from "../WorldWind/WorldVolumeGrid";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
+import type {
+    WorldLayerRecordSnapshot,
+    WorldLayerRecordVisitor,
+    WorldLayerTier,
+} from "../WorldField/WorldLayerSnapshot";
 import type { GrassIslandSurfaceConfig } from "./GrassConfig";
 import type { GrassInteractionState } from "../Hero/HeroMotionTypes";
 
 type IslandGrassBand = "near" | "mid" | "far";
+type MutableWorldLayerRecordSnapshot = {
+    -readonly [Key in keyof WorldLayerRecordSnapshot]: WorldLayerRecordSnapshot[Key];
+};
 
 type IslandGrassEntry = {
     key: string;
@@ -215,6 +223,12 @@ export class IslandGrassRenderer extends Group {
         rebuilds: 0,
         budget_limited: "no",
     };
+    readonly worldLayerState = {
+        topologyRevision: 0,
+        retainedRecordCount: 0,
+        enteringRecords: 0,
+        retiringRecords: 0,
+    };
 
     private readonly _uniforms: AnyUniformMap;
     private readonly _material: RawShaderMaterial;
@@ -229,6 +243,31 @@ export class IslandGrassRenderer extends Group {
         top: 0,
         bottom: 0,
         sideDistance: 0,
+    };
+    private _lastIslandField: IslandField | null = null;
+    private _lastCellSize = 1;
+    private readonly _recordSnapshot: WorldLayerRecordSnapshot = {
+        key: "",
+        topologyRevision: 0,
+        cellX: 0,
+        cellY: 0,
+        cellZ: 0,
+        centerX: 0,
+        centerY: 0,
+        centerZ: 0,
+        halfX: 0,
+        halfY: 0,
+        halfZ: 0,
+        tier: "none",
+        phase: "hidden",
+        presenceLinear: 0,
+        presenceRender: 0,
+        lodProgress: 1,
+        prepared: false,
+        frustumVisible: false,
+        submitted: false,
+        population: 0,
+        releaseReason: null,
     };
     private _bladeKey = "";
 
@@ -272,14 +311,19 @@ export class IslandGrassRenderer extends Group {
 
     update(input: IslandGrassUpdateInput) {
         const islandField = input.islandField;
+        this._lastIslandField = islandField;
         if (!input.config.enabled || !islandField?.config.enabled) {
             this._releaseEntries();
             this.visible = false;
             this._clearCurrentMonitors();
+            this.worldLayerState.retainedRecordCount = 0;
+            this.worldLayerState.enteringRecords = 0;
+            this.worldLayerState.retiringRecords = 0;
             return;
         }
         this.visible = true;
         const cellSize = islandField.getCellSize();
+        this._lastCellSize = cellSize;
         islandField.getWorldRootPosition(this._rootWorld);
         this._rootLocal.copy(this._rootWorld);
         if (this.parent) {
@@ -425,11 +469,17 @@ export class IslandGrassRenderer extends Group {
         actualInstances = 0;
         visibleInstances = 0;
         visibleRecords = 0;
+        let enteringRecords = 0;
+        let retiringRecords = 0;
         this._entries.forEach((entry) => {
             actualInstances += entry.instances + entry.outgoingInstances;
             if (entry.mesh.visible) visibleInstances += entry.instances;
             if (entry.outgoingMesh?.visible) visibleInstances += entry.outgoingInstances;
             if (entry.mesh.visible || entry.outgoingMesh?.visible) visibleRecords++;
+            const record = recordsByKey.get(entry.key);
+            if (!record) return;
+            if (!record.retained) retiringRecords++;
+            else if (record.renderFade < 0.999999) enteringRecords++;
         });
         this.monitors.records = this._entries.size;
         this.monitors.visible_records = visibleRecords;
@@ -438,6 +488,56 @@ export class IslandGrassRenderer extends Group {
         this.monitors.visible_instances = visibleInstances;
         this.monitors.requested_instances = requestedTotal;
         this.monitors.budget_limited = allocatedInstances < requestedTotal ? "yes" : "no";
+        this.worldLayerState.topologyRevision = islandField.metrics.residencyRevision;
+        this.worldLayerState.retainedRecordCount = this._entries.size;
+        this.worldLayerState.enteringRecords = enteringRecords;
+        this.worldLayerState.retiringRecords = retiringRecords;
+    }
+
+    /**
+     * Read-only Grass-проекция IslandField records. Presence принадлежит
+     * IslandField: здесь нет второго таймера, curve или release lifecycle.
+     */
+    forEachWorldLayerRecord(visit: WorldLayerRecordVisitor) {
+        const islandField = this._lastIslandField;
+        if (!islandField) return;
+        const cellSize = this._lastCellSize;
+        const snapshot = this._recordSnapshot as MutableWorldLayerRecordSnapshot;
+        islandField.forEachRecord((record) => {
+            const entry = this._entries.get(record.key);
+            if (!entry) return;
+            const renderScale = Math.max(0, record.renderScale || 0);
+            const horizontal = getIslandFieldHorizontalExtent(record.shape, cellSize) * renderScale;
+            const top = record.shape.topReliefCells * cellSize * renderScale;
+            const bottom = (
+                record.shape.edgeDepthCells + record.shape.coreDepthCells
+            ) * cellSize * renderScale;
+            const presence = Math.max(0, Math.min(1, record.renderFade));
+            snapshot.key = record.key;
+            snapshot.topologyRevision = islandField.metrics.residencyRevision;
+            snapshot.cellX = record.cellX;
+            snapshot.cellY = record.cellY;
+            snapshot.cellZ = record.cellZ;
+            snapshot.centerX = this._rootWorld.x + record.localX;
+            snapshot.centerY = this._rootWorld.y + record.localY + (top - bottom) * 0.5;
+            snapshot.centerZ = this._rootWorld.z + record.localZ;
+            snapshot.halfX = horizontal;
+            snapshot.halfY = Math.max(0.01, (top + bottom) * 0.5);
+            snapshot.halfZ = horizontal;
+            snapshot.tier = record.tier as WorldLayerTier;
+            snapshot.phase = !record.retained
+                ? presence > 0.000001 ? "retiring" : "hidden"
+                : presence < 0.999999 ? "entering" : "resident";
+            snapshot.presenceLinear = presence;
+            snapshot.presenceRender = presence;
+            snapshot.lodProgress = Math.max(0, Math.min(1, record.lodProgress));
+            snapshot.prepared = record.hasMesh;
+            snapshot.frustumVisible = record.frustumVisible;
+            snapshot.submitted = entry.mesh.visible || entry.outgoingMesh?.visible === true;
+            snapshot.population = entry.instances + entry.outgoingInstances;
+            snapshot.releaseReason = record.retained ? null : "outside_window";
+            visit(snapshot);
+        });
     }
 
     private _makeLayoutKey(

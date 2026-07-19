@@ -6,6 +6,7 @@
 Статус: фундамент реализован, owners ещё не мигрированы.
 
 - агрегированный snapshot: `WorldLayerSnapshot.ts`;
+- scene-level каталог providers: `WorldLayerSnapshotRegistry.ts`;
 - обратимый lifecycle retained record: `ChunkPresenceLifecycle.ts`;
 - появление объектов внутри record: `../WorldGeneration/SeamlessSpawnContract.ts`;
 - world-debug metadata/snapshot: `../../../../base/debug/DEBUG_GIZMO_RULES.ru.md`.
@@ -29,6 +30,11 @@ Production owner
 debug и GUI не могут становиться вторым runtime-owner или создавать mirror config.
 Snapshot не входит в Project JSON и обновляется owner-ом in-place без кадрового
 массива объектов.
+
+`WorldLayerSnapshotRegistry` принадлежит scene/application integration owner.
+Он хранит providers по стабильному `ownerId + layerId`, не копирует snapshots и
+не вызывает update владельца. Chunks, Debug Map и World Map обходят один каталог;
+локальные компоненты не регистрируют себя в нём самостоятельно.
 
 Один компонент может публиковать несколько `layerId`. Например MorphMesh имеет
 постоянную поверхность и отдельную россыпь объектов. `ownerId + layerId` является
@@ -195,10 +201,10 @@ tests/dev audit, но никогда не входит в update/render loop.
 
 ## 9. Порядок миграции
 
-1. Morph surface snapshot: read-only `carrier/none` без изменения rendering.
-2. Morph scatter snapshot и первый retained-record lifecycle proof.
-3. Grass ground snapshot, затем outgoing fade/re-entry/transition cap.
-4. Hero DebugGizmo + MapActor adapters без двойного `vec_scale`.
+1. **Готово:** Morph surface snapshot: read-only `carrier/none` без изменения rendering.
+2. **Готово:** Morph scatter snapshot и retained-record production projection.
+3. **Готово:** Grass ground/island snapshots, outgoing fade/re-entry/transition cap.
+4. **Готово:** Hero DebugGizmo + MapActor adapters без двойного `vec_scale`.
 5. Trees, IslandField и их consumers.
 6. Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
 

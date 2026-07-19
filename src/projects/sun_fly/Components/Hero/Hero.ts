@@ -1,4 +1,4 @@
-import { Box3, Box3Helper, Camera, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Sphere, SphereGeometry, Vector3 } from "three";
+import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Sphere, SphereGeometry, Vector3 } from "three";
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
@@ -22,6 +22,11 @@ import {
     type HeroMotionDebugGaugeEntry,
     type HeroMotionDebugSectorState,
 } from "./HeroMotionDebugRenderer";
+import { HeroMotionDebugGizmoAdapter } from "./HeroMotionDebugGizmo";
+import {
+    createHeroMapActorSnapshot,
+    type HeroMapActorSnapshot,
+} from "./HeroMapActorSnapshot";
 
 // Нулевая метка знака для шкал со signed-значением (accel: выше — разгон, ниже — сброс).
 const HERO_MOTION_DEBUG_CENTER_TICKS: readonly number[] = [0.5];
@@ -108,6 +113,7 @@ export class Hero extends BaseHero {
     private readonly _heroMotion: HeroMotion;
     private readonly _terrainApproachDebug = new HeroTerrainApproachDebugRenderer();
     private _motionDebugRenderer: HeroMotionDebugRenderer | null = null;
+    private _motionDebugGizmo: HeroMotionDebugGizmoAdapter | null = null;
     private readonly _motionDebugVectorFrame: HeroMotionDebugVector[] = [];
     private readonly _motionDebugGaugeFrame: HeroMotionDebugGaugeEntry[] = [];
     private readonly _motionDebugPoseSector: HeroMotionDebugSectorState = {
@@ -214,6 +220,8 @@ export class Hero extends BaseHero {
     private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
     private readonly _cameraActorBoundsCenter = new Vector3();
+    private readonly _mapActorSnapshot = createHeroMapActorSnapshot();
+    private readonly _mapActorEuler = new Euler(0, 0, 0, "YXZ");
     private readonly _actorBoundsSphere = new Sphere();
     private readonly _actorDebugTop = new Vector3();
     private readonly _actorDebugBottom = new Vector3();
@@ -337,6 +345,11 @@ export class Hero extends BaseHero {
             )
         };
         this.posHero = this.helperBox.from.position;
+        this._motionDebugGizmo = new HeroMotionDebugGizmoAdapter({
+            motion: this._heroMotion,
+            origin: this.posHero,
+            config: this.confHero,
+        });
 
         this.helperBox.from.name = "helperBox_from";
         this.helperBox.from.position.copy(this.confHero.spawn.position);
@@ -946,7 +959,8 @@ export class Hero extends BaseHero {
 
     // Пул-рендерер motion-debug: стрелки сил с заполнением фазы, стек шкал и сектор скорости позы.
     private _syncMotionDebugRenderer(origin: Vector3, camera: Camera, showMotion: boolean, showAutoMotion: boolean) {
-        if (!showMotion && !showAutoMotion) {
+        const showLegacyMotion = showMotion && this._motionDebugGizmo?.isHostAttached() !== true;
+        if (!showLegacyMotion && !showAutoMotion) {
             this._motionDebugRenderer?.hide();
             return;
         }
@@ -957,7 +971,7 @@ export class Hero extends BaseHero {
 
         const vectors = this._motionDebugVectorFrame;
         vectors.length = 0;
-        if (showMotion) {
+        if (showLegacyMotion) {
             this._heroMotion.getMotionDebugVectors().forEach((item) => vectors.push(item));
         }
         if (showAutoMotion) {
@@ -968,7 +982,7 @@ export class Hero extends BaseHero {
         const gaugeState = this._heroMotion.getMotionDebugGaugeState();
         const gauges = this._motionDebugGaugeFrame;
         gauges.length = 0;
-        if (showMotion && debugConf.motion_gauges !== false) {
+        if (showLegacyMotion && debugConf.motion_gauges !== false) {
             if (debugConf.motion_start !== false) {
                 gauges.push({ key: "start", color: HERO_DEBUG_COLORS.motionStart, fill: gaugeState.start_k, active: gaugeState.start_k > 0.001 });
             }
@@ -1012,7 +1026,7 @@ export class Hero extends BaseHero {
 
         const sectors = this._motionDebugSectorFrame;
         sectors.length = 0;
-        if (showMotion && debugConf.motion_pose !== false) {
+        if (showLegacyMotion && debugConf.motion_pose !== false) {
             const sector = this._motionDebugPoseSector;
             sector.fill = gaugeState.pose_speed_k;
             sector.marker = gaugeState.pose_speed_marker;
@@ -1020,7 +1034,7 @@ export class Hero extends BaseHero {
             sector.yaw = gaugeState.pose_yaw;
             sectors.push(sector);
         }
-        if (showMotion && debugConf.motion_cruise !== false) {
+        if (showLegacyMotion && debugConf.motion_cruise !== false) {
             const sector = this._motionDebugAgilitySector;
             sector.fill = gaugeState.agility_k;
             sector.marker = gaugeState.agility_marker;
@@ -1031,7 +1045,7 @@ export class Hero extends BaseHero {
 
         const arcs = this._motionDebugArcFrame;
         arcs.length = 0;
-        if (showMotion && debugConf.motion_cruise !== false && gaugeState.turn_valid) {
+        if (showLegacyMotion && debugConf.motion_cruise !== false && gaugeState.turn_valid) {
             // Дуга доворота: игла — desired-направление, тик — направление камеры (окно ±90°).
             const arc = this._motionDebugYawArc;
             arc.yaw = gaugeState.pose_yaw;
@@ -1045,7 +1059,7 @@ export class Hero extends BaseHero {
         }
 
         let axes: HeroMotionDebugAxesState | null = null;
-        if (showMotion && debugConf.motion_pose !== false) {
+        if (showLegacyMotion && debugConf.motion_pose !== false) {
             axes = this._motionDebugAxesFrame;
             axes.yaw = gaugeState.pose_yaw;
             axes.pitch = gaugeState.pose_pitch;
@@ -1072,16 +1086,18 @@ export class Hero extends BaseHero {
         }
 
         const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
+        const debugVectorScale = Number(options.base?.debugDraw?.vec_scale);
         this._motionDebugRenderer.update({
             origin,
             vectors,
-            vectorProgress: showMotion ? this._heroMotion.getMotionDebugVectorProgress() : null,
+            vectorProgress: showLegacyMotion ? this._heroMotion.getMotionDebugVectorProgress() : null,
             gauges: gauges.length > 0 ? gauges : null,
             sectors: sectors.length > 0 ? sectors : null,
             arcs: arcs.length > 0 ? arcs : null,
             axes,
             camera,
             lineScale,
+            vectorScale: (Number.isFinite(debugVectorScale) ? Math.max(0, debugVectorScale) : 1) * 0.35,
         });
     }
 
@@ -1317,6 +1333,43 @@ export class Hero extends BaseHero {
 
     getFieldDebugFocusState(): HeroFieldDebugFocusState {
         return this._heroMotion.getFieldDebugFocusState();
+    }
+
+    /** Provider регистрируется только централизованным integration owner. */
+    getMotionDebugGizmoProvider() {
+        return this._motionDebugGizmo?.provider ?? null;
+    }
+
+    /** Не меняет config: только исключает двойной sparse-render при подключённом host. */
+    setMotionDebugGizmoHostAttached(attached: boolean) {
+        this._motionDebugGizmo?.setHostAttached(attached);
+        if (attached) this._motionDebugRenderer?.hide();
+    }
+
+    /**
+     * Стабильный дешёвый actor snapshot для World Map. Карта читает его, но
+     * никогда не пишет transform или input обратно в Hero.
+     */
+    getMapActorSnapshot(): Readonly<HeroMapActorSnapshot> {
+        const snapshot = this._mapActorSnapshot;
+        const bounds = this._actorProfile.bounds;
+        const pose = this._heroMotion.modelPose;
+        snapshot.active = this.visible;
+        snapshot.position.copy(this.posHero);
+        this._mapActorEuler.set(pose.pitch, pose.yaw, pose.bank, "YXZ");
+        snapshot.orientation.setFromEuler(this._mapActorEuler);
+        snapshot.boundsCenter.copy(this.posHero).add(bounds.center);
+        snapshot.boundsExtents.set(bounds.width * 0.5, bounds.height * 0.5, bounds.depth * 0.5);
+        snapshot.boundsRadius = bounds.sphereRadius;
+        this._heroMotion.getTotalVelocity(snapshot.velocity);
+        this._heroMotion.getSelfVelocity(snapshot.selfVelocity);
+        this._heroMotion.fillMapActorDirections(
+            snapshot.heading,
+            snapshot.controlDirection,
+            snapshot.cameraDirection,
+        );
+        snapshot.grounded = this._heroMotion.getCameraMotionState().grounded;
+        return snapshot;
     }
 
     getCameraDebugPreviewCamera() {

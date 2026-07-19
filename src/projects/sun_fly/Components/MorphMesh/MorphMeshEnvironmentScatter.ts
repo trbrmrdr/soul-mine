@@ -9,6 +9,13 @@ import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import { MORPH_MESH_TERRAIN_ASSET_ROOT, MORPH_MESH_TERRAIN_THEMES } from "./MorphMeshTerrainCatalog";
+import { MORPH_MESH_SCATTER_COLORS } from "./MorphMeshGuiMeta";
+import {
+    MorphWorldLayerAdapter,
+    resolveMorphScatterPresencePhase,
+    type MorphWorldLayerAggregateState,
+    type MorphWorldLayerRecordState,
+} from "./MorphMeshWorldLayerAdapter";
 
 const COVER_ASSET_ROOT = "assets/sun_fly/environment/seedthree/ground-cover";
 const UP = new THREE.Vector3(0, 1, 0);
@@ -132,6 +139,47 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _lastElapsed = -1;
     private _windPhase = 0;
     private _windPhaseInitialized = false;
+    private _worldLayerWorldField: WorldField | null = null;
+    private _worldLayerEnvironment: MorphMeshEnvironmentConfig | null = null;
+    private _worldLayerMorphEnabled = false;
+    private _forcedReleaseRecords = 0;
+    private readonly _worldLayerFocusWorld = new THREE.Vector3();
+    private readonly _worldLayerOriginWorld = new THREE.Vector3();
+    private readonly _worldLayerRecordCenter = new THREE.Vector3();
+    private readonly _worldLayerRecordState: MorphWorldLayerRecordState = {
+        key: "",
+        topologyRevision: 0,
+        cellX: 0,
+        cellY: 0,
+        cellZ: 0,
+        centerX: 0,
+        centerY: 0,
+        centerZ: 0,
+        halfX: 0,
+        halfY: 0,
+        halfZ: 0,
+        tier: "none",
+        phase: "hidden",
+        presenceLinear: 0,
+        presenceRender: 0,
+        lodProgress: 1,
+        prepared: false,
+        frustumVisible: false,
+        submitted: false,
+        population: 0,
+        releaseReason: null,
+    };
+    readonly worldLayerSnapshotProvider = new MorphWorldLayerAdapter({
+        ownerId: "morph_mesh",
+        layerId: "environment_scatter",
+        spatialType: "surface_shell",
+        runtimeKind: "retained_records",
+        presenceMode: "record_presence",
+        source: {
+            writeAggregate: target => this._writeWorldLayerAggregate(target),
+            forEachRecord: visit => this._forEachWorldLayerRecord(visit),
+        },
+    });
 
     constructor() {
         super();
@@ -150,6 +198,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         morphEnabled: boolean,
         worldWind: MorphScatterWindRuntime | null = null,
     ) {
+        this._forcedReleaseRecords = 0;
+        this._worldLayerWorldField = worldField;
+        this._worldLayerEnvironment = environment;
+        this._worldLayerMorphEnabled = morphEnabled;
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
@@ -161,7 +213,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (!traceEnabled) this._chunkTrace.hide();
         this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
         if (!enabled) {
-            this._clearRecords();
+            this._clearRecords("owner_disabled");
             this._disposeAssets();
             if (traceEnabled) {
                 const desired = this._collectDesiredChunks(worldField, environment);
@@ -177,7 +229,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
 
         const assetKey = `${environment.biome}|${environment.material.theme}`;
         if (assetKey !== this._assetKey) {
-            this._clearRecords();
+            this._clearRecords("topology_reset");
             this._disposeAssets();
             this._assetKey = assetKey;
         }
@@ -188,7 +240,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             config.ground_mask_mode === "off" ? "-" : worldField.getGroundHeightMaskKey(),
         ].join("|");
         if (distributionKey !== this._distributionKey) {
-            this._clearRecords();
+            this._clearRecords("topology_reset");
             this._distributionKey = distributionKey;
         }
 
@@ -252,7 +304,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     dispose() {
-        this._clearRecords();
+        this._clearRecords("dispose");
         this._disposeAssets();
         this._chunkTrace.dispose();
         this._debugPoints.geometry.dispose();
@@ -575,21 +627,40 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     private _syncRuntime() {
-        const records = Array.from(this._records.values());
-        this.runtime.active_chunks = records.length;
-        this.runtime.near_chunks = records.filter(r => r.retained && r.band === "near").length;
-        this.runtime.mid_chunks = records.filter(r => r.retained && r.band === "mid").length;
-        this.runtime.preload_chunks = records.filter(r => r.retained && r.band === "preload").length;
-        this.runtime.instances = records.reduce((sum, r) => sum + r.instances, 0);
-        this.runtime.visible_instances = Math.round(records.reduce((sum, r) => sum + r.instances * r.fade, 0));
-        this.runtime.transitions = records.filter(r => r.fade > 0.001 && r.fade < 0.999).length;
+        let active = 0;
+        let near = 0;
+        let mid = 0;
+        let preload = 0;
+        let instances = 0;
+        let visibleInstances = 0;
+        let transitions = 0;
+        this._records.forEach(record => {
+            active++;
+            if (record.retained && record.band === "near") near++;
+            else if (record.retained && record.band === "mid") mid++;
+            else if (record.retained && record.band === "preload") preload++;
+            instances += record.instances;
+            visibleInstances += record.instances * record.fade;
+            if (record.fade > 0.001 && record.fade < 0.999) transitions++;
+        });
+        this.runtime.active_chunks = active;
+        this.runtime.near_chunks = near;
+        this.runtime.mid_chunks = mid;
+        this.runtime.preload_chunks = preload;
+        this.runtime.instances = instances;
+        this.runtime.visible_instances = Math.round(visibleInstances);
+        this.runtime.transitions = transitions;
     }
 
     private _syncDebugGeometry(environment: MorphMeshEnvironmentConfig) {
         if (!environment.scatter.debug_enabled) return;
         const points: number[] = [];
         const pointColors: number[] = [];
-        const bandColor = (band: MorphScatterBand) => band === "near" ? new THREE.Color(0x48ff7a) : band === "mid" ? new THREE.Color(0xffcf4a) : new THREE.Color(0x9a72ff);
+        const bandColor = (band: MorphScatterBand) => band === "near"
+            ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.near)
+            : band === "mid"
+                ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.mid)
+                : new THREE.Color(MORPH_MESH_SCATTER_COLORS.preload);
         this._records.forEach(record => {
             if (!record.retained) return;
             const color = bandColor(record.band);
@@ -620,8 +691,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             const y = worldField.sampleHeightField(chunk.centerX, chunk.centerZ)
                 + 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
                 + environment.scatter.debug_height_offset;
-            const color = chunk.band === "near" ? new THREE.Color(0x48ff7a)
-                : chunk.band === "mid" ? new THREE.Color(0xffcf4a) : new THREE.Color(0x9a72ff);
+            const color = chunk.band === "near" ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.near)
+                : chunk.band === "mid" ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.mid)
+                    : new THREE.Color(MORPH_MESH_SCATTER_COLORS.preload);
             points.push(chunk.centerX, y + 0.02, chunk.centerZ);
             pointColors.push(color.r, color.g, color.b);
         });
@@ -638,7 +710,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             centerX: chunk.centerX,
             centerZ: chunk.centerZ,
             size: chunk.size,
-            color: chunk.band === "near" ? 0x48ff7a : chunk.band === "mid" ? 0xffcf4a : 0x9a72ff,
+            color: chunk.band === "near" ? MORPH_MESH_SCATTER_COLORS.near
+                : chunk.band === "mid" ? MORPH_MESH_SCATTER_COLORS.mid
+                    : MORPH_MESH_SCATTER_COLORS.preload,
         }));
         const stateKey = this._traceChunks
             .map((chunk) => `${chunk.key}:${chunk.band}`)
@@ -673,10 +747,167 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._records.delete(id);
     }
 
-    private _clearRecords() {
-        Array.from(this._records.keys()).forEach(id => this._removeRecord(id));
+    private _clearRecords(reason: "owner_disabled" | "topology_reset" | "dispose" | null = null) {
+        if (reason && this._records.size > 0) this._forcedReleaseRecords += this._records.size;
+        for (const id of this._records.keys()) this._removeRecord(id);
         this._records.clear();
         this._syncRuntime();
+    }
+
+    private _writeWorldLayerAggregate(target: MorphWorldLayerAggregateState) {
+        const worldField = this._worldLayerWorldField;
+        const environment = this._worldLayerEnvironment;
+        if (!worldField || !environment) {
+            target.enabled = false;
+            target.available = false;
+            target.unavailableReason = "Morph scatter runtime has not updated yet";
+            return;
+        }
+
+        const config = environment.scatter;
+        const enabled = this._worldLayerMorphEnabled
+            && environment.enabled === true
+            && config.enabled === true;
+        const chunkSize = Math.max(0.001, Number(worldField.chunkDebug.chunkSize) || 1);
+        const availableWindow = Math.max(1, Math.floor(Number(worldField.chunkDebug.windowSize) || 1));
+        const availableRadius = Math.floor(availableWindow * 0.5);
+        const nearRadius = Math.min(availableRadius, Math.max(0, Math.floor(config.near_chunks)));
+        const midRadius = Math.min(availableRadius, Math.max(nearRadius, Math.floor(config.mid_chunks)));
+        const preloadRadius = Math.min(
+            availableRadius,
+            Math.max(midRadius, Math.floor(config.mid_chunks + config.preload_chunks)),
+        );
+        const nearWindow = nearRadius * 2 + 1;
+        const midWindow = midRadius * 2 + 1;
+        const preloadWindow = preloadRadius * 2 + 1;
+        const plannedRecords = preloadWindow * preloadWindow;
+        const perChunkRequest = (config.rocks ? config.rock_per_chunk : 0)
+            + (config.scrub ? config.scrub_per_chunk : 0)
+            + (config.ground_cover ? config.cover_per_chunk : 0);
+
+        let retainedRecords = 0;
+        let preparedRecords = 0;
+        let frustumVisibleRecords = 0;
+        let submittedRecords = 0;
+        let enteringRecords = 0;
+        let retiringRecords = 0;
+        let acceptedInstances = 0;
+        let residentInstances = 0;
+        let submittedInstances = 0;
+        this._records.forEach(record => {
+            retainedRecords++;
+            preparedRecords++;
+            const submitted = record.group.visible && record.instances > 0;
+            if (submitted) {
+                frustumVisibleRecords++;
+                submittedRecords++;
+                submittedInstances += record.instances;
+            }
+            const phase = resolveMorphScatterPresencePhase(
+                record.fade,
+                record.targetFade,
+                record.retained,
+            );
+            if (phase === "entering") enteringRecords++;
+            else if (phase === "retiring") retiringRecords++;
+            else if (phase === "resident") residentInstances += record.instances;
+            acceptedInstances += record.instances;
+        });
+
+        target.enabled = enabled;
+        target.available = worldField.chunkConfig.enabled === true;
+        target.unavailableReason = target.available ? "" : "WorldField data is disabled";
+        target.topologyRevision = this._distributionKey || 0;
+        target.originX = worldField.origin.x;
+        target.originY = worldField.origin.y;
+        target.originZ = worldField.origin.z;
+        this.updateWorldMatrix(true, false);
+        this._worldLayerOriginWorld.setFromMatrixPosition(this.matrixWorld);
+        this._worldLayerFocusWorld
+            .set(
+                worldField.chunkDebug.centerChunkX * chunkSize,
+                worldField.origin.y,
+                worldField.chunkDebug.centerChunkZ * chunkSize,
+            )
+            .applyMatrix4(this.matrixWorld);
+        target.layoutToWorldOffsetX = this._worldLayerOriginWorld.x - worldField.origin.x;
+        target.layoutToWorldOffsetY = this._worldLayerOriginWorld.y - worldField.origin.y;
+        target.layoutToWorldOffsetZ = this._worldLayerOriginWorld.z - worldField.origin.z;
+        target.presenceAuthorityOwnerId = null;
+        target.metersPerWorldUnit = Math.max(0.001, environment.scale.meters_per_unit);
+        target.cellSizeX = chunkSize;
+        target.cellSizeY = chunkSize;
+        target.cellSizeZ = chunkSize;
+        target.focusSource = "custom";
+        target.focusWorldX = this._worldLayerFocusWorld.x;
+        target.focusWorldY = this._worldLayerFocusWorld.y;
+        target.focusWorldZ = this._worldLayerFocusWorld.z;
+        target.focusCellX = worldField.chunkDebug.centerChunkX;
+        target.focusCellY = 0;
+        target.focusCellZ = worldField.chunkDebug.centerChunkZ;
+        target.nearWindowXZ = nearWindow;
+        target.midWindowXZ = midWindow;
+        target.farWindowXZ = null;
+        target.preloadWindowXZ = preloadWindow;
+        target.plannedRecords = plannedRecords;
+        target.retainedRecords = retainedRecords;
+        target.preparedRecords = preparedRecords;
+        target.submittedRecords = submittedRecords;
+        target.frustumVisibleRecords = frustumVisibleRecords;
+        target.enteringRecords = enteringRecords;
+        target.retiringRecords = retiringRecords;
+        target.transitionRecords = enteringRecords + retiringRecords;
+        target.requestedInstances = enabled ? plannedRecords * perChunkRequest : 0;
+        // Scatter не хранит отклонённые density candidates: после production
+        // population pass доступно только точное принятое количество.
+        target.candidateInstances = acceptedInstances;
+        target.acceptedInstances = acceptedInstances;
+        target.residentInstances = residentInstances;
+        target.submittedInstances = submittedInstances;
+        target.forcedReleaseRecords = this._forcedReleaseRecords;
+        target.budget = null;
+    }
+
+    private _forEachWorldLayerRecord(
+        visit: (record: Readonly<MorphWorldLayerRecordState>) => void,
+    ) {
+        const worldField = this._worldLayerWorldField;
+        if (!worldField) return;
+        const state = this._worldLayerRecordState;
+        const verticalHalf = Math.max(0.001, Math.abs(worldField.amplitude) + 0.5);
+        this.updateWorldMatrix(true, false);
+        this._records.forEach(record => {
+            const submitted = record.group.visible && record.instances > 0;
+            state.key = record.id;
+            state.topologyRevision = record.revision;
+            state.cellX = record.chunkX;
+            state.cellY = 0;
+            state.cellZ = record.chunkZ;
+            this._worldLayerRecordCenter
+                .set(record.centerX, worldField.origin.y, record.centerZ)
+                .applyMatrix4(this.matrixWorld);
+            state.centerX = this._worldLayerRecordCenter.x;
+            state.centerY = this._worldLayerRecordCenter.y;
+            state.centerZ = this._worldLayerRecordCenter.z;
+            state.halfX = record.size * 0.5;
+            state.halfY = verticalHalf;
+            state.halfZ = record.size * 0.5;
+            state.tier = record.band;
+            state.phase = resolveMorphScatterPresencePhase(
+                record.fade,
+                record.targetFade,
+                record.retained,
+            );
+            state.presenceLinear = record.fade;
+            state.presenceRender = record.fade;
+            state.lodProgress = 1;
+            state.prepared = true;
+            state.frustumVisible = submitted;
+            state.submitted = submitted;
+            state.population = record.instances;
+            state.releaseReason = record.retained ? null : "outside_window";
+            visit(state);
+        });
     }
 
     private _disposeAssets() {

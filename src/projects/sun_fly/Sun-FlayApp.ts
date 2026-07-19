@@ -37,6 +37,8 @@ import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass/Grass';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
+import { WorldLayerSnapshotRegistry } from './Components/WorldField/WorldLayerSnapshotRegistry';
+import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLayerSnapshot';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
 import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
 import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
@@ -47,7 +49,10 @@ import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
-import { DebugGizmoHost } from '../../base/debug/DebugGizmoHost';
+import {
+	DebugGizmoHost,
+	type DebugGizmoOwnerProvider,
+} from '../../base/debug/DebugGizmoHost';
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
 import { addTweakpaneFolderLink, linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
@@ -210,6 +215,10 @@ export default class SunFlyApp extends BaseApp {
 	worldTransition: WorldTransitionSystem | null = null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
 	debugGizmoHost: DebugGizmoHost | null = null;
+	/** Единый read-only каталог production world layers для Chunks/DebugMap/WorldMap. */
+	readonly worldLayerSnapshots = new WorldLayerSnapshotRegistry();
+	private readonly _worldLayerProviderDisposers: Array<() => void> = [];
+	private readonly _debugGizmoProviderDisposers: Array<() => void> = [];
 	private _debugGizmoFrameCamera: THREE.Camera | null = null;
 
 
@@ -341,6 +350,18 @@ export default class SunFlyApp extends BaseApp {
 			}
 				throw ex;
 			}
+			// Единственная integration-точка production owners. Runtime владельцев
+			// остаётся автономным; registry/host получают только read-only providers.
+			this._registerWorldLayerProviders(this.morph_mesh?.worldLayerSnapshotProviders);
+			this._registerWorldLayerProviders(this.grass?.worldLayerSnapshotProviders);
+			this._registerDebugGizmoProvider(
+				this.hero?.getMotionDebugGizmoProvider(),
+				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
+			);
+			this._registerDebugGizmoProvider(
+				this.grass?.debugGizmoProvider,
+				(attached) => this.grass?.setDebugGizmoHostAttached(attached),
+			);
 			this.hero?.setCameraDevelopmentObserverCompositionHandler(
 				this._onHeroCameraDevelopmentComposition,
 			);
@@ -864,6 +885,31 @@ export default class SunFlyApp extends BaseApp {
 		this.mainGroup.add(this.transformControls.getHelper())
 	}
 
+	private _registerWorldLayerProviders(providers: readonly WorldLayerSnapshotProvider[] | null | undefined) {
+		if (!providers) return;
+		for (let i = 0; i < providers.length; i++) {
+			this._worldLayerProviderDisposers.push(this.worldLayerSnapshots.register(providers[i]));
+		}
+	}
+
+	private _registerDebugGizmoProvider(
+		provider: DebugGizmoOwnerProvider | null | undefined,
+		setAttached?: (attached: boolean) => void,
+	) {
+		const host = this.debugGizmoHost;
+		if (!host || !provider) return;
+		const ownerId = provider.setMeta.ownerId;
+		host.registerProvider(provider);
+		setAttached?.(true);
+		let active = true;
+		this._debugGizmoProviderDisposers.push(() => {
+			if (!active) return;
+			active = false;
+			setAttached?.(false);
+			this.debugGizmoHost?.unregisterProvider(ownerId);
+		});
+	}
+
 	override dispose() {
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
@@ -903,6 +949,9 @@ export default class SunFlyApp extends BaseApp {
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
+		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
+		this._worldLayerProviderDisposers.splice(0).forEach((dispose) => dispose());
+		this.worldLayerSnapshots.clear();
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.setBoostResourceGate(null);

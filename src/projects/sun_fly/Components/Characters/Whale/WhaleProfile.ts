@@ -15,6 +15,29 @@ export const WhaleProfile: CharacterProfile = {
                 scale: 0.08,
             },
         },
+        // Сид накладывается deep-merge поверх значений активного персонажа (птицы)
+        // только при первом создании namespace кита: здесь лежат лишь «китовые»
+        // отличия, остальной confHero наследуется. Правится дальше в Hero Lab.
+        confHero: {
+            air_capability: "POWERED_FLIGHT",
+            move: {
+                world_motion: "WORLD_SCROLL",
+                acc_time: 0.9,
+                dec_time: 1.4,
+            },
+            motion: {
+                cruise: {
+                    acc_time: 1.15,
+                    dec_time: 1.7,
+                    inertia_t: 1.35,
+                },
+            },
+            body: {
+                mass: 6.5,
+                contact_t: 0.3,
+                inertia_t: 1.25,
+            },
+        },
     },
     animations: {
         defaultRole: "fly_forward",

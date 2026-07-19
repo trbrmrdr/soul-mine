@@ -68,6 +68,10 @@ type TrailDebugState = {
     grass_react_h: number;
     height_overlap: number;
     stamp_force: number;
+    contact_age: number;
+    contact_close_k: number;
+    contact_close_duration: number;
+    contact_history_active: number;
     static_hold: number;
     front_len: number;
     front_dir_x: number;
@@ -407,6 +411,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _lastPulseFadeTime = 0.85;
     private _lastPulseSoftness = 0.1;
     private _lastCloseTime = 3.5;
+    private _lastContactElapsed = Number.NEGATIVE_INFINITY;
+    private _sharedDebugGizmoActive = false;
     private readonly _pulseSeeds: number[] = [];
     private readonly _extractionEvents = new GrassExtractionEventBuffer();
     private _extractionEventsEnabled = false;
@@ -427,6 +433,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         grass_react_h: 0,
         height_overlap: 0,
         stamp_force: 0,
+        contact_age: 0,
+        contact_close_k: 0,
+        contact_close_duration: 0,
+        contact_history_active: 0,
         static_hold: 0,
         front_len: 0,
         front_dir_x: 0,
@@ -612,6 +622,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._showHeightMeter = state.showHeightMeter === true;
     }
 
+    /** Отключает legacy sparse view, когда те же датумы принял общий scene host. */
+    setSharedDebugGizmoActive(active: boolean) {
+        this._sharedDebugGizmoActive = active === true;
+        if (this._sharedDebugGizmoActive) this._contactDebugView.hide();
+    }
+
     setPulseMetricsEnabled(enabled: boolean) {
         this._collectPulseMetrics = enabled === true;
         if (this._collectPulseMetrics) return;
@@ -635,6 +651,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._windowCenterChunkX = null;
         this._windowCenterChunkZ = null;
         this._lastContactDir.set(0, 1);
+        this._lastContactElapsed = Number.NEGATIVE_INFINITY;
         this._previewMesh.visible = false;
         this._previewGrid.visible = false;
         this._heightMeterRoot.visible = false;
@@ -669,6 +686,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
+        this.debugState.contact_age = 0;
+        this.debugState.contact_close_k = 0;
+        this.debugState.contact_close_duration = 0;
+        this.debugState.contact_history_active = 0;
     }
 
     dispose() {
@@ -856,6 +877,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 interactionConfig,
                 worldField,
             );
+            if (this.debugState.stamp_force > EPS) this._lastContactElapsed = elapsed;
 
             if (
                 interactionConfig.pulse.island.enabled === true
@@ -876,6 +898,19 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         } else {
             this._prevHeroField = null;
         }
+
+        const closeDuration = effectiveCloseDuration(interactionConfig.close);
+        const contactAge = Number.isFinite(this._lastContactElapsed)
+            ? Math.max(0, elapsed - this._lastContactElapsed)
+            : 0;
+        const historyActive = Number.isFinite(this._lastContactElapsed)
+            && (closeDuration <= EPS ? contactAge <= EPS : contactAge < closeDuration);
+        this.debugState.contact_age = contactAge;
+        this.debugState.contact_close_k = historyActive && closeDuration > EPS
+            ? clamp01(contactAge / closeDuration)
+            : historyActive ? 0 : 1;
+        this.debugState.contact_close_duration = closeDuration;
+        this.debugState.contact_history_active = historyActive ? 1 : 0;
 
         this._composeAtlas(elapsed, interactionConfig, atlasUpdateMode);
         const pulseLifetime = interactionConfig.pulse.enabled
@@ -1736,7 +1771,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     private _syncPreview(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
-        this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
+        if (this._sharedDebugGizmoActive) this._contactDebugView.hide();
+        else this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
             this._previewMesh.visible = false;

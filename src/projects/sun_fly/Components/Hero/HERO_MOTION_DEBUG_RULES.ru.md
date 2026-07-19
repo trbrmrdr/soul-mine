@@ -99,6 +99,22 @@
 - стек линеек billboard-ится к камере; сектора лежат горизонтально и смотрят по yaw позы;
 - при выключенном debug рендерер невидим и не обновляется; `dispose()` в `Hero.dispose`.
 
+### 3.1 Общий host и World Map actor
+
+`HeroMotionDebugGizmo.ts` является read-only projection текущего motion-state в
+`DebugGizmoHost`. `HeroMotion` хранит физические вектора без `vec_scale`; общий
+stage применяет display scale сам. Legacy `HeroMotionDebugRenderer` получает тот
+же физический список и применяет scale только в fallback-render path.
+
+- `Hero.getMotionDebugGizmoProvider()` возвращает стабильный provider для
+  централизованной регистрации приложения;
+- `Hero.setMotionDebugGizmoHostAttached(true)` запрещает двойной sparse-render,
+  но не меняет debug config или channel masks;
+- `Hero.getMapActorSnapshot()` возвращает переиспользуемый дешёвый proxy:
+  position/orientation/bounds, velocity, heading/control/camera directions;
+- Hero не является world-layer и не получает фиктивные chunk records;
+- карта не пишет transform обратно в snapshot и не подменяет HeroMotion input.
+
 ### Граница со Space Field debug
 
 - `HeroMotionDebugRenderer` показывает собственное управление, фазы и procedural pose героя.

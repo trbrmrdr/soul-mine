@@ -1061,6 +1061,18 @@ export class HeroMotion {
         return this._cameraMotionState;
     }
 
+    /** Стабильная read-only проекция направлений для World Map actor proxy. */
+    fillMapActorDirections(heading: Vector3, control: Vector3, camera: Vector3) {
+        heading.copy(this._locomotionForward);
+        if (this._usesDirectionalCamera3D()) {
+            control.copy(this._directionalSteeringForward);
+            camera.copy(this._directionalViewForward);
+        } else {
+            control.copy(this._locomotionForward);
+            camera.copy(this._locomotionControlFrame.viewForward);
+        }
+    }
+
     getAnimationState() {
         return this._animationState;
     }
@@ -1136,6 +1148,15 @@ export class HeroMotion {
 
     getMotionDebugVectors() {
         return this._debugVectorList.filter((item) => this._isMotionDebugVectorVisible(item));
+    }
+
+    /**
+     * Стабильный полный список физических motion-векторов для общего debug host.
+     * Канальную видимость применяет provider/stage; список и Vector3 не аллоцируются
+     * на кадр и не содержат display `vec_scale`.
+     */
+    getMotionDebugVectorList() {
+        return this._debugVectorList;
     }
 
     getMotionDebugVectorProgress() {
@@ -3529,52 +3550,50 @@ export class HeroMotion {
 
         // Debug-векторы читаются только при включённом Abilities / D.
         if (this.conf.debug.motion !== true) return;
-        const scale = Math.max(0, Number(options.base?.debugDraw?.vec_scale) || 1) * 0.35;
-
         this._debugVectors.inputTarget
             .copy(this._usesDirectionalCamera3D()
                 ? this._directionalDesiredVelocity
-                : this._desiredMoveVelocity)
-            .multiplyScalar(scale);
+                : this._desiredMoveVelocity);
         if (this._usesDirectionalCamera3D()) {
-            this._debugVectors.cameraView.copy(this._directionalViewForward).multiplyScalar(scale);
-            this._debugVectors.cameraSteering.copy(this._directionalSteeringForward).multiplyScalar(scale);
+            this._debugVectors.cameraView.copy(this._directionalViewForward);
+            this._debugVectors.cameraSteering.copy(this._directionalSteeringForward);
         } else {
             this._debugVectors.cameraView.set(0, 0, 0);
             this._debugVectors.cameraSteering.set(0, 0, 0);
         }
-        this._debugVectors.flow.copy(this._surfaceFlowVelocity).multiplyScalar(scale);
-        this._debugVectors.input.copy(this._moveVelocity).multiplyScalar(scale);
-        this._debugVectors.inertia.copy(this._inertiaVelocity).multiplyScalar(scale);
-        this._debugVectors.applied.copy(this._appliedMoveVelocity).multiplyScalar(scale);
-        this._debugVectors.effective.copy(this._effectiveMoveVelocity).multiplyScalar(scale);
-        this._debugVectors.headingForward.copy(this._locomotionForward).multiplyScalar(scale);
-        this._debugVectors.headingRight.copy(this._locomotionRight).multiplyScalar(scale);
+        this._debugVectors.flow.copy(this._surfaceFlowVelocity);
+        this._debugVectors.input.copy(this._moveVelocity);
+        this._debugVectors.inertia.copy(this._inertiaVelocity);
+        this._debugVectors.applied.copy(this._appliedMoveVelocity);
+        this._debugVectors.effective.copy(this._effectiveMoveVelocity);
+        this._debugVectors.headingForward.copy(this._locomotionForward);
+        this._debugVectors.headingRight.copy(this._locomotionRight);
 
-        this._debugVectors.start.copy(this._desiredMoveVelocity).multiplyScalar(scale);
-        this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(Math.max(this._lastJumpLiftV, this._lastAirLiftV) * scale);
-        this._debugVectors.jumpCamera.copy(this._surfaceAlign.worldUp).multiplyScalar(this._getAirLiftSignalVelocity() * scale);
-        this._debugVectors.glide.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastGlideAccel * scale);
-        this._debugVectors.gravity.copy(this._lastGravityVector).multiplyScalar(scale);
-        this._debugVectors.slope.copy(this._lastSlopeAccel).multiplyScalar(scale);
-        this._debugVectors.fieldFlow.copy(this._lastFieldFlowAccel).multiplyScalar(scale);
-        this._debugVectors.fieldNormal.copy(this._lastFieldNormalAccel).multiplyScalar(scale);
-        this._debugVectors.dive.copy(this._surfaceAlign.worldUp).multiplyScalar(-this._lastDiveAccel * scale);
-        this._debugVectors.drag.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastDragAccel * scale);
-        this._debugVectors.penetration.copy(this._lastPenetrationAccel).multiplyScalar(scale);
-        this._debugVectors.hold.copy(this._lastHoldAccel).multiplyScalar(scale);
-        this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);
-        this._debugVectors.stick.copy(this._lastStickAccel).multiplyScalar(scale);
-        this._debugVectors.contactN.copy(this._lastContactNormalAccel).multiplyScalar(scale);
-        this._debugVectors.contactT.copy(this._lastContactTangentAccel).multiplyScalar(scale);
-        this._debugVectors.env.copy(this._environmentVelocity).multiplyScalar(scale);
-        this._debugVectors.total.copy(this._totalVelocity).multiplyScalar(scale);
+        this._debugVectors.start.copy(this._desiredMoveVelocity);
+        this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(Math.max(this._lastJumpLiftV, this._lastAirLiftV));
+        this._debugVectors.jumpCamera.copy(this._surfaceAlign.worldUp).multiplyScalar(this._getAirLiftSignalVelocity());
+        this._debugVectors.glide.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastGlideAccel);
+        this._debugVectors.gravity.copy(this._lastGravityVector);
+        this._debugVectors.slope.copy(this._lastSlopeAccel);
+        this._debugVectors.fieldFlow.copy(this._lastFieldFlowAccel);
+        this._debugVectors.fieldNormal.copy(this._lastFieldNormalAccel);
+        this._debugVectors.dive.copy(this._surfaceAlign.worldUp).multiplyScalar(-this._lastDiveAccel);
+        this._debugVectors.drag.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastDragAccel);
+        this._debugVectors.penetration.copy(this._lastPenetrationAccel);
+        this._debugVectors.hold.copy(this._lastHoldAccel);
+        this._debugVectors.boundary.copy(this._lastBoundaryAccel);
+        this._debugVectors.stick.copy(this._lastStickAccel);
+        this._debugVectors.contactN.copy(this._lastContactNormalAccel);
+        this._debugVectors.contactT.copy(this._lastContactTangentAccel);
+        this._debugVectors.env.copy(this._environmentVelocity);
+        this._debugVectors.total.copy(this._totalVelocity);
 
         this._updateDebugGaugeState();
     }
 
     private _updateFieldDebugVectors() {
-        const scale = Math.max(0, Number(options.base?.debugDraw?.vec_scale) || 1) * 0.35;
+        const configuredScale = Number(options.base?.debugDraw?.vec_scale);
+        const scale = (Number.isFinite(configuredScale) ? Math.max(0, configuredScale) : 1) * 0.35;
         const vectors = this._fieldDebugVectors;
         vectors.gravity.copy(this._lastGravityVector).multiplyScalar(scale);
         vectors.flow.copy(this._surfaceFlowVelocity).multiplyScalar(scale);

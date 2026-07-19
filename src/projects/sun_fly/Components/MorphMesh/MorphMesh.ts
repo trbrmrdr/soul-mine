@@ -45,6 +45,7 @@ import {
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
     MORPH_MESH_ROOT_INFO,
+    MORPH_MESH_SCATTER_COLORS,
     MORPH_MESH_SURFACE_LAYOUT_INFO,
     MORPH_MESH_SURFACE_LAYOUT_MONITORS,
     MORPH_MESH_WORLD_FIELD_INFO,
@@ -103,6 +104,10 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import {
+    MorphWorldLayerAdapter,
+    type MorphWorldLayerAggregateState,
+} from "./MorphMeshWorldLayerAdapter";
 
 type MorphMeshHeroLike = unknown;
 export type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
@@ -163,6 +168,23 @@ export class MorphMesh extends THREE.Group {
     private _syncEnvironmentGui: (() => void) | null = null
     private _terrainTexturePreview: { refresh(): void; dispose(): void } | null = null
     private readonly _environmentScatter = new MorphMeshEnvironmentScatter()
+    private readonly _surfaceWorldLayerLayoutOrigin = new Vector3()
+    private readonly _surfaceWorldLayerFocusWorld = new Vector3()
+    private readonly _surfaceWorldLayerSnapshotProvider = new MorphWorldLayerAdapter({
+        ownerId: "morph_mesh",
+        layerId: "surface",
+        spatialType: "surface_shell",
+        runtimeKind: "carrier",
+        presenceMode: "none",
+        source: {
+            writeAggregate: target => this._writeSurfaceWorldLayerAggregate(target),
+        },
+    })
+    /** Read-only adapters for future centralized SunFly/Map wiring. */
+    readonly worldLayerSnapshotProviders = [
+        this._surfaceWorldLayerSnapshotProvider,
+        this._environmentScatter.worldLayerSnapshotProvider,
+    ] as const
     private _worldWind: WorldWind | null = null
     private readonly _worldWindSurfaceState: WorldWindResolvedState = {
         velocity: new Vector3(),
@@ -649,6 +671,89 @@ export class MorphMesh extends THREE.Group {
     get surfaceLayoutRuntime() {
         this._syncSurfaceLayoutRuntime();
         return this._surfaceLayoutRuntime;
+    }
+
+    private _writeSurfaceWorldLayerAggregate(target: MorphWorldLayerAggregateState) {
+        const worldField = this.worldField;
+        const chunkSize = this._getMainChunkSize();
+        const centerChunkX = worldField.chunkDebug.centerChunkX;
+        const centerChunkZ = worldField.chunkDebug.centerChunkZ;
+        const availableWindow = normalizeWorldDataWindowSize(worldField.chunkConfig.ch_size);
+        const farWindow = this.config.lod.enabled
+            ? Math.min(this.config.lod.far_window, availableWindow)
+            : this._getRenderWindowSize();
+        const nearWindow = this.config.lod.enabled
+            ? Math.min(this.config.lod.near_window, farWindow)
+            : this._getCenterWindowSize();
+        const midWindow = this.config.lod.enabled
+            ? Math.max(nearWindow, Math.min(this.config.lod.mid_window, farWindow))
+            : null;
+        worldField.layoutFieldToWorldPosition(
+            0,
+            0,
+            worldField.origin.y,
+            this._surfaceWorldLayerLayoutOrigin,
+        );
+        worldField.layoutFieldToWorldPosition(
+            centerChunkX * chunkSize,
+            centerChunkZ * chunkSize,
+            worldField.origin.y,
+            this._surfaceWorldLayerFocusWorld,
+        );
+
+        let visibleSectors = 0;
+        this._surfaceMeshes.forEach(mesh => {
+            if (mesh.visible) visibleSectors++;
+        });
+
+        target.enabled = this.config.enable === true;
+        target.available = worldField.chunkConfig.enabled === true;
+        target.unavailableReason = target.available ? "" : "WorldField data is disabled";
+        // Пустой carrier не изобретает topology identity; следующий rebuild
+        // опубликует уже существующий production state key.
+        target.topologyRevision = this._surfaceStateKey || 0;
+        target.originX = worldField.origin.x;
+        target.originY = worldField.origin.y;
+        target.originZ = worldField.origin.z;
+        // MorphMesh имеет собственный production offset (0.3 chunk), а
+        // layout transform добавляет WORLD_SCROLL. Оба остаются одной проекцией.
+        target.layoutToWorldOffsetX = this.position.x
+            + this._surfaceWorldLayerLayoutOrigin.x - worldField.origin.x;
+        target.layoutToWorldOffsetY = this.position.y
+            + this._surfaceWorldLayerLayoutOrigin.y - worldField.origin.y;
+        target.layoutToWorldOffsetZ = this.position.z
+            + this._surfaceWorldLayerLayoutOrigin.z - worldField.origin.z;
+        target.presenceAuthorityOwnerId = null;
+        target.metersPerWorldUnit = Math.max(0.001, this.config.environment.scale.meters_per_unit);
+        target.cellSizeX = chunkSize;
+        target.cellSizeY = chunkSize;
+        target.cellSizeZ = chunkSize;
+        target.focusSource = "custom";
+        target.focusWorldX = this.position.x + this._surfaceWorldLayerFocusWorld.x;
+        target.focusWorldY = this.position.y + this._surfaceWorldLayerFocusWorld.y;
+        target.focusWorldZ = this.position.z + this._surfaceWorldLayerFocusWorld.z;
+        target.focusCellX = centerChunkX;
+        target.focusCellY = 0;
+        target.focusCellZ = centerChunkZ;
+        target.nearWindowXZ = nearWindow;
+        target.midWindowXZ = midWindow;
+        target.farWindowXZ = farWindow;
+        target.preloadWindowXZ = null;
+        target.plannedRecords = farWindow * farWindow;
+        target.retainedRecords = this._surfaceMeshes.length;
+        target.preparedRecords = this._surfaceMeshes.length;
+        target.submittedRecords = visibleSectors;
+        target.frustumVisibleRecords = visibleSectors;
+        target.enteringRecords = 0;
+        target.retiringRecords = 0;
+        target.transitionRecords = 0;
+        target.requestedInstances = 0;
+        target.candidateInstances = 0;
+        target.acceptedInstances = 0;
+        target.residentInstances = 0;
+        target.submittedInstances = 0;
+        target.forcedReleaseRecords = 0;
+        target.budget = null;
     }
 
     private _isCenterSector(x: number, z: number, centerRadius: number) {
@@ -2300,9 +2405,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 model: scatter as unknown as Record<string, any>, key: "debug_enabled",
                 tooltip: "Surface object chunk traces; models may remain disabled",
                 legend: [
-                    { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: "#48ff7a", shape: "area" },
-                    { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: "#ffcf4a", shape: "area" },
-                    { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: "#9a72ff", shape: "area" },
+                    { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: MORPH_MESH_SCATTER_COLORS.near, shape: "area" },
+                    { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: MORPH_MESH_SCATTER_COLORS.mid, shape: "area" },
+                    { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: MORPH_MESH_SCATTER_COLORS.preload, shape: "area" },
                 ],
                 onChange: apply,
                 heightOffset: {
@@ -2757,7 +2862,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "D",
             tooltip: "Surface Object production records: Debug Maps",
             legend: [
-                { id: "surface_records", label: "Generated records", description: "Real retained object placements", color: "#48ff7a", shape: "point" },
+                { id: "surface_records", label: "Generated records", description: "Real retained object placements", color: MORPH_MESH_SCATTER_COLORS.near, shape: "point" },
             ],
             onChange: () => this._applyEnvironmentConfig(),
         });

@@ -32,10 +32,12 @@ import {
 import type { SurfaceVerticalLod } from "../WorldTransition/WorldTransitionTypes";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { TreeDensityField } from "./TreeDensityField";
+import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type { TreeAssetModel, TreeAssetTier } from "./TreeAssetRegistry";
 import { resolveTreeEffectiveAssetTier } from "./TreeSurfaceLodPolicy";
+import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
 import { WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
-import type { TreeFadeCurve, TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
+import type { TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
 
 export type TreeLodBand = "near" | "mid" | "far" | "preload";
 
@@ -120,13 +122,6 @@ function advanceFade(value: number, target: number, delta: number, duration: num
     return target > value ? Math.min(target, value + step) : Math.max(target, value - step);
 }
 
-function applyFadeCurve(value: number, curve: TreeFadeCurve) {
-    const t = Math.max(0, Math.min(1, value));
-    if (curve === "linear") return t;
-    if (curve === "smoothstep") return t * t * (3 - 2 * t);
-    return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
 /** Shared presentation policy for ground and IslandField tree adapters. */
 export function resolveTreeRuntimeScale(
     id: number,
@@ -181,7 +176,12 @@ function createEmptyDebugGeometry(name: string) {
     return geometry;
 }
 
-export class TreeChunkLodRenderer extends Group {
+export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource {
+    /** Planned cells текущего окна до density/budget; читается snapshot adapter-ом. */
+    plannedCellCount = 0;
+    /** Cumulative счётчик немедленных освобождений (owner Off / palette / topology / dispose). */
+    forcedReleaseRecords = 0;
+
     readonly runtime = {
         active_chunks: 0,
         near_chunks: 0,
@@ -284,6 +284,7 @@ export class TreeChunkLodRenderer extends Group {
         );
 
         const desired = this._collectDesiredChunks(worldField, config);
+        this.plannedCellCount = desired.size;
         this._syncPlannedChunkTrace(desired, worldField, config);
         if (!productionEnabled) {
             if (this._records.size > 0 || this._emptyRecordIds.size > 0) {
@@ -360,7 +361,18 @@ export class TreeChunkLodRenderer extends Group {
         });
     }
 
+    /** Read-only topology revision наземного слоя для WorldLayerSnapshot adapter. */
+    getTopologyRevision(): string {
+        return this._layoutKey;
+    }
+
+    /** Read-only обход retained records; consumers не мутируют record. */
+    forEachRetainedRecord(visitor: (record: TreeGroundRecordSource) => void) {
+        this._records.forEach(record => visitor(record));
+    }
+
     clearRecords(releasePool = false) {
+        this.plannedCellCount = 0;
         this._clearProductionRecords();
         if (releasePool) this._clearPool();
         this._chunkTrace.hide();
@@ -369,6 +381,11 @@ export class TreeChunkLodRenderer extends Group {
     }
 
     private _clearProductionRecords() {
+        // Немедленное снятие ещё видимой записи - forced release (owner Off,
+        // смена palette/topology, dispose); обычный выход из окна сюда не попадает.
+        this._records.forEach(record => {
+            if (record.fade > 0.0001) this.forcedReleaseRecords++;
+        });
         this._records.forEach(record => this._disposeRecord(record));
         this._records.clear();
         this._emptyRecordIds.clear();

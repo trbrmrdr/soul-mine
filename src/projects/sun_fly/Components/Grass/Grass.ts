@@ -26,6 +26,13 @@ import { IslandGrassRenderer } from "./IslandGrassRenderer";
 import type { IslandField } from "../IslandField/IslandField";
 import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./GrassInteractionField";
+import type { DebugGizmoOwnerProvider } from "../../../../base/debug/DebugGizmoHost";
+import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
+import { GrassDebugGizmoAdapter } from "./GrassDebugGizmoAdapter";
+import {
+	GrassGroundWorldLayerAdapter,
+	GrassIslandWorldLayerAdapter,
+} from "./GrassWorldLayerAdapters";
 import type { GrassExtractionEventBatch } from "./GrassExtractionEvents";
 import { GrassPulsePropagationField, type GrassPulseSpreadDebugSnapshot } from "./GrassPulsePropagationField";
 import type { GrassInteractionState } from "../Hero/Hero";
@@ -237,6 +244,8 @@ export default class Grass extends Group {
 	};
 
 	config: GrassConfigRoot = createGrassConfigDefaults();
+	readonly worldLayerSnapshotProviders: readonly WorldLayerSnapshotProvider[];
+	readonly debugGizmoProvider: DebugGizmoOwnerProvider;
 	private _guiFolder: FolderApi | null = null;
 	private _windGuiFolder: FolderApi | null = null;
 	private _interactionActorGuiFolder: FolderApi | null = null;
@@ -377,6 +386,15 @@ export default class Grass extends Group {
 		this._lodTransitionCurveTexture.name = "grass_lod_transition_curve";
 		this._syncLodTransitionCurveTexture();
 		this._interactionField = new GrassInteractionField(this);
+		this._debugGizmoAdapter = new GrassDebugGizmoAdapter(
+			this.config,
+			(active) => this._interactionField.setSharedDebugGizmoActive(active),
+		);
+		this.debugGizmoProvider = this._debugGizmoAdapter.provider;
+		this.worldLayerSnapshotProviders = [
+			this._groundWorldLayerAdapter,
+			this._islandWorldLayerAdapter,
+		];
 		this._pulsePropagationField = new GrassPulsePropagationField();
 		this.add(this._chunkTrace);
 	}
@@ -426,6 +444,9 @@ export default class Grass extends Group {
 	private _centerSpawnWidth = 100;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
+	private readonly _groundWorldLayerAdapter = new GrassGroundWorldLayerAdapter();
+	private readonly _islandWorldLayerAdapter = new GrassIslandWorldLayerAdapter();
+	private readonly _debugGizmoAdapter: GrassDebugGizmoAdapter;
 	private _extractionEventsEnabled = false;
 	private _extractionThreshold = 0.18;
 	private readonly _extractionBottomColor = new Color();
@@ -2418,6 +2439,7 @@ export default class Grass extends Group {
 				zoneBudget,
 			};
 		}
+		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
 
 		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
 			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
@@ -2443,12 +2465,13 @@ export default class Grass extends Group {
 			this.releaseHeavyResources();
 			this._chunkTrace.visible = traceEnabled;
 			this.visible = traceEnabled;
+			this._syncWorldLayerAdapters(morphMesh.worldField, islandField, zoneBudget, false, tileRendererActive);
+			this._debugGizmoAdapter.sync(morphMesh.worldField, null, this._interactionField.debugState);
 			return;
 		}
 		this.visible = true;
 		// N/M/F использует один и тот же tile-layout с оптимизацией камеры и без
 		// неё. Legacy-мегабуфер остаётся только для Center/Outer без Camera Tiles.
-		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
 		this._cameraTileMonitor.layout_state = this._renderLayoutEditing ? "pending" : "stable";
 		this._cameraTileMonitor.root_layout = tileRendererActive
 			? this.config.tree.camera_tiles.organic_roots_enabled ? "canonical field chunks" : "R2 fallback"
@@ -2655,6 +2678,44 @@ export default class Grass extends Group {
 
 		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
 		this._updateIslandGrass(islandField, camera, zoneBudget, heroInteraction);
+		this._syncWorldLayerAdapters(morphMesh.worldField, islandField, zoneBudget, true, tileRendererActive);
+		this._debugGizmoAdapter.sync(morphMesh.worldField, heroInteraction, this._interactionField.debugState);
+	}
+
+	/** Future scene wiring: общий host регистрирует provider и гасит legacy view. */
+	setDebugGizmoHostAttached(attached: boolean) {
+		this._debugGizmoAdapter.setHostAttached(attached);
+	}
+
+	private _syncWorldLayerAdapters(
+		worldField: WorldField,
+		islandField: IslandField | null,
+		zoneBudget: GrassZoneBudget,
+		enabled: boolean,
+		tileRendererActive: boolean,
+	) {
+		this._groundWorldLayerAdapter.sync({
+			enabled,
+			available: tileRendererActive,
+			worldField,
+			renderer: this._cameraTileRenderer,
+			chunkWorld: zoneBudget.chunkWorld,
+			windowTiles: zoneBudget.windowTiles,
+			nearTiles: zoneBudget.nearTiles,
+			midTiles: zoneBudget.midTiles,
+			focusFieldX: this._meshFieldCenter.x,
+			focusFieldZ: this._meshFieldCenter.y,
+			requestedInstances: zoneBudget.requestedInstances,
+			candidateInstances: zoneBudget.totalInstances,
+			maxInstances: GRASS_TOTAL_INSTANCE_MAX,
+		});
+		this._islandWorldLayerAdapter.sync({
+			enabled: enabled && this._islandSurfaceRuntimeConfig.enabled === true,
+			worldField,
+			islandField,
+			renderer: this._islandGrassRenderer,
+			maxInstances: this._islandSurfaceRuntimeConfig.max_instances,
+		});
 	}
 
 	private _updateWindUniforms(
@@ -2970,6 +3031,7 @@ export default class Grass extends Group {
 				nearInstances: zoneBudget.nearInstances,
 				midInstances: zoneBudget.midInstances,
 				farInstances: zoneBudget.farInstances,
+				maxInstances: GRASS_TOTAL_INSTANCE_MAX,
 				lodTransitionBlendWorld: zoneBudget.experimental
 					? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
 					: 0,

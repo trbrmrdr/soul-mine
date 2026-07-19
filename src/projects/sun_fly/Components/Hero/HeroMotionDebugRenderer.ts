@@ -71,6 +71,8 @@ export type HeroMotionDebugRendererFrame = {
     axes: HeroMotionDebugAxesState | null;
     camera: Camera;
     lineScale: number;
+    /** Legacy fallback display scale. Physical vectors remain untouched. */
+    vectorScale: number;
 };
 
 const GAUGE_HEIGHT = 0.3;
@@ -106,6 +108,7 @@ export class HeroMotionDebugRenderer extends Group {
     private readonly _cameraUp = new Vector3();
     private readonly _gaugeBottom = new Vector3();
     private readonly _sectorCenter = new Vector3();
+    private readonly _displayVector = new Vector3();
     private _thicknessScale = 1;
 
     constructor() {
@@ -182,9 +185,12 @@ export class HeroMotionDebugRenderer extends Group {
             }
             arrow.setColor(item.color);
             const progress = frame.vectorProgress?.[item.key] ?? 1;
+            // Motion vectors are physical values. Legacy AutoMotion vectors keep
+            // their historical display length and have no motion group.
+            this._displayVector.copy(item.vector).multiplyScalar(item.group ? frame.vectorScale : 1);
             arrow.set(
                 frame.origin,
-                item.vector,
+                this._displayVector,
                 Math.max(0.0012, item.radius) * frame.lineScale * this._thicknessScale,
                 progress,
             );

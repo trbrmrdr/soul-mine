@@ -33,6 +33,8 @@
   Центральные tabs `Morph / Grass / Objects / Trees / Wind / Islands` и двусторонняя навигация.
 - `src/projects/sun_fly/Components/WorldField/WorldLayerSnapshot.ts`
   Реализованный read-only runtime-срез владельца для Chunks, debug, карт и MapEditor.
+- `src/projects/sun_fly/Components/WorldField/WorldLayerSnapshotRegistry.ts`
+  Scene-level каталог providers по `ownerId + layerId`; второй runtime не создаёт.
 - `src/projects/sun_fly/Components/WorldField/ChunkPresenceLifecycle.ts`
   Реализованная обратимая линейная фаза retained record без curve/LOD/spawn.
 - `src/projects/sun_fly/Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`
@@ -240,8 +242,9 @@ Camera. Camera может запросить визуализацию удалё
 
 ### Реализованный общий adapter-контракт
 
-`WorldLayerSnapshot` и `ChunkPresenceLifecycle` уже реализованы как pure foundation,
-но сами production owners мигрируют отдельно. Snapshot не заменяет
+`WorldLayerSnapshot`, `WorldLayerSnapshotRegistry` и `ChunkPresenceLifecycle`
+реализованы как общий foundation. В `Sun-FlayApp` уже зарегистрированы Morph
+surface/scatter и Grass ground/island providers. Snapshot не заменяет
 `ChunkLayerControl`: первый публикует production evidence, второй остаётся GUI-проекцией.
 
 Один owner может публиковать несколько независимых `layerId`: Morph surface является

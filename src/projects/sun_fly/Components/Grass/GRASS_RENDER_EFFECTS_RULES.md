@@ -96,6 +96,16 @@ Group Info объясняет поток данных и стоимость. Н�
 - Метрики Pressure/Island собираются только при раскрытом локальном Info.
 - Выключенный Island Influence освобождает полноразмерную texture и рабочие arrays,
   оставляя только `1x1` fallback.
+- Sparse Contact Debug публикуется через стабильный `debugGizmoProvider`: point,
+  bounds, forward/motion vectors и height/speed/pressure/close gauges используют
+  только production runtime values. Dense tiles, roots и island records остаются
+  WorldLayer/Debug Map backend и не превращаются в пообъектные scene gizmos.
+- До подключения общего scene host legacy `GrassInteractionContactDebugView`
+  является fallback. После `setDebugGizmoHostAttached(true)` он обязан быть скрыт,
+  чтобы один datum не рисовался двумя renderer-ами. `D Off` не вызывает sampling
+  surface и не собирает snapshot.
+- `GRASS_DEBUG_COVERAGE` хранится рядом с Grass debug metadata и связывает поле,
+  production consumer и фактический backend (`gizmo / map / dense`).
 
 ## 6. Проверка
 

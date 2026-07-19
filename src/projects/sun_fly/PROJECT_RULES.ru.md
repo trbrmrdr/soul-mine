@@ -51,7 +51,7 @@
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
 - `Components/WorldTransition/WORLD_TRANSITION_RULES.ru.md` - opt-in owner режимов surface/transition/upper, вертикальный 3D LOD и bounded upper-world proof.
-- `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
+- `LAB_RUNTIME.md` - обязательный главный контракт и канонический prompt создания лабораторий: `BaseApp`, composition production-объектов, storage isolation, capability-варианты debug/chunks, zero/no-op границы и visible build version.
 - `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.

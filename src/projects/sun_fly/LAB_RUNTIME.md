@@ -9,6 +9,92 @@
 - Лаборатория может иметь свои seed/defaults, камеру, helpers, debug и кнопки копирования.
 - Лаборатория не должна менять production storage: всегда задавать отдельный `options.mainKey`.
 
+## Обязательный маршрут создания лаборатории
+
+Для любой новой лаборатории этот файл является главным контрактом и каноническим
+lab-prompt. До проектирования файлов и сцены обязательно прочитать:
+
+1. `LAB_RUNTIME.md` — состав лаборатории, `BaseApp`, lifecycle, storage, saves и targets;
+2. `CONFIG_META_RULES.md` — единственный config/apply/save owner, defaults, normalize и `GuiMeta`;
+3. `TWEAKPANE_INFO_RULES.md` — канонические Folder/Section, `ⓘ`, `D`, `↺`, monitors и связи UI-проекций.
+
+Затем прочитать профильные документы каждого указанного production-объекта. По
+возможностям объектов, а не по одному только названию задачи, условно подключить:
+
+- `src/base/debug/DEBUG_GIZMO_RULES.ru.md` и профильный debug-документ владельца,
+  если объект уже публикует world-debug, debug snapshot/map или задача требует
+  диагностического отображения;
+- `CHUNK_SYSTEM.md` и `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`,
+  если объект действительно chunk-aware, публикует world-layer snapshot, retained
+  records, spatial window, streaming или residency.
+
+Отсутствующая optional-возможность не заменяется лабораторной системой. Если общий
+integration API допускает отсутствие provider-а, объект остаётся незарегистрированным.
+Если API требует реализацию контракта, используется существующий общий typed
+empty/no-op provider: пустой snapshot, ноль records и ноль runtime cost. Такая
+заглушка не создаёт scene objects, config/storage, sampling, update/render loop,
+таймеры или отдельного runtime-owner. Локальные fake chunks, debug values и
+lab-specific mirror adapters запрещены.
+
+## Классификация объектов при композиции
+
+Перед реализацией каждый включаемый объект классифицируется и получает только свои
+реальные зависимости:
+
+- **Self-contained production object** — монтируется как сам объект с его штатными
+  config/defaults/normalize/GuiMeta; chunk window, streaming и residency не создаются;
+- **Actor / probe** — получает общий scene/camera/input context и при наличии actor
+  debug/map snapshot, но не получает фиктивные world chunks;
+- **Global или dense field** — использует свой production sampler/texture и
+  специализированный adapter, если он уже существует; клетки ради совместимости не
+  выдумываются;
+- **Chunk-aware world layer** — использует существующие owner config/apply/save,
+  `ChunkLayerControl`, snapshot/provider и debug/map adapters без второго runtime;
+- **Optional subsystem Off** — остаётся доступным через штатный disabled/availability
+  state или общий zero/no-op contract и не выполняет кадровую работу.
+
+Лаборатория не копирует production renderer, модель, config, labels, limits или
+callbacks. Она создаёт общую сцену и монтирует production-классы вместе с их owner
+builders. Допустим только тонкий lab-adapter для камеры, probe, света или передачи
+контекста, если production API этого требует; adapter не становится владельцем
+данных объекта.
+
+Tweakpane-блок объекта строится его каноническим owner-builder. Значения переносятся
+через `Base → Tools → Copy project JSON` или явный `Copy Object config`, а не через
+копирование второй реализации GUI/config. Все объекты лаборатории используют одну
+камеру, один renderer lifecycle, один `ProjectRuntimeTools` и согласованный порядок
+create/update/render/dispose.
+
+## Канонический lab-prompt
+
+Фраза пользователя «сделай лабораторию по lab-prompt из ...» означает следующий
+контракт без необходимости повторять его в задаче:
+
+```text
+Составь целостную лабораторию SunFly из перечисленных production-объектов.
+
+Главный контракт: src/projects/sun_fly/LAB_RUNTIME.md.
+Всегда примени CONFIG_META_RULES.md и TWEAKPANE_INFO_RULES.md. Лаборатория
+наследуется от BaseApp, имеет собственные mainKey/config/saves и использует
+production-классы, defaults, normalize, GuiMeta и owner-builders без копий.
+
+Для каждого объекта прочитай его профильные документы и сначала определи:
+реальные dependencies, self-contained/actor/global/chunk-aware тип, debug
+capabilities, chunk/world-layer capabilities, assets и lifecycle.
+
+Подключай Debug Gizmo/Map и chunk/world-layer contracts только когда объект
+реально поддерживает соответствующую возможность. При её отсутствии используй
+отсутствие provider-а или существующий общий zero/no-op contract с нулевой
+кадровой стоимостью; не создавай фиктивные данные, chunks, streaming, debug,
+mirror-config или отдельный runtime-owner.
+
+До реализации сообщи только реальные блокирующие ограничения: какой production
+API, owner, config, dependency или adapter отсутствует, какая система требуется
+и почему целостная композиция без неё невозможна. Не обходи ограничение копией
+production-класса или параллельной лабораторной системой. Если блокеров нет,
+составь лабораторию по контракту и дополнительным требованиям пользователя.
+```
+
 ## Storage
 
 - У каждой лаборатории должен быть свой namespace: `Sun-Flye-<LabName>`.
