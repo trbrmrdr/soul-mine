@@ -10,7 +10,11 @@ import {
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
 import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
-import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
+import {
+    clearNearFieldResponseState,
+    createNearFieldResponseState,
+    solveNearFieldResponse,
+} from "../../Physics/NearFieldResponse";
 import {
     clearArcadeFlowDebugState,
     computeArcadeSurfaceVerticalSpeed,
@@ -55,6 +59,8 @@ import {
     heroCanPoweredFlight,
     heroMotionRangeT,
     heroUsesArcadeFieldSolver,
+    heroUsesSpaceField,
+    heroUsesWorldPhysics,
     normalizeHeroMotionConfigInPlace,
     normalizeHeroPoseHeadingMode,
     readNumber as readHeroMotionNumber,
@@ -191,11 +197,22 @@ export class HeroMotion {
         viewForward: new Vector3(0, 0, 1),
         source: "hero_heading",
     };
+    private readonly _launchControlForward = new Vector3(0, 0, 1);
+    private readonly _launchControlRight = new Vector3(-1, 0, 0);
+    private readonly _launchHorizontalControlFrame = {
+        right: this._launchControlRight,
+        forward: this._launchControlForward,
+    };
+    private readonly _launchHeading = new Vector3(0, 0, 1);
+    private readonly _launchHeadingCandidate = new Vector3();
+    private readonly _launchHeadingSignal = new Vector3();
     private readonly _tmpRight = new Vector3();
     private readonly _tmpForward = new Vector3();
     private readonly _tmpVelocity = new Vector3();
     private readonly _tmpZero = new Vector3();
     private readonly _postFieldAppliedHorizontal = new Vector3();
+    private readonly _postFieldInertia = new Vector3();
+    private readonly _startupNeutralInput = new Vector3();
     private readonly _horizontalControlFrame = {
         right: this._tmpRight,
         forward: this._tmpForward,
@@ -531,11 +548,11 @@ export class HeroMotion {
     private _forwardTakeoffInputPrev = false;
     private _airMobilityConsumedSinceLanding = false;
     private _runtimeAirCapability: HeroAirCapability | null = null;
-    private _runtimeConfigSignature = "";
-    private _runtimeTransitionGuardFrames = 0;
-    private _runtimeTransitionArmed = false;
+    private _inputContactReady = false;
     private _locomotionState: HeroMotionLocomotionState = "idle";
     private _startTime = Infinity;
+    private _launchHeadingPending = false;
+    private _launchHeadingActive = false;
     private _cruiseT = 0;
     private _cruiseHasInput = false;
     private _glideWeight = 0;
@@ -668,11 +685,6 @@ export class HeroMotion {
         this.conf = this._createDefaultConfig();
         this._applyConfig(source);
         this.refresh(false);
-        // Guard frame-0 after startup/world/runtime transitions:
-        // no full movement state wipe should happen on first real update.
-        this._runtimeConfigSignature = this._computeRuntimeConfigSignature();
-        this._runtimeTransitionGuardFrames = 2;
-        this._runtimeAirCapability = this.conf.air_capability;
         this._saveConfig();
     }
 
@@ -751,7 +763,6 @@ export class HeroMotion {
 
     applyRuntimeConfig() {
         this._normalizeConfigInPlace();
-        this._syncRuntimeStateTransitions();
         this._syncAirCapabilityRuntime();
         this._emitControlModeChangeIfNeeded();
         this._emitPoseHeadingModeChangeIfNeeded();
@@ -786,7 +797,6 @@ export class HeroMotion {
         if (this.conf.move.world_motion === next) return;
         this.conf.move.world_motion = next;
         (this._worldModeFolder as any)?.refresh?.();
-        this._syncRuntimeStateTransitions();
         if (save) this._saveConfig();
     }
 
@@ -882,24 +892,7 @@ export class HeroMotion {
         return heroCanPoweredFlight(this.conf);
     }
 
-    private _computeRuntimeConfigSignature() {
-        return [
-            this.conf.air_capability,
-            this.conf.field.controller,
-            Boolean(this.conf.field.world_physics_enabled),
-            this.conf.motion.control.mode,
-            this.conf.motion.control.camera_3d_model,
-            this.conf.move.world_motion,
-            this._canPoweredFlight() ? "powered" : "unpowered",
-        ].join("|");
-    }
-
-    private _isRuntimeTransitionGuardActive() {
-        return this._runtimeTransitionGuardFrames > 0;
-    }
-
     private _canResetAirLiftStateNow() {
-        if (this._isRuntimeTransitionGuardActive()) return false;
         if (this._diveHeld) return false;
         if (
             this._airLiftActive
@@ -928,23 +921,13 @@ export class HeroMotion {
         return true;
     }
 
-    private _syncRuntimeStateTransitions() {
-        const nextSignature = this._computeRuntimeConfigSignature();
-        if (nextSignature === this._runtimeConfigSignature && this._runtimeConfigSignature !== "") return false;
-        if (this._runtimeConfigSignature !== "") {
-            this._runtimeTransitionGuardFrames = Math.max(this._runtimeTransitionGuardFrames, 2);
-        }
-        this._runtimeConfigSignature = nextSignature;
-        return true;
-    }
-
     private _syncAirCapabilityRuntime() {
         const next = this.conf.air_capability;
         const previous = this._runtimeAirCapability;
         if (previous === next) return;
 
         if (next !== "POWERED_FLIGHT") {
-            this._clearPoweredFlightCapabilityRuntime(!this._isRuntimeTransitionGuardActive());
+            this._clearPoweredFlightCapabilityRuntime();
         }
         if (next === "JUMP_ONLY") {
             this._glideWeight = 0;
@@ -957,50 +940,16 @@ export class HeroMotion {
         this._runtimeAirCapability = next;
     }
 
-    private _clearPoweredFlightCapabilityRuntime(aggressive = true) {
-        if (!aggressive && this._isRuntimeTransitionGuardActive()) {
-            this._airLiftSeedActive = false;
-            this._airLiftSeedGraceT = 0;
-            this._airLiftHeld = false;
-            this._airLiftKeepAliveT = 0;
-            this._airLiftElapsed = 0;
-            this._airLiftCurveK = 0;
-            this._airLiftVisualK = 0;
-            this._airLiftReleaseElapsed = Infinity;
-            this._airLiftReleaseFrom = 0;
-            this._airLiftCameraHoldV = 0;
-            this._airLiftBridgeV = 0;
-            this._diveHeld = false;
-            this._manualDiveHeld = false;
-            this._inputSource = "NONE";
-            this._diveHeldTime = 0;
-            this._divePhaseK = 0;
-            this._landingCommand = false;
-            this._landAssistActive = false;
-            this._reverseBrakeK = 0;
-            this._nextAirJumpAt = 0;
-            this._cameraControlViewY = 0;
-            this._cameraControlInputY = 0;
-            this._cameraControlInputZ = 0;
-            this._cameraControlTargetVertical = 0;
-            this._cameraControlFallGuardK = 0;
-            this._cameraPitchIntent = 0;
-            this._verticalIntent = 0;
-            this._resetDirectionalCamera3DRuntime();
-            this._animationVerticalFlightActive = false;
-            this._prevAnimationVerticalFlightActive = false;
-            return;
-        }
+    private _clearPoweredFlightCapabilityRuntime() {
         this._takeoffCruiseActive = false;
         this._startTime = Infinity;
+        this._clearLaunchHeading();
         if (this._locomotionState === "start") {
             this._locomotionState = this._moveVelocity.lengthSq() > 0.000001
                 ? "cruise"
                 : "idle";
         }
-        // На первом кадре после переключения runtime/физики не обнуляем лифт-прорывы:
-        // это убирает эффект "подвисания" jump/air-lift после рестарта мира.
-        this._clearAirLiftJump(!this._isRuntimeTransitionGuardActive());
+        this._clearAirLiftJump();
         this._diveHeld = false;
         this._manualDiveHeld = false;
         this._inputSource = "NONE";
@@ -1242,30 +1191,36 @@ export class HeroMotion {
         hasShift,
         inputPulse,
     }: HeroMotionPrepareArgs) {
-        const runtimeChanged = this._syncRuntimeStateTransitions();
-        this._runtimeTransitionArmed = runtimeChanged;
-        if (runtimeChanged) {
-            this._syncAirCapabilityRuntime();
-        }
+        // До первого surface/contact solve grounded ещё неизвестен. Не потребляем
+        // edge-команды в этом кадре: Keyboard хранит pulse id, поэтому на следующем
+        // кадре тот же Space корректно станет наземным Start, а не Air Lift.
+        const inputReady = this._inputContactReady;
+        const frameInputDir = inputReady
+            ? inputDir
+            : this._startupNeutralInput.set(0, 0, 0);
+        const frameHasShift = inputReady && hasShift;
         this._prepareDebugTravelFrame(delta, morphMesh);
-        this._manualDiveHeld = manualDiveHeld;
-        this._inputSource = inputSource;
-        const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
+        this._manualDiveHeld = inputReady && manualDiveHeld;
+        this._inputSource = inputReady ? inputSource : "NONE";
+        const reverseBrakeInput = this._isFlightReverseBrakeInput(frameInputDir, frameHasShift);
         // В POWERED_FLIGHT Ctrl/down работает без Shift как vertical descent intent.
         // Горизонтальная остановка POWERED_FLIGHT остаётся за Shift+назад.
-        this._landingCommand = this._canPoweredFlight() && inputDir.y < -0.001;
+        this._landingCommand = this._canPoweredFlight() && frameInputDir.y < -0.001;
         // Dive и Landing Assist — независимые функции: каждая гейтится своим enable.
         this._diveHeld = this._landingCommand && this.conf.fall.dive_enabled !== false;
         this._landAssistActive = this._landingCommand
             && this._canPoweredFlight()
+            && heroUsesSpaceField(this.conf)
             && this.conf.landing.assist_enabled !== false
             && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= this.conf.landing.height_range.max;
-        this._airLiftHeld = this._canPoweredFlight() && inputDir.y > 0.001;
-        this._handleJumpInput(inputPulse);
-        this._consumeBoostInput(inputPulse, reverseBrakeInput);
-        this._prepareMovementFrame(inputDir, hasShift);
-        this._animationInputDir.copy(inputDir);
-        this._animationHasShift = hasShift;
+        this._airLiftHeld = this._canPoweredFlight() && frameInputDir.y > 0.001;
+        if (inputReady) {
+            this._handleJumpInput(inputPulse);
+            this._consumeBoostInput(inputPulse, reverseBrakeInput);
+            this._prepareMovementFrame(frameInputDir, frameHasShift);
+        }
+        this._animationInputDir.copy(frameInputDir);
+        this._animationHasShift = frameHasShift;
         if (this._debugTravelFrameActive) {
             const localX = this._debugTravelVelocity.dot(controlFrame.right);
             const localZ = this._debugTravelVelocity.dot(controlFrame.forward);
@@ -1273,12 +1228,18 @@ export class HeroMotion {
             this._animationInputDir.set(localX / inputScale, 0, localZ / inputScale);
             this._animationHasShift = this._debugTravelVelocity.lengthSq() > 0.000001;
         }
-        this._updateCameraControlIntent(controlFrame, inputDir, hasShift, delta);
+        this._updateCameraControlIntent(controlFrame, frameInputDir, frameHasShift, delta);
         this._takeoffAnimTime = Math.max(0, this._takeoffAnimTime - Math.max(0, delta));
         this._airImpulseAnimTime = Math.max(0, this._airImpulseAnimTime - Math.max(0, delta));
         this._groundJumpVisualTime = Math.max(0, this._groundJumpVisualTime - Math.max(0, delta));
 
-        const substeps = this._planPhysicsSubsteps(morphMesh, controlFrame, inputDir, hasShift, delta);
+        const substeps = this._planPhysicsSubsteps(
+            morphMesh,
+            controlFrame,
+            frameInputDir,
+            frameHasShift,
+            delta,
+        );
         this._terrainApproachPlanPending = true;
         this._terrainApproachFrameDelta = substeps.simulatedDelta;
         morphMesh.beginPhysicsSamplingFrame(substeps.simulatedDelta);
@@ -1289,8 +1250,8 @@ export class HeroMotion {
                     heroPos,
                     morphMesh,
                     controlFrame,
-                    inputDir,
-                    hasShift,
+                    inputDir: frameInputDir,
+                    hasShift: frameHasShift,
                     delta: substeps.stepDelta,
                 });
             }
@@ -1300,8 +1261,7 @@ export class HeroMotion {
             morphMesh.endPhysicsSamplingFrame();
         }
 
-        this._runtimeTransitionGuardFrames = Math.max(0, this._runtimeTransitionGuardFrames - 1);
-        this._runtimeTransitionArmed = false;
+        this._inputContactReady = true;
     }
 
     finishFrame({ heroPos, delta }: HeroMotionFinishArgs): HeroMotionFrameState {
@@ -1311,8 +1271,9 @@ export class HeroMotion {
         const normal = fieldSample.normal;
         const surfaceHeight = intersection.y;
 
+        const fieldEnabled = heroUsesSpaceField(this.conf);
         this._surfaceAlign.updateTilt({
-            normal,
+            normal: fieldEnabled ? normal : this._surfaceAlign.worldUp,
             surfaceHeight,
             heroY: heroPos.y,
             delta,
@@ -1404,6 +1365,7 @@ export class HeroMotion {
     }
 
     private _resolveCurrentStepGrounded(fieldSample: FieldSample, delta: number) {
+        if (!heroUsesSpaceField(this.conf)) return false;
         if (!heroUsesArcadeFieldSolver(this.conf)) return this._isGrounded;
         if (
             fieldSample.boundary_kind === "solid_side"
@@ -1432,10 +1394,11 @@ export class HeroMotion {
         this._surfaceSamplingTimeScale = morphMesh.getPhysicsSamplingTimeScale(delta);
         const surfaceFlow = this._getSurfaceSamplingVelocity(morphMesh);
         const environment = this._sampleEnvironmentVelocity();
+        const fieldResponseK = heroUsesSpaceField(this.conf) ? 1 : 0;
         const currentRelativeSpeed = Math.hypot(
-            this._appliedMoveVelocity.x + surfaceFlow.x + environment.x,
-            this._verticalVelocity + environment.y,
-            this._appliedMoveVelocity.z + surfaceFlow.z + environment.z,
+            this._appliedMoveVelocity.x + (surfaceFlow.x + environment.x) * fieldResponseK,
+            this._verticalVelocity + environment.y * fieldResponseK,
+            this._appliedMoveVelocity.z + (surfaceFlow.z + environment.z) * fieldResponseK,
         );
         const activeBoostPeak = Number.isFinite(this._boostElapsed)
             ? Math.max(1, this.conf.boost.speed_mul)
@@ -1451,14 +1414,14 @@ export class HeroMotion {
             : Math.abs(this._verticalVelocity);
         const targetRelativeSpeed = this._debugTravelFrameActive
             ? Math.hypot(
-                this._debugTravelVelocity.x + surfaceFlow.x + environment.x,
-                targetVerticalSpeed + environment.y,
-                this._debugTravelVelocity.z + surfaceFlow.z + environment.z,
+                this._debugTravelVelocity.x + (surfaceFlow.x + environment.x) * fieldResponseK,
+                targetVerticalSpeed + environment.y * fieldResponseK,
+                this._debugTravelVelocity.z + (surfaceFlow.z + environment.z) * fieldResponseK,
             )
             : Math.hypot(
-                desired.x * targetScale + surfaceFlow.x + environment.x,
-                targetVerticalSpeed + environment.y,
-                desired.z * targetScale + surfaceFlow.z + environment.z,
+                desired.x * targetScale + (surfaceFlow.x + environment.x) * fieldResponseK,
+                targetVerticalSpeed + environment.y * fieldResponseK,
+                desired.z * targetScale + (surfaceFlow.z + environment.z) * fieldResponseK,
             );
         const relativeSpeed = Math.max(currentRelativeSpeed, targetRelativeSpeed);
         const chunkConfig = morphMesh.worldField.chunkConfig;
@@ -1478,6 +1441,11 @@ export class HeroMotion {
     }
 
     private _updateTerrainApproachPlan(heroPos: Vector3, morphMesh: MorphMesh) {
+        if (!heroUsesSpaceField(this.conf)) {
+            this._terrainApproachPlanner.reset();
+            this._terrainApproachEnergyError = 0;
+            return;
+        }
         const approach = this.conf.motion.glide.terrain_approach;
         const horizontalSpeed = Math.hypot(
             this._appliedMoveVelocity.x,
@@ -2056,6 +2024,9 @@ export class HeroMotion {
 
     private _startTakeoff(pressTime: number) {
         const poweredFlight = this._canPoweredFlight();
+        if (poweredFlight) {
+            this._armLaunchHeading();
+        }
         const horizontalSpeed = Math.hypot(this._appliedMoveVelocity.x, this._appliedMoveVelocity.z);
         const startsForwardCruise = poweredFlight
             && this.conf.motion.start.enabled !== false
@@ -2091,6 +2062,97 @@ export class HeroMotion {
         }
         this._lastJumpPressTime = pressTime;
         this._nextAirJumpAt = pressTime + this.conf.jump.air_repeat_t * 1000;
+    }
+
+    private _armLaunchHeading() {
+        this._launchHeadingActive = true;
+        this._launchHeadingPending = true;
+        this._launchHeading.copy(this._locomotionForward);
+        this._launchHeadingSignal.set(0, 0, 0);
+    }
+
+    private _clearLaunchHeading() {
+        this._launchHeadingActive = false;
+        this._launchHeadingPending = false;
+        this._launchHeadingSignal.set(0, 0, 0);
+    }
+
+    private _captureLaunchControlFrame(controlFrame: HeroMotionControlFrame) {
+        if (!this._launchHeadingActive || !this._launchHeadingPending) return false;
+
+        writeHorizontalControlAxes(
+            controlFrame.forward,
+            this._launchControlForward,
+            this._launchControlRight,
+        );
+        this._launchHeading.copy(this._launchControlForward);
+        this._launchHeadingPending = false;
+        return true;
+    }
+
+    private _prepareLaunchHeading(
+        controlFrame: HeroMotionControlFrame,
+        inputDir: Vector3,
+        hasShift: boolean,
+        reverseBrakeInput: boolean,
+    ) {
+        const capturedNow = this._captureLaunchControlFrame(controlFrame);
+        if (!this._launchHeadingActive || this._launchHeadingPending || reverseBrakeInput) return;
+        if (!capturedNow && !this._isStartActive()) return;
+
+        composeHorizontalControlIntent(
+            this._launchHeadingCandidate,
+            this._launchHorizontalControlFrame,
+            {
+                inputEnabled: hasShift,
+                forwardInput: inputDir.z,
+                sideInput: inputDir.x,
+                preserveForwardOnSideOnly: this.conf.motion.control.mode === "FREE_ORBIT"
+                    && this._moveVelocity.lengthSq() > 0.000001,
+                isMoving: this._moveVelocity.lengthSq() > 0.000001,
+            },
+        );
+        if (this._launchHeadingCandidate.lengthSq() <= 0.000001 && this._takeoffCruiseActive) {
+            this._launchHeadingCandidate.copy(this._launchControlForward);
+        }
+        if (this._launchHeadingCandidate.lengthSq() > 0.000001) {
+            this._launchHeading.copy(this._launchHeadingCandidate).normalize();
+        }
+    }
+
+    private _getLaunchMotionForward(controlFrame: HeroMotionControlFrame) {
+        return this._launchHeadingActive && !this._launchHeadingPending && this._isStartActive()
+            ? this._launchControlForward
+            : controlFrame.forward;
+    }
+
+    private _getLaunchHeadingSignal() {
+        const yawEnterSpeed = Math.max(0.01, this._getAnimationIdleSpeed() * 0.25);
+        const horizontalSpeed = Math.hypot(this._moveVelocity.x, this._moveVelocity.z);
+        return this._launchHeadingSignal
+            .copy(this._launchHeading)
+            .multiplyScalar(Math.max(yawEnterSpeed + 0.001, horizontalSpeed));
+    }
+
+    private _updateLaunchHeadingRuntime() {
+        if (!this._launchHeadingActive || this._launchHeadingPending || this._isStartActive()) return;
+
+        const horizontalSpeed = Math.hypot(this._moveVelocity.x, this._moveVelocity.z);
+        const yawEnterSpeed = Math.max(0.01, this._getAnimationIdleSpeed() * 0.25);
+        if (horizontalSpeed > yawEnterSpeed) {
+            const alignment = (
+                this._moveVelocity.x * this._launchHeading.x
+                + this._moveVelocity.z * this._launchHeading.z
+            ) / horizontalSpeed;
+            if (alignment >= Math.cos(0.2)) {
+                this._clearLaunchHeading();
+                return;
+            }
+        }
+
+        if (this._takeoffAnimTime <= 0.0001) {
+            this._clearLaunchHeading();
+        }
     }
 
     private _pushJumpImpulse(
@@ -2171,24 +2233,7 @@ export class HeroMotion {
         this._airLiftReleaseFrom = Math.max(this._airLiftReleaseFrom, this._airLiftVisualK);
     }
 
-    private _clearAirLiftJump(aggressive = true) {
-        if (!aggressive && this._isRuntimeTransitionGuardActive()) {
-            this._airLiftSeedActive = false;
-            this._airLiftSeedGraceT = 0;
-            this._airLiftActive = false;
-            this._airLiftHeld = false;
-            this._airLiftKeepAliveT = 0;
-            this._airLiftElapsed = 0;
-            this._airLiftReleaseElapsed = Infinity;
-            this._airLiftReleaseFrom = 0;
-            this._airLiftBridgeV = 0;
-            // Не обнуляем визуальные/физические пики и не трогаем накопленные
-            // jump-значения (это критично для frame0 после режима/мира-скипа).
-            this._airLiftCurveK = Math.max(this._airLiftCurveK, 0.001);
-            this._airLiftVisualK = Math.max(this._airLiftVisualK, 0.001);
-            this._airLiftCameraHoldV = Math.max(this._airLiftCameraHoldV, this._lastJumpLiftV);
-            return;
-        }
+    private _clearAirLiftJump() {
         this._airLiftSeedActive = false;
         this._airLiftSeedGraceT = 0;
         this._airLiftActive = false;
@@ -2205,30 +2250,13 @@ export class HeroMotion {
         this._lastAirLiftTotalV = 0;
     }
 
-    private _abortStartTakeoffForBrake() {
-        const hadStartSignal = this._isStartActive()
-            || this._takeoffAnimTime > 0.0001
-            || this._groundJumpVisualTime > 0.0001
-            || this._flightImpulses.some((impulse) => impulse.kind === "start");
-        if (!hadStartSignal) return;
+    private _abortStartCruiseForBrake() {
+        if (!this._isStartActive() && !this._takeoffCruiseActive) return;
 
-        for (let i = this._flightImpulses.length - 1; i >= 0; i--) {
-            if (this._flightImpulses[i].kind === "start") {
-                this._flightImpulses.splice(i, 1);
-            }
-        }
-
+        // Reverse brake owns only horizontal self-speed. It must not remove the
+        // vertical takeoff impulse or its animation signal from the same frame.
         this._startTime = Infinity;
         this._takeoffCruiseActive = false;
-        this._takeoffAnimTime = 0;
-        this._groundJumpVisualTime = 0;
-        this._animationVerticalFlightActive = false;
-
-        if (this._flightImpulses.length === 0) {
-            this._lastJumpLiftV = 0;
-            this._launchContactLocked = false;
-            this._launchSeparated = false;
-        }
     }
 
     private _updateVerticalMotion(
@@ -2287,7 +2315,7 @@ export class HeroMotion {
             this._lastGlideAccel = 0;
             this._jumpMotionK = 0;
             if (this._canResetAirLiftStateNow()) {
-                this._clearAirLiftJump(!this._isRuntimeTransitionGuardActive());
+                this._clearAirLiftJump();
             }
             this._lastPenetrationAccel.set(0, 0, 0);
             this._lastHoldAccel.set(0, 0, 0);
@@ -2495,7 +2523,12 @@ export class HeroMotion {
         // CameraTargetFrame: вертикальный интент до решателя поля — чтобы камера
         // отличала заблокированный поверхностью спуск от фактического.
         this._preContactVerticalVelocity = velocity.y;
-        if (heroUsesArcadeFieldSolver(this.conf)) {
+        if (!heroUsesSpaceField(this.conf)) {
+            clearNearFieldResponseState(this._contactState, fieldSample.phi);
+            clearArcadeFlowDebugState(this._arcadeFlowDebug);
+            this._arcadeRideActive = false;
+            this._arcadeRidePhi = this.conf.field.arcade.layer.target_phi;
+        } else if (heroUsesArcadeFieldSolver(this.conf)) {
             const participation = getHeroArcadeFlowParticipation(this.conf);
             this._updateArcadeRideLayer(fieldSample, delta, participation);
             solveArcadeFlowResponse(
@@ -2563,6 +2596,10 @@ export class HeroMotion {
         this._verticalVelocity = velocity.y;
 
         this._postFieldAppliedHorizontal.set(velocity.x, 0, velocity.z);
+        this._postFieldInertia
+            .copy(this._postFieldAppliedHorizontal)
+            .sub(this._moveVelocity)
+            .setY(0);
 
         // Применяем влияние поля только как коррекцию текущего вектора, а не как полный перезапуск.
         // Это убирает «дубляж» HeroMotion/FieldSolver и сохраняет накопленную инерцию
@@ -2570,32 +2607,30 @@ export class HeroMotion {
         const hardContact = this._contactState.emergency_correction
             || this._contactState.penetrating
             || this._contactState.correction_depth > 0.001;
-        const runtimeGuard = this._isRuntimeTransitionGuardActive();
         const contactBlendRaw = hardContact
             ? 1
             : this._contactState.contact_w + this._contactState.boundary_w + this._contactState.hold_acc.length() * 0.08;
         const contactBlend = Math.max(0, Math.min(1, contactBlendRaw));
-        const safeContactBlend = runtimeGuard
-            ? (contactBlend > 0.0001
-                ? Math.max(0.05, Math.min(0.55, contactBlend * 0.8))
-                : 0)
-            : contactBlend;
-        if (safeContactBlend > 0) {
+        if (contactBlend > 0) {
             this._appliedMoveVelocity.lerpVectors(
                 preContactApplied,
                 this._postFieldAppliedHorizontal,
-                safeContactBlend,
+                contactBlend,
             );
-            this._tmpRight.subVectors(this._appliedMoveVelocity, preContactApplied).setY(0);
             this._inertiaVelocity.lerpVectors(
                 preContactInertia,
-                this._tmpRight,
-                safeContactBlend,
+                this._postFieldInertia,
+                contactBlend,
             );
         }
 
         this._appliedMoveVelocity.set(this._appliedMoveVelocity.x, 0, this._appliedMoveVelocity.z);
-        this._effectiveMoveVelocity.copy(this._appliedMoveVelocity);
+        this._rebuildEffectiveVelocity(
+            this._appliedMoveVelocity,
+            this._effectiveMoveVelocity,
+            this._surfaceFlowVelocity,
+            this._environmentVelocity,
+        );
 
         this._lastPenetrationAccel.copy(this._contactState.penetration_acc);
         this._lastHoldAccel.copy(this._contactState.hold_acc);
@@ -2678,7 +2713,7 @@ export class HeroMotion {
             this._diveHeldTime = 0;
             this._startTime = Infinity;
             if (this._canResetAirLiftStateNow()) {
-                this._clearAirLiftJump(!this._isRuntimeTransitionGuardActive());
+                this._clearAirLiftJump();
             }
             return;
         }
@@ -2693,9 +2728,10 @@ export class HeroMotion {
         const hasSideInput = Math.abs(inputDir.x) > 0.001;
         const hasForwardInput = inputDir.z > 0.001;
         const hasBackwardInput = inputDir.z < -0.001;
-        return this._canPoweredFlight()
-            ? hasSideInput || hasForwardInput || hasBackwardInput
-            : hasSideInput || hasForwardInput || hasBackwardInput;
+        if (this._canPoweredFlight()) {
+            return hasSideInput || hasForwardInput;
+        }
+        return hasSideInput || hasForwardInput || hasBackwardInput;
     }
 
     private _calcDesiredMoveVelocity(controlFrame: HeroMotionControlFrame, inputDir: Vector3, hasShift: boolean) {
@@ -2703,25 +2739,33 @@ export class HeroMotion {
         this._directionalDesiredVelocity.set(0, 0, 0);
         this._directionalTargetSpeed = 0;
         this._directionalTargetVerticalVelocity = 0;
+        const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
+        this._prepareLaunchHeading(controlFrame, inputDir, hasShift, reverseBrakeInput);
+        // POWERED_FLIGHT does not fly tail-first. Backward is a brake command:
+        // the force stage receives an exact zero target and retains the last
+        // valid heading while self-speed decays through dec_time.
+        if (reverseBrakeInput) {
+            return this._desiredMoveVelocity;
+        }
         const targetSpeed = this._isStartActive()
             ? this._getStartTargetSpeed()
             : this._getCruiseSpeed() * this._getBoostK();
-        if (this._usesDirectionalCamera3D()) {
+        const directionalCamera3D = this._usesDirectionalCamera3D();
+        const motionForward = this._getLaunchMotionForward(controlFrame);
+        if (directionalCamera3D) {
             return this._calcDirectionalCamera3DDesiredVelocity(
                 controlFrame,
                 inputDir,
                 hasShift,
                 targetSpeed,
+                motionForward,
             );
         }
-        const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
         const hasManualHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
-        const forwardInput = this._canPoweredFlight()
-            ? Number(inputDir.z)
-            : inputDir.z;
+        const forwardInput = inputDir.z;
         const sideInput = inputDir.x;
         writeHorizontalControlAxes(
-            controlFrame.forward,
+            motionForward,
             this._horizontalControlFrame.forward,
             this._horizontalControlFrame.right,
         );
@@ -2756,13 +2800,14 @@ export class HeroMotion {
         inputDir: Vector3,
         hasShift: boolean,
         targetSpeed: number,
+        motionForward: Vector3 = controlFrame.forward,
     ) {
         const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
         const hasManualHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
         const forwardInput = Number(inputDir.z) || 0;
         const sideInput = Number(inputDir.x) || 0;
         writeHorizontalControlAxes(
-            controlFrame.forward,
+            motionForward,
             this._horizontalControlFrame.forward,
             this._horizontalControlFrame.right,
         );
@@ -2806,9 +2851,12 @@ export class HeroMotion {
         hasShift: boolean,
         delta: number
     ) {
+        const reverseBrakeInput = this._isFlightReverseBrakeInput(inputDir, hasShift);
         const hasHorizontalInput = this._hasHorizontalMoveInput(inputDir, hasShift);
+        const hasHorizontalCommand = hasHorizontalInput || reverseBrakeInput;
         const startActive = this._isStartActive();
-        this._updateCruiseRuntime(delta, !startActive && (hasHorizontalInput || this._takeoffCruiseActive));
+        const hasPropulsiveInput = hasHorizontalInput && !reverseBrakeInput;
+        this._updateCruiseRuntime(delta, !startActive && (hasPropulsiveInput || this._takeoffCruiseActive));
         const desired = this._calcDesiredMoveVelocity(controlFrame, inputDir, hasShift);
         const surfaceFlow = this._getSurfaceFlowVelocity(morphMesh);
         const environment = this._sampleEnvironmentVelocity();
@@ -2827,8 +2875,12 @@ export class HeroMotion {
                 agilityMul: 1,
             };
         }
-        // hasCommand учитывает и торможение назад (нулевой desired при нажатом S/назад).
-        this._horizontalMotionContext.hasCommand = Math.abs(inputDir.x) > 0.001 || Math.abs(inputDir.z) > 0.001;
+        // Start/Takeoff сам генерирует forward intent и является такой же
+        // командой, как Shift+input. Иначе в vacuum режиме он ошибочно
+        // классифицируется как свободный coast и не разгоняется к cruise.
+        this._horizontalMotionContext.hasCommand = hasHorizontalCommand
+            || startActive
+            || this._takeoffCruiseActive;
         this._horizontalMotionContext.grounded = this._isGrounded;
         updateHorizontalMotionState(
             this.conf,
@@ -2842,8 +2894,12 @@ export class HeroMotion {
         );
         if (this._debugTravelFrameActive) {
             this._appliedMoveVelocity.copy(this._debugTravelVelocity);
-            this._rebuildEffectiveVelocity(this._debugTravelVelocity, this._effectiveMoveVelocity, surfaceFlow, environment);
-            this._composeRuntimeMovement(morphMesh);
+            this._rebuildEffectiveVelocity(
+                this._debugTravelVelocity,
+                this._effectiveMoveVelocity,
+                surfaceFlow,
+                environment,
+            );
         }
         this._updateLocomotionHeading();
         this._updateLocomotionRuntime(
@@ -2852,6 +2908,7 @@ export class HeroMotion {
                 ? this._debugTravelVelocity.lengthSq() > 0.000001
                 : desired.lengthSq() > 0.000001,
         );
+        this._updateLaunchHeadingRuntime();
         return this._moveVelocity;
     }
 
@@ -2861,15 +2918,12 @@ export class HeroMotion {
         surfaceFlow: Vector3,
         environment: Vector3,
     ) {
+        // Effective velocity is an observation contract. Carrier/environment
+        // belong here only while Space Field participates, never in self/applied.
         target.copy(source);
-        if (this._shouldIncludeExternalMotion()) {
+        if (heroUsesSpaceField(this.conf)) {
             target.add(surfaceFlow).add(environment);
         }
-    }
-
-    private _shouldIncludeExternalMotion() {
-        return this.conf.field.controller !== "ARCADE_FLOW"
-            && this.conf.field.controller !== "COLLIDER_ONLY";
     }
 
     private _prepareDebugTravelFrame(delta: number, morphMesh: MorphMesh) {
@@ -2910,7 +2964,7 @@ export class HeroMotion {
         const forwardTakeoffPressed = forwardTakeoffInput && !this._forwardTakeoffInputPrev;
         this._forwardTakeoffInputPrev = forwardTakeoffInput;
         if (reverseBrakeInput) {
-            this._abortStartTakeoffForBrake();
+            this._abortStartCruiseForBrake();
             this._takeoffCruiseActive = false;
         }
         if (
@@ -2918,6 +2972,7 @@ export class HeroMotion {
             && this._canStartTakeoffFromForward()
         ) {
             this._startTakeoff(Date.now());
+            return;
         }
     }
 
@@ -3158,34 +3213,15 @@ export class HeroMotion {
     }
 
     private _composeRuntimeMovement(morphMesh: MorphMesh) {
-        const runtimeTransition = this._isRuntimeTransitionGuardActive();
-        const includeExternal = this._shouldIncludeExternalMotion();
-        const baseSelf = this._tmpRight
-            .set(this._appliedMoveVelocity.x, 0, this._appliedMoveVelocity.z);
-        const selfToSelfBlend = runtimeTransition ? 0.35 : 1;
-
-        if (!includeExternal) {
-            this._effectiveMoveVelocity.copy(baseSelf);
-            this._appliedMoveVelocity.lerpVectors(this._appliedMoveVelocity, baseSelf, selfToSelfBlend);
-            return;
-        }
-
+        this._appliedMoveVelocity.y = 0;
         const surfaceFlow = this._getSurfaceFlowVelocity(morphMesh);
         const environment = this._sampleEnvironmentVelocity();
-        const nextApplied = this._tmpForward
-            .set(
-                baseSelf.x + surfaceFlow.x + environment.x,
-                0,
-                baseSelf.z + surfaceFlow.z + environment.z,
-            );
-
-        this._effectiveMoveVelocity
-            .set(
-                baseSelf.x + surfaceFlow.x + environment.x,
-                0,
-                baseSelf.z + surfaceFlow.z + environment.z,
-            );
-        this._appliedMoveVelocity.lerpVectors(this._appliedMoveVelocity, nextApplied, selfToSelfBlend);
+        this._rebuildEffectiveVelocity(
+            this._appliedMoveVelocity,
+            this._effectiveMoveVelocity,
+            surfaceFlow,
+            environment,
+        );
     }
 
     private _updateArcadeRideLayer(
@@ -3268,14 +3304,26 @@ export class HeroMotion {
     }
 
     private _getSurfaceFieldProfile() {
-        const gravity = this.conf.field.world_physics_enabled === false
-            ? 0
-            : Math.max(0, this.conf.field.gravity);
+        const fieldEnabled = heroUsesSpaceField(this.conf);
+        const gravity = heroUsesWorldPhysics(this.conf)
+            ? Math.max(0, this.conf.field.gravity)
+            : 0;
         this._surfaceFieldProfile.gravity_v.set(0, -gravity, 0);
         this._surfaceFieldProfile.field_h = this.conf.field.field_h;
         this._surfaceFieldProfile.field_curve_mode = this.conf.field.field_curve_mode;
         this._surfaceFieldProfile.field_curve = this.conf.field.field_curve;
         this._surfaceFieldProfile.near_h = this.conf.field.field_h;
+        if (!fieldEnabled) {
+            this._surfaceFieldProfile.hold_k = 0;
+            this._surfaceFieldProfile.hold_target_phi = 0;
+            this._surfaceFieldProfile.flow_k = 0;
+            this._surfaceFieldProfile.block_k = 0;
+            this._surfaceFieldProfile.soft_depth = 0;
+            this._surfaceFieldProfile.stick_k = 0;
+            this._surfaceFieldProfile.drag_k = 0;
+            this._surfaceFieldProfile.friction_k = 0;
+            return this._surfaceFieldProfile;
+        }
         if (heroUsesArcadeFieldSolver(this.conf)) {
             const capturedFlow = getHeroArcadeFlowParticipation(this.conf) === "CAPTURED_FLOW";
             this._surfaceFieldProfile.hold_k = capturedFlow && this.conf.field.arcade.layer.capture_layer
@@ -3323,12 +3371,17 @@ export class HeroMotion {
     private _updateProceduralPose(delta: number) {
         const poseMoveVelocity = this._getProceduralPoseMoveVelocity();
         const motionSyncedHeading = this.conf.animation.horizontal_pose.heading_mode === "MOTION_SYNC";
+        const launchHeadingVelocity = this._launchHeadingActive && !this._launchHeadingPending
+            ? this._getLaunchHeadingSignal()
+            : null;
         const verticalPoseSignal = this._getResolvedVerticalMotionSignal();
         const frame = this._proceduralPose.update({
             conf: this.conf,
             delta,
             effectiveMoveVelocity: poseMoveVelocity,
-            headingVelocity: motionSyncedHeading ? this._moveVelocity : undefined,
+            headingVelocity: motionSyncedHeading
+                ? launchHeadingVelocity ?? this._moveVelocity
+                : undefined,
             turnIntentVelocity: motionSyncedHeading ? poseMoveVelocity : undefined,
             inputDir: this._animationInputDir,
             idleSpeed: this._getAnimationIdleSpeed(),
@@ -3378,6 +3431,11 @@ export class HeroMotion {
     // brake/landing/near-ground источник удерживает последнее направление, чтобы
     // residual self/field не доворачивали птицу на финале посадки.
     private _resolvePoseVelocitySource() {
+        if (this._launchHeadingActive && !this._launchHeadingPending) {
+            this._poseVelocitySrc = "desired";
+            return this._getLaunchHeadingSignal();
+        }
+
         if (this._desiredMoveVelocity.lengthSq() > 0.000001) {
             this._poseVelocitySrc = "desired";
             return this._desiredMoveVelocity;
@@ -3704,7 +3762,8 @@ export class HeroMotion {
         const animationSpeed = horizontalSpeed;
         const idleSpeed = this._getAnimationIdleSpeed();
         const landHeight = this._getAnimationLandHeight();
-        const withinLandingHeight = heightAboveSurface <= landHeight;
+        const withinLandingHeight = heroUsesSpaceField(this.conf)
+            && heightAboveSurface <= landHeight;
         const verticalSignal = this._getResolvedVerticalMotionSignal();
         const reverseBrakeInput = this._isFlightReverseBrakeInput(this._animationInputDir, this._animationHasShift);
         const hasManualMoveInput = this._hasHorizontalMoveInput(this._animationInputDir, this._animationHasShift);
@@ -3936,11 +3995,12 @@ export class HeroMotion {
         self.copy(this._cameraMotionSelfPrepared);
         this._prepareCameraReactionSignal(this._cameraMotionWorldPrepared, this._cameraMotionWorld, this._getCameraWorldSignalLimit());
         world.copy(this._cameraMotionWorldPrepared);
+        const fieldEnabled = heroUsesSpaceField(this.conf);
         this._cameraMotionState.jumpRawVelocity = Math.max(0, this._lastJumpLiftV);
         this._cameraMotionState.airLiftSignalVelocity = Math.max(0, this._getAirLiftSignalVelocity());
         // Полевые факты для камеры: сейчас источник — ArcadeFlow, при переходе
         // на Space Field заполняются те же поля из нового поля.
-        if (this.conf.field.controller === "ARCADE_FLOW") {
+        if (fieldEnabled && this.conf.field.controller === "ARCADE_FLOW") {
             this._cameraMotionState.externalMotionK = Math.min(1, Math.max(0, this._arcadeFlowDebug.flow_w));
             // Вертикаль поля = slope-follow + желаемый layer-подхват: обе —
             // target-скорости поля; при overshoot в ride-канале менять на max().
@@ -3956,10 +4016,16 @@ export class HeroMotion {
             this._cameraMotionState.externalLiftAcceleration = 0;
         }
         this._cameraMotionState.grounded = this._isGrounded;
-        this._cameraMotionState.fieldNormal.copy(this._surfaceFieldSample.normal);
-        this._cameraMotionState.externalVelocity
-            .copy(this._surfaceFlowVelocity)
-            .add(this._environmentVelocity);
+        this._cameraMotionState.fieldNormal.copy(
+            fieldEnabled ? this._surfaceFieldSample.normal : this._surfaceAlign.worldUp,
+        );
+        if (fieldEnabled) {
+            this._cameraMotionState.externalVelocity
+                .copy(this._surfaceFlowVelocity)
+                .add(this._environmentVelocity);
+        } else {
+            this._cameraMotionState.externalVelocity.set(0, 0, 0);
+        }
         this._cameraMotionState.poseYaw = this.modelPose.yaw;
         this._cameraMotionState.jumpK = this._jumpPhaseK;
         this._cameraMotionState.doubleJumpK = this._doubleJumpPhaseK;
@@ -3986,6 +4052,7 @@ export class HeroMotion {
     // интерполировать. Флаг живёт один кадр — до ближайшего экспорта контракта.
     markTeleported() {
         this._teleportPending = true;
+        this._inputContactReady = false;
     }
 
     resetAfterTeleport() {
@@ -4024,6 +4091,7 @@ export class HeroMotion {
         this._forwardTakeoffInputPrev = false;
         this._launchContactLocked = false;
         this._launchSeparated = false;
+        this._clearLaunchHeading();
         this._takeoffCruiseActive = false;
         this._startTime = Infinity;
         this._cruiseT = 0;
@@ -4111,9 +4179,9 @@ export class HeroMotion {
 
     private _getCameraWorldSignalLimit() {
         const base = this._getCameraSelfSignalLimit();
-        const gravityLimit = this.conf.field.world_physics_enabled === false
-            ? 0.25
-            : Math.max(0.25, this.conf.field.gravity * 0.35);
+        const gravityLimit = heroUsesWorldPhysics(this.conf)
+            ? Math.max(0.25, this.conf.field.gravity * 0.35)
+            : 0.25;
         return Math.max(base * 1.15, gravityLimit);
     }
 

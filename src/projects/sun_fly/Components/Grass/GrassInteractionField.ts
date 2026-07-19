@@ -45,7 +45,10 @@ type TrailChunkState = {
     size: number;
     resolution: number;
     px: number;
+    // Bend keeps direction/peak/time. Contact stores only peak/time so the
+    // predictive front can pre-bend grass without firing color effects.
     data: Float32Array;
+    contactData: Float32Array;
     lastTouchedTime: number;
 };
 
@@ -280,11 +283,11 @@ const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
 const encodeVecX = (value: number) => value * 0.5 + 0.5;
 const encodeVecY = (value: number) => value * 0.5 + 0.5;
 
-// Канал B атласа хранит уже вычисленную силу peak * fade(age): аппаратная
-// билинейная фильтрация тогда непрерывна и в кадр смерти текселя, а GPU не
-// пересчитывает fade. Канал A читается только по центру текселя (pulse,
-// preview stored/age), поэтому peak и age упакованы в одно число: целая
-// часть — peak с шагом 1/255, дробная — age / INTERACTION_AGE_SCALE.
+// Канал B атласа хранит уже вычисленную силу изгиба peak * fade(age):
+// аппаратная билинейная фильтрация тогда непрерывна и в кадр смерти текселя.
+// Канал A хранит только фактический контакт без predictive front и читается
+// по центру texel (pulse/debug): целая часть — peak с шагом 1/255, дробная —
+// age / INTERACTION_AGE_SCALE.
 // Константа масштаба продублирована в grass vertex.glsl и iteraction_prev_frag.glsl.
 const INTERACTION_AGE_SCALE = 256.0;
 const packPeakAge = (peak: number, age: number) =>
@@ -562,7 +565,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         if (x < 0 || x >= this._textureResolution || z < 0 || z >= this._textureResolution) return 0;
 
         const offset = (z * this._textureResolution + x) * 4;
-        // Контракт атласа: B — уже вычисленная сила, A — упаковка peak/age.
+        // Контракт атласа: B — изгиб, A — peak/age фактического контакта.
         const strength = clamp01(this._trailTextureData[offset + 2]);
         const packed = Math.max(0, this._trailTextureData[offset + 3]);
         const peak = clamp01(Math.floor(packed) / 255);
@@ -1142,6 +1145,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             resolution: this._chunkResolution,
             px: this._chunkSize / this._chunkResolution,
             data: new Float32Array(this._chunkResolution * this._chunkResolution * 4),
+            contactData: new Float32Array(this._chunkResolution * this._chunkResolution * 2),
             lastTouchedTime: 0,
         };
 
@@ -1188,17 +1192,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
                 const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, frontLength, contactRuntime, interactionConfig);
-                const stamp = clamp01(sample.strength * heightFactor * contactRuntime.pressure);
-                if (stamp <= EPS) continue;
-                this.debugState.stamp_force = Math.max(this.debugState.stamp_force, stamp);
+                const bendStamp = clamp01(sample.strength * heightFactor * contactRuntime.pressure);
+                if (bendStamp <= EPS) continue;
+                const contactStamp = clamp01(sample.contactStrength * heightFactor * contactRuntime.pressure);
+                this.debugState.stamp_force = Math.max(this.debugState.stamp_force, contactStamp);
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
                 this._applyStampToPixel(
                     chunk.data,
                     dataIndex,
-                    fieldX,
-                    fieldZ,
-                    chunk.px * chunk.px,
-                    stamp,
+                    bendStamp,
                     sample.dirX,
                     sample.dirY,
                     isStaticHold,
@@ -1206,6 +1208,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     elapsed,
                     interactionConfig,
                 );
+                if (contactStamp > EPS) {
+                    const contactIndex = (iz * chunk.resolution + ix) * 2;
+                    this._applyContactStampToPixel(
+                        chunk.contactData,
+                        contactIndex,
+                        fieldX,
+                        fieldZ,
+                        chunk.px * chunk.px,
+                        contactStamp,
+                        delta,
+                        elapsed,
+                        interactionConfig,
+                    );
+                }
                 touched = true;
             }
         }
@@ -1246,12 +1262,17 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const radial = Math.hypot(pointDx, pointDz);
             const mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
             if (mask <= EPS) {
-                return { dirX: 0, dirY: 0, strength: 0 };
+                return { dirX: 0, dirY: 0, strength: 0, contactStrength: 0 };
             }
             const staticLen = Math.hypot(staticDirX, staticDirY);
             const dirX = staticLen > EPS ? -staticDirX / staticLen : 0.0;
             const dirY = staticLen > EPS ? -staticDirY / staticLen : -1.0;
-            return { dirX, dirY, strength: Math.max(0, mask) };
+            return {
+                dirX,
+                dirY,
+                strength: Math.max(0, mask),
+                contactStrength: Math.max(0, mask),
+            };
         }
 
         const rightX = segY;
@@ -1269,7 +1290,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const localY = this._tmpLocal.x * rightX + this._tmpLocal.y * rightY;
         const radial = this._tmpLocal.length();
 
-        let mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+        const contactMask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+        let mask = contactMask;
         if (frontLength > EPS) {
             const aheadDist = along - segLen;
             if (aheadDist > 0.0) {
@@ -1282,7 +1304,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             }
         }
         if (mask <= EPS) {
-            return { dirX: 0, dirY: 0, strength: 0 };
+            return { dirX: 0, dirY: 0, strength: 0, contactStrength: 0 };
         }
 
         const lateralDirX = localY >= 0.0 ? rightX : -rightX;
@@ -1327,15 +1349,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             dirX: dirLen > EPS ? dirX / dirLen : classicDirX,
             dirY: dirLen > EPS ? dirY / dirLen : classicDirY,
             strength: Math.max(0, mask),
+            contactStrength: Math.max(0, contactMask),
         };
     }
 
     private _applyStampToPixel(
         data: Float32Array,
         index: number,
-        fieldX: number,
-        fieldZ: number,
-        cellArea: number,
         stamp: number,
         stampDirX: number,
         stampDirY: number,
@@ -1361,16 +1381,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const additiveTarget = clamp01(holdTarget + stamp * revisitBlend);
         const targetPeak = Math.max(holdTarget, additiveTarget);
         const nextPeak = approachValue(prevStrength, targetPeak, interactionConfig.open, Math.max(0.0, delta));
-
-        if (this._extractionEventsEnabled && shouldEmitGrassExtraction(
-            prevStrength,
-            nextPeak,
-            this._extractionThreshold,
-        )) {
-            // Вес площади сохраняет близкий extracted amount при смене
-            // разрешения interaction texture.
-            this._extractionEvents.push(fieldX, fieldZ, Math.max(0, cellArea) * nextPeak);
-        }
 
         let nextDirX = stampDirX;
         let nextDirY = stampDirY;
@@ -1420,6 +1430,44 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         data[index + 1] = nextDirY;
         data[index + 2] = clamp01(nextPeak);
         data[index + 3] = elapsed;
+    }
+
+    private _applyContactStampToPixel(
+        data: Float32Array,
+        index: number,
+        fieldX: number,
+        fieldZ: number,
+        cellArea: number,
+        stamp: number,
+        delta: number,
+        elapsed: number,
+        interactionConfig: GrassTrailConfig,
+    ) {
+        const prevPeak = Math.max(0.0, data[index]);
+        const prevTime = data[index + 1];
+        const prevAge = prevPeak > EPS ? Math.max(0.0, elapsed - prevTime) : 0.0;
+        const prevStrength = strengthFromPeakAge(prevPeak, prevAge, interactionConfig.close);
+        const holdTarget = Math.max(prevStrength, clamp01(stamp));
+        const revisitBlend = revisitBlendFromAge(prevAge, interactionConfig.open, interactionConfig.close);
+        const targetPeak = clamp01(holdTarget + stamp * revisitBlend);
+        const nextPeak = approachValue(
+            prevStrength,
+            Math.max(holdTarget, targetPeak),
+            interactionConfig.open,
+            Math.max(0.0, delta),
+        );
+
+        if (this._extractionEventsEnabled && shouldEmitGrassExtraction(
+            prevStrength,
+            nextPeak,
+            this._extractionThreshold,
+        )) {
+            // Extraction is physical contact, never the predictive bend front.
+            this._extractionEvents.push(fieldX, fieldZ, Math.max(0, cellArea) * nextPeak);
+        }
+
+        data[index] = clamp01(nextPeak);
+        data[index + 1] = elapsed;
     }
 
     private _composeAtlas(
@@ -1586,34 +1634,45 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         for (let iz = 0; iz < chunk.resolution; iz++) {
             for (let ix = 0; ix < chunk.resolution; ix++) {
                 const srcIndex = (iz * chunk.resolution + ix) * 4;
-                const peak = Math.max(0.0, chunk.data[srcIndex + 2]);
-                if (peak <= EPS) continue;
+                const contactIndex = (iz * chunk.resolution + ix) * 2;
+                const bendPeak = Math.max(0.0, chunk.data[srcIndex + 2]);
+                const contactPeak = Math.max(0.0, chunk.contactData[contactIndex]);
+                if (bendPeak <= EPS && contactPeak <= EPS) continue;
 
-                const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
-                const pulsePressureK = evaluateGrassPressure(peak, {
+                const bendAge = bendPeak > EPS
+                    ? Math.max(0.0, elapsed - chunk.data[srcIndex + 3])
+                    : 0.0;
+                const contactAge = contactPeak > EPS
+                    ? Math.max(0.0, elapsed - chunk.contactData[contactIndex + 1])
+                    : 0.0;
+                const pulsePressureK = evaluateGrassPressure(contactPeak, {
                     min: pulsePressureMin,
                     max: pulsePressureMax,
                 });
                 const pulseSource = pulsePressureK > EPS;
-                const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
+                const pulseAlive = pulseEnabled && pulseSource && contactAge < pulseLifetime;
 
                 if (this._collectPulseMetrics) {
-                    this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);
+                    this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, contactPeak);
                     this.debugState.pulse_pressure_k = Math.max(
                         this.debugState.pulse_pressure_k,
                         pulsePressureK,
                     );
                     if (pulseSource) {
                         this.debugState.pulse_pixels += 1;
-                        if (this.debugState.pulse_pixels === 1 || age < this.debugState.pulse_age) {
-                            this.debugState.pulse_age = age;
+                        if (this.debugState.pulse_pixels === 1 || contactAge < this.debugState.pulse_age) {
+                            this.debugState.pulse_age = contactAge;
                         }
                     }
                     if (pulseAlive) {
-                        const pulseFill = clamp01(pulsePressureK + age / pulseTravelTime);
+                        const pulseFill = clamp01(pulsePressureK + contactAge / pulseTravelTime);
                         const pulseFade = pulseFadeTime <= EPS
-                            ? (age < pulseTravelTime ? 1.0 : 0.0)
-                            : 1.0 - smoothstep01(pulseTravelTime, pulseTravelTime + pulseFadeTime, age);
+                            ? (contactAge < pulseTravelTime ? 1.0 : 0.0)
+                            : 1.0 - smoothstep01(
+                                pulseTravelTime,
+                                pulseTravelTime + pulseFadeTime,
+                                contactAge,
+                            );
                         const pulseOutput = pulsePressureK
                             * pulseFade
                             * this._averageVerticalFill(1 - pulseFill, this._lastPulseSoftness);
@@ -1622,13 +1681,17 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     }
                 }
 
-                const strength = strengthFromPeakAge(peak, age, closeTime);
+                const strength = strengthFromPeakAge(bendPeak, bendAge, closeTime);
                 if (strength <= EPS && !pulseAlive) {
-                    if (age > cleanupAge) {
+                    if (bendPeak > EPS && bendAge > cleanupAge) {
                         chunk.data[srcIndex] = 0;
                         chunk.data[srcIndex + 1] = 0;
                         chunk.data[srcIndex + 2] = 0;
                         chunk.data[srcIndex + 3] = 0;
+                    }
+                    if (contactPeak > EPS && contactAge > cleanupAge) {
+                        chunk.contactData[contactIndex] = 0;
+                        chunk.contactData[contactIndex + 1] = 0;
                     }
                     continue;
                 }
@@ -1647,7 +1710,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 this._trailTextureData[dstIndex] = encodeVecX(normDirX * strength);
                 this._trailTextureData[dstIndex + 1] = encodeVecY(normDirY * strength);
                 this._trailTextureData[dstIndex + 2] = strength;
-                this._trailTextureData[dstIndex + 3] = packPeakAge(peak, age);
+                this._trailTextureData[dstIndex + 3] = contactPeak > EPS
+                    ? packPeakAge(contactPeak, contactAge)
+                    : 0;
                 alivePixels++;
             }
         }

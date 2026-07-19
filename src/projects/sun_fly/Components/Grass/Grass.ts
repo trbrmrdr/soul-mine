@@ -29,6 +29,7 @@ import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./Gra
 import type { GrassExtractionEventBatch } from "./GrassExtractionEvents";
 import { GrassPulsePropagationField, type GrassPulseSpreadDebugSnapshot } from "./GrassPulsePropagationField";
 import type { GrassInteractionState } from "../Hero/Hero";
+import { getGrassIslandTailFadeTime } from "./GrassInteractionMath";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import {
 	createGrassConfigDefaults,
@@ -1064,7 +1065,14 @@ export default class Grass extends Group {
 			target: this.config.tree as unknown as Record<string, any>,
 			getDefaults: () => {
 				const defaults = createGrassConfigDefaults().tree;
-				return { w: defaults.w, h: defaults.h, fill: defaults.fill, color_b: defaults.color_b, color_t: defaults.color_t };
+				return {
+					w: defaults.w,
+					h: defaults.h,
+					fill: defaults.fill,
+					color_b: defaults.color_b,
+					color_t: defaults.color_t,
+					outline: { ...defaults.outline },
+				};
 			},
 			tooltip: "Reset Blade Renderer",
 			onReset: () => {
@@ -1073,6 +1081,7 @@ export default class Grass extends Group {
 				syncBladeRenderMode();
 			},
 		});
+		addLabeledSectionBlade({ folder: bladeRenderFolder, title: "Geometry", accent: GRASS_GUI.accent });
 		const bladeWidthInput = bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 			this.changeSizeWeed();
@@ -1083,17 +1092,61 @@ export default class Grass extends Group {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
-		const fillInput = bladeRenderFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
+		addLabeledSectionBlade({ folder: bladeRenderFolder, title: "Base Style", accent: GRASS_GUI.accent });
+		const readBladeBaseStyle = () => this.config.tree.outline.enabled
+			? "outline"
+			: this.config.tree.fill ? "gradient" : "texture";
+		const thisGrass = this;
+		const bladeBaseStyle = {
+			get type(): string {
+				return readBladeBaseStyle();
+			},
+			set type(type: string) {
+				const outline = type === "outline";
+				thisGrass.config.tree.outline.enabled = outline;
+				if (!outline) thisGrass.config.tree.fill = type === "gradient";
+			},
+		};
+		const baseStyleInput = bladeRenderFolder.addInput(bladeBaseStyle, 'type', {
+			label: 'type',
+			options: {
+				Texture: "texture",
+				"Gradient Fill": "gradient",
+				Outline: "outline",
+			},
+		}).on('change', () => {
+			this.saveConfig();
+			syncBladeRenderMode();
+		});
 		const bottomColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
 		const topColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		const outlineWidthInput = bladeRenderFolder.addInput(this.config.tree.outline, 'width', { label: 'outline_w', min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		const outlineColorInput = bladeRenderFolder.addInput(this.config.tree.outline, 'color', { label: 'outline' }).on('change', () => { this.saveConfig(); });
+		const outlineGlowInput = bladeRenderFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: [
 			...GRASS_SHAPE_INFO,
 			...GRASS_APPEARANCE_INFO,
+			...GRASS_OUTLINE_INFO,
 		] });
+		syncBladeRenderMode = () => {
+			const type = readBladeBaseStyle();
+			baseStyleInput.refresh();
+			const gradient = type === "gradient";
+			const outline = type === "outline";
+			bottomColorInput.hidden = !gradient;
+			topColorInput.hidden = !gradient;
+			outlineWidthInput.hidden = !outline;
+			outlineColorInput.hidden = !outline;
+			outlineGlowInput.hidden = !outline;
+		};
+		syncBladeRenderMode();
 		const bladeAncestors = [gui, bladeRenderFolder];
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth, bladeAncestors, bladeWidthInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight, bladeAncestors, bladeHeightInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeAncestors, fillInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeAncestors, baseStyleInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor, bladeAncestors, bottomColorInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeAncestors, topColorInput);
 
@@ -1102,51 +1155,8 @@ export default class Grass extends Group {
 			expanded: false
 		});
 		addConfigDescriptionList({ folder: renderModesFolder, expanded: false, items: GRASS_RENDER_MODES_INFO });
-		const outlineFolder = bladeRenderFolder.addFolder({
-			title: "Outline",
-			expanded: false
-		});
-		addConfigResetButton({
-			folder: outlineFolder,
-			target: this.config.tree.outline as unknown as Record<string, any>,
-			getDefaults: () => createGrassConfigDefaults().tree.outline as unknown as Record<string, any>,
-			tooltip: "Reset Outline",
-			onReset: () => {
-				this.saveConfig();
-				syncBladeRenderMode();
-			},
-		});
-		const outlineEnabledInput = outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => {
-			this.saveConfig();
-			syncBladeRenderMode();
-		});
-		addConfigEnableToggle({
-			folder: outlineFolder,
-			getEnabled: () => this.config.tree.outline.enabled === true,
-			setEnabled: (enabled) => {
-				this.config.tree.outline.enabled = enabled;
-				this.saveConfig();
-				syncBladeRenderMode();
-			},
-			tooltip: "Добавляет контур к отрисованным лезвиям травы",
-			sourceBinding: outlineEnabledInput,
-		});
-		const outlineWidthInput = outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		const outlineColorInput = outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
-		const outlineGlowInput = outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
-		syncBladeRenderMode = () => {
-			const outlineEnabled = this.config.tree.outline.enabled === true;
-			fillInput.disabled = outlineEnabled;
-			bottomColorInput.disabled = outlineEnabled;
-			topColorInput.disabled = outlineEnabled;
-		};
-		syncBladeRenderMode();
-		const outlineAncestors = [gui, bladeRenderFolder, outlineFolder];
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, outlineEnabledInput);
+		const outlineAncestors = [gui, bladeRenderFolder];
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, baseStyleInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineGlowColor, outlineAncestors, outlineGlowInput);
@@ -1507,7 +1517,8 @@ export default class Grass extends Group {
 		const interactionPulseIslandRadiusInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'radius', { label: 'radius, wu', min: GRASS_TRAIL_LIMITS.islandRadius.min, max: GRASS_TRAIL_LIMITS.islandRadius.max, step: GRASS_TRAIL_LIMITS.islandRadius.step }).on('change', saveTrail);
 		const interactionPulseIslandSpeedInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'speed', { label: 'speed, wu/s', min: GRASS_TRAIL_LIMITS.islandSpeed.min, max: GRASS_TRAIL_LIMITS.islandSpeed.max, step: GRASS_TRAIL_LIMITS.islandSpeed.step }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'life', { label: 'life, s', min: GRASS_TRAIL_LIMITS.islandLife.min, max: GRASS_TRAIL_LIMITS.islandLife.max, step: GRASS_TRAIL_LIMITS.islandLife.step }).on('change', saveTrail);
-		interactionPulseIslandFolder.addInput(trailPulseIsland, 'fade', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.islandFade.min, max: GRASS_TRAIL_LIMITS.islandFade.max, step: GRASS_TRAIL_LIMITS.islandFade.step }).on('change', saveTrail);
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'tail_width', { label: 'tail, wu', min: GRASS_TRAIL_LIMITS.islandTailWidth.min, max: GRASS_TRAIL_LIMITS.islandTailWidth.max, step: GRASS_TRAIL_LIMITS.islandTailWidth.step }).on('change', saveTrail);
+		interactionPulseIslandFolder.addInput(trailPulseIsland, 'color', { label: 'color' }).on('change', saveTrail);
 		interactionPulseIslandFolder.addInput(trailPulseIsland, 'connect', { label: 'connect', min: GRASS_TRAIL_LIMITS.islandConnect.min, max: GRASS_TRAIL_LIMITS.islandConnect.max, step: GRASS_TRAIL_LIMITS.islandConnect.step }).on('change', saveTrail);
 		const interactionPulseIslandMixInput = interactionPulseIslandFolder.addInput(trailPulseIsland, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.islandMix.min, max: GRASS_TRAIL_LIMITS.islandMix.max, step: GRASS_TRAIL_LIMITS.islandMix.step }).on('change', saveTrail);
 		addConfigSectionBlade({
@@ -1966,6 +1977,7 @@ export default class Grass extends Group {
 				uWindGlowSoftness: { value: this.config.tree.wind_glow.softness },
 				uWindGlowEcho: { value: this.config.tree.wind_glow.echo },
 				uWindGlowTipStart: { value: this.config.tree.wind_glow.tip_start },
+				uWindGlowActivity: { value: 0 },
 					uInteractionMap: { value: this._interactionField.texture },
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
 				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
@@ -1977,6 +1989,7 @@ export default class Grass extends Group {
 					uInteractionWindowSize: { value: nextSpawnWidth },
 					uInteractionPulseEnabled: { value: this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0 },
 					uInteractionPulseColor: { value: hexToVec4Color(this.config.tree.interaction.pulse.color) },
+					uInteractionPulseIslandColor: { value: hexToVec4Color(this.config.tree.interaction.pulse.island.color) },
 					uInteractionPulseMix: { value: this.config.tree.interaction.pulse.mix },
 					uInteractionPulseTravelTime: { value: this.config.tree.interaction.pulse.travel_time },
 					uInteractionPulseFadeTime: { value: this.config.tree.interaction.pulse.fade_time },
@@ -1987,7 +2000,7 @@ export default class Grass extends Group {
 					uInteractionPulseSpreadMap: { value: this._pulsePropagationField.texture },
 					uInteractionPulseSpreadTexelSize: { value: new Vector2(1, 1) },
 					uInteractionPulseSpreadMix: { value: this.config.tree.interaction.pulse.island.mix },
-					uInteractionPulseSpreadFadeTime: { value: this.config.tree.interaction.pulse.island.fade },
+					uInteractionPulseSpreadFadeTime: { value: getGrassIslandTailFadeTime(this.config.tree.interaction.pulse.island) },
 					uInteractionPulseElapsed: { value: 0 },
 
 					uAmbientPulseTime: { value: this._ambientPulseTime },
@@ -2525,6 +2538,7 @@ export default class Grass extends Group {
 			this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 			this.green_mat.uniforms.uInteractionPulseEnabled.value = this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0;
 			this.green_mat.uniforms.uInteractionPulseColor.value = hexToVec4Color(this.config.tree.interaction.pulse.color);
+			this.green_mat.uniforms.uInteractionPulseIslandColor.value = hexToVec4Color(this.config.tree.interaction.pulse.island.color);
 			this.green_mat.uniforms.uInteractionPulseMix.value = this.config.tree.interaction.pulse.mix;
 			this.green_mat.uniforms.uInteractionPulseTravelTime.value = this.config.tree.interaction.pulse.travel_time;
 			this.green_mat.uniforms.uInteractionPulseFadeTime.value = this.config.tree.interaction.pulse.fade_time;
@@ -2539,7 +2553,7 @@ export default class Grass extends Group {
 					1 / pulseSpreadResolution,
 				);
 				this.green_mat.uniforms.uInteractionPulseSpreadMix.value = pulseIsland.mix;
-				this.green_mat.uniforms.uInteractionPulseSpreadFadeTime.value = pulseIsland.fade;
+				this.green_mat.uniforms.uInteractionPulseSpreadFadeTime.value = getGrassIslandTailFadeTime(pulseIsland);
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;
 
 		this._updateWindUniforms(this.green_mat, delta, morphMesh, heroInteraction, worldWind);
@@ -2679,6 +2693,10 @@ export default class Grass extends Group {
 			Math.sin(this._smoothedWindDirectionRad),
 		);
 		material.uniforms.uWindPhase.value = this._windPhase;
+		const speedActivity = clamp01((Math.abs(this._smoothedWindSpeed) - 0.01) / 0.19);
+		const smoothSpeedActivity = speedActivity * speedActivity * (3 - 2 * speedActivity);
+		const bendActivity = clamp01(Math.abs(this._smoothedWindStrength) / (Math.PI / 3));
+		material.uniforms.uWindGlowActivity.value = smoothSpeedActivity * bendActivity;
 		this._windMonitor.source = source;
 		this._windMonitor.direction_deg = (
 			(this._smoothedWindDirectionRad * 180 / Math.PI) % 360 + 360

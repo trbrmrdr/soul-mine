@@ -38,11 +38,20 @@ export function heroCanPoweredFlight(conf: Pick<HeroMotionConfig, "air_capabilit
     return conf.air_capability === "POWERED_FLIGHT";
 }
 
+export function heroUsesSpaceField(conf: Pick<HeroMotionConfig, "field">) {
+    return conf.field.enabled !== false;
+}
+
+export function heroUsesWorldPhysics(conf: Pick<HeroMotionConfig, "field">) {
+    return heroUsesSpaceField(conf) && conf.field.world_physics_enabled !== false;
+}
+
 export function getHeroArcadeFlowParticipation(
     conf: Pick<HeroMotionConfig, "air_capability" | "field">,
 ): ArcadeFlowParticipation {
     if (
-        conf.field.controller !== "ARCADE_FLOW"
+        !heroUsesSpaceField(conf)
+        || conf.field.controller !== "ARCADE_FLOW"
         || conf.field.arcade.capture.enabled === false
     ) {
         return "BOUNDARY_ONLY";
@@ -53,8 +62,10 @@ export function getHeroArcadeFlowParticipation(
 export function heroUsesArcadeFieldSolver(
     conf: Pick<HeroMotionConfig, "field">,
 ) {
-    return conf.field.controller === "ARCADE_FLOW"
-        || conf.field.controller === "COLLIDER_ONLY";
+    return heroUsesSpaceField(conf) && (
+        conf.field.controller === "ARCADE_FLOW"
+        || conf.field.controller === "COLLIDER_ONLY"
+    );
 }
 
 export function normalizeHeroFlightControlMode(
@@ -169,6 +180,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             },
         },
         field: {
+            enabled: true,
             controller: "ARCADE_FLOW",
             world_physics_enabled: true,
             gravity: 3.8,
@@ -572,6 +584,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
 
     if (source?.field && typeof source.field === "object") {
+        if (source.field.enabled != null) {
+            conf.field.enabled = source.field.enabled !== false;
+        }
         if (source.field.controller != null) {
             conf.field.controller = normalizeFieldControllerMode(source.field.controller);
         }
@@ -1199,6 +1214,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.control.fall_guard_k = clamp01(readNumber(conf.motion.control.fall_guard_k, 0.65));
     conf.motion.control.fall_recover_t = Math.max(0.001, readNumber(conf.motion.control.fall_recover_t, 0.35));
     conf.motion.control.vertical_t = Math.max(0.001, readNumber(conf.motion.control.vertical_t, 0.18));
+    conf.field.enabled = conf.field?.enabled !== false;
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
     conf.field.world_physics_enabled = conf.field?.world_physics_enabled !== false;
     conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));

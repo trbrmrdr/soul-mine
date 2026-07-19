@@ -898,6 +898,13 @@ type DebugToggleBinding = {
     syncView?: () => void;
 };
 
+export type ConfigDebugSyncReason = "change" | "register";
+
+export type ConfigDebugMasterEntry = {
+    id: string;
+    enabled: boolean;
+};
+
 type DebugLegendPanelControl = {
     setItems: (items: readonly DebugLegendItem[]) => void;
     setVisible: (visible: boolean) => void;
@@ -918,6 +925,7 @@ const DEBUG_HIERARCHY_NODES = new WeakMap<HTMLElement, DebugHierarchyNode>();
 const DEBUG_HIERARCHY_NODE_SET = new Set<DebugHierarchyNode>();
 const DEBUG_TOGGLE_BINDINGS = new Set<DebugToggleBinding>();
 const DEBUG_CHANGE_SYNC_FOLDERS = new WeakSet<object>();
+const DEBUG_SYNC_LISTENERS = new Set<(reason: ConfigDebugSyncReason) => void>();
 
 function getDirectFolderContent(rootEl: HTMLElement) {
     const contentEl = Array.from(rootEl.children).find((child) => {
@@ -1022,6 +1030,80 @@ function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[
     });
     node.children.forEach((child) => collectDebugBindings(child, out, false));
     return out;
+}
+
+type ConfigDebugMasterRecord = ConfigDebugMasterEntry & {
+    binding: DebugToggleBinding;
+};
+
+function encodeDebugIdentityPart(value: string) {
+    const normalized = value.trim().replace(/\s+/g, " ") || "unnamed";
+    return encodeURIComponent(normalized);
+}
+
+function readDebugFolderIdentity(rootEl: HTMLElement) {
+    const path: string[] = [];
+    let current: HTMLElement | null = rootEl;
+    while (current) {
+        const titleEl = current.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
+        const title = titleEl?.dataset.tpCategoryKey
+            ?? titleEl?.textContent
+            ?? "folder";
+        path.push(encodeDebugIdentityPart(title));
+        current = getParentFolderRoot(current);
+    }
+    return path.reverse().join("/");
+}
+
+function getDebugBindingIdentity(binding: DebugToggleBinding) {
+    const folderRoot = binding.sourceEl.classList.contains("tp-fldv")
+        ? binding.sourceEl
+        : binding.sourceEl.closest<HTMLElement>(".tp-fldv");
+    const folderPath = folderRoot ? readDebugFolderIdentity(folderRoot) : "folder";
+    const sectionTitle = binding.scope === "section"
+        ? binding.sourceEl.querySelector<HTMLElement>(".tp-section-blade-title")?.textContent ?? "section"
+        : "folder";
+    return [
+        folderPath,
+        binding.scope,
+        encodeDebugIdentityPart(sectionTitle),
+        encodeDebugIdentityPart(binding.key),
+    ].join("|");
+}
+
+function getConfigDebugMasterRecords(pane: Pane): ConfigDebugMasterRecord[] {
+    const paneEl = pane.element;
+    const occurrences = new Map<string, number>();
+    const records: ConfigDebugMasterRecord[] = [];
+
+    DEBUG_TOGGLE_BINDINGS.forEach((binding) => {
+        if (!binding.sourceEl.isConnected) {
+            DEBUG_TOGGLE_BINDINGS.delete(binding);
+            return;
+        }
+        if (!(paneEl instanceof HTMLElement) || !paneEl.contains(binding.sourceEl)) return;
+
+        const baseId = getDebugBindingIdentity(binding);
+        const occurrence = occurrences.get(baseId) ?? 0;
+        occurrences.set(baseId, occurrence + 1);
+        records.push({
+            binding,
+            enabled: binding.model[binding.key] === true,
+            id: `${baseId}#${occurrence}`,
+        });
+    });
+
+    return records;
+}
+
+function notifyConfigDebugToggles(reason: ConfigDebugSyncReason) {
+    DEBUG_SYNC_LISTENERS.forEach((listener) => {
+        try {
+            listener(reason);
+        } catch (_) {
+            // A header observer must not break a project's debug callback.
+        }
+    });
 }
 
 function getDebugToggleState(bindings: readonly DebugToggleBinding[]): DebugToggleState {
@@ -1150,35 +1232,61 @@ function syncAllDebugHierarchyNodes() {
         }
         syncDebugHierarchyNode(node);
     });
+    notifyConfigDebugToggles("change");
 }
 
 export function syncConfigDebugToggles() {
     syncAllDebugHierarchyNodes();
 }
 
-function setDebugBindingsEnabled(bindings: readonly DebugToggleBinding[], enabled: boolean) {
+export function subscribeConfigDebugToggles(
+    listener: (reason: ConfigDebugSyncReason) => void,
+) {
+    DEBUG_SYNC_LISTENERS.add(listener);
+    return () => DEBUG_SYNC_LISTENERS.delete(listener);
+}
+
+export function getConfigDebugMasterEntries(pane: Pane): ConfigDebugMasterEntry[] {
+    return getConfigDebugMasterRecords(pane).map(({ id, enabled }) => ({ id, enabled }));
+}
+
+function setDebugBindingsState(
+    bindings: readonly DebugToggleBinding[],
+    getEnabled: (binding: DebugToggleBinding) => boolean,
+) {
     if (bindings.length === 0) return;
-    const seen = new WeakMap<object, Set<string>>();
-    const changed = bindings.filter((binding) => {
+    const records: Array<{ binding: DebugToggleBinding; enabled: boolean }> = [];
+    const seen = new WeakMap<object, Map<string, number>>();
+
+    bindings.forEach((binding) => {
+        const enabled = getEnabled(binding);
         let keys = seen.get(binding.model);
         if (!keys) {
-            keys = new Set<string>();
+            keys = new Map<string, number>();
             seen.set(binding.model, keys);
         }
-        if (keys.has(binding.key)) return false;
-        keys.add(binding.key);
+        const existingIndex = keys.get(binding.key);
+        if (existingIndex !== undefined) {
+            if (enabled) records[existingIndex].enabled = true;
+            return;
+        }
+        keys.set(binding.key, records.length);
+        records.push({ binding, enabled });
+    });
+
+    const changed = records.filter(({ binding, enabled }) => {
         return binding.model[binding.key] !== enabled;
     });
 
-    changed.forEach((binding) => {
+    changed.forEach(({ binding, enabled }) => {
         binding.model[binding.key] = enabled;
     });
-    changed.forEach((binding) => {
+    changed.forEach(({ binding, enabled }) => {
         binding.onChange?.(enabled);
     });
 
     const refreshed = new Set<FolderApi>();
-    changed.forEach((binding) => {
+    changed.forEach(({ binding }) => {
         if (refreshed.has(binding.folder)) return;
         refreshed.add(binding.folder);
         try {
@@ -1189,6 +1297,25 @@ function setDebugBindingsEnabled(bindings: readonly DebugToggleBinding[], enable
     });
 
     syncAllDebugHierarchyNodes();
+}
+
+function setDebugBindingsEnabled(bindings: readonly DebugToggleBinding[], enabled: boolean) {
+    setDebugBindingsState(bindings, () => enabled);
+}
+
+export function applyConfigDebugMasterEntries(
+    pane: Pane,
+    enabledIds: ReadonlySet<string> | null,
+) {
+    const records = getConfigDebugMasterRecords(pane);
+    const enabledByBinding = new Map<DebugToggleBinding, boolean>();
+    records.forEach(({ binding, id }) => {
+        enabledByBinding.set(binding, enabledIds?.has(id) === true);
+    });
+    setDebugBindingsState(
+        records.map(({ binding }) => binding),
+        (binding) => enabledByBinding.get(binding) === true,
+    );
 }
 
 function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
@@ -1203,6 +1330,7 @@ function registerDebugBinding(node: DebugHierarchyNode, binding: DebugToggleBind
     node.own.push(binding);
     DEBUG_TOGGLE_BINDINGS.add(binding);
     activateDebugHierarchy(node);
+    notifyConfigDebugToggles("register");
     return binding;
 }
 

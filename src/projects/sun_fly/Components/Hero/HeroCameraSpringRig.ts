@@ -215,6 +215,18 @@ export class HeroCameraSpringRig {
         this._syncDebug();
     }
 
+    // Collision ограничивает только operator-camera и не должен сбрасывать
+    // Focus Spring. Синхронизируем скрытое состояние operator spring с уже
+    // разрешённой точкой, чтобы пружина не продолжала хранить endpoint под
+    // поверхностью, пока render-camera показывается сверху.
+    snapOperator(operatorTarget: Vector3) {
+        this._operatorSpring.reset(operatorTarget);
+        this.operatorTarget.copy(operatorTarget);
+        this.operatorPoint.copy(operatorTarget);
+        this._clearDebug(this._operatorDebug);
+        this._syncDebug();
+    }
+
     update(
         focusTarget: Vector3,
         operatorTarget: Vector3,

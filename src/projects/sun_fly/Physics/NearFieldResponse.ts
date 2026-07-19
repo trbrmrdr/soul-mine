@@ -61,6 +61,34 @@ export function createNearFieldResponseState(): NearFieldResponseState {
     };
 }
 
+export function clearNearFieldResponseState(
+    out: NearFieldResponseState,
+    resolvedPhi = 0,
+) {
+    out.near = false;
+    out.in_contact = false;
+    out.inside = false;
+    out.on_surface = false;
+    out.penetrating = false;
+    out.grounded = false;
+    out.resolved_phi = Number.isFinite(resolvedPhi) ? resolvedPhi : 0;
+    out.penetration_depth = 0;
+    out.correction_depth = 0;
+    out.emergency_correction = false;
+    out.boundary_w = 0;
+    out.contact_w = 0;
+    out.support_w = 0;
+    out.field_w = 0;
+    out.penetration_acc.set(0, 0, 0);
+    out.hold_acc.set(0, 0, 0);
+    out.boundary_acc.set(0, 0, 0);
+    out.stick_acc.set(0, 0, 0);
+    out.slope_acc.set(0, 0, 0);
+    out.contact_normal_acc.set(0, 0, 0);
+    out.contact_tangent_acc.set(0, 0, 0);
+    return out;
+}
+
 const _safeNormal = new Vector3();
 const _prevVelocity = new Vector3();
 const _targetVelocity = new Vector3();

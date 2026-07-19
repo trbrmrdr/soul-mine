@@ -74,6 +74,23 @@ test("космос: команда торможения (нулевой desired 
     assert.ok(state.inertiaVelocity.x < 0.01, `inertia не распалась при команде: ${state.inertiaVelocity.x}`);
 });
 
+test("reverse brake с нулевым target не меняет знак скорости около остановки", () => {
+    const conf = makeConf();
+    conf.field.world_physics_enabled = false;
+    const state = makeState(0.012, 0.004);
+    const initialDirection = state.moveVelocity.clone().normalize();
+
+    for (let i = 0; i < 360; i++) {
+        updateHorizontalMotionState(conf, zero, zero, zero, 1 / 60, state, COMMAND);
+        assert.ok(
+            state.moveVelocity.dot(initialDirection) >= -1e-12,
+            `скорость прошла через ноль в обратный курс: ${state.moveVelocity.toArray()}`,
+        );
+    }
+
+    assert.deepEqual(state.moveVelocity.toArray(), [0, 0, 0]);
+});
+
 test("космос: на земле без команды скорость гасится как обычно", () => {
     const conf = makeConf();
     conf.field.world_physics_enabled = false;

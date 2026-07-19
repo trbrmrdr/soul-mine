@@ -23,7 +23,7 @@ const islandConfig = {
     radius: 6,
     speed: 20,
     life: 1,
-    fade: 0.9,
+    tail_width: 18,
     connect: 0.12,
     mix: 0.8,
     debug_map_enabled: true,
@@ -353,7 +353,7 @@ test("Space: cells_per_chunk и reach попадают в debug-состояни
 
 test("история кругов: сессии контакта остаются и умирают по своей жизни", () => {
     const field = new GrassPulsePropagationField();
-    const config = { ...islandConfig, radius: 6, speed: 20, life: 1, fade: 0.9 };
+    const config = { ...islandConfig, radius: 6, speed: 20, life: 1, tail_width: 18 };
     const common = {
         windowCenterX: 0,
         windowCenterZ: 0,

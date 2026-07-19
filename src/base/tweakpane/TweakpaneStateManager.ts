@@ -7,6 +7,7 @@ import {
 } from "./TweakpaneNumberIncrementEditor";
 import TweakpaneFolderClipboard from "./TweakpaneFolderClipboard";
 import TweakpaneColorPickerDismiss from "./TweakpaneColorPickerDismiss";
+import TweakpaneDebugMaster from "./TweakpaneDebugMaster";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -85,6 +86,7 @@ export default class TweakpaneStateManager {
     private readonly numberIncrementEditor: TweakpaneNumberIncrementEditor;
     private readonly folderClipboard: TweakpaneFolderClipboard;
     private readonly colorPickerDismiss: TweakpaneColorPickerDismiss;
+    private readonly debugMaster: TweakpaneDebugMaster;
     private paneResizeCleanup: (() => void) | null = null;
     private endedSession = false;
     private persistTimer: number | null = null;
@@ -109,6 +111,7 @@ export default class TweakpaneStateManager {
         this.numberIncrementEditor = new TweakpaneNumberIncrementEditor(pane);
         this.folderClipboard = new TweakpaneFolderClipboard(config.namespace);
         this.colorPickerDismiss = new TweakpaneColorPickerDismiss(pane.element);
+        this.debugMaster = new TweakpaneDebugMaster(pane, config.namespace);
         this.folderClipboard.registerRoot(pane, this.rootPath);
 
         this.patchContainer(pane);
@@ -126,6 +129,7 @@ export default class TweakpaneStateManager {
     dispose() {
         window.removeEventListener("beforeunload", this.endSession);
         window.removeEventListener("pagehide", this.endSession);
+        this.debugMaster.dispose();
         this.colorPickerDismiss.dispose();
         this.folderClipboard.dispose();
         this.numberIncrementEditor.dispose();

@@ -26,6 +26,7 @@ import {
     HERO_FIELD_INFO,
     HERO_FIELD_MONITORS,
     HERO_FIELD_NEAR_FIELD_LEGACY_INFO,
+    HERO_SPACE_FIELD_INFO,
     HERO_MOTION_GLIDE_INFO,
     HERO_MOTION_GLIDE_MONITORS,
     HERO_MOTION_TERRAIN_APPROACH_INFO,
@@ -257,6 +258,18 @@ export function initHeroMotionGui({
         tooltip: "Motion debug vectors",
         legend: HERO_MOTION_DEBUG_LEGEND,
         onChange,
+    });
+    addConfigEnableBinding({
+        folder: fieldRootFolder,
+        model: conf.field as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Включает воздействие Space Field на героя; настройки и Field Debug сохраняются",
+    });
+    addConfigDescriptionList({
+        folder: fieldRootFolder,
+        expanded: false,
+        items: HERO_SPACE_FIELD_INFO,
     });
     addReset(
         motionFolder,

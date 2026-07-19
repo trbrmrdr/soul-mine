@@ -326,6 +326,7 @@ export function solveArcadeFlowResponse(
         : 0;
     const rideDistance = field.phi - ridePhi;
     const boundaryK = clamp01(config.surface.boundary_k) * (1 - clamp01(config.surface.pass_through_k));
+    const boundaryActive = boundaryK > 0.000001;
     const dynamicSoftDepth = Math.max(0, config.surface.soft_depth)
         + clamp01(config.surface.pass_through_k) * fieldH;
     const penetrationDepth = Math.max(0, -dynamicSoftDepth - field.phi);
@@ -350,16 +351,17 @@ export function solveArcadeFlowResponse(
     debug.flow_v.set(motionVelocity.x, 0, motionVelocity.z);
 
     out.near = boundaryW > 0.000001 || fieldW > 0.000001;
-    out.in_contact = contactW > 0.000001 || penetrationDepth > 0.000001;
+    out.in_contact = boundaryActive && (contactW > 0.000001 || penetrationDepth > 0.000001);
     out.inside = field.phi < 0;
-    out.on_surface = Math.abs(field.phi) <= dynamicSoftDepth + Math.max(0.01, Math.min(nearH * 0.15, 0.05));
-    out.penetrating = penetrationDepth > 0.000001;
+    out.on_surface = boundaryActive
+        && Math.abs(field.phi) <= dynamicSoftDepth + Math.max(0.01, Math.min(nearH * 0.15, 0.05));
+    out.penetrating = boundaryActive && penetrationDepth > 0.000001;
     out.resolved_phi = field.phi;
-    out.penetration_depth = penetrationDepth;
+    out.penetration_depth = boundaryActive ? penetrationDepth : 0;
     out.correction_depth = 0;
     out.emergency_correction = false;
-    out.boundary_w = boundaryW;
-    out.contact_w = contactW;
+    out.boundary_w = boundaryActive ? boundaryW : 0;
+    out.contact_w = boundaryActive ? contactW : 0;
     out.support_w = flowW;
     out.field_w = fieldW;
 

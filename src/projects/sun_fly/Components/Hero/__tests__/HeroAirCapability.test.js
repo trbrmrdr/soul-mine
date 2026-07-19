@@ -37,6 +37,7 @@ const {
     createHeroVerticalStepResult,
     resolveHeroVerticalAnimationSignal,
     stepVerticalMotion,
+    updateJumpImpulseDelta,
 } = require("../HeroForceStage.ts");
 const {
     estimateHeroTimeToLanding,
@@ -384,6 +385,28 @@ test("Dive немедленно заменяет активную jump-curve", (
     assert.equal(result.jumpLiftVelocity, 0);
     assert.ok(result.verticalVelocity < 0);
     assert.ok(result.positionDeltaY < 0);
+});
+
+test("линейный takeoff impulse сохраняет подъём после первого кадра без release-скачка", () => {
+    const conf = createHeroMotionDefaultConfig();
+    const impulses = [{
+        amplitude: 0.6,
+        duration: 0.3,
+        elapsed: 0,
+        curve: [0, 0, 1, 1],
+        kind: "start",
+    }];
+    let totalHeight = 0;
+
+    for (let frame = 0; frame < 3; frame++) {
+        const result = updateJumpImpulseDelta(conf, impulses, 0.1);
+        totalHeight += result.deltaY;
+        assert.ok(result.deltaY > 0.19, `frame ${frame}: deltaY=${result.deltaY}`);
+        assert.equal(result.releasedVelocity, 0, `frame ${frame}: release velocity`);
+    }
+
+    assert.equal(impulses.length, 0);
+    assert.ok(Math.abs(totalHeight - 0.6) < 1e-9, `height=${totalHeight}`);
 });
 
 test("вертикальная анимация отличает естественное падение от явного Dive", () => {

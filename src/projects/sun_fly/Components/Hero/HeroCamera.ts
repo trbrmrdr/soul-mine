@@ -980,6 +980,7 @@ export class HeroCamera {
         let hybridLift = false;
         let hybridPull = false;
         let hybridActorConstraint = false;
+        let hybridRawDesired: Vector3 | null = null;
         if (pullInCollision) {
             // Body Follower: rider-геометрия шейпит цель (dead/soft/hard),
             // поверх — явный позиционный damping с лимитом отставания
@@ -1020,24 +1021,26 @@ export class HeroCamera {
                 : this.orbitPosPhys;
         } else if (riderHybridCollision) {
             // Работает одинаково поверх Spring Rig и rollback-пути: collision
-            // получает готовый operator endpoint и меняет только camera point.
-            // Порядок solver-а: сохранить плечо подъёмом -> укоротить -> safety.
+            // получает канонический operator endpoint ДО художественного
+            // Vertical Rig и меняет только camera point. Поэтому и рычаг
+            // (posPhys), и render-camera остаются над поверхностью: rig-offset
+            // больше нельзя вычесть из safe-точки и оставить скрытый endpoint
+            // под землёй. Порядок solver-а: сохранить плечо подъёмом ->
+            // укоротить -> safety.
             if (!this.orbitPosPhys) {
                 this.orbitPosPhys = baseOrbitDesired.clone();
             } else {
                 this.orbitPosPhys.copy(baseOrbitDesired);
             }
-            const rigOffset = this._verticalRig.offset;
-            const collisionOrbitFocus = this._pullInRigFocus.copy(cameraFocus).add(rigOffset);
             // Visibility проверяется от фактического socket птицы. Motion Rig
             // художественно сдвигает композицию, но не перемещает саму модель.
             const visibilityFocus = this._tmpCollisionDesired.copy(rawCameraFocus);
-            const collisionDesired = this._pullInRigDesired.copy(baseOrbitDesired).add(rigOffset);
+            hybridRawDesired = this._pullInRigDesired.copy(baseOrbitDesired);
             const result = this._collisionSolver.resolveRiderHybridTarget(
                 mesh,
-                collisionOrbitFocus,
+                cameraFocus,
                 visibilityFocus,
-                collisionDesired,
+                hybridRawDesired,
                 actorCenter,
                 actorRadiusXZ,
                 actorRadiusY,
@@ -1051,8 +1054,23 @@ export class HeroCamera {
             hybridActorConstraint = result.actorConstrained;
             baseOrbitConstrained = result.constrained;
             baseOrbitTarget = result.constrained
-                ? this._pullInSafeTarget.copy(this._pullInRigSafeTarget).sub(rigOffset)
+                ? this._pullInSafeTarget.copy(this._pullInRigSafeTarget)
                 : baseOrbitDesired;
+            if (result.constrained) {
+                // Lift и safety/Actor fallback дают безопасную ориентацию,
+                // которую можно принять в runtime anchor без изменения
+                // пользовательского zoom. Pull сохраняет исходное направление
+                // и временно меняет только длину плеча.
+                if (!result.hasPull) {
+                    this._springArm.setAnchorOrientationFromPosition(cameraFocus, baseOrbitTarget);
+                }
+                if (useSpringRig) {
+                    this._springRig.snapOperator(baseOrbitTarget);
+                }
+            }
+            // orbitPosPhys — часть канонического camera state, а не raw intent.
+            // Она не должна оставаться под поверхностью за safe render-point.
+            this.orbitPosPhys.copy(baseOrbitTarget);
         } else if (collisionLayerEnabled) {
             baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired, focus);
             baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
@@ -1116,8 +1134,10 @@ export class HeroCamera {
             hasGroundClamp = hybridGroundClamp;
             hasRayCollision = hybridRayCollision;
             collisionConstrained = baseOrbitConstrained || hybridActorConstraint;
-            camera1 = hybridLift || hybridPull ? baseOrbitDesired : baseOrbitTarget;
-            rayRawCamera = baseOrbitDesired;
+            camera1 = hybridLift || hybridPull
+                ? (hybridRawDesired ?? baseOrbitDesired)
+                : baseOrbitTarget;
+            rayRawCamera = hybridRawDesired ?? baseOrbitDesired;
             rayLiftCamera = hybridLift ? baseOrbitTarget : null;
             rayPullCamera = hybridPull ? baseOrbitTarget : null;
             camera2 = baseOrbitTarget;

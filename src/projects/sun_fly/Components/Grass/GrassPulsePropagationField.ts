@@ -7,7 +7,7 @@ import {
     Texture,
 } from "three";
 import type { GrassPulseSeedBuffer } from "./GrassInteractionField";
-import { evaluateGrassPressure } from "./GrassInteractionMath";
+import { evaluateGrassPressure, getGrassIslandTailFadeTime } from "./GrassInteractionMath";
 import type { GrassInteractionIslandSpreadConfig } from "./GrassTrailConfig";
 
 export type GrassPulsePropagationUpdateInput = {
@@ -279,7 +279,7 @@ export class GrassPulsePropagationField {
             : 0;
         this._lastElapsed = Math.max(0, Number(input.elapsed) || 0);
         this._lastTravelTime = Math.max(0.01, Number(input.pulseTravelTime) || 0.01);
-        this._lastFadeTime = Math.max(0, Number(input.config.fade) || 0);
+        this._lastFadeTime = getGrassIslandTailFadeTime(input.config);
         this._lastPulseSoftness = Math.max(0.001, Number(input.pulseSoftness) || 0.001);
         this._lastRadius = Math.max(0.25, Number(input.config.radius) || 0.25);
         this._lastChunkSize = Math.max(0.25, Number(input.chunkSize) || 0.25);

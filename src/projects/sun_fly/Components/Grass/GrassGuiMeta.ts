@@ -116,14 +116,12 @@ export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_APPEARANCE_INFO: ConfigDescriptionItem[] = [
-    { name: "fill", desc: "Если включено, трава красится градиентом bottom -> top. Если выключено, берётся исходная цветная текстура." },
+    { name: "type", desc: "Явно выбирает один базовый вид: Texture, Gradient Fill или Outline. Неактивные настройки скрываются, но их значения сохраняются." },
     { name: "bottom / top", desc: "Нижний и верхний цвета градиентной заливки травы." },
-    { name: "Outline", fieldHelp: false, desc: "Outline является альтернативным типом Blade Renderer. Пока он включён, fill/bottom/top сохраняются, но блокируются как неактивные." },
 ];
 
 export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает режим окантовки травы." },
-    { name: "width", desc: "Толщина линии окантовки по alpha-маске травинки." },
+    { name: "outline_w", desc: "Толщина линии окантовки по alpha-маске травинки." },
     { name: "color", desc: "Основной цвет контура." },
     { name: "glow", desc: "Цвет свечения вдоль контура. Используется поверх обычного цвета окантовки." },
 ];
@@ -132,8 +130,8 @@ export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
     { name: "Ambient Pulse (Legacy)", desc: "Самостоятельная декоративная цветовая волна. Она не является контактом с ветром и использует собственное непрерывное время." },
     { name: "Wind Glow", desc: "Подсветка реальной фазы ветрового изгиба: фронт волны красит кончики в down_color, обратный склон — в up_color." },
     { name: "Pressure Pulse", desc: "Локальная контактная заливка читает production trail/pressure, но меняет только цвет травинки." },
-    { name: "Island Influence", desc: "Распространяет тот же контактный цвет только по связной Density × Ground Mask. Локальный и островной каналы объединяются как bounded union, а не складываются выше 1." },
-    { name: "mix order", fieldHelp: false, desc: "Сначала к Blade Renderer подмешивается Ambient, затем Wind Glow через screen, затем общий Pressure + Island через один screen. Каждый слой ограничен 0..1, поэтому одинаковые цвета не создают бесконечное накопление." },
+    { name: "Island Influence", desc: "Распространяет свой фоновый цвет по связной Density × Ground Mask. Реальный Pressure Contact имеет приоритет в зоне перекрытия." },
+    { name: "mix order", fieldHelp: false, desc: "Сначала к Blade Renderer подмешивается Ambient, затем Wind Glow. Pressure и Island сводятся в один bounded-слой с приоритетом локального контакта, поэтому стык не удваивает яркость." },
 ];
 
 export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
@@ -147,7 +145,7 @@ export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает подсветку от ветровой волны. Это отдельный режим и не заменяет Ambient Pulse (Legacy)." },
+    { name: "enable", desc: "Включает подсветку от resolved Grass Wind. Local, World и Blend дают общую нормализованную реакцию; Wind/Consumer Off даёт ноль." },
     { name: "down / up", desc: "down_color используется когда ветровое давление на травинку растёт; up_color — когда давление отпускает травинку обратно." },
     { name: "mix", desc: "Сила подмешивания подсветки к текущему рендеру травы или outline." },
     { name: "threshold", desc: "Порог активности. Больше значение оставляет подсветку только на сильных фазах ветра; меньше — зажигает чаще." },
@@ -157,7 +155,7 @@ export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает отдельную цветовую реакцию на pressure-map. Bend, trail-memory и Ambient Pulse от этого флага не меняются." },
+    { name: "enable", desc: "Включает цветовую реакцию только на фактический контакт коллайдера. Predictive front может заранее наклонить траву, но не красит её." },
     { name: "color / mix", desc: "Собственный цвет контактной заливки и сила его подмешивания. В Outline цвет проходит только по видимой окантовке, в Fill — по всей травинке." },
     { name: "travel", desc: "Время, за которое заливка проходит от кончика к основанию после выхода травинки из контакта." },
     { name: "fade", desc: "Собственное время затухания после завершения прохода. Оно не зависит от долгого close у bend trail." },
@@ -182,9 +180,10 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
     { name: "radius", desc: "Предельный радиус влияния в world units от точки контакта. Птица и trail не ограничиваются: параметр управляет только цветовой волной." },
     { name: "speed", desc: "Скорость фронта в world units/sec. Она меняет только цветовую волну и не влияет на bend, trail или физику травы." },
     { name: "life", desc: "Предохранитель времени жизни фронта. Фактическая дальность ограничена меньшим из radius и speed × life." },
-    { name: "fade", desc: "Затухание каждой принятой травинки после tip-to-base travel. Travel и softness общие с локальным Pulse, но оба эффекта включаются независимо." },
+    { name: "tail", desc: "Длина плавно исчезающего хвоста за фронтом в world units. Время затухания вычисляется автоматически как tail / speed." },
+    { name: "color", desc: "Фоновый цвет островной волны. В месте реального контакта его перекрывает цвет Pressure Pulse." },
     { name: "connect", desc: "Порог связности effective Density × Ground Mask. Нулевые разрывы не пересекаются; повышение порога разделяет мягкие перешейки." },
-    { name: "mix", desc: "Сила отдельного островного канала. Цвет, threshold и tip-to-base travel переиспользуются из Pressure Pulse, но оба visual enable независимы." },
+    { name: "mix", desc: "Сила отдельного островного канала. Pressure threshold и tip-to-base travel общие, но color, mix и visual enable независимы." },
     { name: "D", desc: "Включает Island Influence в общем Debug Map Dock. Легенда управляет production mask, достижимым островом, seed, frontier и shader output." },
     { name: "runtime", fieldHelp: false, desc: "Поле работает событийно до 30 Hz только при включённом Island Influence. Корни травы делают одну выборку готовой texture; выключенный эффект держит только 1×1 fallback." },
     {
@@ -195,7 +194,7 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
             "площадь живых волн — смотри active cells, frontier и update ms",
             "загрузка texture на GPU при изменении волны (до 30 раз/с, пока волна жива) — не зависит от числа кругов",
             "выборки в шейдере травы — константа на вершину, тоже не зависят от числа кругов",
-            "жёсткого лимита одновременных волн нет: их естественно ограничивают время жизни (min(radius/speed, life) + travel + fade) и пауза сессии 0.16 s",
+            "жёсткого лимита одновременных волн нет: их естественно ограничивают время жизни (min(radius/speed, life) + travel + tail/speed) и пауза сессии 0.16 s",
         ],
     },
 ];

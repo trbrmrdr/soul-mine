@@ -321,6 +321,55 @@ test("BOUNDARY_ONLY сохраняет boundary contact и grounded", () => {
     assert.equal(debug.capture_w, 0);
 });
 
+test("выключенная граница оставляет FieldSample, но публикует нейтральный collision response", () => {
+    for (const gate of ["boundary_k", "pass_through_k"]) {
+        const config = createConfig();
+        config.capture.enabled = false;
+        if (gate === "boundary_k") {
+            config.surface.boundary_k = 0;
+        } else {
+            config.surface.pass_through_k = 1;
+        }
+        const position = new Vector3(0, -0.2, 0);
+        const velocity = new Vector3(0.4, -0.3, 0.2);
+        const initialPosition = position.clone();
+        const initialVelocity = velocity.clone();
+        const field = createField({ phi: -0.2, boundaryW: 1 });
+        const response = createNearFieldResponseState();
+        const debug = createArcadeFlowResponseDebugState();
+
+        solveArcadeFlowResponse(
+            position,
+            velocity,
+            field,
+            0.1,
+            config,
+            response,
+            debug,
+            velocity.clone(),
+            "BOUNDARY_ONLY",
+        );
+
+        assert.equal(response.near, true, `${gate}: sampling fact`);
+        assert.equal(response.inside, true, `${gate}: geometry fact`);
+        assert.equal(response.field_w, 1, `${gate}: field fact`);
+        assert.equal(response.in_contact, false, `${gate}: contact`);
+        assert.equal(response.on_surface, false, `${gate}: surface`);
+        assert.equal(response.penetrating, false, `${gate}: penetrating`);
+        assert.equal(response.grounded, false, `${gate}: grounded`);
+        assert.equal(response.penetration_depth, 0, `${gate}: penetration depth`);
+        assert.equal(response.correction_depth, 0, `${gate}: correction`);
+        assert.equal(response.boundary_w, 0, `${gate}: boundary weight`);
+        assert.equal(response.contact_w, 0, `${gate}: contact weight`);
+        assert.equal(response.support_w, 0, `${gate}: support weight`);
+        assert.equal(response.penetration_acc.lengthSq(), 0, `${gate}: penetration force`);
+        assert.equal(response.boundary_acc.lengthSq(), 0, `${gate}: boundary force`);
+        assert.equal(response.hold_acc.lengthSq(), 0, `${gate}: hold force`);
+        assert.deepEqual(position.toArray(), initialPosition.toArray(), `${gate}: position`);
+        assert.deepEqual(velocity.toArray(), initialVelocity.toArray(), `${gate}: velocity`);
+    }
+});
+
 test("BOUNDARY_ONLY сохраняет численную коррекцию проникновения", () => {
     const position = new Vector3(0, -0.2, 0);
     const velocity = new Vector3();

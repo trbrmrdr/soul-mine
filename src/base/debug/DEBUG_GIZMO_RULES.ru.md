@@ -1,0 +1,277 @@
+# Общий декларативный debug-контракт (Debug Gizmo Contract)
+
+Этот документ фиксирует единый контракт world-debug данных для всех владельцев
+Soulmine. Типы контракта: `src/base/debug/DebugGizmoContracts.ts`. Общие примитивы
+отрисовки: `src/base/debug/DebugDrawGizmos.ts`.
+
+Статус: контракт, renderer и scene host реализованы. Renderer: `DebugGizmoStage.ts`
+(пул примитивов по стабильным key), scene host: `DebugGizmoHost.ts` (один stage на
+сцену, канонический provider-API), автосборка легенды/каналов: `DebugGizmoAuto.ts`,
+разрешение пространств: `DebugGizmoSpaceMath.ts`. Hero, Space Field и Grass пока
+остаются на своих существующих renderer-ах до отдельных задач миграции; новый
+debug-код обязан описывать свои данные в терминах этого контракта и регистрировать
+provider в host, не меняя update-loop приложения.
+
+## 1. Три слоя
+
+1. **Static metadata** (`DebugGizmoMeta` / `DebugGizmoSetMeta`) — создаётся один раз
+   рядом с `GuiMeta` владельца: ключ, kind, space, anchor, unit, color token, cost
+   class, статические range/ticks/curve. Metadata не меняется на кадр.
+2. **Read-only runtime snapshot** (`DebugGizmoOwnerSnapshot`) — заполняется владельцем
+   в одной точке кадра только при включённом debug. Буферы переиспользуются
+   (ноль аллокаций на кадр); потребители читают без мутации.
+3. **Renderer** — отдельный слой (будущий общий пул поверх `DebugDrawGizmos`).
+   Он читает 1 и 2 и не пишет ни в один из них.
+
+Ключ датума (`meta.key`) — контракт: по нему живут пул renderer-а, канал легенды и
+coverage ledger. Ключи не переименовываются; новый смысл получает новый ключ.
+
+## 2. Semantic kind → примитив
+
+Датум объявляет, ЧТО за величина; отображение фиксировано таблицей и не выбирается
+заново в каждом владельце:
+
+| kind | Величина | Примитив |
+|---|---|---|
+| `vector` | направленная величина (сила, скорость, нормаль) | стрелка `DebugFillArrow`: основание — полная длина, заполнение — progress |
+| `phase` | фаза во времени (elapsed + duration) | шкала прогресса `DebugBarGauge` |
+| `scalar` | число внутри диапазона (порог скорости/высоты) | линейка `DebugBarGauge` или сектор `DebugSectorGauge`: заполнение — response, маркер — current, тики — пороги |
+| `angle` | знаковый угол | дуга `DebugArcGauge` в СВОЕЙ плоскости вращения |
+| `interval` | окно `{min,max}` как величина | шкала с границами окна и справочным маркером current |
+| `point` | точка (anchor, seed, sample) | точка/маленький маркер |
+| `bounds` | объём/радиус/зона действия | wireframe box/sphere/cylinder |
+| `count` | количество против бюджета | шкала `current / capacity`; без capacity датум скрыт (число без шкалы — домен monitors) |
+| `path` | полилиния, контур, frustum | `DebugPathLine` (`LineSegments`-контур) |
+
+Примитивы `point`/`bounds`/`path` — `DebugPointMark`, `DebugBoundsWire`,
+`DebugPathLine` в `DebugDrawGizmos.ts`; прежние `DebugFillArrow`, `DebugBarGauge`,
+`DebugSectorGauge`, `DebugArcGauge` не изменены и остаются совместимыми.
+
+Детерминированный выбор формы для `scalar`: anchor `screen_stack` → линейка;
+иначе пространство `OWNER_YAW` → горизонтальный сектор вокруг владельца;
+иначе линейка в базисе своего пространства. Владелец не выбирает примитив сам.
+
+## 3. Пространства
+
+`DebugGizmoSpace` — единый список систем координат:
+
+- `WORLD` — мировые координаты: вектора сил, chunk bounds, region trace;
+- `OWNER_LOCAL` — полный базис актора (yaw/pitch/bank, Euler `YXZ` визуальной позы);
+- `OWNER_YAW` — горизонтальный базис только по yaw владельца: сектора порогов и
+  угловые дуги, плоскости которых строятся из курса;
+- `CAMERA_BILLBOARD` — плоскость экрана камеры: стек линеек рядом с владельцем;
+- `SURFACE_TANGENT` — касательная плоскость поверхности в точке anchor (нормаль
+  из production sampler `WorldField`); владелец публикует `surfaceNormal` и
+  `surfacePoint` в снапшоте — renderer сам поверхность не семплирует;
+- `CHUNK_LOCAL` — field/chunk-space решётки `WorldField`: layout trace, sub-chunks,
+  residency; владелец решётки публикует `chunkBasis` (origin + cellSize) в
+  снапшоте; без него такие датумы честно скрыты;
+- `MAP_2D` — нормированные координаты viewport Debug Map Dock.
+
+Все датумы одного снапшота снимаются в одной точке кадра, поэтому значения одного
+пространства сравнимы между собой напрямую (правило из motion-debug героя).
+
+## 4. Правила нормализации
+
+- **elapsed + duration → progress.** Тайминг фазы публикуется как нормализованный
+  `progress = clamp01(elapsed / duration)` (`computePhaseProgress`). Сырые счётчики —
+  только справка для мониторов; повторная нормализация ниже по цепочке запрещена.
+- **Curve применяется к нормализованной фазе ровно один раз.** Либо продюсер
+  публикует `eased`/`response`, либо renderer применяет объявленную `meta.curve` —
+  оба сразу запрещены (двойной ease-in и визуальное залипание; то же правило, что у
+  `MotionCurve` в `TWEAKPANE_INFO_RULES.md`, раздел 6.2).
+- **angle → arc.** Знаковый угол рисуется дугой в своей плоскости вращения
+  (тангаж — вертикальная плоскость по курсу, крен — фронтальная), а не плоским
+  сектором, не процентом и не числом. Сектор остаётся для порогов 0..1.
+- **vector → arrow.** Направленная величина рисуется стрелкой с полной длиной и
+  заполнением-прогрессом, а не линией без направления и не числом длины.
+- **radius / extents → bounds.** Радиус действия и полуразмеры всегда сводятся к
+  `bounds` (сфера с равными extents либо box), чтобы зона была видна в мире.
+- **Число без семантики не визуализируется.** У датума обязаны быть `kind`, `unit`
+  и эффективный диапазон (`datum.range ?? meta.range`). Голый monitor-вывод числа —
+  отдельный механизм Tweakpane, а не world-debug.
+- **Тики и диапазоны** задаются в единицах `unit` датума; нормализация к 0..1
+  по диапазону выполняется в одном месте.
+
+## 5. Инварианты стоимости
+
+- **Debug не изменяет simulation.** Снапшот read-only: физика и production-системы
+  никогда не читают его обратно. Результаты композиции (`env`, `effective`,
+  `total velocity`, итоговая позиция) не публикуются как «применённые силы» —
+  правило границы Hero ↔ Space Field сохраняется.
+- **`D` Off — строго ноль.** При выключенном debug владельца не выполняются
+  sampling, update снапшота, обход истории и создание объектов; скрытый gizmo не
+  обновляется (инварианты `DebugDrawGizmos.ts` и `FieldDebugSystem.update`).
+- **Cost class обязателен** (`free / cheap / sampled / dense`). `sampled` идёт через
+  явный бюджет владельца (пример: `sample_node_budget`); `dense` исполняется только
+  специализированным backend.
+- **Dense fields/maps используют специализированные backend, но тот же контракт.**
+  Плотные объёмы и карты (`FieldNodeVolume` + `FieldVectorBufferRenderer`,
+  `FieldSurfaceLayerRenderer`, providers `DebugMapDock`) не рисуются пообъектным
+  пулом gizmo: `DebugGizmoStage` жёстко пропускает датумы с `cost: "dense"`
+  (как и `MAP_2D`). При этом они публикуют те же `DebugGizmoMeta` (key, kind,
+  space, unit, color token, channelKey, `backendHint`), поэтому легенда, каналы
+  и coverage ledger едины для редких и плотных данных.
+- Геометрия создаётся один раз; на кадр меняются только transform/scale/drawRange.
+  Экранная стабильность (компенсация дистанции камеры) — свойство renderer-а,
+  данные датумов не масштабируются.
+
+## 6. Связь с существующими контрактами
+
+- `D`, иерархия debug, легенда и каналы — общий Debug Contract в
+  `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md` (6.1). `meta.channelKey` — мост к
+  `DebugLegendItem.channel`: renderer читает ту же маску каналов из config владельца.
+- `meta.color` — общий color token владельца (`HeroDebugColors.ts` и аналоги);
+  локальные HEX в metadata и renderer-е запрещены.
+- Классификация данных Space Field `planned / active / applied / focus` не
+  отменяется: это классы источников снапшота, контракт описывает форму их датумов.
+- 2D-карты остаются в `DEBUG_MAP_DOCK.md`; `space: "MAP_2D"` объявляет карту в том
+  же реестре датумов владельца, но рисует её Dock.
+- Стандарт функций движения героя — `Components/Hero/HERO_MOTION_DEBUG_RULES.ru.md`;
+  он остаётся профильным документом Hero поверх этого общего контракта.
+
+## 7. Coverage ledger владельца
+
+Каждый owner world-debug составляет ledger (`DebugCoverageLedger`) — таблицу
+`field → runtime consumer → debug datum → status`:
+
+- `active` — поле читается runtime-ом и показано собственным датумом;
+- `dependent` — поле влияет через формулу/другое поле; показывается составным
+  датумом (каким — в `note`);
+- `legacy` — поле живёт только ради миграции/совместимости save; runtime не читает;
+- `unused` — поле нигде не читается: кандидат на удаление, а не на визуализацию.
+
+Правила ledger:
+
+- живёт рядом с `GuiMeta` владельца и обновляется вместе с изменением config или
+  набора датумов;
+- строка `active` обязана ссылаться на существующие consumer и `meta.key`;
+- ledger — вход аудита («у какого поля нет debug», «какой датум ничего не
+  показывает»), а не runtime-данные: он не читается в update/render loop;
+- поле `owner` у датума — диагностическая принадлежность и тоже не читается
+  солвером.
+
+## 8. Renderer: DebugGizmoStage
+
+`DebugGizmoStage` — общий pooled renderer контракта. Владелец регистрирует
+статический набор и публикует снапшоты; всё остальное (примитивы, каналы,
+легенда) создаётся автоматически из metadata.
+
+```ts
+const stage = new DebugGizmoStage();
+scene.add(stage);
+stage.registerSet(OWNER_SET_META, createDebugGizmoChannelSource(config.debug));
+// каждый кадр, один вызов:
+stage.update({ snapshots, camera, lineScale });
+// в dispose владельца сцены:
+stage.dispose();
+```
+
+Правила stage:
+
+- **Пул по стабильным key.** Примитив создаётся лениво при первом живом датуме и
+  переиспользуется; на кадр меняются только transform/scale/drawRange/цвет.
+  Ноль аллокаций на кадр (тики — переиспользуемые буферы, скратчи — поля).
+- **Активная камера передаётся снаружи** во frame; stage не выбирает камеру и не
+  читает сцену сам. Stage добавляется в scene с единичным transform: все
+  разрешённые координаты уже мировые.
+- **Экранная читаемость.** Толщина стрелок и размер шкал/дуг/секторов растут с
+  дистанцией камеры до origin владельца (с потолком). Компенсация — свойство
+  renderer-а; данные датумов не масштабируются.
+- **`D`/канал Off прекращает update.** Владелец с выключенным `D` не публикует
+  снапшот — его примитивы скрываются без работы. Датум с выключенным
+  `channelKey` пропускается целиком (даже transform не трогается). Маску каналов
+  stage читает через `DebugGizmoChannelSource` из того же debug-config, что GUI.
+- **Пустой кадр не обходит пул.** Когда все `D` выключены (нет снапшотов),
+  скрытие пула выполняется один раз на переходе active → empty; последующие
+  пустые кадры завершаются сразу, без обхода и записи `visible`.
+- **MAP_2D и `cost: "dense"` пропускаются всегда**: такие датумы объявляются в
+  наборе ради ledger и легенды, но рисуют их Debug Map Dock и специализированные
+  dense-backend соответственно.
+- **Vec_scale — отображение, не данные.** Снапшоты несут физические значения;
+  `frame.vectorScale` (Base → DebugDraw `vec_scale`) применяется к длине
+  стрелок только при отрисовке.
+- **Цвета осей разложения** — общие токены `BASE_DEBUG_COLORS.worldAxisX/Y/Z`;
+  локальные HEX в stage запрещены.
+- **X/Y/Z-разложение** (`meta.axisDecomposition: world | owner_yaw | owner_local`)
+  рисует до трёх компонентных стрелок цветами осей; нулевые компоненты скрыты;
+  `frame.axisDecomposition: false` подавляет разложение глобально.
+- **Curve один раз**: `resolveDebugGizmoFill(curve4, progress, eased)` —
+  единственная точка применения кривой (готовый `eased` побеждает; при
+  объявленной `meta.curve` продюсер обязан отдавать сырой `progress`).
+- `unregisterSet`/`dispose` освобождают примитивы владельца; юнит-геометрии
+  остаются общими для модуля и не освобождаются.
+
+## 8.1 Scene host: DebugGizmoHost
+
+`DebugGizmoHost` — канонический владелец stage на сцене: один host = один stage.
+Приложение (SunFly или standalone-лаборатория) создаёт host один раз и делает
+один вызов за кадр; владельцы систем только регистрируют provider и не трогают
+update-loop.
+
+```ts
+// приложение (один раз, scene с единичным transform):
+const host = new DebugGizmoHost(this.scene, {
+    getDebugDrawStyle: () => this.options.base.debugDraw, // line_w + vec_scale
+});
+// приложение (каждый кадр, та же камера, которой рисуется игровой кадр):
+host.update(frameCamera);
+// приложение (вместе со сценой):
+host.dispose();
+
+// владелец (один раз, без изменения update-loop):
+host.registerProvider({
+    setMeta: OWNER_SET_META,
+    channels: createDebugGizmoChannelSource(config.debug),
+    isEnabled: () => config.debug.enabled === true,   // master D владельца
+    getSnapshot: () => ownerSnapshotOrNull,           // read-only, физические значения
+});
+host.unregisterProvider("owner_id"); // в dispose владельца
+```
+
+Правила host:
+
+- host собирает снапшоты только включённых провайдеров: при `isEnabled() === false`
+  `getSnapshot()` не вызывается вовсе (D Off — строго ноль);
+- активная камера передаётся снаружи и является той же камерой, которой рисуется
+  игровой кадр (XR/preview-aware); host камеру не выбирает и не хранит;
+- `line_w`/`vec_scale` читаются из существующего `Base → DebugDraw` config через
+  `getDebugDrawStyle`; host не создаёт собственный стиль-config;
+- **provider публикует физические значения** (скорости, силы, углы) без visual
+  `vec_scale` и других масштабов отображения — масштаб применяет stage;
+- повторная регистрация того же `ownerId` заменяет провайдера; `unregister`
+  освобождает пул владельца; `dispose` снимает stage со сцены;
+- ноль аллокаций на кадр: массив снапшотов и frame-объект переиспользуются.
+
+В SunFly host создан в `Sun-FlayApp` (`this.debugGizmoHost`, stage на
+`this.scene`), обновляется в `draw()` той же `frameCamera` и освобождается в
+`dispose()`. Owner adapters (Hero, Space Field, Grass, лаборатории) — отдельные
+задачи: они только вызывают `registerProvider(...)`.
+
+## 9. Автосборка GUI-контракта из metadata
+
+`DebugGizmoAuto.ts` выводит Tweakpane Debug Contract из того же
+`DebugGizmoSetMeta`, без ручного дублирования по владельцам:
+
+- `createDebugGizmoLegend({ setMeta, channelModel, onChange })` →
+  `DebugLegendItem[]` для `addConfigDebugToggle(...)`: id/label/description/цвет
+  из metadata, форма маркера — `legendShape` либо default по kind, channel —
+  общий объект на каждый `channelKey`, пишущий флаг прямо в debug-config
+  владельца и вызывающий его обычный save (`onChange`);
+- `createDebugGizmoChannelSource(channelModel)` — та же маска для stage;
+  отсутствующий ключ считается включённым;
+- GUI и renderer читают один config: правило `TWEAKPANE_INFO_RULES.md` 6.1.2
+  (master `D` не стирает маску, renderer не зависит от существования GUI)
+  выполняется автоматически.
+
+Тесты контракта, пула, разрешения пространств и host:
+`__tests__/DebugGizmoContracts.test.js`, `__tests__/DebugGizmoStage.test.js`,
+`__tests__/DebugGizmoHost.test.js` (`node --test`, без браузера).
+
+## 10. Чего контракт пока не делает
+
+- Hero (`HeroMotionDebugRenderer`), Space Field (`FieldDebugSystem`) и Grass не
+  мигрируются, пока миграция не поставлена отдельной задачей; их существующие
+  файлы не меняются этим контрактом.
+- Автопроверка coverage ledger (сверка с config владельца) — вместе с общим
+  audit-механизмом (`?tweakpaneAudit=1`).

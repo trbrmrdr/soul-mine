@@ -2,7 +2,12 @@ import { Vector3 } from "three";
 
 import { clamp01 } from "../../../../helper/Easing";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
-import { heroCanGlide, heroMotionRangeT } from "./HeroMotionConfig";
+import {
+    heroCanGlide,
+    heroMotionRangeT,
+    heroUsesSpaceField,
+    heroUsesWorldPhysics,
+} from "./HeroMotionConfig";
 import { HeroFlightImpulse, HeroMotionConfig } from "./HeroMotionTypes";
 
 export type HeroHorizontalMotionState = {
@@ -113,7 +118,7 @@ export function sampleHeroVerticalForces(
     out: HeroVerticalForceSample = createHeroVerticalForceSample(),
 ) {
     const mass = Math.max(0.01, conf.body.mass);
-    const worldPhysicsEnabled = conf.field.world_physics_enabled !== false;
+    const worldPhysicsEnabled = heroUsesWorldPhysics(conf);
     const nextDiveHeldTime = input.diveHeld ? input.diveHeldTime + input.delta : 0;
 
     let diveForce = 0;
@@ -231,11 +236,14 @@ export function updateHorizontalMotionState(
     context: HeroHorizontalMotionContext = _defaultHorizontalContext,
     includeExternalMotion = true,
 ) {
-    const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
+    const fieldEnabled = heroUsesSpaceField(conf);
+    const arcadeMove = fieldEnabled && conf.field.controller === "ARCADE_FLOW"
+        ? conf.field.arcade.move
+        : null;
     const cruise = conf.motion?.cruise;
     // «Космос»-скольжение действует только в воздухе и только без команды игрока:
     // нажатая клавиша (в т.ч. торможение назад с нулевым desired) и земля гасят как раньше.
-    const physicsOff = conf.field.world_physics_enabled === false;
+    const physicsOff = !heroUsesWorldPhysics(conf);
     const vacuumCoast = physicsOff && !context.grounded && !context.hasCommand;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
     const currentSpeedSq = state.moveVelocity.lengthSq();
@@ -313,7 +321,7 @@ export function updateHorizontalMotionState(
     }
 
     state.appliedMoveVelocity.copy(state.moveVelocity).add(state.inertiaVelocity);
-    if (includeExternalMotion) {
+    if (includeExternalMotion && fieldEnabled) {
         state.effectiveMoveVelocity
             .copy(state.appliedMoveVelocity)
             .add(surfaceFlowVelocity)

@@ -12,12 +12,14 @@ production trail-memory.
 
 ## 1. Blade Renderer и Outline
 
-- `Blade Renderer` владеет шириной, высотой, fill и базовыми bottom/top цветами.
-- `Outline` является альтернативным типом Blade Renderer, а не цветовым эффектом.
-- При включённом Outline значения fill/bottom/top сохраняются, но их controls визуально
-  блокируются, потому что материал использует outline color/glow.
-- Width и height остаются активными в обоих типах рендера.
-- Переключение Outline не меняет roots, interaction atlas или Grass Wind.
+- `Blade Renderer` владеет geometry и одним явным Base Style:
+  `Texture`, `Gradient Fill` или `Outline`.
+- `Outline` является базовым типом Blade Renderer, а не Color Effect.
+- Canonical config пока сохраняет `fill` и `outline.enabled`; UI обязан проецировать
+  их в один выбор типа, а не показывать два конфликтующих toggle.
+- Неактивные Gradient/Outline controls скрываются, но их значения сохраняются.
+- Width и height остаются активными во всех трёх типах.
+- Переключение Base Style не меняет roots, interaction atlas или Grass Wind.
 
 ## 2. Grass Wind
 
@@ -41,9 +43,9 @@ production trail-memory.
 
 1. `Ambient Pulse (Legacy)` подмешивается обычным bounded mix к базовому цвету.
 2. `Wind Glow` накладывается screen-композицией с коэффициентом `0..1`.
-3. `Pressure Pulse` и `Island Influence` сначала объединяются bounded union:
-   `contact = 1 - (1 - local) * (1 - island)`.
-4. Общий contact-слой один раз накладывается screen-композицией.
+3. `Island Influence` снижается под actual contact:
+   `islandVisible = island * (1 - local)`.
+4. Pressure/Island сводятся в один bounded-слой и один раз накладываются screen-композицией.
 
 Правила:
 
@@ -51,15 +53,19 @@ production trail-memory.
 - каждый слой обязан быть ограничен `0..1` до смешивания;
 - выключение одного эффекта не сбрасывает и не перенастраивает остальные;
 - `Ambient Pulse` использует собственное время и не называется физическим ветром;
-- `Wind Glow` читает реальную фазу ветрового изгиба и выключается вместе с Wind;
-- `Pressure Pulse` читает production `peak/age`, но не создаёт вторую contact map;
+- `Wind Glow` читает фазу и resolved Local/World/Blend activity после smoothing; Wind/Consumer `Off` даёт ноль;
+- `Pressure Pulse` читает actual-contact `peak/age` из `A`; predictive bend из `B` не красит траву;
 - `Island Influence` читает готовое поле распространения и не ищет соседние roots в shader.
+
+`Pressure Pulse` и `Island Influence` имеют разные цвета. Островной канал является
+фоном: `islandVisible = island * (1 - local)`. Материал сводит их в один bounded-слой,
+поэтому перекрытие не создаёт яркостный шов, а actual contact имеет приоритет.
 
 ## 4. TwinBake
 
 Корневая структура Grass:
 
-- `Blade Renderer` → blade size/colors и вложенный `Outline`;
+- `Blade Renderer` → `Geometry`, явный `Base Style` и только настройки активного типа;
 - `Color Effects` → `Ambient Pulse (Legacy)`, `Wind Glow`, `Pressure Pulse`,
   `Island Influence`;
 - `Interaction` → storage/contact/timing/debug;
@@ -82,8 +88,9 @@ production trail-memory.
 
 ## 6. Проверка
 
-- Outline блокирует только fill/bottom/top, сохраняя их значения.
+- Base Style однозначно выбирает Texture, Gradient Fill или Outline и сохраняет неактивные значения.
 - Включение/выключение любого Color Effect не меняет bend и root count.
 - Одинаковый цвет Pressure + Island не даёт скачка яркости выше bounded результата.
+- `front_fade > 0` может наклонить траву впереди, но Pressure/Island до actual contact там остаются нулевыми.
 - Wind и все эффекты не увеличивают Grass layout rebuild counter.
 - При выключенных `D` отсутствуют preview sampling и обновление debug canvas.

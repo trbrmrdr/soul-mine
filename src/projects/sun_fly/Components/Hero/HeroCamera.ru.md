@@ -276,6 +276,17 @@ camera endpoint и не позволяет safety-точке войти в из�
 `surface height + collision margin`. Поэтому восстановление не компенсирует
 сначала подземную глубину, а затем дополнительный подъём Hybrid.
 
+Hybrid решает этот endpoint в каноническом пространстве
+`cameraFocus → operatorPoint`, до добавления `VerticalRig.offset`. Safe-точка
+сразу записывается в `orbitPosPhys / posPhys` и в состояние Operator Spring;
+Focus Spring при этом не снапается. При lift либо safety/Actor fallback
+безопасная ориентация принимается только в runtime-anchor Spring Arm без
+изменения пользовательского radius; при pull radius и сохранённая настройка
+orbit остаются прежними. Художественный offset добавляется только к
+render-camera и render-focus. Финальный render safety
+остаётся страховкой для отрицательного offset, но не скрывает подземное
+состояние рычага.
+
 Полный `raySamples` применяется к direct-проверке и финальной проверке найденной
 точки. Внутренний поиск lift/pull использует ограниченную coarse-сетку и не
 вычисляет normal для каждой точки луча; если coarse-поиск пропустил тонкое
@@ -283,9 +294,12 @@ camera endpoint и не позволяет safety-точке войти в из�
 но не позволяет первому constrained-кадру у земли заблокировать input длинным
 синхронным перебором.
 
-Collision не переписывает `yaw`, `pitch`, `radius`, focus spring, operator
-spring, transform или физику персонажа. Финальная ground/Actor Exclusion
-проверка исправляет только render camera point текущего кадра.
+Collision не переписывает сохранённые `yaw / pitch / radius`, transform или
+физику персонажа. Исключение — `RIDER_HYBRID`: lift принимает безопасную
+runtime-ориентацию Spring Arm, а constrained endpoint снапает только Operator
+Spring. Это убирает скрытый подземный camera-state; Focus Spring остаётся
+неприкосновенным. Финальная ground/Actor Exclusion проверка исправляет только
+render camera point текущего кадра.
 
 Текущий world solver работает по heightfield. Для деревьев и произвольной
 геометрии позже нужен scene-query adapter со sphere/capsule sweep, но порядок

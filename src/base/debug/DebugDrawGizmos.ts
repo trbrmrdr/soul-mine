@@ -1,14 +1,20 @@
 import {
+    BufferAttribute,
+    BufferGeometry,
     ColorRepresentation,
     ConeGeometry,
     CylinderGeometry,
     DoubleSide,
+    DynamicDrawUsage,
     Euler,
     Group,
+    LineBasicMaterial,
+    LineSegments,
     Material,
     Matrix4,
     Mesh,
     MeshBasicMaterial,
+    OctahedronGeometry,
     PlaneGeometry,
     Quaternion,
     RingGeometry,
@@ -469,6 +475,305 @@ export class DebugBarGauge extends Group {
         disposeMeshMaterial(this._fill);
         disposeMeshMaterial(this._marker);
         this._ticks.forEach((tick) => disposeMeshMaterial(tick));
+        this.removeFromParent();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Примитивы Debug Gizmo Contract: point / bounds / path.
+// Те же инварианты: юнит-геометрии создаются один раз на модуль, на кадр меняются
+// только transform/scale/drawRange, материалы depthTest:false / renderOrder 990.
+// ---------------------------------------------------------------------------
+
+function makeDebugLineMaterial(color: ColorRepresentation, opacity: number) {
+    return new LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthTest: false,
+        depthWrite: false,
+    });
+}
+
+function markDebugLine(line: LineSegments) {
+    line.renderOrder = DEBUG_GIZMO_RENDER_ORDER;
+    line.frustumCulled = false;
+    return line;
+}
+
+function buildWireGeometry(points: readonly number[][], edges: readonly number[]) {
+    const positions = new Float32Array(edges.length * 3);
+    for (let i = 0; i < edges.length; i++) {
+        const p = points[edges[i]];
+        positions[i * 3] = p[0];
+        positions[i * 3 + 1] = p[1];
+        positions[i * 3 + 2] = p[2];
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(positions, 3));
+    return geometry;
+}
+
+function buildCircleWirePoints(segments: number, plane: "xy" | "xz" | "yz") {
+    const points: number[][] = [];
+    for (let i = 0; i < segments; i++) {
+        const a = (i / segments) * Math.PI * 2;
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        if (plane === "xy") points.push([c, s, 0]);
+        else if (plane === "xz") points.push([c, 0, s]);
+        else points.push([0, c, s]);
+    }
+    return points;
+}
+
+function buildCircleEdges(segments: number, offset: number) {
+    const edges: number[] = [];
+    for (let i = 0; i < segments; i++) {
+        edges.push(offset + i, offset + ((i + 1) % segments));
+    }
+    return edges;
+}
+
+const WIRE_CIRCLE_SEGMENTS = 32;
+
+// Куб с полуразмером 1: scale задаёт extents напрямую.
+const _unitBoxWireGeometry = buildWireGeometry(
+    [
+        [-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1],
+        [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1],
+    ],
+    [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7],
+);
+
+// Сфера радиуса 1 из трёх ортогональных окружностей: non-uniform scale даёт эллипсоид.
+const _unitSphereWireGeometry = (() => {
+    const points = [
+        ...buildCircleWirePoints(WIRE_CIRCLE_SEGMENTS, "xy"),
+        ...buildCircleWirePoints(WIRE_CIRCLE_SEGMENTS, "xz"),
+        ...buildCircleWirePoints(WIRE_CIRCLE_SEGMENTS, "yz"),
+    ];
+    const edges = [
+        ...buildCircleEdges(WIRE_CIRCLE_SEGMENTS, 0),
+        ...buildCircleEdges(WIRE_CIRCLE_SEGMENTS, WIRE_CIRCLE_SEGMENTS),
+        ...buildCircleEdges(WIRE_CIRCLE_SEGMENTS, WIRE_CIRCLE_SEGMENTS * 2),
+    ];
+    return buildWireGeometry(points, edges);
+})();
+
+// Цилиндр: радиус 1 в XZ, полувысота 1 по Y; scale.x/z — радиусы, scale.y — полувысота.
+const _unitCylinderWireGeometry = (() => {
+    const bottom = buildCircleWirePoints(WIRE_CIRCLE_SEGMENTS, "xz").map((p) => [p[0], -1, p[2]]);
+    const top = buildCircleWirePoints(WIRE_CIRCLE_SEGMENTS, "xz").map((p) => [p[0], 1, p[2]]);
+    const points = [...bottom, ...top];
+    const edges = [
+        ...buildCircleEdges(WIRE_CIRCLE_SEGMENTS, 0),
+        ...buildCircleEdges(WIRE_CIRCLE_SEGMENTS, WIRE_CIRCLE_SEGMENTS),
+    ];
+    const quarter = WIRE_CIRCLE_SEGMENTS / 4;
+    for (let i = 0; i < 4; i++) {
+        const k = i * quarter;
+        edges.push(k, WIRE_CIRCLE_SEGMENTS + k);
+    }
+    return buildWireGeometry(points, edges);
+})();
+
+const _unitPointGeometry = new OctahedronGeometry(1, 0);
+
+/** Точка-маркер (октаэдр): позиция + world-размер. */
+export class DebugPointMark extends Group {
+    private readonly _mesh: Mesh;
+
+    constructor(color: ColorRepresentation) {
+        super();
+        this._mesh = markDebugMesh(new Mesh(_unitPointGeometry, makeDebugMaterial(color, 0.9)));
+        this.add(this._mesh);
+    }
+
+    setColor(color: ColorRepresentation) {
+        (this._mesh.material as MeshBasicMaterial).color.set(color);
+    }
+
+    set(position: Vector3, size: number) {
+        if (!(size > 0)) {
+            this.visible = false;
+            return;
+        }
+        this.visible = true;
+        this.position.copy(position);
+        this.scale.setScalar(size);
+    }
+
+    dispose() {
+        disposeMeshMaterial(this._mesh);
+        this.removeFromParent();
+    }
+}
+
+export type DebugBoundsShape = "box" | "sphere" | "cylinder";
+
+/**
+ * Wireframe-объём: box / sphere(эллипсоид) / cylinder на общих юнит-геометриях.
+ * extents — полуразмеры по осям; rotation — ориентация объёма.
+ */
+export class DebugBoundsWire extends Group {
+    private readonly _material: LineBasicMaterial;
+    private readonly _box: LineSegments;
+    private readonly _sphere: LineSegments;
+    private readonly _cylinder: LineSegments;
+
+    constructor(color: ColorRepresentation) {
+        super();
+        this._material = makeDebugLineMaterial(color, 0.8);
+        this._box = markDebugLine(new LineSegments(_unitBoxWireGeometry, this._material));
+        this._sphere = markDebugLine(new LineSegments(_unitSphereWireGeometry, this._material));
+        this._cylinder = markDebugLine(new LineSegments(_unitCylinderWireGeometry, this._material));
+        this._box.visible = false;
+        this._sphere.visible = false;
+        this._cylinder.visible = false;
+        this.add(this._box, this._sphere, this._cylinder);
+    }
+
+    setColor(color: ColorRepresentation) {
+        this._material.color.set(color);
+    }
+
+    set(center: Vector3, extents: Vector3, shape: DebugBoundsShape, rotation?: Quaternion | null) {
+        const x = Math.abs(extents.x);
+        const y = Math.abs(extents.y);
+        const z = Math.abs(extents.z);
+        if (x <= 0.000001 && y <= 0.000001 && z <= 0.000001) {
+            this.visible = false;
+            return;
+        }
+        this.visible = true;
+        this.position.copy(center);
+        if (rotation) this.quaternion.copy(rotation);
+        else this.quaternion.identity();
+        this.scale.set(Math.max(0.000001, x), Math.max(0.000001, y), Math.max(0.000001, z));
+
+        this._box.visible = shape === "box";
+        this._sphere.visible = shape === "sphere";
+        this._cylinder.visible = shape === "cylinder";
+    }
+
+    dispose() {
+        // Юнит-геометрии общие для модуля и не освобождаются.
+        this._material.dispose();
+        this.removeFromParent();
+    }
+}
+
+export type DebugPathForm = "polyline" | "loop" | "frustum";
+
+const FRUSTUM_EDGES = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+const PATH_INITIAL_CAPACITY = 32;
+
+/**
+ * Полилиния/контур/frustum одним LineSegments. Точки пишутся потоково
+ * (begin → setPoint → commit) в переиспользуемый буфер; аллокация происходит
+ * только при росте capacity, не на кадр. Для form="frustum" ровно 8 точек:
+ * near(4) затем far(4).
+ */
+export class DebugPathLine extends Group {
+    private readonly _line: LineSegments;
+    private readonly _material: LineBasicMaterial;
+    private _geometry: BufferGeometry;
+    private _positionAttr: BufferAttribute;
+    private _points: Float32Array;
+    private _capacityPoints = 0;
+    private _pointCount = 0;
+    private _form: DebugPathForm = "polyline";
+
+    constructor(color: ColorRepresentation) {
+        super();
+        this._material = makeDebugLineMaterial(color, 0.85);
+        this._points = new Float32Array(PATH_INITIAL_CAPACITY * 3);
+        this._capacityPoints = PATH_INITIAL_CAPACITY;
+        this._geometry = new BufferGeometry();
+        this._positionAttr = new BufferAttribute(new Float32Array(PATH_INITIAL_CAPACITY * 2 * 3), 3);
+        this._positionAttr.setUsage(DynamicDrawUsage);
+        this._geometry.setAttribute("position", this._positionAttr);
+        this._geometry.setDrawRange(0, 0);
+        this._line = markDebugLine(new LineSegments(this._geometry, this._material));
+        this.add(this._line);
+    }
+
+    setColor(color: ColorRepresentation) {
+        this._material.color.set(color);
+    }
+
+    /** Начинает запись точек; расширяет буферы только при нехватке capacity. */
+    begin(form: DebugPathForm, pointCount: number) {
+        this._form = form;
+        this._pointCount = Math.max(0, Math.floor(pointCount));
+        if (this._pointCount > this._capacityPoints) {
+            let next = Math.max(this._capacityPoints * 2, PATH_INITIAL_CAPACITY);
+            while (next < this._pointCount) next *= 2;
+            this._capacityPoints = next;
+            this._points = new Float32Array(next * 3);
+            const segmentVertices = Math.max(next * 2, FRUSTUM_EDGES.length);
+            this._geometry.dispose();
+            this._geometry = new BufferGeometry();
+            this._positionAttr = new BufferAttribute(new Float32Array(segmentVertices * 3), 3);
+            this._positionAttr.setUsage(DynamicDrawUsage);
+            this._geometry.setAttribute("position", this._positionAttr);
+            this._geometry.setDrawRange(0, 0);
+            this._line.geometry = this._geometry;
+        }
+    }
+
+    setPoint(index: number, x: number, y: number, z: number) {
+        if (index < 0 || index >= this._pointCount) return;
+        const i = index * 3;
+        this._points[i] = x;
+        this._points[i + 1] = y;
+        this._points[i + 2] = z;
+    }
+
+    /** Собирает segment-буфер по форме и точкам; вызывать один раз после setPoint. */
+    commit() {
+        const n = this._pointCount;
+        const target = this._positionAttr.array as Float32Array;
+        let v = 0;
+        if (this._form === "frustum") {
+            if (n !== 8) {
+                this.visible = false;
+                this._geometry.setDrawRange(0, 0);
+                return;
+            }
+            for (let i = 0; i < FRUSTUM_EDGES.length; i++) {
+                const p = FRUSTUM_EDGES[i] * 3;
+                target[v++] = this._points[p];
+                target[v++] = this._points[p + 1];
+                target[v++] = this._points[p + 2];
+            }
+        } else {
+            const segments = this._form === "loop" ? n : n - 1;
+            if (segments <= 0) {
+                this.visible = false;
+                this._geometry.setDrawRange(0, 0);
+                return;
+            }
+            for (let i = 0; i < segments; i++) {
+                const a = i * 3;
+                const b = ((i + 1) % n) * 3;
+                target[v++] = this._points[a];
+                target[v++] = this._points[a + 1];
+                target[v++] = this._points[a + 2];
+                target[v++] = this._points[b];
+                target[v++] = this._points[b + 1];
+                target[v++] = this._points[b + 2];
+            }
+        }
+        this.visible = v > 0;
+        this._positionAttr.needsUpdate = true;
+        this._geometry.setDrawRange(0, v / 3);
+    }
+
+    dispose() {
+        this._geometry.dispose();
+        this._material.dispose();
         this.removeFromParent();
     }
 }

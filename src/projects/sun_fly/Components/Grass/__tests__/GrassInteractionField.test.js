@@ -40,6 +40,10 @@ const grassVertexShader = fs.readFileSync(
     require.resolve("../../shaders/grass/vertex.glsl"),
     "utf8",
 );
+const grassFragmentShader = fs.readFileSync(
+    require.resolve("../../shaders/grass/fragment.glsl"),
+    "utf8",
+);
 
 const makeWorldField = () => ({
     chunkConfig: { chunkSize: 2 },
@@ -208,7 +212,27 @@ test("Grass shader сохраняет линейное затухание сил
     );
 });
 
-// Зеркало контракта атласа: B — готовая сила с CPU, A — упаковка peak/age.
+test("Wind Glow нормализован по resolved wind activity", () => {
+    assert.match(grassVertexShader, /uniform float uWindGlowActivity/);
+    assert.match(grassVertexShader, /envelopeRange[\s\S]*uWindGlowActivity/);
+    assert.doesNotMatch(
+        grassVertexShader,
+        /bendVelocity\s*=\s*\([^;]+uWindBendStrength/,
+        "glow threshold must not depend on the old absolute bend amplitude",
+    );
+});
+
+test("Island и Pressure имеют разные цвета без двойной яркости", () => {
+    assert.match(grassFragmentShader, /uniform vec4 uInteractionPulseIslandColor/);
+    assert.match(
+        grassFragmentShader,
+        /islandVisible\s*=\s*islandPulse\s*\*\s*\(1\.0\s*-\s*localPulse\)/,
+    );
+    assert.match(grassFragmentShader, /mix\(\s*uInteractionPulseIslandColor\.rgb[\s\S]*uInteractionPulseColor\.rgb/);
+});
+
+// Зеркало контракта атласа: B — готовый bend, A — peak/age
+// только фактического контакта. Без predictive front они совпадают.
 const INTERACTION_AGE_SCALE = 256;
 
 const shaderFadeFromAge = (age, closeTime) => {
@@ -359,6 +383,7 @@ test("применённая сила не скачет в кадр смерти
 test("front_fade плавно разгорает давление перед героем", () => {
     const worldField = makeWorldField();
     const appliedAt = (field, x, z) => ((field.sampleDebugPacked(x, z) >>> 24) & 255) / 255;
+    const pressureAt = (field, x, z) => ((field.sampleDebugPacked(x, z) >>> 8) & 255) / 255;
     const run = (frontFade) => {
         const field = new GrassInteractionField(new Group());
         const config = makeConfig("full_atlas");
@@ -374,6 +399,7 @@ test("front_fade плавно разгорает давление перед г�
             tail: appliedAt(field, 2.2, 0),
             beyond: appliedAt(field, 2.6, 0),
             side: appliedAt(field, 1.5, 0.8),
+            midContact: pressureAt(field, 1.5, 0),
         };
         field.dispose();
         return applied;
@@ -388,6 +414,10 @@ test("front_fade плавно разгорает давление перед г�
     assert.ok(withFront.mid > 0.2 && withFront.mid < 0.85, `mid front stays partial: ${withFront.mid}`);
     assert.ok(withFront.beyond < 0.02, `no pressure beyond speed * front_fade: ${withFront.beyond}`);
     assert.ok(withFront.side < 0.02, `front zone keeps the lateral radius bound: ${withFront.side}`);
+    assert.ok(
+        withFront.midContact < 0.02,
+        `predictive bend must not trigger contact color before the collider arrives: ${withFront.midContact}`,
+    );
 
     const withoutFront = run(0);
     assert.ok(

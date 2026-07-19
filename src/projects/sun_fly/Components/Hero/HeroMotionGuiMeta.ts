@@ -499,6 +499,18 @@ export const HERO_FIELD_MONITORS: MonitorListItem[] = [
     { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
+export const HERO_SPACE_FIELD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled",
+        desc: "Главный runtime-gate воздействия Space Field на героя. Off оставляет HeroMotion самостоятельным и не изменяет выбранный response или дочерние настройки.",
+        bullets: [
+            "Off отключает World Physics, Collider, Surface Arcade, surface guidance и carrier-вклад для героя; скорость, инерция, Jump, Air Lift, Dive и Boost не очищаются.",
+            "Sampling и Field Debug остаются доступными: геометрию поля можно видеть, но applied response-векторы равны нулю.",
+            "Camera Collision является отдельной camera-only системой и этим переключателем не управляется.",
+        ],
+    },
+];
+
 export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
     {
         name: "controller",

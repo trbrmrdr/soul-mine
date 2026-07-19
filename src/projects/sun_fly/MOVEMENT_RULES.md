@@ -84,6 +84,10 @@
   transform героя, Space Field или Hero Camera.
 
 `Space field` отвечает за среду:
+- корневой `field.enabled` является master-gate только для применения среды к герою:
+  при `false` отключаются gravity/passive drag, Collider, Surface Arcade, terrain guidance,
+  surface landing prediction и carrier-вклад, но sampling/debug остаются доступны, а
+  self velocity, inertia, Jump, Air Lift, Dive, Boost и выбранные настройки не очищаются;
 - высоту/толщину поля `field_h`;
 - независимый gate `World Physics`: при выключении gravity и пассивная gravity-derived
   вертикальная реакция равны нулю, но Jump/Air Lift/Dive и выбранный Collider продолжают работать;
@@ -115,6 +119,8 @@
 - если птицу ведёт сама гора/поверхность, смотреть `Space field / Surface arcade response / Capture / capture_w`, `Surface follow / follow_acc`, `Layer hold / layer_acc`, `ride_d`;
 - если камера дёргается при фактически ровном движении героя, сначала изолировать `Camera / Spring Rig / Camera Lab`: Base-пружины, затем Controlled, External и Collision по одному;
 - Character Motion и Space Field передают камере только фактический `CameraTargetFrame`; ни одна из этих систем не пишет focus/operator, а камера никогда не ограничивает transform или скорость героя;
+- Camera Collision читает поверхность независимо и не наследует `field.enabled`: отключение
+  Space Field освобождает героя, но не создаёт скрытой связи с camera-only solver-ом;
 - сферы Focus/Operator Spring ограничивают только camera-lag. Выход персонажа за сферу ускоряет/ограничивает camera-point, но не возвращает персонажа внутрь.
 
 ## 1.2.1 Debug Map travel

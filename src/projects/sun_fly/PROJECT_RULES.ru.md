@@ -53,6 +53,7 @@
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `Components/Hero/HERO_MOTION_DEBUG_RULES.ru.md` - стандарт enable-гейтов и world-debug функций движения: ⏻ + D-канал + вектор с заполнением + шкала; общие примитивы `src/base/debug/DebugDrawGizmos.ts`.
+- `../../base/debug/DEBUG_GIZMO_RULES.ru.md` - общий декларативный debug-контракт: metadata/snapshot, semantic kinds, пространства, cost classes и coverage ledger.
 - `Components/Hero/HERO_TERRAIN_APPROACH_RULES.ru.md` - прогноз рельефа при быстром снижении, поворот self-velocity без торможения и debug-упражнение.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
 - `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.

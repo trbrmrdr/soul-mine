@@ -3,6 +3,8 @@ import { computeFieldHeightWeight } from "../../Physics/FieldSample";
 import { HeroMotionConfig } from "./HeroMotionTypes";
 import {
     getHeroArcadeFlowParticipation,
+    heroUsesSpaceField,
+    heroUsesWorldPhysics,
     normalizeRange,
     readNumber,
 } from "./HeroMotionConfig";
@@ -64,6 +66,9 @@ export function estimateHeroTimeToLanding({
     hasHorizontalInput,
     horizontalSpeed,
 }: HeroLandingPredictorArgs): HeroLandingEstimate {
+    if (!heroUsesSpaceField(conf)) {
+        return { time: Infinity, blocked: true, source: "space", reason: "field_disabled" };
+    }
     const distance = Math.max(0, heightAboveSurface - landHeight);
     if (distance <= 0) {
         return { time: 0, blocked: false, source: "contact", reason: "within_land_h" };
@@ -96,7 +101,7 @@ function estimateGravityTimeToLanding(
     verticalSpeed: number,
 ): HeroLandingEstimate {
     const speed = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
-    if (conf.field.world_physics_enabled === false || conf.field.gravity <= 0.000001) {
+    if (!heroUsesWorldPhysics(conf) || conf.field.gravity <= 0.000001) {
         if (speed >= -0.000001) {
             return {
                 time: Infinity,
@@ -138,7 +143,7 @@ function estimateArcadeFlowTimeToLanding(
     }
 
     const arcade = conf.field.arcade;
-    const gravity = conf.field.world_physics_enabled === false
+    const gravity = !heroUsesWorldPhysics(conf)
         ? 0
         : Math.max(0, conf.field.gravity);
     const fieldH = Math.max(0.001, conf.field.field_h);

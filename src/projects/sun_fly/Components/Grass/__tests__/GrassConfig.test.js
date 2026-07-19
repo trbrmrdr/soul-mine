@@ -115,6 +115,21 @@ test("legacy Grass speed и pulse threshold мигрируют в canonical inte
     assert.equal("threshold" in normalized.tree.interaction.pulse, false);
 });
 
+test("legacy Island fade мигрирует в длину хвоста", () => {
+    const config = createGrassConfigDefaults();
+    const island = config.tree.interaction.pulse.island;
+    island.speed = 2.5;
+    island.fade = 1.2;
+    delete island.tail_width;
+    delete island.color;
+
+    const normalized = normalizeGrassConfig(config);
+
+    assert.ok(Math.abs(normalized.tree.interaction.pulse.island.tail_width - 3) < 1e-9);
+    assert.equal(normalized.tree.interaction.pulse.island.color, "#7d5cff");
+    assert.equal("fade" in normalized.tree.interaction.pulse.island, false);
+});
+
 test("Grass Island Surface ограничивает отдельный budget", () => {
     const config = createGrassConfigDefaults();
     const islandSurface = config.tree.island_surface;

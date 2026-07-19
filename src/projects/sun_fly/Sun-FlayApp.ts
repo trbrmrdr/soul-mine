@@ -47,6 +47,7 @@ import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
+import { DebugGizmoHost } from '../../base/debug/DebugGizmoHost';
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
 import { addTweakpaneFolderLink, linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
@@ -207,6 +208,8 @@ export default class SunFlyApp extends BaseApp {
 	worldWind: WorldWind | null;
 	colorEnergy: ColorEnergySystem | null = null;
 	worldTransition: WorldTransitionSystem | null = null;
+	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
+	debugGizmoHost: DebugGizmoHost | null = null;
 
 
 
@@ -281,6 +284,10 @@ export default class SunFlyApp extends BaseApp {
 			this.worldWind && this.mainGroup.add(this.worldWind);
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
+			// Host живёт на scene (единичный transform): все датумы контракта — world-space.
+			this.debugGizmoHost = new DebugGizmoHost(this.scene, {
+				getDebugDrawStyle: () => this.options.base.debugDraw,
+			});
 			this.hero && (this.hero as any).setRenderer?.(this.webGLRenderer);
 			this.hero && this.mainGroup.add(this.hero.init(
 				this.mainGroup,
@@ -911,6 +918,8 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh?.dispose?.();
 			this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
+		this.debugGizmoHost?.dispose();
+		this.debugGizmoHost = null;
 			this.particle?.dispose?.();
 			this.particle2?.dispose?.();
 			this.grass?.dispose?.();
@@ -1803,6 +1812,8 @@ export default class SunFlyApp extends BaseApp {
 
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
+		// Той же камерой, которой рисуется игровой кадр; провайдеры регистрируются позже.
+		this.debugGizmoHost?.update(frameCamera);
 
 		this.worldVisualLab?.update(
 			frameDelta,

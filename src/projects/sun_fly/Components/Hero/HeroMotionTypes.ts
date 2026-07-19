@@ -291,6 +291,7 @@ export type HeroMotionConfig = {
         };
     };
     field: {
+        enabled: boolean;
         controller: FieldControllerMode;
         world_physics_enabled: boolean;
         gravity: number;

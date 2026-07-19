@@ -78,6 +78,7 @@ uniform float uWindGlowThreshold;
 uniform float uWindGlowSoftness;
 uniform float uWindGlowEcho;
 uniform float uWindGlowTipStart;
+uniform float uWindGlowActivity;
 
 uniform float uAmbientPulseTime;
 uniform float uWindVariation;
@@ -428,8 +429,10 @@ void main() {
         vec2 phaseEcho = vec2(echo, echo * 0.73);
         float envelopePast = windEnvelopeFromSample(snoise(windUv - phaseEcho));
         float envelopeNext = windEnvelopeFromSample(snoise(windUv + phaseEcho));
-        float safeBendStrength = min(abs(uWindBendStrength), PI / 3.0);
-        float bendVelocity = (envelopeNext - envelopePast) * 0.5 * safeBendStrength;
+        float envelopeRange = max(0.001, 0.8 * clamp(uWindVariation, 0.0, 1.0));
+        float bendVelocity = (envelopeNext - envelopePast)
+            / envelopeRange
+            * clamp(uWindGlowActivity, 0.0, 1.0);
         float glowSoftness = max(0.001, uWindGlowSoftness);
         float glowThreshold = max(0.0, uWindGlowThreshold);
         float tipMask = smoothstep(clamp(uWindGlowTipStart, 0.0, 0.98), 1.0, clamp(frc, 0.0, 1.0));
@@ -598,8 +601,9 @@ void main() {
         float interactionCenterDirLen = length(interactionCenterDirVec);
 
         if(uInteractionPulseEnabled > 0.5 || uInteractionPulseSpreadEnabled > 0.5) {
-            // A упакован на CPU: целая часть — peak с шагом 1/255,
-            // дробная — age / 256 c (см. packPeakAge в GrassInteractionField).
+            // A хранит только actual contact: целая часть — peak
+            // с шагом 1/255, дробная — age / 256 c. Predictive bend
+            // живёт в B и не запускает цвет.
             float pulsePacked = max(0.0, interactionStateCenter.w);
             float pulsePeak = clamp(floor(pulsePacked) / 255.0, 0.0, 1.0);
             float pulseAge = fract(pulsePacked) * 256.0;

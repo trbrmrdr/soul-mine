@@ -18,10 +18,11 @@ export type GrassTrailApplicationConfig = {
 
 export type GrassInteractionIslandSpreadConfig = {
     enabled: boolean;
+    color: string;
     radius: number;
     speed: number;
     life: number;
-    fade: number;
+    tail_width: number;
     connect: number;
     mix: number;
     // Плотность клеток карты волны на один чанк окна; 0 = авто из
@@ -125,7 +126,7 @@ export const GRASS_TRAIL_LIMITS = {
     islandRadius: { min: 0.25, max: 40.0, step: 0.05 },
     islandSpeed: { min: 0.1, max: 20.0, step: 0.05 },
     islandLife: { min: 0.1, max: 12.0, step: 0.05 },
-    islandFade: { min: 0.0, max: 6.0, step: 0.01 },
+    islandTailWidth: { min: 0.0, max: 40.0, step: 0.05 },
     islandConnect: { min: 0.0, max: 1.0, step: 0.005 },
     islandMix: { min: 0.0, max: 1.0, step: 0.001 },
     islandCellsPerChunk: { min: 0, max: 16, step: 1 },
@@ -174,10 +175,11 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         },
         island: {
             enabled: true,
+            color: "#7d5cff",
             radius: 8.0,
             speed: 4.0,
             life: 3.0,
-            fade: 0.9,
+            tail_width: 3.6,
             connect: 0.12,
             mix: 0.8,
             cells_per_chunk: 0,
@@ -299,6 +301,21 @@ export class GrassTrailConfigModel {
             GRASS_TRAIL_LIMITS.pulsePressure.min,
             GRASS_TRAIL_LIMITS.pulsePressure.max,
         );
+        const islandSpeed = clampNumber(
+            islandRaw.speed,
+            defaults.pulse.island.speed,
+            GRASS_TRAIL_LIMITS.islandSpeed.min,
+            GRASS_TRAIL_LIMITS.islandSpeed.max,
+        );
+        const legacyIslandFade = clampNumber(
+            islandRaw.fade,
+            defaults.pulse.island.tail_width / defaults.pulse.island.speed,
+            0,
+            6,
+        );
+        const migratedTailWidth = islandRaw.fade == null
+            ? defaults.pulse.island.tail_width
+            : legacyIslandFade * islandSpeed;
 
         return {
             enabled: raw.enabled !== false,
@@ -360,10 +377,18 @@ export class GrassTrailConfigModel {
                 },
                 island: {
                     enabled: islandRaw.enabled !== false,
+                    color: typeof islandRaw.color === "string"
+                        ? islandRaw.color
+                        : defaults.pulse.island.color,
                     radius: clampNumber(islandRaw.radius, defaults.pulse.island.radius, GRASS_TRAIL_LIMITS.islandRadius.min, GRASS_TRAIL_LIMITS.islandRadius.max),
-                    speed: clampNumber(islandRaw.speed, defaults.pulse.island.speed, GRASS_TRAIL_LIMITS.islandSpeed.min, GRASS_TRAIL_LIMITS.islandSpeed.max),
+                    speed: islandSpeed,
                     life: clampNumber(islandRaw.life, defaults.pulse.island.life, GRASS_TRAIL_LIMITS.islandLife.min, GRASS_TRAIL_LIMITS.islandLife.max),
-                    fade: clampNumber(islandRaw.fade, defaults.pulse.island.fade, GRASS_TRAIL_LIMITS.islandFade.min, GRASS_TRAIL_LIMITS.islandFade.max),
+                    tail_width: clampNumber(
+                        islandRaw.tail_width ?? islandRaw.tailWidth,
+                        migratedTailWidth,
+                        GRASS_TRAIL_LIMITS.islandTailWidth.min,
+                        GRASS_TRAIL_LIMITS.islandTailWidth.max,
+                    ),
                     connect: clampNumber(islandRaw.connect, defaults.pulse.island.connect, GRASS_TRAIL_LIMITS.islandConnect.min, GRASS_TRAIL_LIMITS.islandConnect.max),
                     mix: clampNumber(islandRaw.mix, defaults.pulse.island.mix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max),
                     cells_per_chunk: Math.round(clampNumber(

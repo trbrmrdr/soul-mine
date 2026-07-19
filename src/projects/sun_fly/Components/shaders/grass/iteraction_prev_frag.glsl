@@ -36,8 +36,8 @@ void main() {
     float weightedDirLen = length(weightedDir);
     float centerDirLen = length(centerDir);
     // B — уже вычисленная на CPU сила применения; линейная фильтрация даёт
-    // тот же непрерывный mixK, что и на траве. A упакован: целая часть —
-    // peak с шагом 1/255, дробная — age / 256 c (packPeakAge на CPU).
+    // тот же непрерывный mixK, что и на траве. A упакован только для
+    // actual contact: целая часть — peak/255, дробная — age/256 c.
     float strength = clamp(linearData.z, 0.0, 1.0);
     vec2 dir = weightedDirLen > 0.0001
         ? weightedDir / weightedDirLen

@@ -26,6 +26,7 @@ uniform float uWindGlowMix;
 uniform float uInteractionThin;
 uniform highp float uInteractionPulseEnabled;
 uniform vec4 uInteractionPulseColor;
+uniform vec4 uInteractionPulseIslandColor;
 uniform float uInteractionPulseMix;
 uniform highp float uInteractionPulseSpreadEnabled;
 uniform float uInteractionPulseSpreadMix;
@@ -123,11 +124,18 @@ void main() {
             * clamp(uInteractionPulseMix, 0.0, 1.0);
         float islandPulse = clamp(vInteractionIslandPulse, 0.0, 1.0)
             * clamp(uInteractionPulseSpreadMix, 0.0, 1.0);
-        float pulse = 1.0 - (1.0 - localPulse) * (1.0 - islandPulse);
+        float islandVisible = islandPulse * (1.0 - localPulse);
+        float pulse = clamp(localPulse + islandVisible, 0.0, 1.0);
         float pulseMask = outlineEnabled ? outlineMask : fillMask;
         float pulseStrength = clamp(pulse * pulseMask, 0.0, 1.0);
         if(pulseStrength > 0.001) {
-            vec3 pulseRgb = uInteractionPulseColor.rgb * (0.45 + pulseStrength * 1.1);
+            float localWeight = localPulse / max(pulse, 0.0001);
+            vec3 pulseColor = mix(
+                uInteractionPulseIslandColor.rgb,
+                uInteractionPulseColor.rgb,
+                clamp(localWeight, 0.0, 1.0)
+            );
+            vec3 pulseRgb = pulseColor * (0.45 + pulseStrength * 1.1);
             finalRgb = mix(finalRgb, screenColor(finalRgb, pulseRgb), pulseStrength);
         }
     }
