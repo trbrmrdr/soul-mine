@@ -6,7 +6,7 @@ export const PlatypusProfile: CharacterProfile = {
     id: "platypus",
     label: "Platypus",
     assetName: "platypus",
-    assetSrc: "assets/sun_fly/05- Platypus/ae648e2107d94387b316943e15f714fc_Textured.gltf",
+    assetSrc: "assets/sun_fly/05- Platypus/runtime/platypus_runtime.gltf",
     configSeed: {
         hero_confModel: {
             mount: {

@@ -23,7 +23,26 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "autosave",
-        desc: "Hero Lab сохраняет camera/display/lights в lab storage, а mount/material/visual details в character-scoped storage выбранного asset. Экспорт делается через нижний Lab Runtime console.log.",
+        desc: "BaseApp сохраняет pose общей Development Camera. Hero Lab хранит display/lights в lab storage, а mount/material/visual details в character-scoped storage выбранного asset. Экспорт находится в Base → Tools.",
+    },
+    {
+        name: "camera ownership",
+        desc: "В Studio камерой, Orbit и WASD владеет BaseApp. При будущем Motion-режиме production HeroCamera становится дополнительной камерой Hero и получает input только после явного handoff.",
+    },
+];
+
+export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "viewCamera",
+        desc: "development использует единственную BaseApp Development Camera. hero доступен только после подключения production HeroCamera из Motion runtime.",
+    },
+    {
+        name: "inputOwner",
+        desc: "inspect отдаёт input Base ControlCamera, hero — production Hero, none освобождает оба owner. Одновременный захват запрещён.",
+    },
+    {
+        name: "handoff",
+        desc: "Переход development → hero проходит через BaseApp handoffDevelopmentCameraToGameplay. Возврат включает Base camera на последней общей pose без второго controller.",
     },
 ];
 

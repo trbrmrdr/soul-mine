@@ -8,8 +8,23 @@ import {
     loadHeroLabProjectSaveCatalog,
 } from "./saves/ProjectSaveCatalog";
 
+const CONFIG_KEY = "hero_lab_config";
+const VIEW_STATE_KEY = "hero_lab_view_state";
+const CAMERA_MIGRATION_KEY = "hero_lab_base_camera_v1";
+
+function copyVector(target: Vector3, source: any, fallback: Vector3) {
+    const x = Number(source?.x);
+    const y = Number(source?.y);
+    const z = Number(source?.z);
+    target.set(
+        Number.isFinite(x) ? x : fallback.x,
+        Number.isFinite(y) ? y : fallback.y,
+        Number.isFinite(z) ? z : fallback.z,
+    );
+}
+
 export default class HeroLabOptions extends BaseOptions {
-    static name_versiones = "hero lab 0.1";
+    static name_versiones = "hero lab 0.2";
     static display_name_versiones = "Hero Lab";
     static mainKey = "Sun-Flye-HeroLab";
     static projectSaveCatalogLoader = loadHeroLabProjectSaveCatalog;
@@ -38,7 +53,7 @@ export default class HeroLabOptions extends BaseOptions {
             maxPixelRatio: 2,
         },
         cameraPersp: {
-            position: new Vector3(0.8, 1.0, 3.2),
+            position: new Vector3(0.8, 1.05, 3.2),
             rotation: new Vector3(),
             target: new Vector3(0, 0.45, 0),
             targetOrbit: new Vector3(0, 0.45, 0),
@@ -48,8 +63,19 @@ export default class HeroLabOptions extends BaseOptions {
             position: new Vector3(0, 0, 5),
             rotation: new Vector3(),
         },
-        speed: 2,
+        speed: 1.25,
+        developmentCamera: {
+            enabled: true,
+            followActor: false,
+            captureInput: true,
+            speed: 1.25,
+            boost: 3,
+            focusOnEnable: false,
+            verticalAxis: "world",
+        },
         debugDraw: {
+            show_axes: false,
+            show_grid: false,
             line_w: 1,
             vec_scale: 1,
             circle_s: 1,
@@ -63,13 +89,38 @@ export default class HeroLabOptions extends BaseOptions {
         scaleResolution: 0.75,
     };
 
-    static init(): HeroLabOptions {
+    static init(): typeof HeroLabOptions {
         if (this._inited) return this;
         this._inited = true;
+        this.characterConfigId = null;
         super.init(false, () => {
             this.clearCache(true);
         });
         this.gui.registerPlugin({ plugins });
+
+        if (Number(this.Get(CAMERA_MIGRATION_KEY, 0)) < 1) {
+            const legacyConfig = this.Get(CONFIG_KEY, null) as any;
+            const legacyDrive = legacyConfig?.cameraDrive;
+            const developmentCamera = this.base.developmentCamera;
+            developmentCamera.enabled = legacyDrive?.enabled !== false;
+            developmentCamera.followActor = false;
+            developmentCamera.captureInput = true;
+            developmentCamera.speed = Math.max(0.05, Number(legacyDrive?.speed) || 1.25);
+            developmentCamera.boost = 3;
+            developmentCamera.focusOnEnable = false;
+            developmentCamera.verticalAxis = "world";
+            this.base.speed = developmentCamera.speed;
+
+            const legacyView = this.Get(VIEW_STATE_KEY, null) as any;
+            copyVector(this.base.cameraPersp.position, legacyView?.cameraPosition, new Vector3(0.8, 1.05, 3.2));
+            copyVector(this.base.cameraPersp.target, legacyView?.controlsTarget, new Vector3(0, 0.45, 0));
+            copyVector(this.base.cameraPersp.targetOrbit, legacyView?.controlsTarget, new Vector3(0, 0.45, 0));
+            this.Set("base", this.base);
+            this.Set(CAMERA_MIGRATION_KEY, 1);
+        }
+
+        this.setDebugMode(true, true);
+        this.gui.expanded = true;
         return this;
     }
 }

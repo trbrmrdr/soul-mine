@@ -15,7 +15,7 @@ import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
 
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
-import { ProjectRuntimeTools } from "./tweakpane/ProjectRuntimeTools";
+import { ProjectRuntimeTools, type ProjectRuntimeToolsParams } from "./tweakpane/ProjectRuntimeTools";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
@@ -1931,6 +1931,10 @@ export class BaseApp {
 
     initGUI() { }
 
+    protected getProjectRuntimeToolsExtensions(): Pick<ProjectRuntimeToolsParams, "copyPayloads" | "monitors"> {
+        return {};
+    }
+
     protected registerRuntimeConfigAdapter(adapter: RuntimeConfigAdapter) {
         return this.runtimeConfigRegistry.register(adapter);
     }
@@ -2035,8 +2039,10 @@ export class BaseApp {
     }
 
     initGUIEnd() {
+        const extensions = this.getProjectRuntimeToolsExtensions();
         this._runtimeTools = new ProjectRuntimeTools(this.options);
         this._runtimeTools.initGui({
+            ...extensions,
             parent: this.baseGroup ?? this.options.gui,
             title: "Tools",
             expanded: false,

@@ -5,7 +5,7 @@ export const PurpleJellyfishProfile: CreatureProfile = {
     label: "Purple Striped Jellyfish",
     kind: "jellyfish",
     assetName: "purple_jellyfish",
-    assetSrc: "assets/sun_fly/06- Purple.Striped.Jellyfish/81be051e683646d3922b2f6e71eafa11_Textured.gltf",
+    assetSrc: "assets/sun_fly/06- Purple.Striped.Jellyfish/runtime/purple_jellyfish_runtime.gltf",
     materialProfile: "purple_jellyfish",
     world: {
         layer: "jellyfish",
@@ -27,7 +27,7 @@ export const MoonJellyfishProfile: CreatureProfile = {
     label: "Moon Jellyfish",
     kind: "jellyfish",
     assetName: "moon_jellyfish",
-    assetSrc: "assets/sun_fly/07- Moon.Jellyfish/950707db46634dd7ad3cadb0eb749ab3_Textured.gltf",
+    assetSrc: "assets/sun_fly/07- Moon.Jellyfish/runtime/moon_jellyfish_runtime.gltf",
     materialProfile: "moon_jellyfish",
     world: {
         layer: "jellyfish",

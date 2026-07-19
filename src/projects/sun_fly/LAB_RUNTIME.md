@@ -77,6 +77,9 @@ create/update/render/dispose.
 Всегда примени CONFIG_META_RULES.md и TWEAKPANE_INFO_RULES.md. Лаборатория
 наследуется от BaseApp, имеет собственные mainKey/config/saves и использует
 production-классы, defaults, normalize, GuiMeta и owner-builders без копий.
+Общая inspect-камера всегда берётся из BaseApp: Keyboard + ControlCamera +
+DevelopmentCameraController. Если в составе есть Hero, его HeroCamera является
+дополнительной actor capability и включается только через явный camera/input handoff.
 
 Для каждого объекта прочитай его профильные документы и сначала определи:
 реальные dependencies, self-contained/actor/global/chunk-aware тип, debug
@@ -130,13 +133,21 @@ production-класса или параллельной лабораторной
 - Если у объекта есть отдельный runtime cost, добавить monitor в `ProjectRuntimeTools` (`cloud_ms`, `draw_ms` или аналог).
 - FPS считать в lab runtime по сглаженному frame time; это практический индикатор просадки, а не точный GPU timer.
 - Для fullscreen shader/pass дополнительно показывать render target size, depth state и active mode.
-- Единственная OrbitControls-камера standalone-лаборатории уже является камерой разработки. Не подключать к ней второй `DevelopmentCameraController`; сохранять camera/target в lab namespace.
+- Камера standalone-лаборатории создаётся только BaseApp. Lab не создаёт собственный `OrbitControls`, а передаёт Base actor/probe adapter и сохраняет production-specific состояние отдельно от camera pose.
 
-## Fly probe
+## Development Camera и fly probe
 
-- Если объект должен проверяться изнутри или относительно персонажа, lab должен иметь отдельный fly probe без модели персонажа.
-- Базовое управление: `W/A/S/D` вперед/влево/назад/вправо, `Q/E` вниз/вверх, `Space/Ctrl` как дубли вверх/вниз, `Shift` boost.
-- При проверке chunk/window поведения lab должен уметь центрировать runtime-field по probe/camera, чтобы preview marker и chunk window следовали за движением.
+- Единственный владелец лабораторной камеры, Orbit и клавиатурного перемещения — встроенный `BaseApp Development Camera`.
+- Общая реализация состоит из Base `Keyboard + ControlCamera` для Orbit/движения и одного внутреннего `DevelopmentCameraController` для follow/focus/reset/handoff. Лаборатория не создаёт ни один из этих объектов повторно.
+- Базовое управление приходит из Base: `W/A/S/D`, вертикальное `Space/Ctrl`, `Shift` boost и Orbit мышью. Лаборатория не создаёт собственные `OrbitControls`, keyboard listeners, camera-drive config, FPS/runtime tools или отдельное сохранение camera view.
+- `Base → Development Camera` является канонической TwinPeek-группой `enabled / follow actor / camera input / speed / boost / focus / vertical axis`. Локальная GUI-копия этих параметров запрещена.
+- Если объект должен проверяться изнутри или относительно персонажа, lab публикует только тонкий `DevelopmentCameraActor`/probe adapter: anchor, up, reset distance, optional handoff и production-specific camera velocity. Adapter не владеет камерой или input.
+- Production-specific `Probe integration` может выбирать `fixed_world / follow_probe`, передавать camera/target delta в motion source и центрировать runtime-field/chunk window. Эти настройки не повторяют Base camera speed, boost или enable.
+- Gameplay/actor input и Development Camera не захватывают одни клавиши одновременно. В play-режиме `captureInput=false` либо Development Camera выключена; в inspect/debug-режиме gameplay input отключается через `onDevelopmentCameraInputCaptureChange`.
+- Если lab содержит `Hero`, Studio/Inspect использует Base camera, а Motion/Play может включить production `HeroCamera`. `HeroCamera` существует только вместе с Hero, не заменяет общую lab camera и при выключении возвращает pose/input через штатный handoff.
+- Hero-lab разделяет два независимых runtime-факта: `viewCamera = development | hero` и `inputOwner = inspect | hero | none`. `development + hero` допустим для наблюдения Base camera за управляемым Hero; `hero + inspect` разрешается в `none`, потому что два camera owner не пишут одну camera одновременно.
+- Переключение выполняет один lab ownership coordinator: он меняет Base `enabled/captureInput`, включает capability production HeroCamera/Hero input и использует `handoffDevelopmentCameraToGameplay`. Он не создаёт `OrbitControls`, keyboard listeners или второй `DevelopmentCameraController`.
+- При выключенной Development Camera probe adapter публикует нулевую velocity и не выполняет sampling, streaming или отдельный update loop.
 
 ## Минимальный состав lab
 

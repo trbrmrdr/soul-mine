@@ -1,19 +1,13 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { FolderApi } from "tweakpane";
 
-import { PageRenderLifecycleController } from "../../../../base/render/PageRenderLifecycleController";
+import { BaseApp } from "../../../../base/BaseApp";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { HeroModel } from "../../Components/Hero/HeroModel";
-import { LabRuntimeFooter } from "../LabRuntimeFooter";
-import {
-    HERO_LAB_SAVE_DIRECTORY,
-    loadHeroLabProjectSaveCatalog,
-} from "./saves/ProjectSaveCatalog";
 import {
     HERO_LAB_ASSETS,
     HeroLabAssetProfile,
@@ -26,6 +20,7 @@ import {
 import {
     HERO_LAB_ANIMATION_INFO,
     HERO_LAB_BOUNDS_DEBUG_LEGEND,
+    HERO_LAB_CAMERA_OWNERSHIP_INFO,
     HERO_LAB_LIGHT_DEBUG_LEGEND,
     HERO_LAB_MATERIAL_INFO,
     HERO_LAB_MODEL_DEBUG_LEGEND,
@@ -50,27 +45,11 @@ import {
     createHeroLabMaterialDetails,
     createHeroLabMaterialDetailsRuntime,
 } from "./HeroLabMaterialDetails";
+import HeroLabOptions from "./HeroLabOptions";
 
-const LAB_STORAGE_KEY = "Sun-Flye-HeroLab";
-const LAB_VERSION = "hero lab 0.1";
 const CONFIG_KEY = "hero_lab_config";
-const VIEW_STATE_KEY = "hero_lab_view_state";
 const FLOOR_BASE_RADIUS = 3.2;
 const GRID_BASE_SIZE = 8;
-const CAMERA_DRIVE_KEY_CODES = new Set([
-    "KeyW",
-    "KeyA",
-    "KeyS",
-    "KeyD",
-    "Space",
-    "ControlLeft",
-    "ControlRight",
-]);
-
-type LabViewState = {
-    cameraPosition: { x: number; y: number; z: number; };
-    controlsTarget: { x: number; y: number; z: number; };
-};
 
 type MaterialSnapshot = {
     roughness?: number;
@@ -97,17 +76,28 @@ type StudioLightRig = {
     line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
 };
 
-export class HeroLabApp {
+export type HeroLabViewCamera = "development" | "hero";
+export type HeroLabInputOwner = "inspect" | "hero" | "none";
+
+/**
+ * Adapter будущего Motion runtime. Он делегирует production Hero/HeroCamera,
+ * но не создаёт в lab второй camera/input controller.
+ */
+export type HeroLabHeroCameraCapability = {
+    setViewActive: (active: boolean) => void;
+    setInputActive: (active: boolean) => void;
+    handoffFromDevelopment: (camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) => boolean;
+};
+
+export class HeroLabApp extends BaseApp {
     private readonly _canvas: HTMLCanvasElement;
     private readonly _info: HTMLElement | null;
     private readonly _loading: HTMLElement | null;
     private readonly _renderer: THREE.WebGLRenderer;
-    private readonly _scene = new THREE.Scene();
-    private readonly _camera = new THREE.PerspectiveCamera(55, 1, 0.01, 500);
-    private readonly _clock = new THREE.Clock(true);
-    private readonly _controls: OrbitControls;
+    private readonly _scene: THREE.Scene;
+    private readonly _camera: THREE.PerspectiveCamera;
+    private get _controls() { return this.keyboard.controls!; }
     private readonly _model = new HeroModel();
-    private readonly _runtimeFooter = new LabRuntimeFooter(options);
     private readonly _grid = new THREE.GridHelper(8, 16, 0x39506a, 0x223140);
     private readonly _floor = new THREE.Mesh(
         new THREE.CircleGeometry(FLOOR_BASE_RADIUS, 96),
@@ -183,21 +173,22 @@ export class HeroLabApp {
         material_maps: 0,
         material_shader: "",
     };
+    private readonly _cameraOwnership = {
+        requestedViewCamera: "development" as HeroLabViewCamera,
+        requestedInputOwner: "inspect" as HeroLabInputOwner,
+        viewCamera: "development" as HeroLabViewCamera,
+        inputOwner: "inspect" as HeroLabInputOwner,
+        heroAvailable: false,
+        reason: "",
+    };
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
-    private readonly _cameraDriveKeys = new Set<string>();
-    private readonly _cameraDriveForward = new THREE.Vector3();
-    private readonly _cameraDriveRight = new THREE.Vector3();
-    private readonly _cameraDriveMove = new THREE.Vector3();
-    private readonly _cameraDriveDelta = new THREE.Vector3();
+    private _heroCameraCapability: HeroLabHeroCameraCapability | null = null;
+    private _heroViewActive = false;
+    private _heroInputActive = false;
 
     private _sourceScene: THREE.Object3D | null = null;
     private _sourceAnimations: THREE.AnimationClip[] = [];
     private _loadToken = 0;
-    private _rafId: number | null = null;
-    private readonly _renderLifecycle = new PageRenderLifecycleController({
-        pause: () => this._pauseRenderLoop(),
-        resume: () => this._resumeRenderLoop(),
-    });
     private _rootFolder: FolderApi | null = null;
     private _animationFolder: FolderApi | null = null;
     private _visualFolder: FolderApi | null = null;
@@ -206,18 +197,29 @@ export class HeroLabApp {
     private _animationRebuildTimer: number | null = null;
     private _visualRebuildTimer: number | null = null;
     private _loadingStartedAt = 0;
-    private _lastStateSaveAt = -1;
-    private _lastSavedStateKey = "";
     private _autoYaw = 0;
+    private _elapsed = 0;
+    private _started = false;
     private _fitAfterCurrentLoad = true;
     private _activeAssetId = "";
 
     constructor(canvas: HTMLCanvasElement, info: HTMLElement | null = null) {
+        super({
+            canvas,
+            div_click: canvas.parentElement ?? canvas,
+            options: HeroLabOptions.init(),
+            processLoader: () => undefined,
+            antialias: true,
+            alpha: false,
+        });
+
         this._canvas = canvas;
         this._info = info;
         this._loading = document.getElementById("hero-lab-loading");
+        this._renderer = this.webGLRenderer;
+        this._scene = this.scene;
+        this._camera = this.camera as THREE.PerspectiveCamera;
 
-        this._configureOptions();
         this._config = normalizeHeroLabConfig(
             options.Read(CONFIG_KEY, createHeroLabDefaults(), true),
         );
@@ -228,23 +230,11 @@ export class HeroLabApp {
             createHeroLabVisualDefaults(this._config.selectedAssetId),
             this._config.selectedAssetId,
         );
+        this._applyCameraOwnership(false);
 
-        this._renderer = new THREE.WebGLRenderer({
-            canvas,
-            antialias: true,
-            alpha: false,
-        });
-        this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this._renderer.outputColorSpace = THREE.SRGBColorSpace;
         this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
-        this._camera.position.set(0.8, 1.05, 3.2);
-        this._camera.lookAt(0, 0.45, 0);
-        this._controls = new OrbitControls(this._camera, canvas);
-        this._controls.target.set(0, 0.45, 0);
-        this._controls.enableDamping = true;
-        this._controls.dampingFactor = 0.08;
-        this._applyViewState(options.Read(VIEW_STATE_KEY, this._getDefaultViewState(), true));
         this._initStudioLightEditor();
 
         this._key.target = this._keyTarget;
@@ -274,29 +264,41 @@ export class HeroLabApp {
         this._boundsHelper.visible = false;
         this._scene.add(this._floor, this._grid, this._boundsHelper, this._model.root);
 
-        this._initGui();
         this._applySceneConfig();
-        this._onResize();
-        window.addEventListener("resize", this._onResize);
-        window.addEventListener("beforeunload", this._saveLabStateNow);
-        window.addEventListener("pagehide", this._saveLabStateNow);
-        window.addEventListener("keydown", this._onCameraDriveKeyDown);
-        window.addEventListener("keyup", this._onCameraDriveKeyUp);
-        window.addEventListener("blur", this._clearCameraDriveKeys);
-
-        this._loadSelectedAsset();
     }
 
     start() {
-        this._renderLifecycle.start();
+        if (this._started) return;
+        this._started = true;
+        this.startDraw();
+        this._loadSelectedAsset();
     }
 
-    dispose() {
-        this._renderLifecycle.dispose();
-        if (this._rafId != null) {
-            cancelAnimationFrame(this._rafId);
-            this._rafId = null;
-        }
+    /** Вызывается будущим Motion/Play owner после создания production Hero. */
+    attachHeroCameraCapability(capability: HeroLabHeroCameraCapability | null) {
+        if (this._heroCameraCapability === capability) return () => undefined;
+        this._setHeroViewActive(false);
+        this._setHeroInputActive(false);
+        this._heroCameraCapability = capability;
+        this._applyCameraOwnership(false);
+        return () => {
+            if (this._heroCameraCapability !== capability) return;
+            this.attachHeroCameraCapability(null);
+        };
+    }
+
+    /** Единственная точка смены camera view и владельца input в Hero Lab. */
+    setCameraOwnership(viewCamera: HeroLabViewCamera, inputOwner: HeroLabInputOwner) {
+        this._cameraOwnership.requestedViewCamera = viewCamera;
+        this._cameraOwnership.requestedInputOwner = inputOwner;
+        this._applyCameraOwnership(true);
+    }
+
+    getCameraOwnership() {
+        return { ...this._cameraOwnership };
+    }
+
+    override dispose() {
         if (this._reloadTimer != null) {
             window.clearTimeout(this._reloadTimer);
             this._reloadTimer = null;
@@ -310,41 +312,15 @@ export class HeroLabApp {
             this._visualRebuildTimer = null;
         }
         this._loadToken++;
-        window.removeEventListener("resize", this._onResize);
-        window.removeEventListener("beforeunload", this._saveLabStateNow);
-        window.removeEventListener("pagehide", this._saveLabStateNow);
-        window.removeEventListener("keydown", this._onCameraDriveKeyDown);
-        window.removeEventListener("keyup", this._onCameraDriveKeyUp);
-        window.removeEventListener("blur", this._clearCameraDriveKeys);
+        this._setHeroInputActive(false);
+        this._setHeroViewActive(false);
+        this._heroCameraCapability = null;
         this._disposeStudioLightEditor();
-        this._saveLabStateNow();
-        this._controls.dispose();
+        this._model.save();
+        this._saveConfig();
         this._disposeMaterialDetails();
         this._model.dispose();
-        this._renderer.dispose();
-        options.disposeGui();
-    }
-
-    private _configureOptions() {
-        options.disposeGui();
-        options.configureProjectSaveTarget({
-            catalogLoader: loadHeroLabProjectSaveCatalog,
-            directoryPath: HERO_LAB_SAVE_DIRECTORY,
-        });
-        options.mainKey = LAB_STORAGE_KEY;
-        options.name_versiones = LAB_VERSION;
-        options.display_name_versiones = "Hero Lab";
-        options.characterConfigId = null;
-        options._inited = false;
-        options.init();
-        Object.assign(options.base, {
-            hasOrthographicCamera: false,
-            backColor: "#10151f",
-            scaleResolution: 0.75,
-        });
-        options.Set("base", options.base);
-        options.setDebugMode(true, true);
-        options.gui.expanded = true;
+        super.dispose();
     }
 
     private _initStudioLightEditor() {
@@ -543,15 +519,12 @@ export class HeroLabApp {
         });
     }
 
-    private _initGui() {
-        this._runtimeFooter.initGui({
-            expanded: false,
-            renderer: this._renderer,
-        });
+    override initGUI() {
         this._rootFolder = options.gui.addFolder({
             title: "Hero Lab",
             expanded: true,
         });
+        this._initCameraOwnershipGui();
         const onConfigChange = () => {
             this._saveConfig();
             this._applySceneConfig();
@@ -625,6 +598,26 @@ export class HeroLabApp {
         this._initLightGui();
     }
 
+    private _initCameraOwnershipGui() {
+        if (!this._rootFolder) return;
+        const folder = this._rootFolder.addFolder({
+            title: "Camera ownership",
+            expanded: false,
+        });
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            model: this._cameraOwnership,
+            monitors: [
+                { key: "viewCamera", label: "view_camera" },
+                { key: "inputOwner", label: "input_owner" },
+                { key: "heroAvailable", label: "hero_available" },
+                { key: "reason", label: "availability" },
+            ],
+            items: HERO_LAB_CAMERA_OWNERSHIP_INFO,
+        });
+    }
+
     private _initDisplayGui() {
         if (!this._rootFolder) return;
         const folder = this._rootFolder.addFolder({
@@ -684,38 +677,6 @@ export class HeroLabApp {
         });
         this._addHeroLabConfigReset(modelDebugFolder, ["showSkeleton"], "Reset Model debug");
 
-        const drive = folder.addFolder({
-            title: "Camera Drive",
-            expanded: false,
-        });
-        const onDriveChange = () => {
-            this._saveConfig();
-        };
-        drive.addInput(this._config.cameraDrive, "enabled", { label: "enabled" }).on("change", onDriveChange);
-        addConfigEnableBinding({ folder: drive, model: this._config.cameraDrive as unknown as Record<string, any>, key: "enabled", onChange: onDriveChange, tooltip: "HeroLab Camera Drive" });
-        drive.addInput(this._config.cameraDrive, "speed", { label: "wasd", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
-        drive.addInput(this._config.cameraDrive, "verticalSpeed", { label: "space_ctrl", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
-        addConfigDescriptionList({
-            folder: drive,
-            expanded: false,
-            items: [
-                {
-                    name: "WASD",
-                    desc: "Двигает лабораторную камеру в плоскости взгляда: W/S вперед-назад, A/D влево-вправо.",
-                },
-                {
-                    name: "Space / Ctrl",
-                    desc: "Space поднимает камеру, Ctrl опускает. OrbitControls остается активным для мыши.",
-                },
-            ],
-        });
-        addConfigResetButton({
-            folder: drive,
-            target: this._config.cameraDrive as unknown as Record<string, any>,
-            getDefaults: () => createHeroLabDefaults().cameraDrive as unknown as Record<string, any>,
-            tooltip: "Reset Camera Drive",
-            onReset: onDriveChange,
-        });
         this._addHeroLabConfigReset(
             folder,
             ["background", "floorColor", "exposure", "floorMode", "floorY", "floorOffset", "floorRadius", "gridSize", "showGrid", "showFloor", "showBounds", "showSkeleton"],
@@ -1508,7 +1469,7 @@ export class HeroLabApp {
         this._camera.updateProjectionMatrix();
         this._controls.target.copy(this._boundsCenter);
         this._controls.update();
-        this._saveLabStateNow();
+        this._controls.rememberOrbitState(this._camera);
     }
 
     private _makeAssetOptions() {
@@ -1584,23 +1545,42 @@ export class HeroLabApp {
         }
     }
 
-    private _pauseRenderLoop() {
-        if (this._rafId == null) return;
-        cancelAnimationFrame(this._rafId);
-        this._rafId = null;
-        this._clearCameraDriveKeys();
+    protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        if (!this._bounds.isEmpty()) {
+            this._bounds.getCenter(out);
+        } else {
+            out.set(0, 0.45, 0);
+        }
+        return true;
     }
 
-    private _resumeRenderLoop() {
-        if (this._rafId != null) return;
-        this._clock.oldTime = performance.now();
-        this._tick();
+    protected override getDevelopmentCameraUp(out: THREE.Vector3) {
+        out.set(0, 1, 0);
+        return true;
     }
 
-    private _tick = () => {
-        this._rafId = requestAnimationFrame(this._tick);
-        const delta = Math.min(0.1, this._clock.getDelta());
-        this._runtimeFooter.beginFrame(delta);
+    protected override getDevelopmentCameraResetDistance() {
+        if (this._bounds.isEmpty()) return 3.2;
+        this._bounds.getSize(this._boundsSize);
+        return Math.max(1, this._boundsSize.length() * 1.1);
+    }
+
+    protected override onDevelopmentCameraInputCaptureChange(_captured: boolean) {
+        this._syncResolvedCameraOwnership();
+    }
+
+    protected override handoffDevelopmentCameraToGameplay(
+        camera: THREE.Camera,
+        orbitTarget: THREE.Vector3 | null,
+    ) {
+        if (this._cameraOwnership.viewCamera !== "hero") return false;
+        return this._heroCameraCapability?.handoffFromDevelopment(camera, orbitTarget) === true;
+    }
+
+    protected override beforeMainSceneRender(_camera: THREE.Camera) {
+        this._syncResolvedCameraOwnership();
+        const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
+        this._elapsed += delta;
 
         if (this._config.autoRotate) {
             this._autoYaw += delta * this._config.autoRotateSpeed;
@@ -1614,83 +1594,81 @@ export class HeroLabApp {
             this._runtime.load_ms = performance.now() - this._loadingStartedAt;
             this._setLoadingOverlay(true);
         }
-        this._updateCameraDrive(delta);
-        this._controls.update();
         this._lightRigs.forEach((rig) => this._syncStudioLightHandleScale(rig));
         this._syncBounds();
         this._syncActionRuntime();
         this._syncMaterialRuntime();
-        this._materialDetails?.update?.(delta, this._clock.elapsedTime);
+        this._materialDetails?.update?.(delta, this._elapsed);
         this._syncInfo();
-        this._renderer.render(this._scene, this._camera);
-        this._runtimeFooter.endFrame();
-        this._saveViewStateThrottled();
-    };
+    }
 
-    private _onCameraDriveKeyDown = (event: KeyboardEvent) => {
-        if (!CAMERA_DRIVE_KEY_CODES.has(event.code)) return;
-        if (isEditableKeyboardTarget(event.target)) return;
-        this._cameraDriveKeys.add(event.code);
-        if (this._config.cameraDrive.enabled) {
-            event.preventDefault();
+    private _applyCameraOwnership(persistBase: boolean) {
+        const heroAvailable = this._heroCameraCapability !== null;
+        const requestedView = this._cameraOwnership.requestedViewCamera;
+        const requestedInput = this._cameraOwnership.requestedInputOwner;
+        const resolvedView: HeroLabViewCamera = requestedView === "hero" && heroAvailable
+            ? "hero"
+            : "development";
+        const resolvedInput: HeroLabInputOwner = requestedInput === "hero"
+            ? heroAvailable ? "hero" : "none"
+            : requestedInput === "inspect" && resolvedView === "development"
+                ? "inspect"
+                : "none";
+
+        const development = this.getDevelopmentCameraConfig();
+        development.enabled = resolvedView === "development";
+        development.captureInput = resolvedInput === "inspect";
+        this._cameraOwnership.heroAvailable = heroAvailable;
+        this._syncResolvedCameraOwnership();
+        if (persistBase) options.saveBase();
+    }
+
+    private _syncResolvedCameraOwnership() {
+        const development = this.getDevelopmentCameraConfig();
+        const heroAvailable = this._heroCameraCapability !== null;
+        const requestedView = this._cameraOwnership.requestedViewCamera;
+        const requestedInput = this._cameraOwnership.requestedInputOwner;
+        const viewCamera: HeroLabViewCamera = !development.enabled && heroAvailable && requestedView === "hero"
+            ? "hero"
+            : "development";
+        const inputOwner: HeroLabInputOwner = development.enabled && development.captureInput
+            ? "inspect"
+            : heroAvailable && requestedInput === "hero"
+                ? "hero"
+                : "none";
+        const reasons: string[] = [];
+
+        if (requestedView === "hero" && !heroAvailable) {
+            reasons.push("HeroCamera unavailable until Motion Hero is attached");
         }
-    };
-
-    private _onCameraDriveKeyUp = (event: KeyboardEvent) => {
-        if (!CAMERA_DRIVE_KEY_CODES.has(event.code)) return;
-        this._cameraDriveKeys.delete(event.code);
-        if (this._config.cameraDrive.enabled && !isEditableKeyboardTarget(event.target)) {
-            event.preventDefault();
+        if (requestedInput === "hero" && !heroAvailable) {
+            reasons.push("Hero input unavailable until Motion Hero is attached");
         }
-    };
-
-    private _clearCameraDriveKeys = () => {
-        this._cameraDriveKeys.clear();
-    };
-
-    private _updateCameraDrive(delta: number) {
-        if (!this._config.cameraDrive.enabled || !this._cameraDriveKeys.size || !this._controls.enabled) return;
-
-        this._camera.getWorldDirection(this._cameraDriveForward);
-        this._cameraDriveForward.y = 0;
-        if (this._cameraDriveForward.lengthSq() < 0.000001) {
-            this._cameraDriveForward.set(0, 0, -1);
-        } else {
-            this._cameraDriveForward.normalize();
+        if (requestedInput === "inspect" && viewCamera === "hero") {
+            reasons.push("inspect input requires development view");
         }
-        this._cameraDriveRight.crossVectors(this._cameraDriveForward, this._camera.up);
-        if (this._cameraDriveRight.lengthSq() < 0.000001) {
-            this._cameraDriveRight.set(1, 0, 0);
-        } else {
-            this._cameraDriveRight.normalize();
-        }
-
-        this._cameraDriveMove.set(0, 0, 0);
-        if (this._cameraDriveKeys.has("KeyW")) this._cameraDriveMove.add(this._cameraDriveForward);
-        if (this._cameraDriveKeys.has("KeyS")) this._cameraDriveMove.addScaledVector(this._cameraDriveForward, -1);
-        if (this._cameraDriveKeys.has("KeyD")) this._cameraDriveMove.add(this._cameraDriveRight);
-        if (this._cameraDriveKeys.has("KeyA")) this._cameraDriveMove.addScaledVector(this._cameraDriveRight, -1);
-
-        const modelScale = Math.max(0.65, Math.min(6, (this._boundsSize.length() || 1) * 0.32));
-        this._cameraDriveDelta.set(0, 0, 0);
-        if (this._cameraDriveMove.lengthSq() > 0.000001) {
-            this._cameraDriveMove.normalize();
-            this._cameraDriveDelta.addScaledVector(
-                this._cameraDriveMove,
-                this._config.cameraDrive.speed * modelScale * delta,
-            );
+        if (viewCamera === "development" && !development.enabled) {
+            reasons.push("Development Camera is disabled in Base");
         }
 
-        const vertical =
-            (this._cameraDriveKeys.has("Space") ? 1 : 0)
-            - (this._cameraDriveKeys.has("ControlLeft") || this._cameraDriveKeys.has("ControlRight") ? 1 : 0);
-        if (vertical !== 0) {
-            this._cameraDriveDelta.y += vertical * this._config.cameraDrive.verticalSpeed * modelScale * delta;
-        }
+        this._cameraOwnership.viewCamera = viewCamera;
+        this._cameraOwnership.inputOwner = inputOwner;
+        this._cameraOwnership.heroAvailable = heroAvailable;
+        this._cameraOwnership.reason = reasons.join("; ");
+        this._setHeroViewActive(viewCamera === "hero");
+        this._setHeroInputActive(inputOwner === "hero");
+    }
 
-        if (this._cameraDriveDelta.lengthSq() <= 0.000001) return;
-        this._camera.position.add(this._cameraDriveDelta);
-        this._controls.target.add(this._cameraDriveDelta);
+    private _setHeroViewActive(active: boolean) {
+        if (this._heroViewActive === active) return;
+        this._heroViewActive = active;
+        this._heroCameraCapability?.setViewActive(active);
+    }
+
+    private _setHeroInputActive(active: boolean) {
+        if (this._heroInputActive === active) return;
+        this._heroInputActive = active;
+        this._heroCameraCapability?.setInputActive(active);
     }
 
     private _syncInfo() {
@@ -1725,71 +1703,10 @@ export class HeroLabApp {
         ].join("\n");
     }
 
-    private _getDefaultViewState(): LabViewState {
-        return {
-            cameraPosition: { x: 0.8, y: 1.05, z: 3.2 },
-            controlsTarget: { x: 0, y: 0.45, z: 0 },
-        };
-    }
-
-    private _applyViewState(state: Partial<LabViewState> = {}) {
-        copyVectorLike(this._camera.position, state.cameraPosition, this._camera.position);
-        copyVectorLike(this._controls.target, state.controlsTarget, this._controls.target);
-        this._camera.lookAt(this._controls.target);
-        this._controls.update();
-    }
-
-    private _getViewState(): LabViewState {
-        return {
-            cameraPosition: vectorToPlain(this._camera.position),
-            controlsTarget: vectorToPlain(this._controls.target),
-        };
-    }
-
-    private _saveViewStateThrottled() {
-        const now = performance.now();
-        if (now - this._lastStateSaveAt < 800) return;
-        this._lastStateSaveAt = now;
-        const key = JSON.stringify(this._getViewState());
-        if (key === this._lastSavedStateKey) return;
-        this._lastSavedStateKey = key;
-        options.Set(VIEW_STATE_KEY, this._getViewState());
-    }
-
-    private _saveLabStateNow = () => {
-        options.Set(VIEW_STATE_KEY, this._getViewState());
-        this._model.save();
-        this._saveConfig();
-    };
-
     private _saveConfig() {
         normalizeHeroLabConfig(this._config);
         options.Set(CONFIG_KEY, this._config);
     }
-
-    private _onResize = () => {
-        const width = Math.max(1, this._canvas.clientWidth || window.innerWidth);
-        const height = Math.max(1, this._canvas.clientHeight || window.innerHeight);
-        this._renderer.setSize(width, height, false);
-        this._camera.aspect = width / height;
-        this._camera.updateProjectionMatrix();
-    };
-}
-
-function vectorToPlain(v: THREE.Vector3) {
-    return {
-        x: Number(v.x.toFixed(6)),
-        y: Number(v.y.toFixed(6)),
-        z: Number(v.z.toFixed(6)),
-    };
-}
-
-function copyVectorLike(target: THREE.Vector3, source: any, fallback: THREE.Vector3) {
-    target.set(
-        numberOr(source?.x, fallback.x),
-        numberOr(source?.y, fallback.y),
-        numberOr(source?.z, fallback.z),
-    );
 }
 
 function copyVectorToConfig(target: { x: number; y: number; z: number; }, source: THREE.Vector3) {
@@ -1801,15 +1718,4 @@ function copyVectorToConfig(target: { x: number; y: number; z: number; }, source
 function numberOr(value: unknown, fallback: number) {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
-}
-
-function isEditableKeyboardTarget(target: EventTarget | null) {
-    const element = target as HTMLElement | null;
-    if (!element) return false;
-    const tag = element.tagName?.toLowerCase?.() ?? "";
-    return tag === "input"
-        || tag === "textarea"
-        || tag === "select"
-        || element.isContentEditable === true
-        || !!element.closest?.("[contenteditable='true']");
 }

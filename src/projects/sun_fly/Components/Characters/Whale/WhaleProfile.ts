@@ -6,7 +6,7 @@ export const WhaleProfile: CharacterProfile = {
     id: "whale",
     label: "Humpback Whale",
     assetName: "whale",
-    assetSrc: "assets/sun_fly/04- Humpback.Whale/model.gltf",
+    assetSrc: "assets/sun_fly/04- Humpback.Whale/runtime/whale_runtime.gltf",
     configSeed: {
         hero_confModel: {
             mount: {

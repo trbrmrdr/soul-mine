@@ -20,12 +20,6 @@ export type HeroLabLightConfig = {
     target: HeroLabVec3;
 };
 
-export type HeroLabCameraDriveConfig = {
-    enabled: boolean;
-    speed: number;
-    verticalSpeed: number;
-};
-
 export type HeroLabAssetProfile = {
     id: string;
     label: string;
@@ -62,7 +56,6 @@ export type HeroLabConfig = {
     floorRadius: number;
     gridSize: number;
     exposure: number;
-    cameraDrive: HeroLabCameraDriveConfig;
     material: {
         doubleSide: boolean;
         wireframe: boolean;
@@ -158,11 +151,6 @@ export function createHeroLabDefaults(): HeroLabConfig {
         floorRadius: 3.2,
         gridSize: 71.5,
         exposure: 1,
-        cameraDrive: {
-            enabled: true,
-            speed: 1.25,
-            verticalSpeed: 0.9,
-        },
         material: {
             doubleSide: true,
             wireframe: false,
@@ -212,10 +200,7 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.gridSize = clampNumber(config.gridSize, def.gridSize, 0.2, 200);
     config.exposure = clampNumber(config.exposure, def.exposure, 0.1, 3);
 
-    config.cameraDrive = config.cameraDrive && typeof config.cameraDrive === "object" ? config.cameraDrive : def.cameraDrive;
-    config.cameraDrive.enabled = config.cameraDrive.enabled !== false;
-    config.cameraDrive.speed = clampNumber(config.cameraDrive.speed, def.cameraDrive.speed, 0.05, 20);
-    config.cameraDrive.verticalSpeed = clampNumber(config.cameraDrive.verticalSpeed, def.cameraDrive.verticalSpeed, 0.05, 20);
+    delete (config as any).cameraDrive;
 
     config.material = config.material && typeof config.material === "object" ? config.material : def.material;
     config.material.doubleSide = config.material.doubleSide === true;

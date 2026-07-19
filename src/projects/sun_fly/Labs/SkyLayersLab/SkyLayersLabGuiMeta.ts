@@ -10,6 +10,10 @@ export const SKY_LAYERS_LAB_INFO: ConfigDescriptionItem[] = [
         desc: "Интеграционная сцена использует production SkyBox, CloudField и CloudScreenPass. Здесь проверяется порядок background → stars → clouds без загрузки Hero, Grass и остальных игровых систем.",
     },
     {
+        name: "Development Camera",
+        desc: "Камерой, Orbit и WASD/Space/Ctrl владеет BaseApp. Lab не создаёт собственные input listeners, camera config или runtime tools.",
+    },
+    {
         name: "World chunks",
         desc: "Тот же WorldField, который кормит CloudField field-space. Настройки чанков сохраняются локально для lab и не затрагивают главный проект.",
     },
@@ -17,8 +21,8 @@ export const SKY_LAYERS_LAB_INFO: ConfigDescriptionItem[] = [
 
 export const SKY_LAYERS_SCENE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "axes / grid",
-        desc: "Локальные helpers для ориентации в сцене. Они не входят в production-объект и нужны только для проверки направления поля.",
+        name: "Base helpers",
+        desc: "Axes, grid, render quality и camera controls настраиваются в Base и не дублируются в lab config.",
     },
     {
         name: "background",
@@ -37,32 +41,18 @@ export const SKY_LAYERS_FIELD_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const SKY_LAYERS_FLIGHT_INFO: ConfigDescriptionItem[] = [
+export const SKY_LAYERS_PROBE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enabled",
-        desc: "Lab-only fly probe: WASD двигают камеру вперед/назад/в стороны, Q/E или Ctrl/Space двигают вниз/вверх. Его world velocity передается в SkyBox как production motion source; персонаж не создается.",
+        name: "camera source",
+        desc: "BaseApp Development Camera является единственным владельцем Orbit и WASD/Space/Ctrl. Перенос её target используется как world velocity для production SkyBox motion source.",
     },
     {
         name: "anchor",
         desc: "fixed_world держит Cloud/WorldField в мире и подходит для OrbitControls. follow_probe переносит origin за камерой-пробой и нужен для проверки бесконечного пролета.",
     },
-    {
-        name: "boost",
-        desc: "Shift временно умножает speed/vertical_speed для быстрого пролета через объем.",
-    },
 ];
 
 export const SKY_LAYERS_RUNTIME_MONITORS: MonitorListItem[] = [
-    {
-        key: "fps",
-        label: "fps",
-        format: (v: number) => Number(v || 0).toFixed(0),
-    },
-    {
-        key: "frameMs",
-        label: "frame_ms",
-        format: (v: number) => Number(v || 0).toFixed(2),
-    },
     {
         key: "depthOk",
         label: "depth",

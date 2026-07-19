@@ -69,7 +69,7 @@ Development Camera также принадлежит Base:
 - при выключенной Development Camera игровая камера работает без изменений;
 - Sun Fly сохраняет свой существующий Hero debug-camera контракт, пока он явно помечен как external owner;
 - pose сохраняется отложенно в project storage и не зависит от раскрытия Tweakpane.
-- специальная standalone-лаборатория с единственной OrbitControls-камерой не создаёт поверх неё `DevelopmentCameraController`: эта камера уже является development camera лаборатории, а её pose хранится в lab namespace.
+- лаборатория на `BaseApp` использует уже созданные Base `Keyboard + ControlCamera + DevelopmentCameraController` и не создаёт локальный Orbit/input owner; pose сохраняется Base в namespace лаборатории.
 
 ## 1. Что должно быть у каждой группы параметров
 
@@ -655,6 +655,37 @@ addTweakpaneFolderLink({
     beforeReveal: () => { page.selected = true; },
 });
 ```
+
+### 6.4.1 Каноническая камера лаборатории
+
+Любая лаборатория на `BaseApp` получает единственную каноническую группу
+`Base → Development Camera`. Она владеет camera enable, Orbit, keyboard capture,
+speed, boost, follow/focus/reset, vertical axis и сохранением camera state.
+
+- локальные Folder `Camera Drive`, `Flight Camera`, `Lab Orbit` и копии
+  `enabled/speed/boost` запрещены;
+- лаборатория не создаёт второй `OrbitControls`, window key listeners, FPS/Tools
+  owner или отдельный camera save;
+- production-specific GUI содержит только capability-настройки: например,
+  `Probe integration → fixed_world/follow_probe`, но не повторяет параметры Base;
+- probe/actor adapter публикует anchor/up/reset/handoff или camera velocity и не
+  становится владельцем camera/input/config Base;
+- при `captureInput=true` gameplay input владельца отключается через общий hook;
+  при play-режиме Development Camera выключается либо освобождает keyboard capture;
+- выключенная capability показывает штатный disabled/availability reason или
+  zero/no-op state без локального polling и скрытой кадровой работы;
+- ссылки из object/probe Folder ведут к канонической Base-группе через общий
+  target/navigation API; её bindings, labels и callbacks вручную не копируются.
+
+Специализированная игровая камера (например, HeroCamera) остаётся production-owner
+конкретного актора. В Hero Lab она является вторым режимом только при наличии Hero:
+Studio/Inspect принадлежит Development Camera, Motion/Play — HeroCamera. Переключение
+выполняется одним handoff, и только активный режим захватывает camera/gameplay input.
+HeroCamera не переносится в лаборатории без Hero и не подменяет общую Development Camera.
+
+Hero Lab показывает read-only runtime `view_camera`, `input_owner`, availability и reason.
+Это не копия Base bindings: high-level Motion/Inspect coordinator меняет канонические
+Base `enabled/captureInput`, а скорость, boost, Orbit и pose остаются только в Base.
 
 ## 6.5 Связанные числовые поля
 
