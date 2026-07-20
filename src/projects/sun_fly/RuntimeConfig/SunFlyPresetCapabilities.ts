@@ -118,14 +118,6 @@ export const SUNFLY_WORLD_VISUAL_PRESET_CAPABILITIES: RuntimeFieldCapabilities =
     trees: { kind: "rebuild", rebuildGroup: "world-visual.trees" },
 };
 
-export const SUNFLY_WORLD_TRANSITION_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
-    "transition.enter_upper_cells": "continuous",
-};
-
-export const SUNFLY_COLOR_ENERGY_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
-    "presentation.point_size": "continuous",
-};
-
 export const SUNFLY_WORLD_WIND_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {};
 
 /**

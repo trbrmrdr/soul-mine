@@ -252,12 +252,7 @@ export class WorldMapLabApp extends BaseApp {
         });
         root.addInput(this._config.map, "selected_layer", {
             label: "selected layer",
-            options: {
-                All: "all",
-                MorphMesh: "morph_mesh",
-                Grass: "grass",
-                Trees: "world_visual_lab_trees",
-            },
+            options: this._map.getLayerOwnerOptions(),
         }).on("change", () => this._applyConfig(true));
         root.addInput(this._config.map, "show_surface", { label: "surface proxy" }).on("change", () => this._applyConfig(true));
         root.addInput(this._config.map, "show_records", { label: "record proxies" }).on("change", () => this._applyConfig(true));

@@ -28,11 +28,6 @@ import type {
     GrassTrailPreviewMode,
 } from "./GrassTrailConfig";
 import { evaluateGrassPressure } from "./GrassInteractionMath";
-import {
-    GrassExtractionEventBuffer,
-    shouldEmitGrassExtraction,
-    type GrassExtractionEventBatch,
-} from "./GrassExtractionEvents";
 import { GrassInteractionContactDebugView } from "./GrassInteractionContactDebugView";
 
 
@@ -414,9 +409,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _lastContactElapsed = Number.NEGATIVE_INFINITY;
     private _sharedDebugGizmoActive = false;
     private readonly _pulseSeeds: number[] = [];
-    private readonly _extractionEvents = new GrassExtractionEventBuffer();
-    private _extractionEventsEnabled = false;
-    private _extractionThreshold = 0.18;
     readonly debugState: TrailDebugState = {
         speed: 0,
         speed_blend: 0,
@@ -533,22 +525,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return this._pulseSeeds;
     }
 
-    getExtractionEvents(): GrassExtractionEventBatch {
-        return this._extractionEvents;
-    }
-
-    setExtractionEventState(
-        enabled: boolean,
-        threshold: number,
-        colorR: number,
-        colorG: number,
-        colorB: number,
-    ) {
-        this._extractionEventsEnabled = enabled === true;
-        this._extractionThreshold = clamp01(Number(threshold) || 0);
-        this._extractionEvents.beginFrame(colorR, colorG, colorB);
-    }
-
     getDebugSnapshot(): GrassInteractionDebugSnapshot | null {
         if (!this._debugMapEnabled || !this._trailTextureData || !this._windowCenterField) return null;
         return {
@@ -660,11 +636,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._atlasSlotKeys.length = 0;
         this._atlasSlotOccupied = new Uint8Array(0);
         this._pulseSeeds.length = 0;
-        this._extractionEvents.beginFrame(
-            this._extractionEvents.colorR,
-            this._extractionEvents.colorG,
-            this._extractionEvents.colorB,
-        );
         this._debugMapEnabled = false;
         this._lastPulseEnabled = false;
         this._trailTexture = this._emptyTexture;
@@ -1248,9 +1219,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     this._applyContactStampToPixel(
                         chunk.contactData,
                         contactIndex,
-                        fieldX,
-                        fieldZ,
-                        chunk.px * chunk.px,
                         contactStamp,
                         delta,
                         elapsed,
@@ -1470,9 +1438,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _applyContactStampToPixel(
         data: Float32Array,
         index: number,
-        fieldX: number,
-        fieldZ: number,
-        cellArea: number,
         stamp: number,
         delta: number,
         elapsed: number,
@@ -1491,15 +1456,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             interactionConfig.open,
             Math.max(0.0, delta),
         );
-
-        if (this._extractionEventsEnabled && shouldEmitGrassExtraction(
-            prevStrength,
-            nextPeak,
-            this._extractionThreshold,
-        )) {
-            // Extraction is physical contact, never the predictive bend front.
-            this._extractionEvents.push(fieldX, fieldZ, Math.max(0, cellArea) * nextPeak);
-        }
 
         data[index] = clamp01(nextPeak);
         data[index + 1] = elapsed;

@@ -54,7 +54,6 @@
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
-- `Components/WorldTransition/WORLD_TRANSITION_RULES.ru.md` - opt-in owner режимов surface/transition/upper, вертикальный 3D LOD и bounded upper-world proof.
 - `LAB_RUNTIME.md` - обязательный главный контракт и канонический prompt создания лабораторий: `BaseApp`, composition production-объектов, storage isolation, capability-варианты debug/chunks, zero/no-op границы и visible build version.
 - `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
@@ -103,7 +102,13 @@
 1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `CONFIG_META_RULES.md`.
 2. Построить canonical Tweakpane владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
 3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
-4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: owner builder → локальная группа → `Chunks` → компактный `CHK` → navigation targets/dispose.
+4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: один owner
+   builder/config → локальный inline drawer `▦` после Enable → центральная проекция
+   `Chunks` → Representation evidence → navigation targets/dispose. Новый owner-level
+   `CHK` не создаётся; уже существующий общий Quick `CHK` остаётся только короткой
+   проекцией того же config. Non-chunk owner не получает `▦`; временно
+   недоступный chunk-aware owner показывает disabled `▦` с причиной. Force/preview LOD
+   допустим только как реальная owner capability с apply/save path, не из самого LOD count.
    Production owner дополнительно публикует `WorldLayerSnapshot`; retained-record
    слой использует `ChunkPresenceLifecycle`, не смешивая его с LOD/frustum/spawn.
 5. Если нужна карта, выполнить checklist `DEBUG_MAP_DOCK.md`: production provider/records → owner flag → availability → Dock → точная кнопка и ссылка в `DBG`. 2D/GPU map и 3D trace остаются независимыми.

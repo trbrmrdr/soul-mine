@@ -19,7 +19,9 @@ export const HERO_LAB_SCALE_CALIBRATION_INFO: ConfigDescriptionItem[] = [
         "Калибрует character-scoped Model mount по единому физическому масштабу лаборатории.",
         [
             "Bounds измеряются после текущих position, rotation и scale модели.",
+            "В Motion тот же блок может читать live bounds production Hero через runtime-only source без второго config.",
             "Fit меняет только существующий HeroModel mount.scale; второй scale не создаётся.",
+            "Для внешнего read-only source Fit недоступен; включить его может только canonical apply callback владельца Hero.",
             "meters / world unit читается из MorphMesh World Scale; лаборатория не создаёт второго владельца масштаба.",
             "Камера, коллизии, движение и production world config не изменяются.",
         ],

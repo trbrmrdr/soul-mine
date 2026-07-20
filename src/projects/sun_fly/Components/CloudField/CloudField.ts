@@ -42,6 +42,8 @@ import {
     type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
 import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
+import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
+import { CloudFieldWorldLayerAdapter } from "./CloudFieldWorldLayerAdapter";
 import {
     CloudFieldSkyConfig,
     CloudFieldSkyTimeState,
@@ -176,6 +178,18 @@ function pickCloudFieldDefaults(keys: (keyof CloudFieldConfig)[]) {
     });
     return out as Record<string, any>;
 }
+
+/** Read-only срез screen-pass runtime для snapshot-адаптера карты/чанков. */
+export type CloudFieldScreenRuntimeSnapshot = {
+    readonly screen_pass_enabled: boolean;
+    readonly island_requested: boolean;
+    readonly island_mask_ready: boolean;
+    readonly island_available: boolean;
+    readonly island_active: boolean;
+    readonly upper_camera_visible: boolean;
+    readonly island_camera_visible: boolean;
+    readonly cloud_march_culled: boolean;
+};
 
 type CloudScreenRuntimeState = {
     enabled: boolean;
@@ -2148,6 +2162,24 @@ export class CloudField extends Group {
 
     getStateMapWorldSize() {
         return Math.max(0, Number(this._runtime.state_world_size) || 0);
+    }
+
+    /** Стабильная ссылка на runtime-срез; поля обновляются in-place per frame. */
+    get screenRuntimeSnapshot(): CloudFieldScreenRuntimeSnapshot {
+        return this._runtime;
+    }
+
+    private _worldLayerProviders: readonly WorldLayerSnapshotProvider[] | null = null;
+
+    /** Read-only snapshot-провайдеры Upper/Island для общего registry; лениво. */
+    get worldLayerSnapshotProviders(): readonly WorldLayerSnapshotProvider[] {
+        if (!this._worldLayerProviders) {
+            this._worldLayerProviders = [
+                new CloudFieldWorldLayerAdapter(this, "upper"),
+                new CloudFieldWorldLayerAdapter(this, "island"),
+            ];
+        }
+        return this._worldLayerProviders;
     }
 
     releaseHeavyResources() {

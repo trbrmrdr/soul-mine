@@ -147,8 +147,8 @@ export function createHeroLabDefaults(): HeroLabConfig {
         selectedAssetId: "bird",
         mode: "studio",
         motion: {
-            view_camera: "development",
-            input_owner: "inspect",
+            view_camera: "hero",
+            input_owner: "hero",
         },
         role: "idle",
         clip: "",
@@ -206,6 +206,11 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.motion.input_owner = config.motion.input_owner === "hero" || config.motion.input_owner === "none"
         ? config.motion.input_owner
         : "inspect";
+    // HeroCamera не может передать inspect-ввод Base camera: такой сохранённый
+    // legacy-набор раньше молча оставлял лабораторию без управления.
+    if (config.motion.view_camera === "hero" && config.motion.input_owner === "inspect") {
+        config.motion.input_owner = "hero";
+    }
     config.role = typeof config.role === "string" && config.role ? config.role : def.role;
     config.clip = typeof config.clip === "string" ? config.clip : "";
     config.loop = config.loop !== false;

@@ -221,11 +221,37 @@ scale читается из единственного Morph `environment.scale.
    pull-модель поверх metrics/records, XYZ Near/Mid/Far/Preload окна, обход
    records через scratch-snapshot и консервативные bounds из production
    `getIslandFieldSurfaceBounds`; второй lifecycle не создаётся.
-7. Wind/Cloud/Space Field специализированными adapters без выдуманных chunks.
+7. **Готово:** CloudField `fullscreen_field` providers (`CloudFieldWorldLayerAdapter`):
+   два интервала Upper/Island поверх существующего screen-runtime среза
+   (`screenRuntimeSnapshot`), `fullscreen_pass/interval_demand`, без records и
+   без выдуманных chunks; renderer-off публикуется как
+   `Cloud bounds retained · renderer off`.
+8. Wind/Space Field специализированными adapters после миграции Region Grid
+   (`world_regions_v1`), без выдуманных chunks.
 
 Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхний Tweakpane
 меняет один integration owner. Component-задачи создают provider/adapter внутри
 своей папки и не подключают себя параллельно в общий app.
+
+## 9.1 Coverage ledger владельцев
+
+Единая таблица приёмки «паспорта объекта». Задача на объект закрывает все `❌/⚠️`
+своего владельца за один проход либо фиксирует `n/a` с причиной; после приёмки
+обновляется строка здесь. Миграция по одной оси через все объекты запрещена.
+
+Статусы: `✅` готово · `⚠️` частично · `❌` нет · `n/a` не применимо.
+
+| Владелец | World-port | Snapshot | Drawer `▦` | Representation | LOD | Debug `D` |
+|---|---|---|---|---|---|---|
+| MorphMesh | ✅ источник портов | ✅ | ✅ эталон | ✅ эталон | ⚠️ без preload/vertical | ✅ |
+| Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ |
+| Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | ⚠️ |
+| Grass | ❌ concrete Morph/Wind | ✅ | ⚠️ compat-ссылка | ❌ | ⚠️ N/M/F без preload/vertical | ✅ |
+| Trees | ❌ concrete Morph/WorldField | ✅ | ⚠️ compat-ссылка | ⚠️ weight, не стадии | ✅ preload + vertical | ✅ |
+| Surface Objects | ✅ внутри Morph | ⚠️ в составе Morph | ⚠️ compat-ссылка | ❌ | ⚠️ без staged LOD | ✅ |
+| IslandField | ⚠️ узкий тип, не эталон | ✅ | ⚠️ compat-ссылка | ❌ | ✅ XYZ + preload, без vertical | ✅ |
+| CloudField | ❌ concrete WorldField | ✅ | ❌ вне Chunks | ❌ | n/a интервалы demand | ⚠️ свой debug |
+| WorldWind | ❌ concrete WorldField | ❌ после Region Grid | ⚠️ compat-ссылка | ❌ | ✅ XYZ + preload, без vertical | ✅ |
 
 ## 10. Приёмка owner adapter
 

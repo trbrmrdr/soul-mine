@@ -32,6 +32,7 @@ import {
     createWorldWindRegionGridLegend,
     WORLD_WIND_CONTROL_LIMITS,
     WORLD_WIND_DEBUG_COLORS,
+    WORLD_WIND_GUI,
     WORLD_WIND_HEIGHT_LAYER_COLORS,
     WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
 } from "./WorldWindGuiMeta";
@@ -610,7 +611,7 @@ export class WorldWind extends Group {
             id: "wind",
             title: "Wind Particles",
             tabTitle: "Wind",
-            accent: "#63c9ff",
+            accent: WORLD_WIND_GUI.accent,
             distributionSource: "WorldField cubic grid → Ground/Mid/Sky regions → one GPU pool (Legacy Slab compatible)",
             enabled: {
                 id: "enabled",

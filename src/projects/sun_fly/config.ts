@@ -4,6 +4,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial";
 import { makeGradientAndLight } from "./Effects/Graidents/andLight";
 import { addTexture } from "../../base/TextureLoader";
 import options from "./options";
+import { normalizeMorphMeshLodConfig } from "./Components/MorphMesh/MorphMeshLodConfig";
 
 // import vertexSource from './../Effects/vertex.glsl';
 // import fragmentSource from './../Effects/fragment.glsl';
@@ -140,18 +141,9 @@ const material = {
 
 
 
-export interface MorphMeshSurfaceConfig {
-    ch_size: number;
-    ch_size_c: number;
-    centerResolution: number;
-    outerResolution: number;
-}
-
 interface ConfMany {
     // Legacy-прокси. Реальный размер главного сектора теперь живёт в chunkConfig.chunkSize.
     width_plane?: number | null;
-    // Legacy-прокси. Реальное разрешение поверхности теперь живёт в morphMesh_config.surface.
-    RESOLUTION?: number | null;
     CNT_PARTICLES_t?: number | null;
     CNT_PARTICLES_b?: number | null;
     CNT_PARTICLES_GRASS?: number | null;
@@ -162,7 +154,6 @@ interface ConfMany {
 }
 var conf_many = {
     width_plane: 100,
-    RESOLUTION: 100 * 50,
 
     CNT_PARTICLES_t: 100 * 100,
     CNT_PARTICLES_b: 100 * 100,
@@ -172,12 +163,6 @@ var conf_many = {
     DR: 200,
     width_plane_half: -1
 }
-
-const MORPH_RES_LIMITS = {
-    centerMin: 2,
-    outerMin: 2,
-    max: 4096,
-};
 
 const CH_SIZE_LIMITS = {
     min: 1,
@@ -232,43 +217,6 @@ export const getLegacyChunkSize = (fallback = 100) => {
     return normalizeInt(conf_many.width_plane, fallback, 1, 100000);
 }
 
-export const getLegacyMorphResolution = (fallback = 256) => {
-    return normalizeInt(conf_many.RESOLUTION, fallback, MORPH_RES_LIMITS.centerMin, MORPH_RES_LIMITS.max);
-}
-
-
-export const normalizeMorphMeshSurfaceConfig = (input: Partial<MorphMeshSurfaceConfig> | null | undefined): MorphMeshSurfaceConfig => {
-    const _getDefaultMorphMeshSurfaceConfig = (): MorphMeshSurfaceConfig => {
-        const centerResolution = getLegacyMorphResolution(256);
-        const outerResolution = normalizeInt(Math.round(centerResolution * 0.45), 96, MORPH_RES_LIMITS.outerMin, centerResolution);
-        return {
-            ch_size: CH_SIZE_LIMITS.fallback,
-            ch_size_c: 1,
-            centerResolution,
-            outerResolution,
-        };
-    }
-    const defaults = _getDefaultMorphMeshSurfaceConfig();
-    const centerResolution = normalizeInt(
-        input?.centerResolution,
-        defaults.centerResolution,
-        MORPH_RES_LIMITS.centerMin,
-        MORPH_RES_LIMITS.max
-    );
-    const outerResolution = normalizeInt(
-        input?.outerResolution,
-        defaults.outerResolution,
-        MORPH_RES_LIMITS.outerMin,
-        centerResolution
-    );
-    return {
-        ch_size: normalizeChSize(input?.ch_size, defaults.ch_size),
-        ch_size_c: normalizeChSize(input?.ch_size_c, defaults.ch_size_c),
-        centerResolution,
-        outerResolution,
-    };
-}
-
 const getStoredWorldChunkConfig = () => {
     return (options.Get("-world_chunk_config", {}) ?? {}) as Record<string, any>;
 }
@@ -282,73 +230,93 @@ export const getChunkMainSize = (fallback = getLegacyChunkSize()) => {
     return normalizeInt(chunkConfig.chunkSize, fallback, 1, 100000);
 }
 
-export const getMorphSurfaceConfigFromStore = (): MorphMeshSurfaceConfig => {
-    const morphConfig = getStoredMorphMeshConfig();
-    const normalized = normalizeMorphMeshSurfaceConfig(morphConfig.surface);
-    const hasDiff =
-        !morphConfig.surface ||
-        morphConfig.surface.ch_size !== normalized.ch_size ||
-        morphConfig.surface.ch_size_c !== normalized.ch_size_c ||
-        morphConfig.surface.centerResolution !== normalized.centerResolution ||
-        morphConfig.surface.outerResolution !== normalized.outerResolution;
-    if (hasDiff) {
-        morphConfig.surface = normalized;
-        options.Set("morphMesh_config", morphConfig);
-    }
-    return normalized;
-}
-
 export const applyLowMemoryWorldFallback = () => {
     const morphConfig = getStoredMorphMeshConfig();
     const chunkConfig = getStoredWorldChunkConfig();
-
-    const currentSurface = normalizeMorphMeshSurfaceConfig(morphConfig.surface);
     const currentChunkResolution = normalizeInt(chunkConfig.chunkResolution, 128, 8, 4096);
     const currentChunkWindow = normalizeWorldDataWindowSize(chunkConfig.ch_size, WORLD_DATA_WINDOW_LIMITS.fallback);
-
-    const nextSurface = { ...currentSurface };
+    let nextLod = normalizeMorphMeshLodConfig(
+        morphConfig.lod && typeof morphConfig.lod === "object" ? morphConfig.lod : null,
+    );
     let nextChunkResolution = currentChunkResolution;
     let nextChunkWindow = currentChunkWindow;
+    let morphChanged = false;
+    let chunkChanged = false;
     let reason = "";
 
-    if (nextSurface.outerResolution > 24) {
-        nextSurface.outerResolution = Math.max(24, Math.floor(nextSurface.outerResolution * 0.75));
-        reason = "reduce outerResolution";
-    } else if (nextSurface.centerResolution > 64) {
-        nextSurface.centerResolution = Math.max(64, Math.floor(nextSurface.centerResolution * 0.85));
-        nextSurface.outerResolution = Math.min(nextSurface.outerResolution, nextSurface.centerResolution);
-        reason = "reduce centerResolution";
+    const reduceResolution = (value: number, floor: number, factor: number) => {
+        return Math.max(floor, Math.min(value - 1, Math.floor(value * factor)));
+    };
+
+    const representation = morphConfig.representation && typeof morphConfig.representation === "object"
+        ? morphConfig.representation as Record<string, any>
+        : null;
+    const representationForced = representation?.mode != null && representation.mode !== "auto";
+
+    if (representationForced) {
+        morphConfig.representation = {
+            ...(representation ?? {}),
+            schema_version: Number.isFinite(Number(representation?.schema_version))
+                ? representation!.schema_version
+                : 1,
+            mode: "auto",
+        };
+        reason = "reset Morph representation mode to auto";
+        morphChanged = true;
+    } else if (nextLod.far_resolution > 2) {
+        nextLod.far_resolution = reduceResolution(nextLod.far_resolution, 2, 0.75);
+        reason = `reduce Morph far_resolution to ${nextLod.far_resolution}`;
+        morphChanged = true;
+    } else if (nextLod.mid_resolution > nextLod.far_resolution) {
+        nextLod.mid_resolution = reduceResolution(nextLod.mid_resolution, nextLod.far_resolution, 0.8);
+        reason = `reduce Morph mid_resolution to ${nextLod.mid_resolution}`;
+        morphChanged = true;
+    } else if (nextLod.near_resolution > nextLod.mid_resolution) {
+        nextLod.near_resolution = reduceResolution(nextLod.near_resolution, nextLod.mid_resolution, 0.85);
+        reason = `reduce Morph near_resolution to ${nextLod.near_resolution}`;
+        morphChanged = true;
+    } else if (nextLod.far_window > nextLod.mid_window + 2) {
+        nextLod.far_window -= 2;
+        reason = `reduce Morph far_window to ${nextLod.far_window}`;
+        morphChanged = true;
+    } else if (nextLod.mid_window > nextLod.near_window + 2) {
+        nextLod.mid_window -= 2;
+        reason = `reduce Morph mid_window to ${nextLod.mid_window}`;
+        morphChanged = true;
+    } else if (nextLod.near_window > 1) {
+        nextLod.near_window -= 2;
+        reason = `reduce Morph near_window to ${nextLod.near_window}`;
+        morphChanged = true;
     } else if (nextChunkResolution > 24) {
         nextChunkResolution = Math.max(24, Math.floor(nextChunkResolution * 0.85));
         reason = "reduce chunkResolution";
-    } else if (nextSurface.ch_size > CH_SIZE_LIMITS.min) {
-        nextSurface.ch_size = Math.max(CH_SIZE_LIMITS.min, nextSurface.ch_size - 2);
-        reason = `reduce morph surface ch_size to ${nextSurface.ch_size}`;
+        chunkChanged = true;
     } else if (nextChunkWindow > CH_SIZE_LIMITS.min) {
         nextChunkWindow = Math.max(CH_SIZE_LIMITS.min, nextChunkWindow - 2);
         reason = `reduce chunk ch_size to ${nextChunkWindow}`;
+        chunkChanged = true;
     }
 
     if (!reason) {
         return {
             changed: false,
             reason: "fallback exhausted",
-            surface: currentSurface,
+            lod: nextLod,
             chunkResolution: currentChunkResolution,
             chunkWindow: currentChunkWindow,
         };
     }
 
-    const normalizedSurface = normalizeMorphMeshSurfaceConfig(nextSurface);
-    morphConfig.surface = normalizedSurface;
-    options.Set("morphMesh_config", morphConfig);
+    nextLod = normalizeMorphMeshLodConfig(nextLod);
+    morphConfig.lod = nextLod;
+    if (morphChanged) options.Set("morphMesh_config", morphConfig);
 
-    chunkConfig.chunkResolution = nextChunkResolution;
-    chunkConfig.ch_size = nextChunkWindow;
-    options.Set("-world_chunk_config", chunkConfig);
+    if (chunkChanged) {
+        chunkConfig.chunkResolution = nextChunkResolution;
+        chunkConfig.ch_size = nextChunkWindow;
+        options.Set("-world_chunk_config", chunkConfig);
+    }
 
-    // Держим legacy-proxy только для обратной совместимости сохранений.
-    conf_many.RESOLUTION = normalizedSurface.centerResolution;
     conf_many.width_plane = getChunkMainSize();
     conf_many.width_plane_half = conf_many.width_plane * 0.5;
     conf_many = options.Set("-conf_many", conf_many);
@@ -356,7 +324,7 @@ export const applyLowMemoryWorldFallback = () => {
     return {
         changed: true,
         reason,
-        surface: normalizedSurface,
+        lod: nextLod,
         chunkResolution: nextChunkResolution,
         chunkWindow: nextChunkWindow,
     };
@@ -374,8 +342,7 @@ export function setSizeMany(conf: ConfMany = null) {
     if (conf?.CNT_PARTICLES_GRASS_OUT != null) conf_many.CNT_PARTICLES_GRASS_OUT = normalizeInt(conf.CNT_PARTICLES_GRASS_OUT, conf_many.CNT_PARTICLES_GRASS_OUT, 0, 100000000);
     if (conf?.DR != null) conf_many.DR = normalizeInt(conf.DR, conf_many.DR, 1, 100000000);
 
-    // Legacy bridge: старые вызовы setSizeMany({ width_plane / RESOLUTION }) остаются рабочими,
-    // но реальная запись уходит в новые конфиги чанков и MorphMesh.
+    // Legacy width_plane остаётся тонким мостом к общему размеру чанка.
     if (conf?.width_plane != null) {
         const chunkConfig = getStoredWorldChunkConfig();
         const nextSize = normalizeInt(conf.width_plane, getChunkMainSize(), 1, 100000);
@@ -386,31 +353,9 @@ export function setSizeMany(conf: ConfMany = null) {
         conf_many.width_plane = getChunkMainSize(conf_many.width_plane);
     }
 
-    if (conf?.RESOLUTION != null) {
-        const morphConfig = getStoredMorphMeshConfig();
-        const currentSurface = normalizeMorphMeshSurfaceConfig(morphConfig.surface);
-        const nextCenter = normalizeInt(conf.RESOLUTION, currentSurface.centerResolution, MORPH_RES_LIMITS.centerMin, MORPH_RES_LIMITS.max);
-        const ratio = currentSurface.outerResolution / Math.max(1, currentSurface.centerResolution);
-        const nextOuter = Math.max(MORPH_RES_LIMITS.outerMin, Math.round(nextCenter * ratio));
-        morphConfig.surface = normalizeMorphMeshSurfaceConfig({
-            ...currentSurface,
-            centerResolution: nextCenter,
-            outerResolution: nextOuter,
-        });
-        options.Set("morphMesh_config", morphConfig);
-        conf_many.RESOLUTION = morphConfig.surface.centerResolution;
-    } else {
-        conf_many.RESOLUTION = getMorphSurfaceConfigFromStore().centerResolution;
-    }
-
     conf_many.width_plane_half = conf_many.width_plane * 0.5;
     conf_many = options.Set("-conf_many", conf_many);
 }
 setSizeMany()
 // const width_plane = 30;
-// const RESOLUTION = 300
-
-// const width_plane = 40;
-// const RESOLUTION = 600;
-
 export { conf_many, material };

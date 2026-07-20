@@ -34,6 +34,10 @@ config, интегрированную фазу, аналитическое по
 
 Canonical GUI разделяет владельцев и представления поля:
 
+- корневая Folder владельца монтируется как `Visual World / Layer / 0.2 Wind`,
+  между `0.1 MorphMesh` и `0.3 Island`; перенос GUI не меняет runtime, config key
+  или сохранение World Wind;
+
 - `Sky` — `cloud`;
 - `Ground` — `grass` и `surface`;
 - `Character` — `spirit`;

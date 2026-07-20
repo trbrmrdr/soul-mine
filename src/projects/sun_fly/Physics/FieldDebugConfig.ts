@@ -57,10 +57,9 @@ export type FieldDebugConfig = {
 
 export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConfig {
     const mainChunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
-    const morphSurfaceStored = options.Read("morphMesh_config", null, true) ?? {};
-    const morphCenterResolution = Math.max(
+    const worldFieldChunkResolution = Math.max(
         2,
-        Math.floor(Number(morphSurfaceStored?.surface?.centerResolution) || Number(worldField.chunkConfig.chunkResolution) || 32),
+        Math.floor(Number(worldField.chunkConfig.chunkResolution) || 32),
     );
     return normalizeFieldDebugConfig(worldField, {
         chunk_enable: false,
@@ -88,7 +87,7 @@ export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConf
         sample_resolution: 4,
         sample_node_budget: 65536,
         vector_chunk_window: 3,
-        render_chunk_resolution: morphCenterResolution,
+        render_chunk_resolution: worldFieldChunkResolution,
         render_chunk_window: 3,
         render_chunk_padding: 1,
         vector_scale: 0.18,
@@ -120,10 +119,9 @@ export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConf
 export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig {
     const stored = options.Read("-field_debug_config", null, true) ?? {};
     const mainChunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
-    const morphSurfaceStored = options.Read("morphMesh_config", null, true) ?? {};
-    const morphCenterResolution = Math.max(
+    const worldFieldChunkResolution = Math.max(
         2,
-        Math.floor(Number(morphSurfaceStored?.surface?.centerResolution) || Number(worldField.chunkConfig.chunkResolution) || 32),
+        Math.floor(Number(worldField.chunkConfig.chunkResolution) || 32),
     );
     const legacyCubeResolution = Number.isFinite(Number(stored.cube_resolution))
         ? Number(stored.cube_resolution)
@@ -198,7 +196,7 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
             : 3,
         render_chunk_resolution: Number.isFinite(Number(stored.render_chunk_resolution))
             ? Number(stored.render_chunk_resolution)
-            : (Number.isFinite(Number(stored.surface_resolution)) ? Number(stored.surface_resolution) : morphCenterResolution),
+            : (Number.isFinite(Number(stored.surface_resolution)) ? Number(stored.surface_resolution) : worldFieldChunkResolution),
         render_chunk_window: Number.isFinite(Number(stored.render_chunk_window))
             ? Number(stored.render_chunk_window)
             : 3,

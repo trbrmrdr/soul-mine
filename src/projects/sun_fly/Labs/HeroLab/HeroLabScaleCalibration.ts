@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { FolderApi } from "tweakpane";
+import type { ButtonApi, FolderApi } from "tweakpane";
 
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroModel } from "../../Components/Hero/HeroModel";
@@ -21,6 +21,20 @@ export type HeroLabScaleFit = {
     nextMountScale: number;
 };
 
+/**
+ * Runtime-only порт измерения живого актора. Он не владеет config или storage.
+ *
+ * `getWorldBounds` заполняет переданный переиспользуемый Box3. Для read-only
+ * источника Fit недоступен. Записываемый источник передаёт canonical mount scale
+ * и callback владельца, который применяет рассчитанный Fit.
+ */
+export type HeroLabScaleMeasurementSource = {
+    label?: string;
+    getWorldBounds: (outBounds: THREE.Box3) => boolean;
+    getMountScale?: () => number;
+    applyFit?: (fit: Readonly<HeroLabScaleFit>) => void;
+};
+
 export type HeroLabScaleCalibrationOptions = {
     model: HeroModel;
     config: HeroLabScaleCalibrationConfig;
@@ -31,7 +45,9 @@ export type HeroLabScaleCalibrationOptions = {
 };
 
 export type HeroLabScaleCalibrationRuntime = {
+    source: string;
     status: string;
+    fit_status: string;
     meters_per_unit: number;
     mount_scale: number;
     reference_units: number;
@@ -100,7 +116,9 @@ export function calculateHeroLabScaleFit({
 export class HeroLabScaleCalibration {
     readonly config: HeroLabScaleCalibrationConfig;
     readonly runtime: HeroLabScaleCalibrationRuntime = {
+        source: "Studio HeroModel",
         status: "model unavailable",
+        fit_status: "unavailable · bounds unavailable",
         meters_per_unit: 0.1,
         mount_scale: 0,
         reference_units: 0,
@@ -125,6 +143,8 @@ export class HeroLabScaleCalibration {
     private readonly _size = new THREE.Vector3();
     private readonly _reference = new HeroLabScaleReference();
     private _folder: FolderApi | null = null;
+    private _fitButton: ButtonApi | null = null;
+    private _externalMeasurementSource: HeroLabScaleMeasurementSource | null = null;
     private _presentationEnabled = true;
 
     constructor({
@@ -175,7 +195,8 @@ export class HeroLabScaleCalibration {
             max: 1000,
             step: 0.001,
         }).on("change", changed);
-        folder.addButton({ title: "Fit model to target" }).on("click", () => this.fitModelToTarget());
+        this._fitButton = folder.addButton({ title: "Fit model to target" });
+        this._fitButton.on("click", () => this.fitModelToTarget());
         folder.addButton({ title: "Refresh measured bounds" }).on("click", () => this.refresh());
 
         addConfigDescriptionList({
@@ -184,7 +205,9 @@ export class HeroLabScaleCalibration {
             lazyMonitors: true,
             model: this.runtime as unknown as Record<string, any>,
             monitors: [
+                { key: "source", label: "measurement source" },
                 { key: "status", label: "status" },
+                { key: "fit_status", label: "Fit" },
                 { key: "meters_per_unit", label: "world meters / unit", format: format6 },
                 { key: "mount_scale", label: "mount scale", format: format6 },
                 { key: "reference_units", label: "reference, units", format: format4 },
@@ -209,25 +232,37 @@ export class HeroLabScaleCalibration {
             tooltip: "Reset World Scale calibration",
             onReset: changed,
         });
+        this.refresh();
         return folder;
     }
 
+    /**
+     * Переключает измерение на живого runtime-актора. `null` возвращает исходный
+     * Studio HeroModel. Это runtime-state, а не новый config лаборатории.
+     */
+    setExternalMeasurementSource(source: HeroLabScaleMeasurementSource | null) {
+        this._externalMeasurementSource = source;
+        return this.refresh();
+    }
+
     refresh() {
+        this.runtime.source = this._getMeasurementSourceLabel();
         const canonicalMeters = Number(this._getMetersPerWorldUnit?.());
         if (Number.isFinite(canonicalMeters) && canonicalMeters > 0) {
             this.config.meters_per_unit = canonicalMeters;
         }
         normalizeHeroLabScaleCalibrationConfig(this.config);
         this.runtime.meters_per_unit = this.config.meters_per_unit;
-        this.runtime.mount_scale = Math.max(MIN_MOUNT_SCALE, Number(this._model.conf.mount.scale) || 1);
+        this.runtime.mount_scale = this._readMountScale();
         this.runtime.reference_units = this.config.reference_size_m / this.config.meters_per_unit;
         this.runtime.target_units = this.config.target_size_m / this.config.meters_per_unit;
 
-        if (!this._model.getMountedWorldBounds(this._bounds)) {
+        if (!this._readWorldBounds()) {
             this._bounds.makeEmpty();
             this._size.set(0, 0, 0);
             this._clearMeasuredRuntime();
-            this.runtime.status = "model unavailable";
+            this.runtime.status = "bounds unavailable";
+            this._setFitUnavailable("bounds unavailable");
             this._reference.visible = false;
             return false;
         }
@@ -243,10 +278,14 @@ export class HeroLabScaleCalibration {
         this.runtime.principal_units = readDimension(this._size, this.config.principal_dimension);
         this.runtime.principal_m = this.runtime.principal_units * meters;
 
+        const factor = this.runtime.principal_units > 0
+            ? this.runtime.target_units / this.runtime.principal_units
+            : 0;
+        this.runtime.fit_factor = Number.isFinite(factor) && factor > 0 ? factor : 0;
         const fit = this._calculateFit();
-        this.runtime.fit_factor = fit?.factor ?? 0;
         this.runtime.fitted_mount_scale = fit?.nextMountScale ?? 0;
-        this.runtime.status = fit ? "ready" : "invalid fit";
+        this.runtime.status = this.runtime.fit_factor > 0 ? "ready" : "invalid bounds";
+        this._syncFitAvailability(fit);
         this._reference.update(this._bounds, this.config);
         if (!this._presentationEnabled) this._reference.visible = false;
         return true;
@@ -264,9 +303,13 @@ export class HeroLabScaleCalibration {
     fitModelToTarget() {
         if (!this.refresh()) return null;
         const fit = this._calculateFit();
-        if (!fit) return null;
+        if (!fit || !this._canApplyFit()) return null;
 
-        this._model.applyMountConfig({ scale: fit.nextMountScale }, true);
+        if (this._externalMeasurementSource) {
+            this._externalMeasurementSource.applyFit?.(fit);
+        } else {
+            this._model.applyMountConfig({ scale: fit.nextMountScale }, true);
+        }
         this.refresh();
         this._onMountScaleApplied?.(fit);
         return fit;
@@ -274,7 +317,66 @@ export class HeroLabScaleCalibration {
 
     dispose() {
         this._reference.dispose();
+        this._externalMeasurementSource = null;
+        this._fitButton = null;
         this._folder = null;
+    }
+
+    private _readWorldBounds() {
+        const source = this._externalMeasurementSource;
+        if (source) {
+            const available = source.getWorldBounds(this._bounds);
+            return available && !this._bounds.isEmpty();
+        }
+        return this._model.getMountedWorldBounds(this._bounds);
+    }
+
+    private _readMountScale() {
+        const rawScale = this._externalMeasurementSource
+            ? Number(this._externalMeasurementSource.getMountScale?.())
+            : Number(this._model.conf.mount.scale);
+        return Number.isFinite(rawScale) && rawScale >= MIN_MOUNT_SCALE && rawScale <= MAX_MOUNT_SCALE
+            ? rawScale
+            : 0;
+    }
+
+    private _getMeasurementSourceLabel() {
+        if (!this._externalMeasurementSource) return "Studio HeroModel";
+        const label = this._externalMeasurementSource.label?.trim();
+        return label || "external live bounds";
+    }
+
+    private _canApplyFit() {
+        return !this._externalMeasurementSource
+            || typeof this._externalMeasurementSource.applyFit === "function";
+    }
+
+    private _syncFitAvailability(fit: HeroLabScaleFit | null) {
+        if (this._externalMeasurementSource && !this._canApplyFit()) {
+            this._setFitUnavailable("read-only source");
+            return;
+        }
+        if (!(this.runtime.mount_scale > 0)) {
+            this._setFitUnavailable("mount scale unavailable");
+            return;
+        }
+        if (!fit) {
+            this._setFitUnavailable("invalid fit");
+            return;
+        }
+        this.runtime.fit_status = "available";
+        if (this._fitButton) {
+            this._fitButton.title = "Fit model to target";
+            this._fitButton.disabled = false;
+        }
+    }
+
+    private _setFitUnavailable(reason: string) {
+        this.runtime.fit_status = `unavailable · ${reason}`;
+        if (this._fitButton) {
+            this._fitButton.title = `Fit unavailable: ${reason}`;
+            this._fitButton.disabled = true;
+        }
     }
 
     private _calculateFit() {

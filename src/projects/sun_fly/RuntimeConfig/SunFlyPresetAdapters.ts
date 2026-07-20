@@ -3,8 +3,6 @@ import type { PostEffectsController } from "../../../base/Effects/PostEffectsCon
 import type { RuntimeConfigAdapter } from "../../../base/settings/transitions";
 import type { CloudField } from "../Components/CloudField/CloudField";
 import { normalizeCloudFieldConfig } from "../Components/CloudField/CloudFieldConfig";
-import type { ColorEnergySystem } from "../Components/ColorEnergy/ColorEnergySystem";
-import { COLOR_ENERGY_CONFIG_KEY } from "../Components/ColorEnergy/ColorEnergyConfig";
 import type { DebugMapDock } from "../Components/DebugMap/DebugMapDock";
 import type Grass from "../Components/Grass/Grass";
 import { normalizeGrassConfig } from "../Components/Grass/GrassConfig";
@@ -19,8 +17,6 @@ import { ISLAND_FIELD_CONFIG_STORAGE_KEY } from "../Components/IslandField/Islan
 import type { MorphMesh } from "../Components/MorphMesh/MorphMesh";
 import type { FieldDebugSystem } from "../Physics/FieldDebugSystem";
 import { normalizeFieldDebugConfig } from "../Physics/FieldDebugConfig";
-import type { WorldTransitionSystem } from "../Components/WorldTransition/WorldTransitionSystem";
-import { WORLD_TRANSITION_CONFIG_KEY } from "../Components/WorldTransition/WorldTransitionConfig";
 import type { WorldVisualLab } from "../Components/WorldVisualLab/WorldVisualLab";
 import type WorldWind from "../Components/WorldWind/WorldWind";
 import { WORLD_WIND_CONFIG_KEY } from "../Components/WorldWind/WorldWind";
@@ -33,7 +29,6 @@ import { options } from "../options";
 import {
     SUNFLY_CAMERA_PRESET_CAPABILITIES,
     SUNFLY_CLOUD_PRESET_CAPABILITIES,
-    SUNFLY_COLOR_ENERGY_PRESET_CAPABILITIES,
     SUNFLY_DEBUG_MAP_PRESET_CAPABILITIES,
     SUNFLY_FIELD_DEBUG_PRESET_CAPABILITIES,
     SUNFLY_GRASS_PRESET_CAPABILITIES,
@@ -43,7 +38,6 @@ import {
     SUNFLY_ISLAND_FIELD_PRESET_CAPABILITIES,
     SUNFLY_MORPH_MESH_PRESET_CAPABILITIES,
     SUNFLY_POST_EFFECTS_PRESET_CAPABILITIES,
-    SUNFLY_WORLD_TRANSITION_PRESET_CAPABILITIES,
     SUNFLY_WORLD_MAP_PRESET_CAPABILITIES,
     SUNFLY_WORLD_VISUAL_PRESET_CAPABILITIES,
     SUNFLY_WORLD_WIND_PRESET_CAPABILITIES,
@@ -56,12 +50,10 @@ export type SunFlyPresetAdapterOwners = {
     hero: Hero;
     heroSpirit: HeroSpirit;
     postEffects: PostEffectsController;
-    colorEnergy: ColorEnergySystem | null;
     debugMapDock: DebugMapDock;
     fieldDebug: FieldDebugSystem | null;
     islandField: IslandField | null;
     morphMesh: MorphMesh | null;
-    worldTransition: WorldTransitionSystem | null;
     worldVisualLab: WorldVisualLab | null;
     worldWind: WorldWind | null;
     worldMap: WorldMapRuntime | null;
@@ -196,22 +188,6 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
         refreshGui: refreshProjectGui,
     }));
 
-    if (owners.colorEnergy) {
-        const target = owners.colorEnergy.config as unknown as Record<string, any>;
-        release.push(owners.register({
-            id: "sunfly.color-energy",
-            storageKey: COLOR_ENERGY_CONFIG_KEY,
-            target,
-            priority: 50,
-            capabilities: SUNFLY_COLOR_ENERGY_PRESET_CAPABILITIES,
-            defaultCapability: "discrete",
-            normalize: (value) => overlayDefinedProjectSaveConfig(target, value),
-            apply: () => owners.colorEnergy?.applyRuntimeConfig(),
-            rollback: () => owners.colorEnergy?.applyRuntimeConfig(),
-            refreshGui: refreshProjectGui,
-        }));
-    }
-
     const debugMapTarget = owners.debugMapDock.config as unknown as Record<string, any>;
 
     release.push(owners.register({
@@ -275,22 +251,6 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
             normalize: (value) => overlayDefinedProjectSaveConfig(target, value),
             apply: () => owners.morphMesh?.applyRuntimeMaterialConfig(),
             rollback: () => owners.morphMesh?.applyRuntimeMaterialConfig(),
-            refreshGui: refreshProjectGui,
-        }));
-    }
-
-    if (owners.worldTransition) {
-        const target = owners.worldTransition.config as unknown as Record<string, any>;
-        release.push(owners.register({
-            id: "sunfly.world-transition",
-            storageKey: WORLD_TRANSITION_CONFIG_KEY,
-            target,
-            priority: 90,
-            capabilities: SUNFLY_WORLD_TRANSITION_PRESET_CAPABILITIES,
-            defaultCapability: "discrete",
-            normalize: (value) => overlayDefinedProjectSaveConfig(target, value),
-            apply: () => owners.worldTransition?.applyRuntimeConfig(),
-            rollback: () => owners.worldTransition?.applyRuntimeConfig(),
             refreshGui: refreshProjectGui,
         }));
     }

@@ -25,16 +25,16 @@ import {
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
-import {
-    computeSurfaceRepresentationWeight,
-    resolveSurfaceVerticalLod,
-} from "../WorldTransition/WorldTransitionMath";
-import type { SurfaceVerticalLod } from "../WorldTransition/WorldTransitionTypes";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { TreeDensityField } from "./TreeDensityField";
 import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type { TreeAssetModel, TreeAssetTier } from "./TreeAssetRegistry";
-import { resolveTreeEffectiveAssetTier } from "./TreeSurfaceLodPolicy";
+import {
+    computeSurfaceRepresentationWeight,
+    resolveSurfaceVerticalLod,
+    resolveTreeEffectiveAssetTier,
+    type SurfaceVerticalLod,
+} from "./TreeSurfaceLodPolicy";
 import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
 import { WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
 import type { TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";

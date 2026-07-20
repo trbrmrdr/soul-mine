@@ -119,8 +119,8 @@
 - Следовать `CONFIG_META_RULES.md` и `TWEAKPANE_INFO_RULES.md`.
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
-- `Visual World` показывает владельцев в порядке `World Scale`, `SkyBox`, `CloudField`, `Wind`, `Layer`, `Content`, затем `Legacy`.
-- `Layer` содержит `0.1 MorphMesh` и `0.2 Island`; `Content` содержит `Object`, `Tree`, `Grass` и не создаёт вторых config-владельцев.
+- `Visual World` показывает владельцев в порядке `World Scale`, `Map`, `SkyBox`, `CloudField`, `Layer`, `Content`, `World Shadows`, затем `Legacy`.
+- `Layer` содержит владельцев в порядке `0.1 MorphMesh`, `0.2 Wind`, `0.3 Island`; `Content` содержит `Object`, `Tree`, `Grass` и не создаёт вторых config-владельцев.
 - `WorldVisualLab` живёт в `Visual World / Legacy / Experimental Layers`, старые частицы — рядом в общем `Legacy`, а production `Tree` монтируется в `Visual World / Content / Tree`.
 - Пространственные/heavy параметры будущих production-слоёв объявляются общим `ChunkLayerControl` поверх config/apply владельца. Полный builder монтируется локально в визуальной группе и центрально в `Chunks`, а Quick получает только компактные поля; отдельный синхронный config-дубликат запрещён.
 - Цвет заголовка обозначает владельца слоя. Зелёный/жёлтый/красный зарезервированы внутри карт и LOD-контролов для Near/Mid/Far.

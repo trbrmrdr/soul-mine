@@ -343,6 +343,11 @@ export type SunFlyFeatureSnapshot = {
 
 type SunFlyFeatureSources = {
     hero: () => Hero | null;
+    /** Lab/host adapter keeps camera view/input ownership outside Hero config. */
+    cameraMode?: {
+        get: () => HeroCameraRuntimeMode;
+        set: (mode: HeroCameraRuntimeMode) => void;
+    };
     lights: () => Lights | null;
     spirit: () => HeroSpirit | null;
     skyBox: () => SkyBox | null;
@@ -438,7 +443,9 @@ export class SunFlyFeatureRegistry {
         const worldWind = this._sources.worldWind();
         const debugMapDock = this._sources.debugMapDock();
         const skyVolume = skyBox?.config.sky.volume;
-        const cameraMode = hero?.getCameraRuntimeMode() ?? "observer";
+        const cameraMode = this._sources.cameraMode?.get()
+            ?? hero?.getCameraRuntimeMode()
+            ?? "observer";
         const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
@@ -772,7 +779,11 @@ export class SunFlyFeatureRegistry {
     }
 
     setCameraMode(mode: HeroCameraRuntimeMode) {
-        this._sources.hero()?.setCameraRuntimeMode(mode);
+        if (this._sources.cameraMode) {
+            this._sources.cameraMode.set(mode);
+        } else {
+            this._sources.hero()?.setCameraRuntimeMode(mode);
+        }
         this._changed();
     }
 

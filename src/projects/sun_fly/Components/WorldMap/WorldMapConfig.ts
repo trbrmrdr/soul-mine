@@ -5,7 +5,11 @@ import {
 
 export const WORLD_MAP_CONFIG_STORAGE_KEY = "world_map_config_v1";
 
-export type WorldMapLayerFilter = "all" | "morph_mesh" | "grass" | "world_visual_lab_trees";
+/**
+ * "all" либо ownerId любого зарегистрированного provider-а. Ручной whitelist
+ * запрещён: опции фильтра строятся из WorldLayerSnapshotRegistry.
+ */
+export type WorldMapLayerFilter = string;
 export type WorldMapEditorSimulation = "paused" | "live";
 export type WorldMapEditorView = "schematic" | "mixed" | "production";
 export type WorldMapEditorViewCamera = "development" | "hero";
@@ -185,9 +189,7 @@ export function normalizeWorldMapConfig(
         show_records: source.show_records !== false,
         show_hero: source.show_hero !== false,
         show_disabled_layers: source.show_disabled_layers === true,
-        selected_layer: selected === "morph_mesh"
-            || selected === "grass"
-            || selected === "world_visual_lab_trees"
+        selected_layer: typeof selected === "string" && selected.trim() !== ""
             ? selected
             : "all",
         surface_resolution: int(source.surface_resolution, defaults.surface_resolution, 3, 65),

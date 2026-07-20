@@ -25,12 +25,13 @@ export type ChunkLayerField = {
     label: string;
     model: Record<string, any>;
     key: string;
-    kind?: "number" | "boolean" | "select";
+    kind?: "number" | "boolean" | "select" | "monitor";
     min?: number;
     max?: number;
     step?: number;
     options?: Record<string, string | number | boolean>;
     disabled?: () => boolean;
+    disabledReason?: () => string;
     onChange: (event?: { last?: boolean }) => void;
     quick?: boolean;
 };
@@ -49,6 +50,8 @@ export type ChunkLayerSection = {
     headerEnableFieldId?: string;
     advanced?: boolean;
     foldable?: boolean;
+    /** Dynamic owner-owned availability; hidden sections keep their config intact. */
+    visible?: () => boolean;
 };
 
 export type ChunkLayerMountOptions = {
@@ -133,6 +136,7 @@ export type ChunkLayerSnapshot = {
         step?: number;
         options?: Record<string, string | number | boolean>;
         disabled: boolean;
+        disabledReason?: string;
         description?: string;
     }>;
 };
@@ -192,7 +196,7 @@ export class ChunkLayerControl {
             this._addField(folder, definition.enabled, folder, []);
         }
         folder.addMonitor({ source: definition.distributionSource }, "source", {
-            label: "Distribution Source (Источник)",
+            label: "Connected Data · read-only (Источник)",
             readonly: true,
         });
 
@@ -245,6 +249,11 @@ export class ChunkLayerControl {
                 folder,
                 [advanced],
             ));
+            const refreshAdvancedVisibility = () => {
+                const hasVisibleSection = advancedSections.some((section) => section.visible?.() !== false);
+                advanced.hidden = (definition.advancedBands?.length ?? 0) === 0 && !hasVisibleSection;
+            };
+            this._refreshers.add(refreshAdvancedVisibility);
         }
 
         this.refresh();
@@ -272,7 +281,7 @@ export class ChunkLayerControl {
             const value = field.model[field.key];
             if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
                 values[field.id] = value;
-                if (field.quick) {
+                if (field.quick && field.kind !== "monitor") {
                     const description = section.info?.find(item => (
                         item.name === field.id || item.name === field.key
                     ))?.desc;
@@ -286,6 +295,9 @@ export class ChunkLayerControl {
                         step: field.step,
                         options: field.options,
                         disabled: field.disabled?.() === true,
+                        disabledReason: field.disabled?.() === true
+                            ? field.disabledReason?.()
+                            : undefined,
                         description,
                     });
                 }
@@ -484,6 +496,11 @@ export class ChunkLayerControl {
             });
             this._refreshers.add(() => control.sync());
         });
+        if (hasFolder && section.visible) {
+            this._refreshers.add(() => {
+                host.hidden = section.visible?.() === false;
+            });
+        }
     }
 
     private _addField(
@@ -493,6 +510,16 @@ export class ChunkLayerControl {
         ancestors: FolderApi[],
     ) {
         const params: Record<string, any> = { label: field.label };
+        if (field.kind === "monitor") {
+            const binding = folder.addMonitor(field.model, field.key, {
+                label: field.label,
+                readonly: true,
+            });
+            this._mountedFieldBindings.set(field.id, binding);
+            this._storeMountedTarget(field.id, binding, mount, ancestors);
+            this._refreshers.add(() => binding.refresh?.());
+            return binding;
+        }
         if (field.kind === "select" && field.options) params.options = field.options;
         if (field.min != null) params.min = field.min;
         if (field.max != null) params.max = field.max;
@@ -503,8 +530,21 @@ export class ChunkLayerControl {
         });
         this._mountedFieldBindings.set(field.id, binding);
         this._storeMountedTarget(field.id, binding, mount, ancestors);
+        let appliedDisabledReason = "";
         const refresh = () => {
-            binding.disabled = field.disabled?.() === true;
+            const disabled = field.disabled?.() === true;
+            const reason = disabled ? (field.disabledReason?.() ?? "").trim() : "";
+            binding.disabled = disabled;
+            const element = binding.element;
+            if (element instanceof HTMLElement) {
+                if (reason) {
+                    element.title = reason;
+                    appliedDisabledReason = reason;
+                } else if (appliedDisabledReason && element.title === appliedDisabledReason) {
+                    element.removeAttribute("title");
+                    appliedDisabledReason = "";
+                }
+            }
             binding.refresh?.();
         };
         this._refreshers.add(refresh);

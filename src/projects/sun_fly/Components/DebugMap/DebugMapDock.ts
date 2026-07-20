@@ -63,6 +63,10 @@ const GRASS_LOD_MAP_RGB = {
 } as const;
 
 export type DebugMapDockMode = "stack" | "tabs" | "overlay";
+export type DebugMapDockAttachOptions = {
+    /** Camera/owner labs can reuse the dock without mounting unrelated map rows. */
+    maps?: readonly DebugMapDockActive[];
+};
 export type DebugMapTravelMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type { DebugMapDockActive, DebugMapWorldOverlayChannel } from "./DebugMapCatalog";
 
@@ -342,6 +346,7 @@ export class DebugMapDock {
     private readonly _cameraWorld = new Vector3();
     private readonly _cameraForward = new Vector3();
     private readonly _sunDirection = new Vector3();
+    private _visibleMapIds: ReadonlySet<DebugMapDockActive> | null = null;
 
     constructor() {
         this.config = normalize(options.Read(CONFIG_KEY, defaults(), true));
@@ -375,8 +380,11 @@ export class DebugMapDock {
         };
     }
 
-    attach(parent: HTMLElement | null | undefined) {
+    attach(parent: HTMLElement | null | undefined, attachOptions: DebugMapDockAttachOptions = {}) {
         if (!parent || this._root) return;
+        this._visibleMapIds = attachOptions.maps?.length
+            ? new Set(attachOptions.maps)
+            : null;
         ensureStyle();
         if (!parent.style.position) parent.style.position = "relative";
         const root = document.createElement("div");
@@ -404,6 +412,7 @@ export class DebugMapDock {
 
         DEBUG_MAP_DEFINITIONS
             .slice()
+            .filter((definition) => this._visibleMapIds?.has(definition.id) ?? true)
             .sort((a, b) => a.order - b.order)
             .forEach(definition => this._createPanel(definition));
         this._interactionController = new DebugMapInteractionController({
@@ -903,6 +912,7 @@ export class DebugMapDock {
     }
 
     activateMap(id: DebugMapDockActive) {
+        if (this._visibleMapIds && !this._visibleMapIds.has(id)) return;
         const state = this._mapStates.get(id);
         if (!state?.enabled || !state.available) return false;
         if (this.config.mode === "overlay") {
@@ -1176,6 +1186,7 @@ export class DebugMapDock {
         const overlayMode = this.config.mode === "overlay";
         const overlayAliases = this._resolveOverlayAliases();
         const selectable = DEBUG_MAP_DEFINITIONS.filter(definition => {
+            if (!this._panels.has(definition.id)) return false;
             const state = this._mapStates.get(definition.id);
             return state?.enabled === true
                 && state.available === true
@@ -1198,7 +1209,10 @@ export class DebugMapDock {
             this._save();
             (this._folder as any)?.refresh?.();
         }
-        const hasStackPanel = DEBUG_MAP_DEFINITIONS.some(definition => this._mapStates.get(definition.id)?.enabled === true);
+        const hasStackPanel = DEBUG_MAP_DEFINITIONS.some(definition => (
+            this._panels.has(definition.id)
+            && this._mapStates.get(definition.id)?.enabled === true
+        ));
         this._root.style.display = this.config.enabled && (tabsMode || overlayMode || hasStackPanel) ? "flex" : "none";
         this._root.classList.toggle("is-overlay", overlayMode);
         this._root.classList.toggle("is-tabs", tabsMode);
@@ -1404,6 +1418,18 @@ export class DebugMapDock {
 
     getHeroCameraRect(renderCanvas: HTMLCanvasElement) {
         return this._getGpuPanelRect(this._panels.get("camera"), renderCanvas, false);
+    }
+
+    /** Лёгкий camera-only frame sync: не требует fake WorldField/MorphMesh. */
+    syncHeroCameraPreview(enabled: boolean, available: boolean, reason = "") {
+        const changed = this._setMapState("camera", {
+            enabled,
+            available,
+            reason: !enabled
+                ? "Hero Camera / debug preview выключен у владельца"
+                : available ? "" : reason || "Hero Camera debug mode недоступен",
+        });
+        if (changed) this._syncLayout();
     }
 
     private _getGpuPanelRect(record: DebugMapPanelRecord | undefined, renderCanvas: HTMLCanvasElement, physicalPixels: boolean) {
@@ -1836,14 +1862,9 @@ export class DebugMapDock {
                     width - inset * 2,
                 );
             };
-            if (morphMesh.config.lod.enabled) {
-                drawLod(morphMesh.config.lod.far_window, "rgba(255,92,92,.88)");
-                drawLod(morphMesh.config.lod.mid_window, "rgba(255,216,76,.94)");
-                drawLod(morphMesh.config.lod.near_window, "rgba(85,255,128,.96)");
-            } else {
-                drawLod(morphMesh.config.surface.ch_size, "rgba(255,92,92,.88)");
-                drawLod(morphMesh.config.surface.ch_size_c, "rgba(85,255,128,.96)");
-            }
+            drawLod(morphMesh.config.lod.far_window, "rgba(255,92,92,.88)");
+            drawLod(morphMesh.config.lod.mid_window, "rgba(255,216,76,.94)");
+            drawLod(morphMesh.config.lod.near_window, "rgba(85,255,128,.96)");
 
         }
 
@@ -2078,6 +2099,7 @@ export class DebugMapDock {
         this._heroTravelButton = null;
         this._worldTravelButton = null;
         this._panels.clear();
+        this._visibleMapIds = null;
         this._folder = null;
         this._worldOverlayProviders.clear();
         this._listeners.clear();

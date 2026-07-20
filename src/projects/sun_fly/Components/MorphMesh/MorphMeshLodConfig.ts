@@ -2,16 +2,8 @@ export type MorphMeshLodBand = "near" | "mid" | "far";
 export type MorphMeshLodWindowKey = MorphMeshLodBand;
 export type MorphMeshLodResolutionKey = MorphMeshLodBand;
 
-export type MorphMeshSurfaceConfigLike = {
-    ch_size: number;
-    ch_size_c: number;
-    centerResolution: number;
-    outerResolution: number;
-};
-
 export type MorphMeshLodConfig = {
-    schema_version: 3;
-    enabled: boolean;
+    schema_version: 6;
     frustum_visibility: boolean;
     near_window: number;
     mid_window: number;
@@ -76,18 +68,14 @@ const getMidResolutionDefault = (nearResolution: number, farResolution: number) 
     );
 };
 
-export function createMorphMeshLodConfig(surface: MorphMeshSurfaceConfigLike): MorphMeshLodConfig {
-    const nearWindow = Math.min(WINDOW_MAX - 4, normalizeOddWindow(surface.ch_size_c, 1));
-    const farWindow = Math.min(
-        WINDOW_MAX,
-        Math.max(nearWindow + 4, normalizeOddWindow(surface.ch_size, nearWindow + 4)),
-    );
-    const nearResolution = clampInt(surface.centerResolution, 16, RESOLUTION_MIN, RESOLUTION_MAX);
-    const farResolution = clampInt(surface.outerResolution, 8, RESOLUTION_MIN, nearResolution);
+export function createMorphMeshLodConfig(): MorphMeshLodConfig {
+    const nearWindow = 1;
+    const farWindow = 5;
+    const nearResolution = 256;
+    const farResolution = 96;
 
     return {
-        schema_version: 3,
-        enabled: false,
+        schema_version: 6,
         frustum_visibility: true,
         near_window: nearWindow,
         mid_window: getMorphMeshMidWindowDefault(nearWindow, farWindow),
@@ -104,9 +92,8 @@ export function createMorphMeshLodConfig(surface: MorphMeshSurfaceConfigLike): M
 
 export function normalizeMorphMeshLodConfig(
     source: Partial<MorphMeshLodConfig> | null | undefined,
-    surface: MorphMeshSurfaceConfigLike,
 ): MorphMeshLodConfig {
-    const defaults = createMorphMeshLodConfig(surface);
+    const defaults = createMorphMeshLodConfig();
     const raw = source ?? {};
     const rawDebug = raw.debug && typeof raw.debug === "object" ? raw.debug : defaults.debug;
     // Три зоны должны иметь ненулевую толщину: нечётные полные окна идут
@@ -122,10 +109,8 @@ export function normalizeMorphMeshLodConfig(
     );
     const nearResolution = clampInt(raw.near_resolution, defaults.near_resolution, RESOLUTION_MIN, RESOLUTION_MAX);
     const farResolution = clampInt(raw.far_resolution, defaults.far_resolution, RESOLUTION_MIN, nearResolution);
-
     return {
-        schema_version: 3,
-        enabled: raw.enabled === true,
+        schema_version: 6,
         frustum_visibility: raw.frustum_visibility !== false,
         near_window: nearWindow,
         mid_window: midWindow,
@@ -150,7 +135,7 @@ export function normalizeMorphMeshLodConfig(
     };
 }
 
-// Experimental-границы хранятся отдельно от fallback и друг от друга.
+// Границы хранятся отдельно друг от друга.
 // При пересечении ограничивается только редактируемая граница: соседние inputs
 // никогда не меняются вслед за ней.
 export function constrainMorphMeshLodWindow(

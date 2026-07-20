@@ -2306,7 +2306,8 @@ export class BaseApp {
         return focused;
     }
 
-    private resetDevelopmentCameraToActor() {
+    /** Общий action для lab toolbar/reset без копирования camera math. */
+    protected resetDevelopmentCameraToActor() {
         this.keyboard.setCamera(this.camera);
         const reset = this._developmentCamera.resetToActor(
             this.camera,

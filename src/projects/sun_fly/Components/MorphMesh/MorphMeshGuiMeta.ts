@@ -17,21 +17,21 @@ export const MORPH_MESH_LOD_LEGEND: readonly DebugLegendItem[] = [
     {
         id: "morph_lod_near",
         label: "Near",
-        description: "Чанки Near/center с максимальным разрешением поверхности.",
+        description: "Planned Near/center-зона; в Auto production она использует максимальное разрешение.",
         color: MORPH_MESH_LOD_COLORS.near,
         shape: "area",
     },
     {
         id: "morph_lod_mid",
         label: "Mid",
-        description: "Experimental-кольцо Mid с отдельным средним разрешением.",
+        description: "Planned Mid-кольцо N/M/F layout; в Auto production оно использует среднее разрешение.",
         color: MORPH_MESH_LOD_COLORS.mid,
         shape: "area",
     },
     {
         id: "morph_lod_far",
         label: "Far",
-        description: "Чанки Far/outer с минимальным разрешением поверхности.",
+        description: "Planned Far/outer-зона; в Auto production она использует минимальное разрешение.",
         color: MORPH_MESH_LOD_COLORS.far,
         shape: "area",
     },
@@ -42,12 +42,7 @@ export const MORPH_MESH_GUI = {
     accent: "#55b9ff",
     enabled: "enabled",
     surfaceFolder: "Surface Layout",
-    experimental: "experimental Near/Mid/Far",
     cameraFrustum: "player camera frustum",
-    renderWindow: "render window",
-    centerWindow: "center window",
-    centerResolution: "center resolution",
-    outerResolution: "outer resolution",
     nearWindow: "near window",
     midWindow: "mid window",
     farWindow: "far window",
@@ -93,78 +88,59 @@ export const MORPH_MESH_DISPLAY_INFO: ConfigDescriptionItem[] = [
 
 export const MORPH_MESH_SURFACE_LAYOUT_INFO: ConfigDescriptionItem[] = [
     {
-        name: MORPH_MESH_GUI.enabled,
-        desc: "Главный feature-toggle MorphMesh. Off освобождает surface meshes и texture; On заново создаёт активный Center/Outer или Near/Mid/Far layout.",
+        name: "connected data",
+        desc: "Connected Data — намеренно read-only monitor: MorphMesh сейчас получает высоту и Ground Height Mask только из WorldField. Это не preset и не selector. Выбор появится только после реализации второго реального provider-а и owner apply/save path.",
+        fieldHelp: false,
     },
     {
-        name: MORPH_MESH_GUI.experimental,
-        desc: "Выбирает независимый topology-блок: off использует Center/Outer fallback, on использует отдельные Near/Mid/Far windows и resolutions. Это не главный enable MorphMesh и не streaming-система.",
+        name: MORPH_MESH_GUI.enabled,
+        desc: "Главный feature-toggle MorphMesh. Off освобождает production surface meshes; On создаёт канонический Near/Mid/Far layout.",
     },
     {
         name: "window units",
-        desc: "Все window — полная нечётная ширина квадратной зоны в базовых MorphMesh-чанках: world_width = window * base_chunk_size. Experimental гарантирует Near < Mid < Far минимум на одно кольцо чанков; например 5 при chunk size 5 означает квадрат 25×25 world units.",
+        desc: "Все window — полная нечётная ширина квадратной зоны в базовых MorphMesh-чанках: world_width = window * base_chunk_size. Контракт гарантирует Near < Mid < Far минимум на одно кольцо чанков; например 5 при chunk size 5 означает квадрат 25×25 world units.",
     },
     {
         name: "resolution units",
-        desc: "Resolution — число сегментов на сторону одного чанка. Experimental держит Near >= Mid >= Far; при пересечении ограничивается только редактируемое поле, соседние настройки не меняются.",
-    },
-    {
-        name: MORPH_MESH_GUI.renderWindow,
-        desc: "Fallback-only: полный внешний размер Center/Outer поверхности. Не меняет experimental Far.",
-        legend: [MORPH_MESH_LOD_LEGEND[2]],
-    },
-    {
-        name: MORPH_MESH_GUI.centerWindow,
-        desc: "Fallback-only: полный размер центральной зоны. Не меняет experimental Near.",
-        legend: [MORPH_MESH_LOD_LEGEND[0]],
+        desc: "Resolution — число сегментов на сторону одного чанка. Контракт держит Near >= Mid >= Far; при пересечении ограничивается только редактируемое поле, соседние настройки не меняются.",
     },
     {
         name: MORPH_MESH_GUI.nearWindow,
-        desc: "Experimental-only: самостоятельная полная ширина зелёной Near-зоны.",
+        desc: "Самостоятельная полная ширина зелёной Near-зоны.",
         legend: [MORPH_MESH_LOD_LEGEND[0]],
     },
     {
         name: MORPH_MESH_GUI.midWindow,
-        desc: "Experimental-only: полный внешний размер жёлтой зоны Mid. Жёлтое кольцо лежит между near window и mid window.",
+        desc: "Полный внешний размер жёлтой зоны Mid. Жёлтое кольцо лежит между Near и Mid window.",
         legend: [MORPH_MESH_LOD_LEGEND[1]],
     },
     {
         name: MORPH_MESH_GUI.farWindow,
-        desc: "Experimental-only: самостоятельная полная ширина всей красной Far-зоны.",
-        legend: [MORPH_MESH_LOD_LEGEND[2]],
-    },
-    {
-        name: MORPH_MESH_GUI.centerResolution,
-        desc: "Fallback-only: разрешение центрального чанка.",
-        legend: [MORPH_MESH_LOD_LEGEND[0]],
-    },
-    {
-        name: MORPH_MESH_GUI.outerResolution,
-        desc: "Fallback-only: разрешение внешних чанков.",
+        desc: "Самостоятельная полная ширина всей красной Far-зоны.",
         legend: [MORPH_MESH_LOD_LEGEND[2]],
     },
     {
         name: MORPH_MESH_GUI.nearResolution,
-        desc: "Experimental-only: самостоятельное максимальное разрешение Near-чанков.",
+        desc: "Самостоятельное максимальное разрешение Near-чанков.",
         legend: [MORPH_MESH_LOD_LEGEND[0]],
     },
     {
         name: MORPH_MESH_GUI.midResolution,
-        desc: "Experimental-only: отдельное разрешение Mid-чанков между Near и Far.",
+        desc: "Отдельное разрешение Mid-чанков между Near и Far.",
         legend: [MORPH_MESH_LOD_LEGEND[1]],
     },
     {
         name: MORPH_MESH_GUI.farResolution,
-        desc: "Experimental-only: самостоятельное минимальное разрешение Far-чанков.",
+        desc: "Самостоятельное минимальное разрешение Far-чанков.",
         legend: [MORPH_MESH_LOD_LEGEND[2]],
     },
     {
         name: MORPH_MESH_GUI.cameraFrustum,
-        desc: "Каждый готовый сектор проверяется по camera, которую Hero отдаёт как debug preview, иначе по frame camera. Проверка меняет только visible; движение камеры, time и field offset не вызывают rebuild.",
+        desc: "При On каждый готовый сектор проверяется по camera, которую Hero отдаёт как debug preview, иначе по frame camera. Off оставляет все сектора в draw; движение камеры, time и field offset не вызывают rebuild.",
     },
     {
         name: "LOD debug",
-        desc: "Header D показывает непересекающиеся полупрозрачные чанки, прошедшие player-camera visibility: зелёный Near/center, жёлтый Mid, красный Far/outer. В fallback жёлтая зона отсутствует; debug не создаёт render target.",
+        desc: "Header D показывает полную planned production zoning: зелёный Near, жёлтый Mid, красный Far. Выбранный Representation, frustum, density и production master не вырезают planned-сетку; debug не создаёт render target.",
         legend: MORPH_MESH_LOD_LEGEND,
     },
 ];
@@ -179,12 +155,8 @@ export const MORPH_MESH_SURFACE_LAYOUT_MONITORS: MonitorListItem[] = [
 
 export const MORPH_MESH_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "lod_enabled",
-        desc: "Переключает только topology поверхности между legacy Center/Outer и Near/Mid/Far. WorldField и сохранённые параметры обоих режимов не удаляются.",
-    },
-    {
         name: "frustum",
-        desc: "Не отправляет в draw готовые сектора вне активной render-camera. Records и height-data при этом сохраняются.",
+        desc: "On не отправляет в draw сектора вне активной render-camera; Off честно отключает и custom, и Three.js frustum culling для сравнения. Records и height-data в обоих режимах сохраняются.",
     },
 ];
 
@@ -206,39 +178,20 @@ export const MORPH_MESH_SURFACE_RESOLUTION_INFO: ConfigDescriptionItem[] = [
 export const MORPH_MESH_CHUNK_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     {
         name: "representation role",
-        desc: "Блок показывает доказуемые способы отображения одного MorphMesh owner-а. Он не переключает production runtime и не выдаёт planned D-сетку за LOD.",
+        desc: "Единый редактируемый owner-side selector выбирает реальное представление MorphMesh. Near/Mid/Far пересобирают текущий carrier extent с разрешением выбранной ступени; D продолжает показывать production zoning, а не выбранный test mode.",
         fieldHelp: false,
         bullets: [
-            "Production Mesh — реальные sector meshes: максимум три LOD-ступени (индексы 0…2).",
-            "Simplified Mesh — те же identities и material path с меньшим Mid/Far resolution, а не отдельная модель.",
-            "Map Gizmo — дешёвые height/density samples без PBR, texture owner и второго Morph lifecycle.",
+            "Auto · Production — штатная Near/Mid/Far раскладка.",
+            "Near/Mid/Far — те же sector identities и material path на текущем extent, но одно выбранное resolution.",
+            "Map · Schematic Gizmo — дешёвая height/density проекция без PBR; это schematic-стадия, а не LOD 3/4.",
+            "Если source или composition host недоступен, requested mode сохраняется, effective mode честно остаётся Auto с причиной.",
+            "Selector не меняет границы production layout и не подменяет D-сетку.",
         ],
     },
     {
-        name: "production_lod",
-        desc: "Read-only активная topology и число используемых ступеней относительно реального максимума 3.",
+        name: "representation_mode",
+        desc: "Auto сохраняет production zoning. Near, Mid и Far реально пересобирают carrier mesh для сравнения качества и стоимости. Map запрашивает schematic host; если source или host недоступен, effective mode остаётся Auto без потери поверхности.",
         showInInfo: false,
-    },
-    {
-        name: "mesh_representation",
-        desc: "Read-only текущий production display: solid carrier, wireframe или hidden. Материал Legacy/PBR на число LOD не влияет.",
-        showInInfo: false,
-    },
-    {
-        name: "map_representation",
-        desc: "Read-only schematic evidence карты: WorldField height/density gizmo без production PBR mesh.",
-        showInInfo: false,
-    },
-];
-
-export const MORPH_MESH_LEGACY_LAYOUT_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "legacy_window",
-        desc: "Полное внешнее окно старого Center/Outer режима. Не меняет сохранённые Near/Mid/Far значения.",
-    },
-    {
-        name: "legacy_center",
-        desc: "Полное центральное окно старого режима с отдельным разрешением.",
     },
 ];
 
@@ -320,7 +273,7 @@ export const MORPH_MESH_SURFACE_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             color: MORPH_MESH_LOD_COLORS.mid,
             cost: "dense",
             label: "Mid layout",
-            description: "Запланированная Mid-область experimental carrier-секторов.",
+            description: "Запланированная Mid-область carrier-секторов.",
             owner: "morph_mesh_surface",
             channelKey: "layout",
             legendShape: "area",
@@ -348,12 +301,8 @@ export const MORPH_MESH_SURFACE_COVERAGE_FIELDS = [
     "config.enable",
     "config.shaderMat.display",
     "config.shaderMat.opacity",
-    "config.surface.ch_size",
-    "config.surface.ch_size_c",
-    "config.surface.centerResolution",
-    "config.surface.outerResolution",
-    "config.lod.enabled",
     "config.lod.frustum_visibility",
+    "config.representation.mode",
     "config.lod.near_window",
     "config.lod.mid_window",
     "config.lod.far_window",
@@ -372,12 +321,8 @@ export const MORPH_MESH_SURFACE_DEBUG_COVERAGE: DebugCoverageLedger = {
         { field: "config.enable", consumer: "MorphMesh.setEnabled", datum: null, backend: "legend", status: "active" },
         { field: "config.shaderMat.display", consumer: "MorphMesh._shouldBuildSurfaceMeshes", datum: null, backend: "info", status: "active" },
         { field: "config.shaderMat.opacity", consumer: "MorphMesh._getSurfaceOpacity", datum: null, backend: "info", status: "active" },
-        { field: "config.surface.ch_size", consumer: "MorphMesh._getRenderWindowSize", datum: "morph_surface_far_layout", backend: "dense", status: "active" },
-        { field: "config.surface.ch_size_c", consumer: "MorphMesh._getCenterWindowSize", datum: "morph_surface_near_layout", backend: "dense", status: "active" },
-        { field: "config.surface.centerResolution", consumer: "MorphMesh._rebuildSurfaceMeshes", datum: null, backend: "info", status: "active" },
-        { field: "config.surface.outerResolution", consumer: "MorphMesh._rebuildSurfaceMeshes", datum: null, backend: "info", status: "active" },
-        { field: "config.lod.enabled", consumer: "MorphMesh._getActiveDebugLodLayout", datum: null, backend: "legend", status: "active" },
         { field: "config.lod.frustum_visibility", consumer: "MorphMesh._syncCameraFrustumVisibility", datum: null, backend: "monitor", status: "active" },
+        { field: "config.representation.mode", consumer: "MorphMesh._getForcedRepresentationLodBand / MorphMeshChunkRepresentationAdapter / Sun-FlayApp._syncWorldMapPresentation", datum: null, backend: "info", status: "active" },
         { field: "config.lod.near_window", consumer: "createMorphMeshLodLayout", datum: "morph_surface_near_layout", backend: "dense", status: "active" },
         { field: "config.lod.mid_window", consumer: "createMorphMeshLodLayout", datum: "morph_surface_mid_layout", backend: "dense", status: "active" },
         { field: "config.lod.far_window", consumer: "createMorphMeshLodLayout", datum: "morph_surface_far_layout", backend: "dense", status: "active" },

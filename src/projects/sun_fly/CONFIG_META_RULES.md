@@ -85,7 +85,7 @@ Folder и Section Blade показывают исходный English/technical 
 - загрузку/сохранение options;
 - shader math.
 
-Если нужна вторая UI-проекция, она не имеет собственного `GuiMeta`-набора полей и config: обе проекции вызывают один builder владельца. Для chunk-aware объектов этот builder оформляется через `ChunkLayerControl` и монтируется локально в Folder объекта и центрально в `Chunks`; Quick `CHK` читает snapshot/actions того же объекта. Кнопка `↗` связывает проекции.
+Если нужна вторая UI-проекция, она не имеет собственного `GuiMeta`-набора полей и config: обе проекции вызывают один builder владельца. Для chunk-aware объектов этот builder оформляется через `ChunkLayerControl` и монтируется локально в inline drawer, открываемом `▦`, и центрально в `Chunks`; Quick `CHK` читает snapshot/actions того же объекта. Первая компактная строка drawer `↗ Chunks · <owner>` ведёт к точному central target; header `↗` используется для возврата `Chunks → owner`. Все drawer/navigation handles освобождаются вместе с GUI owner-а.
 
 Quick Control также не заводит параллельную metadata-копию. Его descriptor получает из owner `GuiMeta` или общего owner-builder:
 - label и короткий `desc`/tooltip;
@@ -133,6 +133,9 @@ GUI должен использовать metadata, а не строковые �
 - debug renderer и легенда не содержат две независимые копии одного HEX-цвета;
 - каждая самостоятельная сохраняемая группа с явными defaults подключает `addConfigResetButton`; текущий storage не считается defaults;
 - world-space debug подключается через `addConfigDebugToggle` и общий `DebugLegendItem[]`;
+- metadata обязана различать редактируемый `select` и read-only monitor/status.
+  Нельзя изображать evidence или availability как disabled selector с пустым
+  callback; selector объявляется только для реально применяемой owner capability;
 - родительские `D` не получают отдельные config-поля: TwinPeek автоматически агрегирует debug-флаги вложенных Folder;
 - feature-код не дублирует каскадное включение, `mixed`-состояние или сбор легенд: это ответственность общего TwinPeek debug-контракта;
 - близкие блоки без собственных header-actions разделяются через `addLabeledSectionBlade`, а не анонимный `addSeparator()` или лишнюю folder;
@@ -142,6 +145,23 @@ GUI должен использовать metadata, а не строковые �
 - `ObjectGui.ts`
 
 Но только если это реально уменьшает шум в основном классе.
+
+### 6.1 TwinBake-проекция и переносимая граница owner-а
+
+- TwinBake/Tweakpane является тонкой проекцией owner-а: читает его единые
+  config/defaults/`GuiMeta` и меняет их только через owner
+  `apply/commit/normalize/save` path;
+- reset меняет существующий config in-place; навигация и Quick ссылаются на
+  стабильный canonical target. Все registrations/listeners/navigation handles
+  освобождаются при recreate/dispose GUI;
+- отдельные storage key, mirror-config, metadata и callbacks для второй UI-проекции
+  запрещены;
+- переносимый owner экспортирует Config/defaults/normalize, `GuiMeta`, builders/actions
+  и узкие ports с neutral/no-op fallback. Он не импортирует concrete App/Lab,
+  Quick registry или Chunk coordinator;
+- проект или лаборатория предоставляет namespace/save adapter и optional
+  Chunks/Map/Debug hosts, компонует builders и освобождает регистрации,
+  не копируя state владельца.
 
 ## 7. Про preview и debug
 

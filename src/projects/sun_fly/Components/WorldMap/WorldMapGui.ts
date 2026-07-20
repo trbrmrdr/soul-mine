@@ -26,22 +26,32 @@ import {
     WORLD_MAP_SURFACE_INFO,
 } from "./WorldMapGuiMeta";
 
-export type WorldMapGuiProjection = "visual_world";
-
 export type BuildWorldMapGuiOptions = {
     /** Existing owner folder: Visual World / Map. */
     folder: FolderApi;
-    /** The exact runtime/save config; a projection is never a mirror config. */
+    /** Exact runtime/save config shared by root controls and the local drawer. */
     config: WorldMapConfig;
     monitors?: Record<string, any>;
-    projection: WorldMapGuiProjection;
     onChange: (config: WorldMapConfig) => void;
+    /**
+     * Owner-опции фильтра слоёв из `WorldMapRuntime.getLayerOwnerOptions()`.
+     * Ручной список owners запрещён; fallback остаётся только как compat.
+     */
+    layerOptions?: Record<string, string>;
 };
 
 export type AddWorldMapGuiFolderOptions = Omit<BuildWorldMapGuiOptions, "folder"> & {
     parentFolder: FolderApi;
     title?: string;
     expanded?: boolean;
+    index?: number;
+};
+
+export type PlaceWorldMapGuiFolderOptions = {
+    parentFolder: FolderApi;
+    folder: FolderApi;
+    afterFolder: FolderApi;
+    followingFolders?: ReadonlyArray<FolderApi | null | undefined>;
 };
 
 const SURFACE_DEFAULT_KEYS = [
@@ -75,6 +85,21 @@ const VISUAL_ROOT_DEFAULT_KEYS = [
     ...DISPLAY_DEFAULT_KEYS,
 ] as const;
 
+const DOCUMENT_MONITOR_KEYS = new Set([
+    "meters_per_unit",
+    "base_cell_size",
+    "document_pages",
+    "document_cells",
+    "selected_page",
+    "document_size_x",
+    "document_size_y",
+    "document_size_z",
+]);
+
+const WORLD_MAP_DOCUMENT_MONITORS = WORLD_MAP_MONITORS.filter((monitor) => (
+    DOCUMENT_MONITOR_KEYS.has(monitor.key)
+));
+
 function pickDefaults(keys: readonly (keyof WorldMapConfig)[]) {
     const defaults = createWorldMapConfig();
     const result: Record<string, any> = {};
@@ -99,15 +124,14 @@ export function buildWorldMapGui({
     folder,
     config,
     monitors,
-    projection,
     onChange,
+    layerOptions,
 }: BuildWorldMapGuiOptions) {
     const commit = () => {
         applyWorldMapConfigInPlace(config, {});
         onChange(config);
         refreshTweakpaneBindings(folder);
     };
-    void projection;
     const addInput = (
         model: Record<string, any>,
         key: string,
@@ -194,14 +218,22 @@ export function buildWorldMapGui({
             onReset: commit,
         },
     });
-    addInput(config as unknown as Record<string, any>, "selected_layer", {
-        label: "owner",
-        options: {
+    const resolvedLayerOptions: Record<string, string> = layerOptions
+        ? { ...layerOptions }
+        : {
             All: "all",
             MorphMesh: "morph_mesh",
             Grass: "grass",
             Trees: "world_visual_lab_trees",
-        },
+        };
+    // Сохранённый фильтр незарегистрированного owner-а остаётся выбираемым,
+    // чтобы options-контрол не переписал save молча.
+    if (!Object.values(resolvedLayerOptions).includes(config.selected_layer)) {
+        resolvedLayerOptions[`Saved: ${config.selected_layer}`] = config.selected_layer;
+    }
+    addInput(config as unknown as Record<string, any>, "selected_layer", {
+        label: "owner",
+        options: resolvedLayerOptions,
     });
     addInput(config as unknown as Record<string, any>, "show_zones", { label: "zone outlines" });
     addInput(config as unknown as Record<string, any>, "show_records", { label: "record proxies" });
@@ -212,38 +244,38 @@ export function buildWorldMapGui({
     addInput(config as unknown as Record<string, any>, "record_limit", { label: "proxy limit", min: 0, max: 8192, step: 32 });
 
     addConfigSectionBlade({
-            folder,
-            title: "Morph surface projection",
-            accent: WORLD_MAP_ACCENT,
-            info: { items: WORLD_MAP_SURFACE_INFO },
-            reset: {
-                target: config as unknown as Record<string, any>,
-                getDefaults: () => pickDefaults(SURFACE_DEFAULT_KEYS),
-                tooltip: "Reset Morph surface projection",
-                onReset: commit,
-            },
-        });
+        folder,
+        title: "Morph surface projection",
+        accent: WORLD_MAP_ACCENT,
+        info: { items: WORLD_MAP_SURFACE_INFO },
+        reset: {
+            target: config as unknown as Record<string, any>,
+            getDefaults: () => pickDefaults(SURFACE_DEFAULT_KEYS),
+            tooltip: "Reset Morph surface projection",
+            onReset: commit,
+        },
+    });
     addInput(config as unknown as Record<string, any>, "show_surface", { label: "surface proxy" });
-        addInput(config as unknown as Record<string, any>, "surface_resolution", { label: "resolution", min: 3, max: 65, step: 2 });
-        addInput(config as unknown as Record<string, any>, "surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
-        addInput(config as unknown as Record<string, any>, "height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
+    addInput(config as unknown as Record<string, any>, "surface_resolution", { label: "resolution", min: 3, max: 65, step: 2 });
+    addInput(config as unknown as Record<string, any>, "surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
+    addInput(config as unknown as Record<string, any>, "height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
 
     addConfigSectionBlade({
-            folder,
-            title: "Map display",
-            accent: WORLD_MAP_ACCENT,
-            info: { items: WORLD_MAP_DISPLAY_INFO },
-            reset: {
-                target: config as unknown as Record<string, any>,
-                getDefaults: () => pickDefaults(DISPLAY_DEFAULT_KEYS),
-                tooltip: "Reset Map display",
-                onReset: commit,
-            },
-        });
-        addInput(config as unknown as Record<string, any>, "show_grid", { label: "document grid" });
-        addInput(config as unknown as Record<string, any>, "show_origin", { label: "world origin" });
-        addInput(config as unknown as Record<string, any>, "show_hero", { label: "Hero proxy" });
-        addInput(config as unknown as Record<string, any>, "show_disabled_layers", { label: "disabled layers" });
+        folder,
+        title: "Map display",
+        accent: WORLD_MAP_ACCENT,
+        info: { items: WORLD_MAP_DISPLAY_INFO },
+        reset: {
+            target: config as unknown as Record<string, any>,
+            getDefaults: () => pickDefaults(DISPLAY_DEFAULT_KEYS),
+            tooltip: "Reset Map display",
+            onReset: commit,
+        },
+    });
+    addInput(config as unknown as Record<string, any>, "show_grid", { label: "document grid" });
+    addInput(config as unknown as Record<string, any>, "show_origin", { label: "world origin" });
+    addInput(config as unknown as Record<string, any>, "show_hero", { label: "Hero proxy" });
+    addInput(config as unknown as Record<string, any>, "show_disabled_layers", { label: "disabled layers" });
     addInput(config as unknown as Record<string, any>, "refresh_interval_s", { label: "refresh, sec", min: 0.05, max: 2, step: 0.05 });
 
     return {
@@ -255,8 +287,9 @@ export function buildWorldMapGui({
 export function buildWorldMapDocumentChunkPanel({
     folder,
     config,
+    monitors,
     onChange,
-}: Pick<BuildWorldMapGuiOptions, "folder" | "config" | "onChange">) {
+}: Pick<BuildWorldMapGuiOptions, "folder" | "config" | "monitors" | "onChange">) {
     const commit = () => {
         applyWorldMapConfigInPlace(config, {});
         onChange(config);
@@ -270,7 +303,11 @@ export function buildWorldMapDocumentChunkPanel({
         folder,
         title: "Map Document / Page Chunks",
         accent: WORLD_MAP_ACCENT,
-        info: { items: WORLD_MAP_DOCUMENT_INFO },
+        info: {
+            items: WORLD_MAP_DOCUMENT_INFO,
+            model: monitors,
+            monitors: monitors ? WORLD_MAP_DOCUMENT_MONITORS : undefined,
+        },
         reset: {
             target: config.document as unknown as Record<string, any>,
             getDefaults: () => createWorldMapConfig().document as unknown as Record<string, any>,
@@ -296,9 +333,10 @@ export function addWorldMapGuiFolder({
     parentFolder,
     title = "Map",
     expanded = false,
+    index,
     ...options
 }: AddWorldMapGuiFolderOptions) {
-    const folder = parentFolder.addFolder({ title, expanded });
+    const folder = parentFolder.addFolder({ title, expanded, index });
     const root = buildWorldMapGui({ folder, ...options });
     const chunkDrawer = addTweakpaneInlineFolderDrawer({
         folder,
@@ -308,8 +346,54 @@ export function addWorldMapGuiFolder({
         buildPanel: (panel) => buildWorldMapDocumentChunkPanel({
             folder: panel,
             config: options.config,
+            monitors: options.monitors,
             onChange: options.onChange,
         }),
     });
     return { ...root, chunkDrawer };
+}
+
+/**
+ * Закрепляет канонический префикс Visual World после завершения сборки GUI.
+ * Переставляет уже созданные FolderApi только через публичный rack API.
+ * Tweakpane сам синхронизирует DOM с порядком `children`.
+ */
+export function placeWorldMapGuiFolder({
+    parentFolder,
+    folder,
+    afterFolder,
+    followingFolders = [],
+}: PlaceWorldMapGuiFolderOptions) {
+    const orderedFolders = [folder, ...followingFolders].filter(
+        (candidate, index, items): candidate is FolderApi => (
+            !!candidate
+            && candidate !== afterFolder
+            && items.indexOf(candidate) === index
+            && parentFolder.children.indexOf(candidate) >= 0
+        ),
+    );
+    if (parentFolder.children.indexOf(afterFolder) < 0 || orderedFolders[0] !== folder) {
+        return false;
+    }
+
+    // Повторно монтируем весь префикс даже когда `children` уже сообщает нужный
+    // порядок: это принудительно синхронизирует rack model и DOM после того, как
+    // владельцы закончили добавлять собственные service-area элементы.
+    for (const currentFolder of orderedFolders) {
+        parentFolder.remove(currentFolder);
+    }
+    let insertionIndex = parentFolder.children.indexOf(afterFolder) + 1;
+    for (const currentFolder of orderedFolders) {
+        parentFolder.add(currentFolder, insertionIndex);
+        insertionIndex += 1;
+    }
+
+    const finalChildren = parentFolder.children;
+    let previousIndex = finalChildren.indexOf(afterFolder);
+    return orderedFolders.every((currentFolder) => {
+        const currentIndex = finalChildren.indexOf(currentFolder);
+        const placedCorrectly = currentIndex === previousIndex + 1;
+        previousIndex = currentIndex;
+        return placedCorrectly;
+    });
 }

@@ -118,7 +118,6 @@ import {
     HeroMotionHudState,
     HeroMotionLocomotionState,
     HeroPoseHeadingMode,
-    HeroBoostResourceGate,
     FieldControllerMode,
 } from "./HeroMotionTypes";
 
@@ -624,7 +623,6 @@ export class HeroMotion {
     private _boostCruiseHoldT = Number.NaN;
     private _boostReleaseElapsed = Infinity;
     private _boostReleaseStartK = 0;
-    private _boostResourceGate: HeroBoostResourceGate | null = null;
     private _takeoffCruiseActive = false;
     private _verticalVelocity = 0;
     private _stepSurfaceVerticalSpeed = 0;
@@ -1060,10 +1058,6 @@ export class HeroMotion {
         return out;
     }
 
-    setBoostResourceGate(gate: HeroBoostResourceGate | null) {
-        this._boostResourceGate = gate;
-    }
-
     getCameraMotionState() {
         return this._cameraMotionState;
     }
@@ -1121,8 +1115,7 @@ export class HeroMotion {
 
         return {
             boostVisible: boostActive || boostReadyK > 0.05,
-            boostReady: boostReadyK >= readyThreshold
-                && (this._boostResourceGate?.canStartBoost() ?? true),
+            boostReady: boostReadyK >= readyThreshold,
             boostLaunchAllowed,
             boostReadyK,
             boostActive,
@@ -2084,17 +2077,15 @@ export class HeroMotion {
     }
 
     private _isBoostReady() {
-        return this._isMotionBoostReady()
-            && (this._boostResourceGate?.canStartBoost() ?? true);
+        return this._isMotionBoostReady();
     }
 
     private _tryStartBoost() {
         if (this.conf.boost.enabled === false) return false;
         if (!this._isMotionBoostReady()) return false;
         // Два input pulse могут совпасть в одном проходе. Если запуск уже в t=0,
-        // второй канал считается тем же стартом и не списывает ресурс повторно.
+        // второй канал считается тем же стартом.
         if (this._boostElapsed === 0) return true;
-        if (this._boostResourceGate && !this._boostResourceGate.tryStartBoost()) return false;
         this._boostElapsed = 0;
         this._boostReleaseElapsed = Infinity;
         this._boostReleaseStartK = 0;
@@ -4223,6 +4214,34 @@ export class HeroMotion {
         this._prevAnimationVerticalFlightActive = false;
         this._animationVerticalFlightActive = false;
         this.markTeleported();
+    }
+
+    /**
+     * Последняя host-owned защита аналитической плоскости.
+     *
+     * Это не часть Space Field solver: production ничего не вызывает здесь
+     * автоматически. Лаборатория может сохранить самостоятельный пол даже
+     * когда пользователь намеренно выключил field/collider для эксперимента.
+     */
+    applyExternalGroundPlane(heroPos: Vector3, surfaceY: number) {
+        const safeY = Number.isFinite(surfaceY) ? surfaceY : 0;
+        if (heroPos.y >= safeY) return false;
+
+        heroPos.y = safeY;
+        if (this._verticalVelocity < 0) this._verticalVelocity = 0;
+        if (this._lastJumpLiftV < 0) this._lastJumpLiftV = 0;
+        this._isGrounded = true;
+        this._contactState.grounded = true;
+        this._contactState.resolved_phi = 0;
+        this._lastInteractionSurfaceHeight = safeY;
+        this._fieldInfoRuntime.phi = 0;
+        this._launchContactLocked = false;
+        this._launchSeparated = false;
+        this._jumpCount = 0;
+        this._airMobilityConsumedSinceLanding = false;
+        this._totalVelocity.y = 0;
+        this._inputContactReady = true;
+        return true;
     }
 
     // CameraTargetFrame: resolved-факты для камеры. Только экспорт уже

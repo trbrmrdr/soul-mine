@@ -1,6 +1,7 @@
 import { Vector3 } from "three";
 
 import { CharacterProfile } from "../CharacterProfile";
+import { BIRD_MOTION_DEFAULTS_V01 } from "./BirdMotionDefaults";
 
 export const BirdProfile: CharacterProfile = {
     id: "bird",
@@ -8,6 +9,7 @@ export const BirdProfile: CharacterProfile = {
     assetName: "bird",
     assetSrc: "assets/sun_fly/bird/glb_common_kingfisher_runtime/scene.gltf",
     configSeed: {
+        confHero: BIRD_MOTION_DEFAULTS_V01,
         hero_confModel: {
             mount: {
                 position: new Vector3(0, 0, 0),

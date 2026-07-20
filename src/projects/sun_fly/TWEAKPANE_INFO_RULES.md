@@ -41,11 +41,13 @@
 - payload использует технические config keys, сохраняет иерархию GUI и содержит `project`, полный путь `folder` и `settings`;
 - кнопки `D`, `ⓘ`, `↺`, `⏻`, ссылки и preset/actions не запускают копирование Folder;
 - buttons, monitors, runtime-only debug output и оформление не входят в `settings`; регистрируются только редактируемые bindings;
+- общий clipboard-helper обязан при отказе Async Clipboard использовать Safari-совместимый синхронный fallback; наличие `navigator.clipboard` не считается гарантией разрешённой записи;
 - успешное копирование и ошибка показываются единым неблокирующим toast вверху экрана; project/lab не создаёт собственный context menu, clipboard, toast или обработчик правого клика.
 
 Общий порядок GUI фиксирован framework и не переопределяется проектом:
 - `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, source/reload control и `Tools`;
 - затем проект добавляет только собственные смысловые группы;
+- если независимые owner-builder-ы монтируются в одну организационную Folder и порядок её прямых дочерних Folder является контрактом, host один раз после завершения всей сборки закрепляет его через `placeTweakpaneFoldersInOrder(...)`; helper работает только с direct siblings, сохраняет относительный порядок остальных children, а сортировка по тексту title и ручной перенос DOM запрещены;
 - `Base → Tools` содержит FPS/frame time, Copy/Save JSON, fullscreen и site-wide cleanup; standalone `Base → Dev Reload` управляет применением успешной dev-сборки только в текущей вкладке, а multisite launcher projection управляет проверкой и применением статического project bundle;
 - если standalone-лаборатория не передала `parent`, `ProjectRuntimeTools` автоматически создаёт и переиспользует единственный `Base`; отдельный корневой `Lab Runtime` запрещён;
 - отдельные корневые `Tools`, `Dev Reload` и `Loader & transitions` запрещены;
@@ -582,6 +584,14 @@ addLabeledSectionBlade({
 - для обычного component GUI поддерживать не более одного уровня вложенных Folder; второй уровень допускается только для самостоятельного subsystem с режимной изоляцией, а не ради визуального заголовка;
 - `Presets` из нескольких обычных кнопок не требует отдельной Folder, если пользователь должен видеть эти действия сразу: использовать подписанный Section Blade и кнопки непосредственно под ним;
 - явно запрошенный graph/monitor размещать в локальном `ⓘ` через `addConfigDescriptionList({ model, monitors })`, если пользователь не указал отдельный debug-блок;
+- read-only status/evidence в основном содержимом оформлять monitor-строкой с явной
+  подписью `read-only`, а не навсегда disabled `select`: внешний вид выбора обещает
+  действие, которого нет. `select` допустим только при двух или более реально
+  поддержанных вариантах и рабочем owner callback;
+- режимный compatibility/legacy-блок, который реально используется только при
+  выключенном новом режиме, скрывается вместе с пустой оболочкой `Advanced`, пока
+  новый режим включён. Его config/runtime не удаляются до отдельной миграции saves
+  и всех fallback-consumers;
 - в основной вид группы оставлять параметры управления, которые пользователь реально крутит часто.
 - скрытый Section Info не должен держать активные monitor timers: `addConfigSectionBlade(...)` создаёт их только пока локальный `ⓘ` открыт;
 - Section Debug регистрируется в общей debug-иерархии: родительский `D` показывает mixed/on и управляет всем поддеревом, но полная легенда и Description остаются у локального разделителя;
@@ -624,50 +634,88 @@ addConfigSectionBlade({
 
 Этот вариант допустим только при прямом запросе пользователя на такое размещение.
 
-## 6.4 Связанные canonical-проекции и mirror-группы
+## 6.4 Связанные canonical-проекции и inline capability-панели
 
-Связанная секция принадлежит одному component owner и строится его публичным builder-методом. Для обычной настройки builder монтируется один раз. Chunk-aware owner использует специальный `ChunkLayerControl`: один builder и один config допускают локальную проекцию внутри объекта, центральную проекцию в `Chunks` и компактную Quick-проекцию. Это не разрешает mirror-config или отдельные callbacks. В заголовке локальной chunk-aware Folder кнопка capability `▦` ведёт в точный tab/layout верхнеуровневого `Chunks`; обратная ссылка из `Chunks` к owner остаётся `↗`.
+Связанная секция принадлежит одному component owner и строится его публичным
+builder-методом. Chunk-aware owner использует один `ChunkLayerControl`, один config
+и один apply/save path для локальной панели объекта и центральной проекции
+`Chunks`. Это две проекции одного владельца, а не два runtime-а и не mirror-config.
 
 Обязательный контракт:
-- canonical строится публичным builder-методом владельца, например `addChunkLayoutGui(folder)`;
-- builder содержит полный список секции: inputs, monitors, Info, `D`, Reset, labeled section blades, limits и change handlers;
-- coordinator не повторяет labels, limits, callbacks или отдельные `addInput(...)`: он создаёт canonical Folder/tab, связывает её и вызывает builder владельца;
-- builder привязывается к config object и runtime apply/save владельца; отдельный coordinator-config запрещён;
-- config object и его вложенные объекты после создания binding-ов не заменяются: normalize/reset изменяют их in-place;
-- canonical-секция называется по ответственности (`Surface Layout`, `Grass Layout`, `Tree Layout`), а compact tab — по объекту (`Morph`, `Grass`, `Objects`, `Trees`);
-- canonical и внешняя feature-папка получают один accent из общего `*GuiMeta.ts`;
-- локальная ссылка в `Chunks` создаётся через `addTweakpaneFolderLink(...)` с `title: "▦"`, стабильным owner-specific `linkId` и capability-стилем; перед reveal она выбирает точную целевую page;
-- обратная ссылка из layout `Chunks` в локальную Folder использует `↗` и полную цепочку ancestors;
-- stable action id позволяет `▦`, `↗` и дополнительным capability-командам сосуществовать в одном заголовке, не удаляя друг друга; каждый возвращённый handle освобождается вместе с GUI owner-а;
-- внешний документ, например `World Map`, подключается coordinator-ом либо к уже созданному target, либо через его канонический projection-builder с тем же config/onChange; callback не создаёт второй config, локальный набор limits/callbacks или mirror-runtime. `▦` всегда выбирает точный tab (`Chunks / Map` в случае карты);
-- `▦` является Tweakpane capability и визуально оформляется как компактная круглая header-кнопка рядом с `ⓘ / D / ↺ / ⏻`; новую owner-кнопку `CHK` в QuickPanel для этого перехода создавать запрещено;
-- переход раскрывает родителей, открывает целевую папку, прокручивает и подсвечивает её;
-- если другому разделу нужен выбранный набор параметров, этот набор сначала выделяется в builder владельца;
-- переносить DOM/`FolderApi` между родителями и поддерживать две ручные версии списка запрещено;
-- после сборки обязательно проверить оба перехода, выбор tab, Info/D/Reset/sections и обычный production rebuild при изменении.
 
-Две полноценные canonical/mirror-проекции допустимы только по явной UI-причине. Тогда обе обязаны вызывать один builder владельца и использовать один config object; отдельный mirror-config по-прежнему запрещён.
+- header chunk-aware Folder имеет слева строгий порядок `[⏻][▦]`: `⏻` меняет
+  production master владельца, `▦` только раскрывает его локальную chunk-панель;
+- `D`, `↺` и `ⓘ` остаются справа и не подменяются capability-кнопкой;
+- `▦` создаётся через `addTweakpaneInlineFolderDrawer(...)`. Он не телепортирует
+  пользователя, не выбирает tab и не меняет runtime-state;
+- у non-chunk owner кнопка `▦` не создаётся. У chunk-aware owner с временно
+  недоступным runtime/host она остаётся в позиции `[⏻][▦]`, но disabled;
+  `setAvailability(false, reason)` сворачивает открытый drawer, а tooltip/ARIA показывает
+  owner-provided reason. Скрывать capability, открывать пустой drawer или делать no-op запрещено;
+- раскрытая chunk-панель закрепляется в верхней service-area Folder: сначала она,
+  затем `Description`, затем обычные inputs. Header вложенной service Folder скрыт,
+  а нижняя граница и отступ рисуются framework-стилем самой панели: добавлять
+  separator blade или служебный control в builder ради границы запрещено;
+- локальная панель вызывает тот же публичный builder владельца, например
+  `addChunkLayoutGui(folder)`. Если root уже содержит Enable/Info/D/Reset, builder
+  может не дублировать только эти header tools; секции, limits и callbacks остаются
+  теми же;
+- внутри локальной панели компактная строка
+  `↗ Chunks · <owner>` создаётся через
+  `addTweakpaneFolderNavigationButton({ ..., placement: "first" })` и остаётся
+  первым обычным control после верхней service-area. Только эта внутренняя команда
+  выбирает точный tab/layout, раскрывает родителей, прокручивает и подсвечивает target;
+- центральная проекция строится тем же builder-ом. Её `↗` возвращает к корневой
+  Folder владельца и не раскрывает локальный drawer автоматически;
+- coordinator создаёт tab/Folder и навигацию, но не повторяет labels, ranges,
+  callbacks или `addInput(...)`;
+- config object и вложенные объекты не заменяются после создания bindings:
+  normalize/reset работают in-place;
+- canonical и объектная Folder используют один accent из `*GuiMeta.ts`;
+- каждый drawer/link handle освобождается вместе с GUI owner-а;
+- новая owner-кнопка `CHK` в QuickPanel ради этой навигации запрещена. Существующий
+  общий Quick `CHK` остаётся только короткой проекцией того же config;
+- `Map` является исключением по владению: его `▦` открывает локальную панель
+  `Map Document / Page Chunks`. Map Document не является production owner-tab в
+  общих `Chunks`, поэтому внутренней ссылки `Chunks / Map` у него нет;
+- две ручные версии списка controls, перенос DOM/`FolderApi` между родителями и
+  отдельный coordinator-config запрещены.
+
+`Description` любой Folder также относится к верхней service-area. Порядок его
+создания в коде не должен отправлять описание вниз под обычные inputs.
 
 Стандартный вызов:
+
 ```ts
-const layout = page.addFolder({ title: "Tree Layout", expanded: true });
-owner.addChunkLayoutGui(layout);
-addTweakpaneFolderLink({
+const drawer = addTweakpaneInlineFolderDrawer({
     folder: visualFolder,
-    target: layout,
-    targetAncestors: [chunksRoot],
-    beforeReveal: () => { page.selected = true; },
-    title: "▦",
-    tooltip: "Open Chunks → Trees / Tree Layout",
-    linkId: "chunks:trees",
-    capability: true,
+    panelTitle: "MorphMesh Chunks",
+    label: "▦",
+    buildPanel: (panel) => owner.addChunkLayoutGui(panel),
 });
+
+const centralLayout = morphPage.addFolder({
+    title: "Surface Layout",
+    expanded: true,
+});
+owner.addChunkLayoutGui(centralLayout);
+
+addTweakpaneFolderNavigationButton({
+    folder: drawer!.panel,
+    target: centralLayout,
+    targetAncestors: [chunksRoot],
+    beforeReveal: () => { morphPage.selected = true; },
+    title: "↗ Chunks · MorphMesh",
+    placement: "first",
+    compact: true,
+});
+
 addTweakpaneFolderLink({
-    folder: layout,
+    folder: centralLayout,
     target: visualFolder,
     targetAncestors: visualAncestors,
-    tooltip: "Open Trees visual settings",
-    linkId: "owner:trees",
+    title: "↗",
+    tooltip: "Open MorphMesh visual settings",
 });
 ```
 

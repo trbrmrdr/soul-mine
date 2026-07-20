@@ -53,6 +53,8 @@ export type WorldMapRuntimeSources = {
     documentGrid?: WorldMapDocumentGridSource | null;
 };
 
+export type WorldMapExternalRepresentationOwner = "morph_mesh";
+
 type TierMeshMap = Record<"near" | "mid" | "far" | "preload", InstancedMesh>;
 
 const TIER_ORDER: Array<keyof TierMeshMap> = ["near", "mid", "far", "preload"];
@@ -145,6 +147,11 @@ export class WorldMapRuntime extends Group {
     private _zoneStateKey = "";
     private _documentStateKey = "";
     private _documentLayout: WorldMapDocumentLayout | null = null;
+    /**
+     * Несохраняемый owner-preview. Он показывает одну schematic-проекцию и не
+     * включает Map Editor, не меняет camera/input и не останавливает simulation.
+     */
+    private _externalRepresentationOwner: WorldMapExternalRepresentationOwner | null = null;
     private readonly _heroProxy = new Mesh(
         new BoxGeometry(1, 1, 1),
         new MeshBasicMaterial({
@@ -226,6 +233,19 @@ export class WorldMapRuntime extends Group {
         this.invalidate();
     }
 
+    setExternalRepresentationRequest(ownerId: WorldMapExternalRepresentationOwner | null) {
+        const next = ownerId === "morph_mesh" ? ownerId : null;
+        if (this._externalRepresentationOwner === next) return;
+        this._externalRepresentationOwner = next;
+        this.invalidate();
+    }
+
+    hasExternalRepresentationRequest(ownerId?: WorldMapExternalRepresentationOwner) {
+        return ownerId == null
+            ? this._externalRepresentationOwner != null
+            : this._externalRepresentationOwner === ownerId;
+    }
+
     applyConfig(config: WorldMapConfigPatch | Partial<WorldMapConfig>) {
         applyWorldMapConfigInPlace(this.config, config);
         this.visible = this.config.enabled;
@@ -260,7 +280,7 @@ export class WorldMapRuntime extends Group {
     }
 
     update(elapsed: number) {
-        this.visible = this.config.enabled;
+        this.visible = this.config.enabled || this._externalRepresentationOwner != null;
         if (!this.visible) return;
         this._syncHero();
         if (elapsed - this._lastRefreshAt < this.config.refresh_interval_s) return;
@@ -459,14 +479,18 @@ export class WorldMapRuntime extends Group {
         provider: MorphMeshMapProjectionProvider | null,
         map: Readonly<MorphMeshMapProjectionSnapshot> | null,
     ) {
-        if (!this.config.show_surface) {
+        const showSurface = this.config.show_surface
+            || this._externalRepresentationOwner === "morph_mesh";
+        if (!showSurface) {
             this._surface.visible = false;
             this.monitors.surface_samples = 0;
             return;
         }
         const page = this._documentLayout?.selectedPage;
-        this._surface.visible = this.config.show_surface && map?.available === true
-            && (map.enabled || this.config.show_disabled_layers)
+        this._surface.visible = showSurface && map?.available === true
+            && (map.enabled
+                || this.config.show_disabled_layers
+                || this._externalRepresentationOwner === "morph_mesh")
             && page != null;
         if (!provider || !map || !page || !this._surface.visible) {
             this.monitors.surface_samples = 0;
@@ -545,6 +569,15 @@ export class WorldMapRuntime extends Group {
         this.monitors.providers = 0;
         this.monitors.available_layers = 0;
         this.monitors.retained_records = 0;
+        if (this._isExternalRepresentationOnly()) {
+            this.monitors.shown_records = 0;
+            this._zones.visible = false;
+            TIER_ORDER.forEach(tier => {
+                this._recordMeshes[tier].count = 0;
+                this._recordMeshes[tier].visible = false;
+            });
+            return;
+        }
         if (!this.config.runtime_overlay.enabled) {
             this.monitors.shown_records = 0;
             this._zones.visible = false;
@@ -679,7 +712,7 @@ export class WorldMapRuntime extends Group {
     }
 
     private _syncHero() {
-        if (!this.config.show_hero) {
+        if (this._isExternalRepresentationOnly() || !this.config.show_hero) {
             this._heroProxy.visible = false;
             this._heroVectors.visible = false;
             return;
@@ -793,6 +826,34 @@ export class WorldMapRuntime extends Group {
 
     private _matchesLayer(ownerId: string) {
         return this.config.selected_layer === "all" || this.config.selected_layer === ownerId;
+    }
+
+    /**
+     * Owner-опции фильтра слоёв из registry для GUI-проекций. Ручной список
+     * owners запрещён: новый provider появляется в фильтре автоматически.
+     * Вызывается при построении GUI, не per-frame.
+     */
+    getLayerOwnerOptions(): Record<string, string> {
+        const options: Record<string, string> = { All: "all" };
+        const seen = new Set<string>();
+        this._sources.registry.forEach((_provider, snapshot) => {
+            const ownerId = snapshot.ownerId;
+            if (!ownerId || seen.has(ownerId)) return;
+            seen.add(ownerId);
+            const label = ownerId
+                .split("_")
+                .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
+                .join(" ");
+            options[label] = ownerId;
+        });
+        return options;
+    }
+
+    private _isExternalRepresentationOnly() {
+        const editorProjectionActive = this.config.editor.enabled
+            && this.config.editor.view !== "production"
+            && this.config.enabled;
+        return this._externalRepresentationOwner != null && !editorProjectionActive;
     }
 
     private _normalizeTier(tier: WorldLayerTier): keyof TierMeshMap {

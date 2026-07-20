@@ -29,19 +29,49 @@ production owner, не создаёт mirror config и не управляет r
   остаётся одной XZ-плоскостью на выбранном Y и не создаёт 3D boxes на cell;
 - Morph height/density семплирует XZ выбранной страницы. Это первая surface
   projection, а не ограничение будущих Islands/Cloud/Wind/Space layers.
+- карта и production owners используют один `WorldFrame`: world origin,
+  `metersPerWorldUnit`, base cell size и целочисленные XYZ cell IDs. Страница карты
+  является агрегатом этих cells, а не второй системой координат;
+- Map Document фиксирован. Подвижные Hero focus и Near/Mid/Far owner windows
+  рисуются поверх него только как runtime overlay;
+- Morph map sampler использует authored/static height+density domain без runtime
+  time phase и `WORLD_SCROLL`. Поэтому содержание выбранной страницы не плывёт при
+  движении мира; подвижными остаются только явно включённые runtime overlays.
 
 ## GUI-проекции
 
-- `buildWorldMapGui(..., projection: "visual_world")` показывает editor mode,
-  Morph projection и presentation; document topology там не редактируется;
-- `projection: "chunks"` — единственное каноническое место настройки 3D-документа
-  и runtime chunk overlay;
-- обе проекции получают один `WorldMapConfig` и один `onChange`; mirror config нет;
-- связь `▦` между `Visual World / Map` и `Chunks / Map` создаёт общий coordinator,
-  компонент её не дублирует;
+- после полной сборки `Visual World` канонический префикс закрепляется публичным
+  rack API в порядке `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`;
+- опции `selected_layer` строятся из `WorldLayerSnapshotRegistry` через
+  `WorldMapRuntime.getLayerOwnerOptions()`; ручной whitelist owners в GUI и в
+  normalize запрещён — новый зарегистрированный provider появляется в фильтре
+  карты автоматически. Сохранённый фильтр незарегистрированного owner-а остаётся
+  выбираемым (`Saved: …`), а не переписывается молча;
+- header имеет `[⏻][▦]` слева. `⏻` включает Map Editor mode, `▦` только раскрывает
+  локальную верхнюю панель `Map Document / Page Chunks`;
+- drawer расположен перед Description и обычными controls. Он редактирует
+  `document` того же `WorldMapConfig` и показывает read-only base-cell, World Scale,
+  размер документа и выбранную страницу;
+- Map Document не является production owner, поэтому `Chunks / Map`, переход в
+  центральные `Chunks` и второй projection-builder запрещены;
+- runtime chunk overlay остаётся в корневой Map Folder: это диагностика окон
+  Morph/Grass/Trees, а не topology документа;
 - QuickPanel в первой итерации отсутствует;
 - у GUI есть локальные Info, Debug legend с отдельными Near/Mid/Far/Preload
   channels и Reset по смысловым границам.
+
+## Transient representation preview
+
+- owner-side `Map · Schematic Gizmo` не включает `editor.enabled` и не меняет
+  сохранённые Map controls;
+- `WorldMapRuntime.setExternalRepresentationRequest("morph_mesh")` временно
+  показывает только существующую Morph height/density проекцию и карту документа;
+- composition host скрывает только production carrier/depth meshes MorphMesh на
+  render-фазе; объект, D-trace и остальные дочерние debug-данные остаются доступны;
+  carrier visibility восстанавливается перед следующим simulation frame;
+- camera, input owner, pause/live и остальные production owners не меняются;
+- request не входит в Project JSON. Недоступные source или host остаются
+  `requested`, но owner сообщает `effective = auto` с точной причиной.
 
 ## Источники
 
@@ -68,6 +98,11 @@ production owner, не создаёт mirror config и не управляет r
   независимо управляемыми projection layers;
 - PBR, GLTF, animation mixer, owner density texture и второй lifecycle карта не создаёт;
 - при Map Off update немедленно завершается и не опрашивает providers.
+
+Map Document пока не имеет отдельного authored/resident/evicted storage lifecycle.
+Выбранная страница — реальная schematic page, остальные страницы — дешёвые рамки.
+Будущая страничная подгрузка может расширить этот owner, но не должна превращаться в
+Near/Mid/Far production residency и не должна менять base-cell адресацию.
 
 ## Camera и input лаборатории
 

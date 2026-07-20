@@ -103,7 +103,7 @@ export const MORPH_ENV_SCATTER_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const MORPH_ENV_WIND_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Локальный legacy-ветер Surface Objects и Grass. Cloud и общий объёмный поток настраиваются в Visual World / World Wind."),
+    groupInfo("Локальный legacy-ветер Surface Objects и Grass. Cloud и общий объёмный поток настраиваются в Visual World / Layer / 0.2 Wind."),
     fieldInfo("sync grass", "Синхронизировать траву", "Передаёт направление и силу в Grass wind."),
     fieldInfo("direction °", "Направление", "Азимут ветра в градусах."),
     fieldInfo("grass strength", "Сила для травы", "Множитель наклона травы от общего ветра."),

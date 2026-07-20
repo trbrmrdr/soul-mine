@@ -25,7 +25,7 @@ export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
             "Morph height/density — первая дешёвая XZ-проекция выбранной страницы без PBR.",
             "Near/Mid/Far/Preload — отдельный live overlay, а не границы документа.",
             "Карта не создаёт chunks, physics, textures, models или второй owner lifecycle.",
-            "Visual World и Chunks / Map обязаны монтировать один config и один callback.",
+            "Кнопка ▦ открывает локальные Map Document / Page Chunks; центральной Chunks / Map нет.",
         ],
     },
 ];
@@ -50,6 +50,7 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "X/Z используются surface owners; Y заранее резервирует Islands, Clouds, Wind и Space.",
             "Dense grid рисуется только одним XZ slice; page volumes — дешёвыми линиями.",
+            "World Scale и base cell read-only приходят из общего WorldFrame; Hero focus документ не двигает.",
         ],
     },
     { name: "min_cell_x", label: "First cell X", desc: "Canonical индекс первой cell документа по X.", showInInfo: false },

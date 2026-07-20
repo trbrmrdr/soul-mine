@@ -30,8 +30,8 @@ const field = (
 });
 
 export const WORLD_WIND_GUI = {
-    folder: "💨 Wind",
-    accent: "#63c9ff",
+    folder: "0.2 Wind",
+    accent: "#006b78",
     base: "Base Air",
     gust: "Gusts",
     noise: "Volume Noise",

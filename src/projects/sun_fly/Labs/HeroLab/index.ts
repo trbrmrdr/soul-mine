@@ -9,14 +9,13 @@ declare global {
 
 function initHeroLab() {
     const canvas = document.getElementById("hero-lab-canvas") as HTMLCanvasElement | null;
-    const info = document.getElementById("hero-lab-info");
 
     if (!canvas) {
         throw new Error("hero-lab-canvas not found");
     }
 
     window.heroLabApp?.dispose();
-    window.heroLabApp = new HeroLabApp(canvas, info);
+    window.heroLabApp = new HeroLabApp(canvas);
     window.heroLabApp.start();
 }
 

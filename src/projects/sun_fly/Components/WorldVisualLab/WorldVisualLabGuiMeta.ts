@@ -201,7 +201,7 @@ export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = 
         "Вертикальный LOD",
         "Качество surface-shell деревьев понижается при подъёме render-camera над sampled terrain, не создавая Y-чанки и не меняя XZ identity.",
         [
-            "Near/Fit/Far/Off используют общий Schmitt hysteresis WorldTransition math.",
+            "Near/Fit/Far/Off используют локальную политику деревьев со Schmitt hysteresis.",
             "Effective tier всегда выбирает более дешёвый из горизонтального и вертикального LOD.",
             "Полёт по Y меняет GLTF tier, mixer и shadows, но не layout key и не density placement.",
         ],

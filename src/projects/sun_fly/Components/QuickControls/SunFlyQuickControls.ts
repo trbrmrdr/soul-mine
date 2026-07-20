@@ -82,7 +82,11 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
+export type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
+export type SunFlyQuickControlsOptions = {
+    /** Ограничивает проекцию существующими панелями, не создавая второй Quick UI. */
+    panels?: readonly QuickPanelId[];
+};
 type QuickMasterState = "off" | "mixed" | "on";
 
 const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
@@ -109,6 +113,7 @@ export class SunFlyQuickControls {
     private readonly _releaseMount: () => void;
     private readonly _releaseTouchObstacle: () => void;
     private readonly _unsubscribe: () => void;
+    private readonly _visiblePanels: ReadonlySet<QuickPanelId> | null;
     private _activePanel: QuickPanelId | null = null;
     private _activeChunkLayer: ChunkLayerId = "grass";
     private _lastCloudMode: Exclude<CloudQuickMode, "off"> = "clouds";
@@ -126,7 +131,11 @@ export class SunFlyQuickControls {
     constructor(
         private readonly _registry: SunFlyFeatureRegistry,
         hud: GameHudRoot,
+        quickOptions: SunFlyQuickControlsOptions = {},
     ) {
+        this._visiblePanels = quickOptions.panels?.length
+            ? new Set(quickOptions.panels)
+            : null;
         this._restoreSectionOpenState();
         this._root = document.createElement("div");
         this._root.className = "sunfly-quick-controls";
@@ -190,38 +199,40 @@ export class SunFlyQuickControls {
         ] as const;
 
         this._toolbar.innerHTML = "";
-        buttons.forEach((item) => {
-            const masterState = this._getPanelMasterState(item.id, state);
-            const group = document.createElement("div");
-            group.className = "sunfly-quick-controls__item";
-            group.classList.toggle("is-active", masterState === "on");
-            group.classList.toggle("is-mixed", masterState === "mixed");
-            group.classList.toggle("is-open", item.id === this._activePanel);
+        buttons
+            .filter((item) => this._visiblePanels?.has(item.id) ?? true)
+            .forEach((item) => {
+                const masterState = this._getPanelMasterState(item.id, state);
+                const group = document.createElement("div");
+                group.className = "sunfly-quick-controls__item";
+                group.classList.toggle("is-active", masterState === "on");
+                group.classList.toggle("is-mixed", masterState === "mixed");
+                group.classList.toggle("is-open", item.id === this._activePanel);
 
-            const main = document.createElement("button");
-            main.type = "button";
-            main.className = "sunfly-quick-controls__main";
-            main.textContent = item.label;
-            main.title = item.title;
-            main.addEventListener("click", () => {
-                if ("panel" in item && item.panel) {
-                    this._activePanel = this._activePanel === item.id ? null : item.id as QuickPanelId;
-                    this._render();
-                    return;
-                }
-                this._toggleSimple(item.id, state);
+                const main = document.createElement("button");
+                main.type = "button";
+                main.className = "sunfly-quick-controls__main";
+                main.textContent = item.label;
+                main.title = item.title;
+                main.addEventListener("click", () => {
+                    if ("panel" in item && item.panel) {
+                        this._activePanel = this._activePanel === item.id ? null : item.id as QuickPanelId;
+                        this._render();
+                        return;
+                    }
+                    this._toggleSimple(item.id, state);
+                });
+
+                const power = document.createElement("button");
+                power.type = "button";
+                power.className = "sunfly-quick-controls__power";
+                power.textContent = "⏻";
+                power.title = `${masterState === "off" ? "Enable (Включить)" : "Disable (Выключить)"}: ${item.title}`;
+                power.setAttribute("aria-pressed", masterState === "mixed" ? "mixed" : masterState === "on" ? "true" : "false");
+                power.addEventListener("click", () => this._toggleSimple(item.id, state));
+                group.append(main, power);
+                this._toolbar.appendChild(group);
             });
-
-            const power = document.createElement("button");
-            power.type = "button";
-            power.className = "sunfly-quick-controls__power";
-            power.textContent = "⏻";
-            power.title = `${masterState === "off" ? "Enable (Включить)" : "Disable (Выключить)"}: ${item.title}`;
-            power.setAttribute("aria-pressed", masterState === "mixed" ? "mixed" : masterState === "on" ? "true" : "false");
-            power.addEventListener("click", () => this._toggleSimple(item.id, state));
-            group.append(main, power);
-            this._toolbar.appendChild(group);
-        });
     }
 
     private _toggleSimple(id: string, state: SunFlyFeatureSnapshot) {

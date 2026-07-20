@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { FolderApi } from "tweakpane";
 
 import {
-    normalizeMorphMeshSurfaceConfig,
     normalizeWorldDataWindowSize,
     windowModeToSize,
 } from "../../config";
@@ -33,7 +32,6 @@ import {
     constrainMorphMeshLodWindow,
     createMorphMeshLodConfig,
     createMorphMeshLodLayout,
-    getMorphMeshMidWindowDefault,
     getMorphMeshLodBand,
     getMorphMeshLodTransition,
     normalizeMorphMeshLodConfig,
@@ -48,7 +46,6 @@ import {
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
     MORPH_MESH_LAYOUT_MODE_INFO,
-    MORPH_MESH_LEGACY_LAYOUT_INFO,
     MORPH_MESH_ROOT_INFO,
     MORPH_MESH_SCATTER_COLORS,
     MORPH_MESH_SURFACE_LAYOUT_INFO,
@@ -56,7 +53,12 @@ import {
     MORPH_MESH_SURFACE_RESOLUTION_INFO,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
-import { MorphMeshChunkRepresentationAdapter } from "./MorphMeshChunkRepresentation";
+import {
+    createMorphMeshRepresentationConfig,
+    MorphMeshChunkRepresentationAdapter,
+    normalizeMorphMeshRepresentationConfig,
+    type MorphMeshRepresentationConfig,
+} from "./MorphMeshChunkRepresentation";
 import {
     applyMorphMeshEnvironmentConfigInPlace,
     createMorphMeshEnvironmentConfig,
@@ -157,6 +159,8 @@ export class MorphMesh extends THREE.Group {
     private _lastSurfaceWindowMode: number | null = null
     private _materialConfigDirty = true
     private _lastMaterialConfigKey = ""
+    /** Render-only Map representation override; carrier resources stay resident. */
+    private _schematicPresentationActive = false
     private _physicsSamplingStartTime = 0
     private _physicsSamplingEndTime = 0
     private _physicsSamplingContinuous = false
@@ -200,7 +204,6 @@ export class MorphMesh extends THREE.Group {
         getWorldField: () => this.worldField,
         surfaceLayer: this._surfaceWorldLayerSnapshotProvider,
         isEnabled: () => this.config.enable === true,
-        isProductionDrawRequested: () => this._shouldBuildSurfaceMeshes(),
         getMetersPerWorldUnit: () => this.config.environment.scale.meters_per_unit,
     })
     private _worldWind: WorldWind | null = null
@@ -243,7 +246,7 @@ export class MorphMesh extends THREE.Group {
     private _externalSunDayFactor = 1
     private _externalSunIntensity = 0
     private readonly _surfaceLayoutRuntime = {
-        mode: "Center / Outer",
+        mode: "Near / Mid / Far",
         chunk_size: 0,
         near_width: 0,
         mid_width: 0,
@@ -252,8 +255,8 @@ export class MorphMesh extends THREE.Group {
 
     config = {
         enable: true,
-        surface: normalizeMorphMeshSurfaceConfig(null),
-        lod: createMorphMeshLodConfig(normalizeMorphMeshSurfaceConfig(null)),
+        lod: createMorphMeshLodConfig(),
+        representation: createMorphMeshRepresentationConfig(),
         environment: createMorphMeshEnvironmentConfig(),
         shaderMat: {
             dTime: -1,
@@ -284,18 +287,16 @@ export class MorphMesh extends THREE.Group {
     /** Неизменяемый срез для локального и центрального Chunk-представления. */
     readonly chunkRepresentationProvider = new MorphMeshChunkRepresentationAdapter({
         isEnabled: () => this.config.enable === true,
-        isWorldFieldAvailable: () => this.worldField.chunkConfig.enabled === true,
-        getTopologyMode: () => this.config.lod.enabled ? "near_mid_far" : "center_outer",
+        isProductionDrawRequested: () => this._shouldBuildSurfaceMeshes(),
+        getSchematicSourceStatus: () => this.mapProjectionProvider
+            .getMorphMeshMapProjectionSnapshot(),
         getDisplayMode: () => this._getSurfaceDisplayMode(),
-        getNearResolution: () => this.config.lod.enabled
-            ? this.config.lod.near_resolution
-            : this.config.surface.centerResolution,
-        getMidResolution: () => this.config.lod.enabled
-            ? this.config.lod.mid_resolution
-            : this.config.surface.outerResolution,
-        getFarResolution: () => this.config.lod.enabled
-            ? this.config.lod.far_resolution
-            : this.config.surface.outerResolution,
+        getRepresentationMode: () => this.config.representation.mode,
+        isSimplifiedActive: () => this.config.lod.mid_resolution < this.config.lod.near_resolution
+            || this.config.lod.far_resolution < this.config.lod.near_resolution,
+        getNearResolution: () => this.config.lod.near_resolution,
+        getMidResolution: () => this.config.lod.mid_resolution,
+        getFarResolution: () => this.config.lod.far_resolution,
         getProductionMeshCount: () => this._surfaceMeshes.length,
         getVisibleMeshCount: () => {
             let visible = 0;
@@ -307,9 +308,9 @@ export class MorphMesh extends THREE.Group {
         getTopologyRevision: () => this._surfaceStateKey || 0,
     });
 
-     saveConfig() {
-        this._normalizeSurfaceConfigInPlace();
+    saveConfig() {
         this._normalizeLodConfigInPlace();
+        this._normalizeRepresentationConfigInPlace();
         this._normalizeShaderConfigInPlace();
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
         this.chunkRepresentationProvider.refresh();
@@ -394,18 +395,23 @@ export class MorphMesh extends THREE.Group {
         if (commit) this.saveConfig();
     }
 
-    private _normalizeSurfaceConfigInPlace(surface = this.config.surface) {
-        const next = normalizeMorphMeshSurfaceConfig(surface);
-        next.ch_size_c = Math.min(next.ch_size_c, next.ch_size);
-        Object.assign(this.config.surface, next);
-    }
-
     private _normalizeLodConfigInPlace(lod = this.config.lod) {
-        const next = normalizeMorphMeshLodConfig(lod, this.config.surface);
+        const next = normalizeMorphMeshLodConfig(lod);
         const debug = this.config.lod.debug;
         Object.assign(this.config.lod, next);
         Object.assign(debug, next.debug);
         this.config.lod.debug = debug;
+    }
+
+    private _normalizeRepresentationConfigInPlace(
+        representation: unknown = this.config.representation,
+    ) {
+        const next = normalizeMorphMeshRepresentationConfig(
+            representation && typeof representation === "object"
+                ? representation as Partial<MorphMeshRepresentationConfig>
+                : null,
+        );
+        Object.assign(this.config.representation, next);
     }
 
     private _normalizeShaderConfigInPlace() {
@@ -546,39 +552,8 @@ export class MorphMesh extends THREE.Group {
         if (!storedConfig || typeof storedConfig !== 'object') return;
 
         this.config.enable = storedConfig.enable ?? this.config.enable;
-        const storedLod = rawStoredConfig?.lod && typeof rawStoredConfig.lod === "object"
-            ? rawStoredConfig.lod
-            : null;
-        this._normalizeSurfaceConfigInPlace(storedConfig.surface);
-
-        let lodForMigration = storedLod
-            ? {
-                ...storedLod,
-                near_window: storedLod.near_window ?? this.config.surface.ch_size_c,
-                far_window: storedLod.far_window ?? this.config.surface.ch_size,
-                near_resolution: storedLod.near_resolution ?? this.config.surface.centerResolution,
-                far_resolution: storedLod.far_resolution ?? this.config.surface.outerResolution,
-            }
-            : null;
-        if (storedLod) {
-            const oldNearWindow = Number(lodForMigration?.near_window);
-            const oldMidWindow = Number(storedLod.mid_window);
-            const oldFarWindow = Number(lodForMigration?.far_window);
-            const hasCollapsedFirstIterationMid = storedLod.schema_version !== 3
-                && Number.isFinite(oldNearWindow)
-                && Number.isFinite(oldMidWindow)
-                && Number.isFinite(oldFarWindow)
-                && oldMidWindow <= oldNearWindow
-                && oldFarWindow > oldNearWindow;
-
-            if (hasCollapsedFirstIterationMid) {
-                lodForMigration = {
-                    ...lodForMigration,
-                    mid_window: getMorphMeshMidWindowDefault(oldNearWindow, oldFarWindow),
-                };
-            }
-        }
-        this._normalizeLodConfigInPlace(lodForMigration);
+        this._normalizeLodConfigInPlace(storedConfig.lod);
+        this._normalizeRepresentationConfigInPlace(rawStoredConfig?.representation);
 
         applyMorphMeshEnvironmentConfigInPlace(
             this.config.environment,
@@ -611,8 +586,8 @@ export class MorphMesh extends THREE.Group {
         const rawStoredConfig = options.Get('morphMesh_config', null);
         const storedConfig = options.Read('morphMesh_config', this.config, true);
         this._applyStoredConfigInPlace(storedConfig, rawStoredConfig);
-        this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
+        this._normalizeRepresentationConfigInPlace();
         this._syncSurfaceLayoutRuntime();
 
         this.position.x = this._getMainChunkSize() * 0.3;
@@ -634,9 +609,7 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _getActiveSurfaceWindowMode() {
-        return this.config.lod.enabled
-            ? this.config.lod.far_window
-            : this.config.surface.ch_size;
+        return this.config.lod.far_window;
     }
 
     private _getRecommendedWorldWindowMode() {
@@ -669,13 +642,7 @@ export class MorphMesh extends THREE.Group {
         return Math.max(1, Math.min(wanted, available));
     }
 
-    private _getCenterWindowSize() {
-        const wanted = windowModeToSize(this.config.surface.ch_size_c);
-        const available = this._getRenderWindowSize();
-        return Math.max(1, Math.min(wanted, available));
-    }
-
-    private _getExperimentalLodLayout(): MorphMeshLodLayout {
+    private _getLodLayout(): MorphMeshLodLayout {
         this._normalizeLodConfigInPlace();
         return createMorphMeshLodLayout(
             this.config.lod,
@@ -683,31 +650,44 @@ export class MorphMesh extends THREE.Group {
         );
     }
 
+    private _getForcedRepresentationLodBand(): MorphMeshLodBand | null {
+        const mode = this.config.representation.mode;
+        return mode === "near" || mode === "mid" || mode === "far"
+            ? mode
+            : null;
+    }
+
+    private _getForcedRepresentationResolution(band: MorphMeshLodBand) {
+        const value = band === "near"
+            ? this.config.lod.near_resolution
+            : band === "mid"
+                ? this.config.lod.mid_resolution
+                : this.config.lod.far_resolution;
+        return Math.max(2, Math.floor(value));
+    }
+
     private _getActiveDebugLodLayout(): MorphMeshLodLayout {
-        if (this.config.lod.enabled) return this._getExperimentalLodLayout();
-        return createMorphMeshLodLayout(
-            {
-                ...this.config.lod,
-                near_window: this.config.surface.ch_size_c,
-                mid_window: this.config.surface.ch_size_c,
-                far_window: this.config.surface.ch_size,
-                near_resolution: this.config.surface.centerResolution,
-                mid_resolution: this.config.surface.outerResolution,
-                far_resolution: this.config.surface.outerResolution,
-            },
-            normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size),
-        );
+        return this._getLodLayout();
     }
 
     private _syncSurfaceLayoutRuntime() {
+        this._normalizeRepresentationConfigInPlace();
         const chunkSize = this._getMainChunkSize();
         const layout = this._getActiveDebugLodLayout();
-        this._surfaceLayoutRuntime.mode = this.config.lod.enabled ? "Near / Mid / Far" : "Center / Outer";
+        const forcedBand = this._getForcedRepresentationLodBand();
+        const productionMode = "Near / Mid / Far";
+        const representationState = this.chunkRepresentationProvider.refresh();
+        this._surfaceLayoutRuntime.mode = forcedBand
+            ? `${productionMode} · Force ${forcedBand}`
+            : this.config.representation.mode === "map_schematic"
+                ? representationState.effectiveMode === "map_schematic"
+                    ? `${productionMode} · Map schematic`
+                    : `${productionMode} · Map unavailable → Auto`
+                : productionMode;
         this._surfaceLayoutRuntime.chunk_size = chunkSize;
         this._surfaceLayoutRuntime.near_width = layout.nearWindow * chunkSize;
-        this._surfaceLayoutRuntime.mid_width = this.config.lod.enabled ? layout.midWindow * chunkSize : 0;
+        this._surfaceLayoutRuntime.mid_width = layout.midWindow * chunkSize;
         this._surfaceLayoutRuntime.far_width = layout.farWindow * chunkSize;
-        this.chunkRepresentationProvider.refresh();
     }
 
     get surfaceLayoutGuiFolder() {
@@ -728,21 +708,27 @@ export class MorphMesh extends THREE.Group {
         return this.chunkRepresentationProvider.getMorphMeshChunkRepresentationSnapshot();
     }
 
+    /**
+     * Composition-root override for `Map · Schematic`. It hides only the
+     * production carrier/depth meshes, preserving D traces and other Morph
+     * children. Config, topology and GPU resources are not rebuilt.
+     */
+    setSchematicPresentationActive(active: boolean) {
+        const next = active === true;
+        if (this._schematicPresentationActive === next) return;
+        this._schematicPresentationActive = next;
+        this._setMeshesVisible(this.config.enable);
+    }
+
     private _writeSurfaceWorldLayerAggregate(target: MorphWorldLayerAggregateState) {
         const worldField = this.worldField;
         const chunkSize = this._getMainChunkSize();
         const centerChunkX = worldField.chunkDebug.centerChunkX;
         const centerChunkZ = worldField.chunkDebug.centerChunkZ;
         const availableWindow = normalizeWorldDataWindowSize(worldField.chunkConfig.ch_size);
-        const farWindow = this.config.lod.enabled
-            ? Math.min(this.config.lod.far_window, availableWindow)
-            : this._getRenderWindowSize();
-        const nearWindow = this.config.lod.enabled
-            ? Math.min(this.config.lod.near_window, farWindow)
-            : this._getCenterWindowSize();
-        const midWindow = this.config.lod.enabled
-            ? Math.max(nearWindow, Math.min(this.config.lod.mid_window, farWindow))
-            : null;
+        const farWindow = Math.min(this.config.lod.far_window, availableWindow);
+        const nearWindow = Math.min(this.config.lod.near_window, farWindow);
+        const midWindow = Math.max(nearWindow, Math.min(this.config.lod.mid_window, farWindow));
         worldField.layoutFieldToWorldPosition(
             0,
             0,
@@ -811,46 +797,19 @@ export class MorphMesh extends THREE.Group {
         target.budget = null;
     }
 
-    private _isCenterSector(x: number, z: number, centerRadius: number) {
-        return Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
-    }
-
-    private _getCenterTransitionEdge(x: number, z: number, centerRadius: number): CustomPlaneTransitionEdge | null {
-        if (this._isCenterSector(x, z, centerRadius)) return null;
-
-        const boundary = centerRadius + 1;
-        if (Math.abs(z) <= centerRadius) {
-            if (x === boundary) return "left";
-            if (x === -boundary) return "right";
-        }
-        if (Math.abs(x) <= centerRadius) {
-            if (z === boundary) return "bottom";
-            if (z === -boundary) return "top";
-        }
-
-        return null;
-    }
-
     private _getSurfaceStateKey() {
         this._normalizeLodConfigInPlace();
-        if (this.config.lod.enabled) {
-            const layout = this._getExperimentalLodLayout();
-            return [
-                "near_mid_far",
-                this._getMainChunkSize().toFixed(6),
-                layout.stateKey,
-            ].join("|");
-        }
-
+        this._normalizeRepresentationConfigInPlace();
+        const forcedBand = this._getForcedRepresentationLodBand();
+        const forcedKey = forcedBand
+            ? `${forcedBand}:${this._getForcedRepresentationResolution(forcedBand)}`
+            : "auto";
+        const layout = this._getLodLayout();
         return [
-            "center_outer",
+            "near_mid_far",
             this._getMainChunkSize().toFixed(6),
-            this._getRenderWindowSize(),
-            this._getCenterWindowSize(),
-            this.config.surface.ch_size,
-            this.config.surface.ch_size_c,
-            this.config.surface.centerResolution,
-            this.config.surface.outerResolution,
+            layout.stateKey,
+            forcedKey,
         ].join("|");
     }
 
@@ -913,7 +872,6 @@ export class MorphMesh extends THREE.Group {
         denseResolution,
         transitionEdge,
         band,
-        experimental,
     }: {
         x: number;
         z: number;
@@ -922,7 +880,6 @@ export class MorphMesh extends THREE.Group {
         denseResolution?: number;
         transitionEdge?: CustomPlaneTransitionEdge | null;
         band: MorphMeshLodBand;
-        experimental: boolean;
     }) {
         const fieldOffset = new Vector2(x * chunkSize, z * chunkSize);
         const geometry = new CustomPlaneGeometry({
@@ -937,7 +894,6 @@ export class MorphMesh extends THREE.Group {
         sectorMesh.visible = this.config.enable && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
         sectorMesh.frustumCulled = true;
         sectorMesh.userData.morphLodBand = band;
-        sectorMesh.userData.morphLodExperimental = experimental;
         sectorMesh.customDepthMaterial = this._createSurfaceShadowMaterial(
             geometry.normalStep.clone(),
             fieldOffset,
@@ -973,8 +929,8 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _rebuildSurfaceMeshes(force = false) {
-        this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
+        this._normalizeRepresentationConfigInPlace();
         const nextStateKey = this._getSurfaceStateKey();
         if (!force && this._surfaceStateKey === nextStateKey && this._surfaceMeshes.length > 0) return;
 
@@ -982,51 +938,27 @@ export class MorphMesh extends THREE.Group {
 
         const chunkSize = this._getMainChunkSize();
         this.position.x = chunkSize * 0.3;
+        const forcedBand = this._getForcedRepresentationLodBand();
 
-        if (this.config.lod.enabled) {
-            const layout = this._getExperimentalLodLayout();
-            for (let z = -layout.radius; z <= layout.radius; z++) {
-                for (let x = -layout.radius; x <= layout.radius; x++) {
-                    const band = getMorphMeshLodBand(x, z, layout);
-                    const resolution = layout.resolutions[band];
-                    const transition = getMorphMeshLodTransition(x, z, layout);
-                    this._appendSurfaceSector({
-                        x,
-                        z,
-                        chunkSize,
-                        resolution,
-                        denseResolution: transition?.denseResolution,
-                        transitionEdge: transition?.edge,
-                        band,
-                        experimental: true,
-                    });
-                }
-            }
-        } else {
-            // Точный fallback к прежнему center/outer layout.
-            const windowSize = this._getRenderWindowSize();
-            const radius = Math.floor(windowSize * 0.5);
-            const centerWindowSize = this._getCenterWindowSize();
-            const centerRadius = Math.floor(centerWindowSize * 0.5);
-            const centerResolution = Math.max(2, Math.floor(this.config.surface.centerResolution));
-            const outerResolution = Math.max(2, Math.floor(this.config.surface.outerResolution));
-            for (let z = -radius; z <= radius; z++) {
-                for (let x = -radius; x <= radius; x++) {
-                    const isCenter = this._isCenterSector(x, z, centerRadius);
-                    const transitionEdge = !isCenter && centerResolution !== outerResolution
-                        ? this._getCenterTransitionEdge(x, z, centerRadius)
-                        : null;
-                    this._appendSurfaceSector({
-                        x,
-                        z,
-                        chunkSize,
-                        resolution: isCenter ? centerResolution : outerResolution,
-                        denseResolution: transitionEdge ? centerResolution : undefined,
-                        transitionEdge,
-                        band: isCenter ? "near" : "far",
-                        experimental: false,
-                    });
-                }
+        const layout = this._getLodLayout();
+        for (let z = -layout.radius; z <= layout.radius; z++) {
+            for (let x = -layout.radius; x <= layout.radius; x++) {
+                const band = forcedBand ?? getMorphMeshLodBand(x, z, layout);
+                const resolution = forcedBand
+                    ? this._getForcedRepresentationResolution(forcedBand)
+                    : layout.resolutions[band];
+                const transition = forcedBand
+                    ? null
+                    : getMorphMeshLodTransition(x, z, layout);
+                this._appendSurfaceSector({
+                    x,
+                    z,
+                    chunkSize,
+                    resolution,
+                    denseResolution: transition?.denseResolution,
+                    transitionEdge: transition?.edge,
+                    band,
+                });
             }
         }
 
@@ -1295,7 +1227,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     private _setMeshesVisible(value: boolean) {
-        const visible = value && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
+        const visible = value
+            && !this._schematicPresentationActive
+            && this._getSurfaceDisplayMode() !== "hidden"
+            && this._getSurfaceOpacity() > 0;
         this._surfaceMeshes.forEach(mesh => {
             mesh.visible = visible;
             const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
@@ -1305,6 +1240,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     private _syncCameraFrustumVisibility(camera: Camera) {
         const surfaceVisible = this.config.enable
+            && !this._schematicPresentationActive
             && this._getSurfaceDisplayMode() !== "hidden"
             && this._getSurfaceOpacity() > 0;
         if (!surfaceVisible) {
@@ -1319,9 +1255,24 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._normalizeLodConfigInPlace();
         camera.updateWorldMatrix(true, false);
         this.tmpCameraPos.setFromMatrixPosition(camera.matrixWorld);
+        // Off означает честное «не отсекать». Делегировать скрытое отсечение
+        // Three.js здесь нельзя: режим нужен для прямого сравнения всех секторов.
+        if (!this.config.lod.frustum_visibility) {
+            this._surfaceMeshes.forEach(mesh => {
+                mesh.frustumCulled = false;
+                mesh.visible = true;
+                const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
+                if (depthProxy) {
+                    depthProxy.frustumCulled = false;
+                    depthProxy.visible = this._shouldUseDepthProxy();
+                }
+            });
+            return;
+        }
+
         // ArrayCamera (WebXR) имеет отдельный frustum на каждый глаз; там оставляем
         // штатный per-subcamera culling Three.js вместо одного общего frustum.
-        if (!this.config.lod.frustum_visibility || (camera as any).isArrayCamera === true) {
+        if ((camera as any).isArrayCamera === true) {
             this._surfaceMeshes.forEach(mesh => {
                 mesh.frustumCulled = true;
                 mesh.visible = true;
@@ -1546,7 +1497,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const len = to.distanceTo(from);
         const sampleCount = Math.max(
             2,
-            (len / this._getMainChunkSize()) * Math.max(1, this.config.surface.centerResolution)
+            (len / this._getMainChunkSize()) * Math.max(1, this.config.lod.near_resolution)
         );
 
         let maxY = this.getPosInMesh(to);
@@ -2199,12 +2150,27 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this.applyChunkGuiConfig();
     }
 
-    applyFallbackSurfaceLayoutChange() {
-        this.applyChunkGuiConfig();
+    applySurfaceRepresentationChange() {
+        this._normalizeRepresentationConfigInPlace();
+        const nextStateKey = this._getSurfaceStateKey();
+        if (nextStateKey !== this._surfaceStateKey) {
+            this._surfaceDirty = true;
+        }
+        this._syncSurfaceLayoutRuntime();
+        if (this.config.enable) {
+            this._ensureSurfaceLayout();
+        } else {
+            this.releaseSurfaceResources();
+            this._syncWorldFieldState();
+        }
+        this._surfaceChunkLayerControl?.refresh();
+        this._syncLodDebug();
+        this.saveConfig();
+        (options.gui as any)?.refresh?.();
+        this._surfaceLayoutModeSyncers.forEach(sync => sync());
     }
 
     applySurfaceLayoutRuntimeChange() {
-        this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
         this._syncSurfaceLayoutRuntime();
         this._syncLodDebug();
@@ -2214,20 +2180,18 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     resetSurfaceLayoutConfig() {
-        const surfaceDefaults = normalizeMorphMeshSurfaceConfig(null);
-        Object.assign(this.config.surface, surfaceDefaults);
-
-        const lodDefaults = createMorphMeshLodConfig(surfaceDefaults);
+        const lodDefaults = createMorphMeshLodConfig();
         const debug = this.config.lod.debug;
         Object.assign(this.config.lod, lodDefaults);
         Object.assign(debug, lodDefaults.debug);
         this.config.lod.debug = debug;
+        Object.assign(this.config.representation, createMorphMeshRepresentationConfig());
         this.applySurfaceLayoutModeChange();
     }
 
     applyChunkGuiConfig() {
-        this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
+        this._normalizeRepresentationConfigInPlace();
         this._normalizeShaderConfigInPlace();
         this._surfaceDirty = true;
         this._syncSurfaceLayoutRuntime();
@@ -2373,7 +2337,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     getSurfaceChunkLayerControl() {
         if (this._surfaceChunkLayerControl) return this._surfaceChunkLayerControl;
         const lod = this.config.lod;
-        const surface = this.config.surface;
+        const representation = this.config.representation;
         const windowChanged = (key: MorphMeshLodWindowKey) => () => this.applySurfaceLayoutWindowChange(key);
         const resolutionChanged = (key: MorphMeshLodResolutionKey) => () => this.applySurfaceLayoutResolutionChange(key);
         this._surfaceChunkLayerControl = new ChunkLayerControl({
@@ -2381,7 +2345,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: "MorphMesh Surface",
             tabTitle: "Morph",
             accent: MORPH_MESH_GUI.accent,
-            distributionSource: "World Field Height + MorphMesh LOD",
+            distributionSource: "WorldField Height + Ground Height Mask",
             enabled: {
                 id: "enabled", label: "Surface Layer (Слой поверхности)",
                 model: this.config as unknown as Record<string, any>, key: "enable", kind: "boolean",
@@ -2406,34 +2370,32 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 },
             },
             reset: {
-                target: surface,
-                getDefaults: () => normalizeMorphMeshSurfaceConfig(null),
+                target: lod,
+                getDefaults: () => createMorphMeshLodConfig(),
                 onReset: () => this.resetSurfaceLayoutConfig(),
                 tooltip: "Reset MorphMesh chunk layout (Сбросить чанки поверхности)",
             },
             bands: [
-                { band: "near", title: "Near (Ближняя)", min: 1, max: 31, getOuterWindow: () => lod.near_window, setOuterWindow: value => { lod.near_window = value; }, disabled: () => !lod.enabled, onChange: windowChanged("near") },
-                { band: "mid", title: "Mid (Средняя)", min: 1, max: 31, getOuterWindow: () => lod.mid_window, setOuterWindow: value => { lod.mid_window = value; }, disabled: () => !lod.enabled, onChange: windowChanged("mid") },
-                { band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => lod.far_window, setOuterWindow: value => { lod.far_window = value; }, disabled: () => !lod.enabled, onChange: windowChanged("far") },
+                { band: "near", title: "Near (Ближняя)", min: 1, max: 31, getOuterWindow: () => lod.near_window, setOuterWindow: value => { lod.near_window = value; }, onChange: windowChanged("near") },
+                { band: "mid", title: "Mid (Средняя)", min: 1, max: 31, getOuterWindow: () => lod.mid_window, setOuterWindow: value => { lod.mid_window = value; }, onChange: windowChanged("mid") },
+                { band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => lod.far_window, setOuterWindow: value => { lod.far_window = value; }, onChange: windowChanged("far") },
             ],
             sections: [
                 {
-                    id: "mode", title: "Layout Mode (Режим раскладки)",
+                    id: "visibility", title: "Visibility (Видимость)",
                     info: MORPH_MESH_LAYOUT_MODE_INFO,
                     reset: {
                         target: lod as unknown as Record<string, any>,
                         getDefaults: () => {
-                            const defaults = createMorphMeshLodConfig(surface);
+                            const defaults = createMorphMeshLodConfig();
                             return {
-                                enabled: defaults.enabled,
                                 frustum_visibility: defaults.frustum_visibility,
                             };
                         },
-                        onReset: () => this.applySurfaceLayoutModeChange(),
-                        tooltip: "Reset MorphMesh layout mode",
+                        onReset: () => this.applySurfaceLayoutRuntimeChange(),
+                        tooltip: "Reset MorphMesh visibility",
                     },
                     fields: [
-                        { id: "lod_enabled", label: "N / M / F LOD (Три зоны)", model: lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutModeChange(), quick: true },
                         { id: "frustum", label: "Camera Frustum (Камера)", model: lod as unknown as Record<string, any>, key: "frustum_visibility", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },
@@ -2443,45 +2405,19 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
                     fields: [
                         {
-                            id: "production_lod",
-                            label: "Production LOD · Active / Max",
-                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
-                            key: "production_lod",
+                            id: "representation_mode",
+                            label: "Representation (Отображение)",
+                            model: representation as unknown as Record<string, any>,
+                            key: "mode",
                             kind: "select",
                             options: {
-                                "Center / Outer · 2 / 3": "center_outer_2_of_3",
-                                "Near / Mid / Far · 3 / 3": "near_mid_far_3_of_3",
+                                "Auto · Production": "auto",
+                                "Near · LOD 0": "near",
+                                "Mid · LOD 1": "mid",
+                                "Far · LOD 2": "far",
+                                "Map · Schematic Gizmo": "map_schematic",
                             },
-                            disabled: () => true,
-                            onChange: () => {},
-                        },
-                        {
-                            id: "mesh_representation",
-                            label: "Mesh Representation (Меш)",
-                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
-                            key: "mesh_representation",
-                            kind: "select",
-                            options: {
-                                "Solid carrier mesh": "solid",
-                                "Wireframe carrier mesh": "wireframe",
-                                "Hidden (no surface draw)": "hidden",
-                                "Owner Off (runtime released)": "owner_off",
-                            },
-                            disabled: () => true,
-                            onChange: () => {},
-                        },
-                        {
-                            id: "map_representation",
-                            label: "Map Representation (Гизмо)",
-                            model: this.chunkRepresentationProvider.displayModel as unknown as Record<string, any>,
-                            key: "map_representation",
-                            kind: "select",
-                            options: {
-                                "Height / Density map gizmo": "height_density_gizmo",
-                                "Unavailable · WorldField Off": "unavailable",
-                            },
-                            disabled: () => true,
-                            onChange: () => {},
+                            onChange: () => this.applySurfaceRepresentationChange(),
                         },
                     ],
                 },
@@ -2491,7 +2427,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     reset: {
                         target: lod as unknown as Record<string, any>,
                         getDefaults: () => {
-                            const defaults = createMorphMeshLodConfig(surface);
+                            const defaults = createMorphMeshLodConfig();
                             return {
                                 near_resolution: defaults.near_resolution,
                                 mid_resolution: defaults.mid_resolution,
@@ -2502,25 +2438,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         tooltip: "Reset MorphMesh Near/Mid/Far resolutions",
                     },
                     fields: [
-                        { id: "near_resolution", label: "Near Resolution (Ближнее)", model: lod as unknown as Record<string, any>, key: "near_resolution", min: 2, max: 300, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("near"), quick: true },
-                        { id: "mid_resolution", label: "Mid Resolution (Среднее)", model: lod as unknown as Record<string, any>, key: "mid_resolution", min: 2, max: 240, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("mid"), quick: true },
-                        { id: "far_resolution", label: "Far Resolution (Дальнее)", model: lod as unknown as Record<string, any>, key: "far_resolution", min: 2, max: 200, step: 1, disabled: () => !lod.enabled, onChange: resolutionChanged("far"), quick: true },
-                    ],
-                },
-                {
-                    id: "legacy", title: "Legacy Center / Outer (Старые зоны)", advanced: true,
-                    info: MORPH_MESH_LEGACY_LAYOUT_INFO,
-                    reset: {
-                        target: surface as unknown as Record<string, any>,
-                        getDefaults: () => normalizeMorphMeshSurfaceConfig(null),
-                        onReset: () => this.applyFallbackSurfaceLayoutChange(),
-                        tooltip: "Reset legacy Center / Outer layout",
-                    },
-                    fields: [
-                        { id: "legacy_window", label: "Render Window (Окно)", model: surface as unknown as Record<string, any>, key: "ch_size", min: 1, max: 31, step: 2, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
-                        { id: "legacy_center", label: "Center Window (Центр)", model: surface as unknown as Record<string, any>, key: "ch_size_c", min: 1, max: 31, step: 2, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
-                        { id: "legacy_center_resolution", label: "Center Resolution (Центр)", model: surface as unknown as Record<string, any>, key: "centerResolution", min: 2, max: 300, step: 1, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
-                        { id: "legacy_outer_resolution", label: "Outer Resolution (Внешнее)", model: surface as unknown as Record<string, any>, key: "outerResolution", min: 2, max: 200, step: 1, disabled: () => lod.enabled, onChange: () => this.applyFallbackSurfaceLayoutChange() },
+                        { id: "near_resolution", label: "Near Resolution (Ближнее)", model: lod as unknown as Record<string, any>, key: "near_resolution", min: 2, max: 300, step: 1, onChange: resolutionChanged("near"), quick: true },
+                        { id: "mid_resolution", label: "Mid Resolution (Среднее)", model: lod as unknown as Record<string, any>, key: "mid_resolution", min: 2, max: 240, step: 1, onChange: resolutionChanged("mid"), quick: true },
+                        { id: "far_resolution", label: "Far Resolution (Дальнее)", model: lod as unknown as Record<string, any>, key: "far_resolution", min: 2, max: 200, step: 1, onChange: resolutionChanged("far"), quick: true },
                     ],
                 },
             ],
@@ -3102,7 +3022,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         const wind = this.config.environment.wind;
         // This is the preserved local Surface branch, not the canonical world
-        // owner. World Wind lives once at Visual World / World Wind.
+        // owner. World Wind lives once at Visual World / Layer / 0.2 Wind.
         const windFolder = this._environmentWindGuiFolder = environmentFolder.addFolder({
             title: "Surface Legacy Wind",
             expanded: false,

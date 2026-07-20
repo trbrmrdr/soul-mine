@@ -15,6 +15,7 @@ import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type { WorldWind } from "../WorldWind/WorldWind";
+import { WORLD_WIND_GUI } from "../WorldWind/WorldWindGuiMeta";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
@@ -27,7 +28,7 @@ export const CHUNK_GUI_COLORS = {
     grass: GRASS_GUI.accent,
     objects: "#b892ff",
     trees: "#79d78d",
-    wind: "#63c9ff",
+    wind: WORLD_WIND_GUI.accent,
     islands: ISLAND_FIELD_GUI.accent,
     field: "#ffad66",
 } as const;
@@ -42,9 +43,9 @@ export type ChunkGuiOwnerId =
     | "field";
 
 /**
- * Optional navigation-only action for an existing chunk owner header.
- * For example, World Map can register an action that selects its existing
- * document/tab without mounting or mirroring any owner config in Chunks.
+ * Дополнительная navigation-only команда уже существующего production owner-а.
+ * Она не монтирует config и не создаёт mirror-проекцию. Map Document сюда не
+ * входит: его страничные чанки принадлежат локальной панели Map.
  */
 export type ChunkGuiOwnerHeaderCapability = {
     ownerId: ChunkGuiOwnerId;
@@ -116,7 +117,9 @@ function linkObjectToChunkPage({
             target: layout,
             targetAncestors: [chunksRoot],
             beforeReveal: () => { page.selected = true; },
-            title: `Открыть в Chunks → ${objectTitle}`,
+            title: `↗ Chunks · ${objectTitle}`,
+            placement: "first",
+            compact: true,
         });
         navigationDisposers.push(() => chunkLink.dispose());
     } else {

@@ -51,6 +51,7 @@ import {
 } from './Components/WorldMap/WorldMapConfig';
 import {
 	addWorldMapGuiFolder,
+	placeWorldMapGuiFolder,
 } from './Components/WorldMap/WorldMapGui';
 import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
 import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
@@ -66,7 +67,11 @@ import {
 	type DebugGizmoOwnerProvider,
 } from '../../base/debug/DebugGizmoHost';
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
-import { addTweakpaneFolderLink, linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
+import {
+	addTweakpaneFolderLink,
+	linkTweakpaneFolders,
+	placeTweakpaneFoldersInOrder,
+} from '../../base/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
 import { SunFlyFeatureRegistry } from './Components/QuickControls/SunFlyFeatureRegistry';
 import { SunFlyQuickControls } from './Components/QuickControls/SunFlyQuickControls';
@@ -77,8 +82,6 @@ import {
 } from './Components/QuickControls/SunFlyQuickControlNavigation';
 import WorldWind, { type WorldWindResolvedState } from './Components/WorldWind/WorldWind';
 import GameHudRoot from '../../base/input/GameHudRoot';
-import { ColorEnergySystem } from './Components/ColorEnergy/ColorEnergySystem';
-import { WorldTransitionSystem } from './Components/WorldTransition/WorldTransitionSystem';
 import {
 	DevelopmentCameraController,
 	type DevelopmentCameraActor,
@@ -234,8 +237,6 @@ export default class SunFlyApp extends BaseApp {
 	grass: Grass | null;
 	worldVisualLab: WorldVisualLab | null;
 	worldWind: WorldWind | null;
-	colorEnergy: ColorEnergySystem | null = null;
-	worldTransition: WorldTransitionSystem | null = null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
 	debugGizmoHost: DebugGizmoHost | null = null;
 	/** Единый read-only каталог production world layers для Chunks/DebugMap/WorldMap. */
@@ -336,28 +337,8 @@ export default class SunFlyApp extends BaseApp {
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
-			if (this.worldField && this.grass && this.hero) {
-				this.colorEnergy = new ColorEnergySystem({
-					worldField: this.worldField,
-					grass: this.grass,
-					hero: this.hero,
-					worldWind: this.worldWind,
-					hud: this._gameHudRoot,
-				});
-				this.hero.setBoostResourceGate(this.colorEnergy.boostResourceGate);
-				this.mainGroup.add(this.colorEnergy);
-			}
-			if (this.worldField) {
-				this.worldTransition = new WorldTransitionSystem(this.worldField);
-				this.mainGroup.add(this.worldTransition);
-			}
 
 		} catch (ex) {
-				this.worldTransition?.dispose();
-				this.worldTransition = null;
-				this.hero?.setBoostResourceGate(null);
-				this.colorEnergy?.dispose();
-				this.colorEnergy = null;
 				this.hero?.dispose?.();
 				this._releaseHudTweakpaneObstacle?.();
 				this._releaseHudTweakpaneObstacle = null;
@@ -379,6 +360,7 @@ export default class SunFlyApp extends BaseApp {
 			this._registerWorldLayerProviders(this.grass?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.worldVisualLab?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.islandField?.worldLayerSnapshotProviders);
+			this._registerWorldLayerProviders(this.cloudField?.worldLayerSnapshotProviders);
 			this._worldMap = new WorldMapRuntime({
 				registry: this.worldLayerSnapshots,
 				morphSurface: this.morph_mesh?.mapProjectionProvider ?? null,
@@ -392,6 +374,7 @@ export default class SunFlyApp extends BaseApp {
 			// editor.enabled is the host gate, so existing SunFly starts unchanged.
 			this._worldMap.visible = false;
 			this.mainGroup.add(this._worldMap);
+			this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(true);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -494,12 +477,10 @@ export default class SunFlyApp extends BaseApp {
 				hero: this.hero,
 				heroSpirit: this.heroSpirit,
 				postEffects: this._postEffects,
-				colorEnergy: this.colorEnergy,
 				debugMapDock: this.debugMapDock,
 				fieldDebug: this.fieldDebug,
 				islandField: this.islandField,
 				morphMesh: this.morph_mesh,
-				worldTransition: this.worldTransition,
 				worldVisualLab: this.worldVisualLab,
 				worldWind: this.worldWind,
 				worldMap: this._worldMap,
@@ -1010,6 +991,7 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	private _restoreWorldMapProductionVisibility() {
+		this.morph_mesh?.setSchematicPresentationActive(false);
 		this._worldMapHiddenProduction.forEach((visible, object) => {
 			object.visible = visible;
 		});
@@ -1020,12 +1002,19 @@ export default class SunFlyApp extends BaseApp {
 		const map = this._worldMap;
 		if (!map) return false;
 		const editor = map.config.editor;
-		const showProjection = editor.enabled
+		const showEditorProjection = editor.enabled
 			&& editor.view !== "production"
 			&& map.config.enabled;
-		map.visible = showProjection;
-		const schematic = showProjection && editor.view === "schematic";
-		if (!schematic) return false;
+		const showMorphSchematic = map.hasExternalRepresentationRequest("morph_mesh");
+		map.visible = showEditorProjection || showMorphSchematic;
+		const schematic = showEditorProjection && editor.view === "schematic";
+		if (!schematic) {
+			if (showMorphSchematic && this.morph_mesh) {
+				this.morph_mesh.setSchematicPresentationActive(true);
+				return true;
+			}
+			return false;
+		}
 
 		[
 			this.morph_mesh,
@@ -1087,6 +1076,10 @@ export default class SunFlyApp extends BaseApp {
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
+		this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(
+			false,
+			"World Map host disposed",
+		);
 		this._worldMap?.dispose();
 		this._worldMap = null;
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
@@ -1094,11 +1087,6 @@ export default class SunFlyApp extends BaseApp {
 		this.worldLayerSnapshots.clear();
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
-		this.hero?.setBoostResourceGate(null);
-		this.colorEnergy?.dispose();
-		this.colorEnergy = null;
-		this.worldTransition?.dispose();
-		this.worldTransition = null;
 		this.hero?.dispose?.();
 			this._releaseHudTweakpaneObstacle?.();
 			this._releaseHudTweakpaneObstacle = null;
@@ -1143,13 +1131,6 @@ export default class SunFlyApp extends BaseApp {
 
 
 	override initGUI() {
-		this._initLabsGUI();
-		const gameplayFolder = this.options.gui.addFolder({
-			title: "Gameplay",
-			expanded: false,
-		});
-		this.colorEnergy?.initGUI(gameplayFolder);
-		this.worldTransition?.initGUI(gameplayFolder);
 		const spaceFieldFolder = this.options.gui.addFolder({
 			title: "Space Field",
 			expanded: false,
@@ -1190,32 +1171,26 @@ export default class SunFlyApp extends BaseApp {
 			title: "🌐 Visual World",
 			expanded: false,
 		});
-		if (this._worldMap) {
-			addWorldMapGuiFolder({
-				parentFolder: visualWorldFolder,
-				title: "Map",
-				expanded: false,
-				config: this._worldMap.config,
-				monitors: this._worldMap.monitors,
-				projection: "visual_world",
-				onChange: () => this._commitWorldMapConfig(),
-			});
-		}
 		const worldScaleFolder = visualWorldFolder.addFolder({
 			title: "World Scale",
 			expanded: false,
 		});
+		let worldMapGuiFolder: FolderApi | null = null;
+		if (this._worldMap) {
+			const worldMapGui = addWorldMapGuiFolder({
+				parentFolder: visualWorldFolder,
+				title: "🗺 Map",
+				expanded: false,
+				index: visualWorldFolder.children.indexOf(worldScaleFolder) + 1,
+				config: this._worldMap.config,
+				monitors: this._worldMap.monitors,
+				onChange: () => this._commitWorldMapConfig(),
+				layerOptions: this._worldMap.getLayerOwnerOptions(),
+			});
+			worldMapGuiFolder = worldMapGui.folder;
+		}
 		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
 		this.cloudField?.initGUI(visualWorldFolder, [visualWorldFolder])
-		this.worldWind?.initGUI(
-			visualWorldFolder,
-			[visualWorldFolder],
-			options.gui as unknown as FolderApi,
-			(id, registration) => registerSunFlyQuickControlTarget(
-				id as SunFlyQuickControlTargetId,
-				registration,
-			),
-		)
 		const skyBoxFolder = this.skyBox?.guiFolder ?? null;
 		const cloudFolder = this.cloudField?.guiFolder ?? null;
 		const cloudSkyFolder = this.cloudField?.skyGuiFolder ?? null;
@@ -1258,8 +1233,17 @@ export default class SunFlyApp extends BaseApp {
 		const morphEnvironmentWindFolder = this.morph_mesh?.environmentWindGuiFolder ?? null;
 		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
 		const surfaceObjectsFolder = this.morph_mesh?.surfaceObjectsGuiFolder ?? null;
+		const worldWindFolder = this.worldWind?.initGUI(
+			worldSurfaceFolder,
+			[visualWorldFolder, worldSurfaceFolder],
+			options.gui as unknown as FolderApi,
+			(id, registration) => registerSunFlyQuickControlTarget(
+				id as SunFlyQuickControlTargetId,
+				registration,
+			),
+		)
 		const islandFolder = this.islandField
-			? worldSurfaceFolder.addFolder({ title: "0.2 Island", expanded: false })
+			? worldSurfaceFolder.addFolder({ title: "0.3 Island", expanded: false })
 			: null;
 		this._islandGuiAncestors = islandFolder
 			? [visualWorldFolder, worldSurfaceFolder, islandFolder]
@@ -1304,7 +1288,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: grassWindFolder,
 				target: worldWindGrassFolder,
-				targetAncestors: [visualWorldFolder, worldWindGui.folder, worldWindGui.consumersFolder],
+				targetAncestors: [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder, worldWindGui.consumersFolder],
 				beforeReveal: () => { worldWindGui.pages.ground.selected = true; },
 				tooltip: "Open World Wind / Ground / Grass consumer",
 			});
@@ -1320,7 +1304,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: cloudFolder,
 				target: worldWindCloudFolder,
-				targetAncestors: [visualWorldFolder, worldWindGui.folder, worldWindGui.consumersFolder],
+				targetAncestors: [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder, worldWindGui.consumersFolder],
 				beforeReveal: () => { worldWindGui.pages.sky.selected = true; },
 				tooltip: "Open World Wind / Sky / Cloud consumer",
 			});
@@ -1337,7 +1321,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: spiritFolder,
 				target: worldWindSpiritFolder,
-				targetAncestors: [visualWorldFolder, worldWindGui.folder, worldWindGui.consumersFolder],
+				targetAncestors: [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder, worldWindGui.consumersFolder],
 				beforeReveal: () => { worldWindGui.pages.character.selected = true; },
 				tooltip: "Open World Wind / Character / Spirit consumer",
 			});
@@ -1352,7 +1336,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: morphEnvironmentWindFolder,
 				target: worldWindSurfaceFolder,
-				targetAncestors: [visualWorldFolder, worldWindGui.folder, worldWindGui.consumersFolder],
+				targetAncestors: [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder, worldWindGui.consumersFolder],
 				beforeReveal: () => { worldWindGui.pages.ground.selected = true; },
 				tooltip: "Open World Wind / Ground / Surface consumer",
 			});
@@ -1406,7 +1390,7 @@ export default class SunFlyApp extends BaseApp {
 			islandAncestors: [visualWorldFolder, worldSurfaceFolder],
 			windParticlesFolder: worldWindGui?.particlesFolder ?? null,
 			windParticlesAncestors: worldWindGui
-				? [visualWorldFolder, worldWindGui.folder]
+				? [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder]
 				: [],
 			fieldDebug: this.fieldDebug,
 			fieldFolder: spaceFieldFolder,
@@ -1428,6 +1412,23 @@ export default class SunFlyApp extends BaseApp {
 				this._postEffects.initGUI();
 			}
 		this._registerQuickControlTargets();
+		placeTweakpaneFoldersInOrder(
+			worldSurfaceFolder,
+			[morphFolder, worldWindFolder, islandFolder],
+		);
+		if (worldMapGuiFolder) {
+			placeWorldMapGuiFolder({
+				parentFolder: visualWorldFolder,
+				folder: worldMapGuiFolder,
+				afterFolder: worldScaleFolder,
+				followingFolders: [
+					skyBoxFolder,
+					cloudFolder,
+					worldSurfaceFolder,
+					surfaceContentFolder,
+				],
+			});
+		}
 		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
 		// 	this.options.saveBase();
 		// })
@@ -1510,20 +1511,6 @@ export default class SunFlyApp extends BaseApp {
 		registerEffect("streak", [SUNFLY_QUICK_CONTROL_TARGETS.effectStreak, SUNFLY_QUICK_CONTROL_TARGETS.effectStreakIntensity]);
 		registerEffect("recolor", [SUNFLY_QUICK_CONTROL_TARGETS.effectRecolor, SUNFLY_QUICK_CONTROL_TARGETS.effectRecolorOpacity]);
 		registerEffect("glitch", [SUNFLY_QUICK_CONTROL_TARGETS.effectGlitch]);
-	}
-
-	private _initLabsGUI() {
-		const folder = this.options.gui.addFolder({
-			title: "Labs",
-			expanded: false,
-		});
-		const openLab = (path: string) => {
-			window.location.href = path;
-		};
-
-		folder.addButton({ title: "SkyBox" }).on("click", () => openLab("/skybox-lab.html"));
-		folder.addButton({ title: "Intro" }).on("click", () => openLab("/intro-lab.html"));
-		folder.addButton({ title: "Cloud Field Sky" }).on("click", () => openLab("/labs/sky-layers/"));
 	}
 
 	selectedObject: Object3D | null;
@@ -2061,7 +2048,6 @@ export default class SunFlyApp extends BaseApp {
 		// Трава получает ту же фактическую камеру, которой рисуется кадр. Это
 		// важно для hero/debug/XR режимов и не зависит от позиции героя. Если
 		// открыт player preview, culling считается по нему, а не по orbit-observer.
-		this.colorEnergy?.prepareGrassFrame();
 		this.grass?.update(
 			this.webGLRenderer,
 			frameDelta,
@@ -2072,17 +2058,22 @@ export default class SunFlyApp extends BaseApp {
 			this.worldWind,
 			this.islandField,
 		);
-		this.colorEnergy?.update(frameDelta, frameElapsed);
-		if (this.hero) this.worldTransition?.update(frameDelta, this.hero.posHero);
-
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.hero);
 
 		// Map reads the already completed production snapshots. It never updates
 		// Morph/Grass/Trees/Hero itself and remains hidden outside Editor mode.
-		const mapProjectionActive = this._worldMap?.config.editor.enabled === true
+		const morphRepresentation = this.morph_mesh
+			?.getMorphMeshChunkRepresentationSnapshot() ?? null;
+		const morphSchematicRequested = morphRepresentation?.effectiveMode === "map_schematic"
+			&& morphRepresentation.effectiveAvailable === true;
+		this._worldMap?.setExternalRepresentationRequest(
+			morphSchematicRequested ? "morph_mesh" : null,
+		);
+		const mapProjectionActive = (this._worldMap?.config.editor.enabled === true
 			&& this._worldMap.config.editor.view !== "production"
-			&& this._worldMap.config.enabled;
+			&& this._worldMap.config.enabled)
+			|| this._worldMap?.hasExternalRepresentationRequest() === true;
 		if (mapProjectionActive) this._worldMap?.update(elapsed);
 		const schematicMapView = this._syncWorldMapPresentation();
 

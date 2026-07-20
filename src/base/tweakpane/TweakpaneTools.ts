@@ -47,6 +47,38 @@ export function unregisterTweakpanePane(pane: Pane | null | undefined) {
     }
 }
 
+/**
+ * Закрепляет порядок уже созданных соседних Folder через публичный rack API.
+ * Полезно для composition GUI, где владельцы достраивают свои Folder независимо,
+ * а итоговый порядок должен определять host после завершения всей сборки.
+ */
+export function placeTweakpaneFoldersInOrder(
+    parent: FolderApi,
+    folders: readonly (FolderApi | null | undefined)[],
+    startIndex = 0,
+) {
+    const ordered = folders.filter(
+        (folder, index, items): folder is FolderApi => (
+            !!folder
+            && items.indexOf(folder) === index
+            && parent.children.indexOf(folder) >= 0
+        ),
+    );
+    if (ordered.length === 0) return false;
+
+    for (const folder of ordered) parent.remove(folder);
+    const insertionStart = Math.max(0, Math.min(startIndex, parent.children.length));
+    let index = insertionStart;
+    for (const folder of ordered) {
+        parent.add(folder, index);
+        index += 1;
+    }
+
+    return ordered.every((folder, offset) => (
+        parent.children.indexOf(folder) === insertionStart + offset
+    ));
+}
+
 export type Curve4Like = Curve4;
 
 export type CustomBezierControl = {
@@ -110,6 +142,7 @@ const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
 const INLINE_DRAWER_PARENT_CLASS = "tp-inline-drawer-parent";
 const INLINE_DRAWER_TOGGLE_CLASS = "tp-inline-drawer-toggle";
 const INLINE_DRAWER_TOGGLE_ACTIVE_CLASS = "tp-inline-drawer-toggle-active";
+const INLINE_DRAWER_PANEL_CLASS = "tp-inline-drawer-panel";
 const INLINE_SERVICE_FOLDER_CLASS = "tp-inline-service-folder";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
@@ -122,6 +155,7 @@ const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
 const FOLDER_HEADER_ACTION_CLASS = "tp-folder-header-action";
 const FOLDER_LINK_CLASS = "tp-folder-link";
+const FOLDER_NAVIGATION_COMPACT_CLASS = "tp-folder-navigation-compact";
 const FOLDER_CAPABILITY_ACTION_CLASS = "tp-folder-capability-action";
 const LINKED_NUMBER_CLASS = "tp-linked-number";
 const LINKED_NUMBER_ACTIVE_CLASS = "tp-linked-number-active";
@@ -253,6 +287,10 @@ function ensureDescModuleStyle() {
     flex: 1 1 auto !important;
 }
 .tp-desc-parent-inline {
+    position: relative;
+}
+.tp-enable-parent-inline,
+.tp-inline-drawer-parent {
     position: relative;
 }
 .tp-desc-parent-inline > .tp-fldv_b > .tp-fldv_t {
@@ -439,6 +477,11 @@ function ensureDescModuleStyle() {
     color: var(--tp-folder-accent, #30e3ff);
     box-shadow: inset 0 -2px 0 currentColor;
     opacity: 1;
+}
+.tp-inline-drawer-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.38;
+    box-shadow: none;
 }
 .tp-enable-inline-toggle-active {
     background: color-mix(in srgb, #2dd4a7 18%, transparent);
@@ -656,6 +699,28 @@ function ensureDescModuleStyle() {
 .tp-inline-service-folder > .tp-fldv_c {
     padding-left: 0 !important;
 }
+.tp-inline-drawer-panel.tp-fldv-expanded > .tp-fldv_c {
+    box-sizing: border-box;
+    margin-bottom: var(--cnt-v-p, 4px);
+    padding-bottom: calc(var(--cnt-v-p, 4px) + 5px) !important;
+    border-bottom: 1px solid color-mix(
+        in srgb,
+        var(--tp-folder-accent, var(--tp-label-foreground-color, #8fb8d8)) 44%,
+        transparent
+    );
+}
+.tp-folder-navigation-compact.tp-lblv {
+    min-height: 18px;
+    padding-top: 1px;
+    padding-bottom: 1px;
+}
+.tp-folder-navigation-compact .tp-btnv_b {
+    min-height: 18px;
+    height: 18px;
+    padding: 0 6px;
+    font-size: 10px;
+    opacity: 0.82;
+}
 .tp-linked-folder {
     --tp-folder-accent: #8fb8d8;
 }
@@ -844,6 +909,19 @@ function placeInlineServiceFolder({
         return !(child instanceof HTMLElement && child.classList.contains(INLINE_SERVICE_FOLDER_CLASS));
     }) ?? null;
     serviceElements.forEach((element) => contentEl.insertBefore(element, firstRegularElement));
+    return true;
+}
+
+function placeFolderControlFirst(folder: FolderApi, controlEl: HTMLElement) {
+    const folderRootEl = getFolderRootElement(folder);
+    const contentEl = folderRootEl ? getDirectFolderContent(folderRootEl) : null;
+    if (!contentEl || controlEl.parentElement !== contentEl) return false;
+
+    const firstRegularControl = Array.from(contentEl.children).find((child) => {
+        return child !== controlEl
+            && !(child instanceof HTMLElement && child.classList.contains(INLINE_SERVICE_FOLDER_CLASS));
+    }) ?? null;
+    if (firstRegularControl) contentEl.insertBefore(controlEl, firstRegularControl);
     return true;
 }
 
@@ -1716,6 +1794,7 @@ export type TweakpaneInlineFolderDrawerControl = {
     readonly element: HTMLButtonElement;
     readonly panel: FolderApi;
     setExpanded(expanded: boolean): void;
+    setAvailability(available: boolean, reason?: string): void;
     sync(): void;
     dispose(): void;
 };
@@ -1723,7 +1802,8 @@ export type TweakpaneInlineFolderDrawerControl = {
 /**
  * Монтирует capability владельца как скрытую верхнюю Folder-панель. Кнопка
  * остаётся слева сразу после Enable и только раскрывает локальную панель;
- * навигационную ссылку внутрь неё при необходимости добавляет сам builder.
+ * навигационную ссылку внутрь неё при необходимости добавляет сам builder. Временная
+ * недоступность capability задаётся через setAvailability(), не скрытием кнопки.
  */
 export function addTweakpaneInlineFolderDrawer({
     folder,
@@ -1733,6 +1813,8 @@ export function addTweakpaneInlineFolderDrawer({
     label = "▦",
     tooltip = "Показать настройки чанков",
     expanded = false,
+    available = true,
+    unavailableReason = "Chunk runtime недоступен",
     serviceOrder = INLINE_CHUNK_SERVICE_ORDER,
 }: {
     folder: FolderApi;
@@ -1742,6 +1824,8 @@ export function addTweakpaneInlineFolderDrawer({
     label?: string;
     tooltip?: string;
     expanded?: boolean;
+    available?: boolean;
+    unavailableReason?: string;
     serviceOrder?: number;
 }): TweakpaneInlineFolderDrawerControl | null {
     ensureDescModuleStyle();
@@ -1767,6 +1851,7 @@ export function addTweakpaneInlineFolderDrawer({
 
     panel.title = panelTitle;
     panel.expanded = expanded;
+    panelRootEl.classList.add(INLINE_DRAWER_PANEL_CLASS);
     panelRootEl.id = panelRootEl.id || `tp-inline-drawer-${++inlineDrawerId}`;
     placeInlineServiceFolder({ owner: folder, service: panel, order: serviceOrder });
     buildPanel?.(panel);
@@ -1781,14 +1866,22 @@ export function addTweakpaneInlineFolderDrawer({
     toggleEl.type = "button";
     toggleEl.className = INLINE_DRAWER_TOGGLE_CLASS;
     toggleEl.textContent = label;
-    toggleEl.title = tooltip;
-    toggleEl.setAttribute("aria-label", tooltip);
     toggleEl.setAttribute("aria-controls", panelRootEl.id);
 
     let disposed = false;
+    let capabilityAvailable = available === true;
+    let capabilityUnavailableReason = unavailableReason.trim() || "Chunk runtime недоступен";
     const sync = () => {
         if (disposed) return;
+        if (!capabilityAvailable && panel.expanded === true) panel.expanded = false;
         const isExpanded = panel.expanded === true;
+        const resolvedTooltip = capabilityAvailable
+            ? tooltip
+            : `${tooltip} · ${capabilityUnavailableReason}`;
+        toggleEl.disabled = !capabilityAvailable;
+        toggleEl.title = resolvedTooltip;
+        toggleEl.setAttribute("aria-label", resolvedTooltip);
+        toggleEl.setAttribute("aria-disabled", capabilityAvailable ? "false" : "true");
         toggleEl.classList.toggle(INLINE_DRAWER_TOGGLE_ACTIVE_CLASS, isExpanded);
         toggleEl.setAttribute("aria-pressed", isExpanded ? "true" : "false");
         placeInlineServiceFolder({ owner: folder, service: panel, order: serviceOrder });
@@ -1796,6 +1889,7 @@ export function addTweakpaneInlineFolderDrawer({
     };
     const setExpanded = (nextExpanded: boolean) => {
         if (disposed) return;
+        if (nextExpanded && !capabilityAvailable) return;
         if (nextExpanded && folder.expanded !== true) folder.expanded = true;
         panel.expanded = nextExpanded;
         sync();
@@ -1823,6 +1917,12 @@ export function addTweakpaneInlineFolderDrawer({
         element: toggleEl,
         panel,
         setExpanded,
+        setAvailability(nextAvailable, reason = capabilityUnavailableReason) {
+            if (disposed) return;
+            capabilityAvailable = nextAvailable === true;
+            capabilityUnavailableReason = reason.trim() || "Chunk runtime недоступен";
+            sync();
+        },
         sync,
         dispose() {
             if (disposed) return;
@@ -1832,6 +1932,7 @@ export function addTweakpaneInlineFolderDrawer({
             if (ownsPanel) {
                 panel.dispose();
             } else {
+                panelRootEl.classList.remove(INLINE_DRAWER_PANEL_CLASS);
                 panelRootEl.classList.remove(INLINE_SERVICE_FOLDER_CLASS);
                 delete panelRootEl.dataset.tpInlineServiceOrder;
             }
@@ -1891,14 +1992,25 @@ export function addTweakpaneFolderNavigationButton({
     targetAncestors = [],
     beforeReveal,
     title = "Открыть связанные настройки ↗",
+    placement = "default",
+    compact = false,
 }: {
     folder: FolderApi;
     target: FolderApi;
     targetAncestors?: FolderApi[];
     beforeReveal?: () => void;
     title?: string;
+    placement?: "default" | "first";
+    compact?: boolean;
 }) {
     const button = folder.addButton({ title });
+    if (compact && button.element instanceof HTMLElement) {
+        button.element.classList.add(FOLDER_NAVIGATION_COMPACT_CLASS);
+    }
+    if (placement === "first") {
+        const buttonEl = button.element;
+        if (buttonEl instanceof HTMLElement) placeFolderControlFirst(folder, buttonEl);
+    }
     button.on("click", () => {
         beforeReveal?.();
         revealTweakpaneFolder(target, targetAncestors);

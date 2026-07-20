@@ -1,16 +1,18 @@
 # MorphMesh Environment
 
-`Visual World / World Surface / MorphMesh / Surface Generation & Materials` — opt-in слой окружения поверх существующего
+`Visual World / Layer / 0.1 MorphMesh / Surface Generation & Materials` — opt-in слой окружения поверх существующего
 `WorldField`. Корневой `enable` и все тяжёлые подсистемы выключены по умолчанию,
 поэтому старые пресеты продолжают использовать прежнюю формулу высоты, материал,
 ветер травы, небо и renderer shadow state.
 
 GUI намеренно разделён по ответственности, не по месту хранения config:
 
-- генерация MorphMesh, terrain height, material, texture scale и alpha остаются в `World Surface / MorphMesh`;
-- камни, кусты и ground cover находятся в `Surface Content / Surface Objects`;
+- генерация MorphMesh, terrain height, material, texture scale и alpha остаются в `Visual World / Layer / 0.1 MorphMesh`;
+- камни, кусты и ground cover находятся в `Visual World / Content / Object`;
 - общий физический scale, wind и sun находятся на уровне `Visual World`;
-- spatial окна MorphMesh и Surface Objects являются каноническими только в `Chunks / Morph` и `Chunks / Objects`;
+- spatial окна MorphMesh и Surface Objects строятся одним owner-builder-ом:
+  локально в верхнем drawer `▦` объекта и центрально в `Chunks / Morph`
+  либо `Chunks / Objects`; обе проекции меняют один config;
 - runtime config по-прежнему принадлежит `MorphMesh`; перенос Folder не создаёт межкомпонентных копий состояния.
 
 ## Контракт
@@ -85,7 +87,8 @@ GUI намеренно разделён по ответственности, н�
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
 - `wind.enabled` сохранён как локальный legacy-ветер Surface Objects и Grass.
   Cloud больше не синхронизируется из этой группы: его Local-ветер живёт в CloudField,
-  а Off / Local / World / Blend для всех веток настраиваются в `Visual World / World Wind`.
+  а Off / Local / World / Blend для всех веток настраиваются в
+  `Visual World / Layer / 0.2 Wind`.
 - MorphMesh создаёт один `DirectionalLight`, следующий за игровой камерой, но не
   владеет положением и цветом солнца. Направление, дневной коэффициент, цвет и
   интенсивность приходят из канонического CloudField SkyTime runtime; legacy
@@ -154,28 +157,41 @@ MorphMesh в `Sun-FlayApp` не регистрируется.
 Дополнительно `mapProjectionProvider` публикует дешёвую проекцию той же
 production-поверхности. Он не загружает PBR и не создаёт texture или geometry:
 World Map получает bounds, канонический `meters_per_unit` и по собственному
-low-resolution budget семплирует текущие WorldField height и Ground Height Mask.
+low-resolution budget семплирует authored/static WorldField height и Ground Height
+Mask без runtime time phase и `WORLD_SCROLL`.
 Второго scale/config/update loop у карты нет.
 
 ## Доказательства представлений чанков
 
-`chunkRepresentationProvider` публикует отдельный read-only snapshot способов
-отображения MorphMesh. Он не входит в save и не создаёт режим принудительного LOD:
+`chunkRepresentationProvider` публикует read-only evidence фактических
+возможностей MorphMesh. Это не read-only control: сохраняемый
+`config.representation.mode` является одним реальным owner-side selector-ом
+`auto / near / mid / far / map_schematic`:
 
-- максимум production-поверхности — три ступени (`LOD 0…2`) только в реальном
-  `Near / Mid / Far`; fallback `Center / Outer` использует две ступени;
+- production-поверхность использует одну каноническую трёхзонную раскладку
+  `Near / Mid / Far` (`LOD 0…2`);
 - упрощённый вид не является второй моделью: те же sector identities и тот же
   material path получают меньше сегментов в Mid/Far;
 - `flat / wireframe / hidden` является display production mesh и не меняет число
-  LOD-ступеней;
+  LOD-ступеней. `Mesh Display` остаётся только в канонических
+  визуальных настройках MorphMesh и не дублируется в Chunk drawer;
+- `auto` сохраняет штатные production-зоны. `near / mid / far`
+  реально меняет resolution всех sector carrier meshes, но не сдвигает границы
+  Near/Mid/Far и не переопределяет planned D-сетку;
 - schematic-вид карты — существующий `MorphMeshMapProjectionAdapter`, который
-  семплирует height/density без PBR, GLTF и production mesh;
+  семплирует height/density без PBR, GLTF и production mesh. `map_schematic`
+  включает transient host-представление только MorphMesh: Map Editor, camera,
+  input и simulation config не меняются. Это отдельная schematic-стадия,
+  а не LOD 3/4 и не новая production-зона;
 - planned `D`-сетка объясняет границы layout и не считается ни production mesh,
   ни schematic-моделью карты.
 
-Локальная и центральная Chunk-проекции читают один descriptor/snapshot. Если
-будущий общий preview-selector не умеет безопасно форсировать конкретную стадию,
-она остаётся read-only с явной причиной; скрытый второй runtime запрещён.
+Локальная и центральная Chunk-проекции читают один descriptor/snapshot и меняют
+один `representation.mode`. Snapshot отдельно хранит requested/effective и точную
+причину недоступности source/host; скрытый второй runtime запрещён.
+Старый `Center / Outer` topology удалён вместе с GUI, rebuild-веткой, Debug Map
+и low-memory bridge. Старые сохранения не являются отдельным runtime-режимом:
+нормализация всегда выдаёт канонический N/M/F schema.
 
 ## Источник
 
