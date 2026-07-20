@@ -1,11 +1,14 @@
 import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { GRASS_DENSITY_QUALITY_OPTIONS } from "./GrassDensityMap";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 
+// Цвета тиров — только общие токены (Единообразие owner-групп); локальные
+// HEX-дубли запрещены.
 export const GRASS_CAMERA_TILES_DEBUG_COLORS = {
-    near: "#35d05b",
-    mid: "#ffd43b",
-    far: "#ff4d4f",
+    near: CHUNK_TIER_COLORS.near,
+    mid: CHUNK_TIER_COLORS.mid,
+    far: CHUNK_TIER_COLORS.far,
 } as const;
 
 export const GRASS_PULSE_SPREAD_DEBUG_COLORS = {
@@ -604,8 +607,17 @@ export const GRASS_CHUNK_STREAM_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_CHUNK_LOD_TRANSITION_INFO: ConfigDescriptionItem[] = [
-    { name: "Blend, ch", desc: "Пространственная ширина перехода Near↔Mid и Mid↔Far. Stable roots не пересеиваются; меняется только coverage дополнительных roots." },
-    { name: "curve4", desc: "Форма пространственного LOD-перехода. Она не является вторым покадровым fade." },
+    {
+        name: "Blend, ch",
+        label: "Внутренние границы",
+        desc: "Пространственная ширина перехода ТОЛЬКО внутренних границ Near↔Mid и Mid↔Far. Внешний край окна этой настройкой не управляется — для него отдельный Outer Edge Fade. Stable roots не пересеиваются; меняется только coverage дополнительных roots.",
+    },
+    {
+        name: "Outer Edge Fade, ch",
+        label: "Растворение внешнего края",
+        desc: "Ширина полосы (в чанках), на которой плотность Far-зоны спадает до нуля к внешней границе окна — вместо резкой «стены» травы, видимой сверху. Использует ту же curve и тот же alpha-coverage механизм, что внутренние переходы; 0 возвращает резкий край.",
+    },
+    { name: "curve4", desc: "Форма пространственного LOD-перехода; применяется и к внутренним границам, и к растворению внешнего края. Она не является вторым покадровым fade." },
 ];
 
 export const GRASS_CHUNK_LEGACY_INFO: ConfigDescriptionItem[] = [

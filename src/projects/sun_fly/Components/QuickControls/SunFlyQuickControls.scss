@@ -20,13 +20,6 @@
   pointer-events: none;
 }
 
-body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
-  content: "";
-  display: block;
-  height: 64px;
-  pointer-events: none;
-}
-
 .sunfly-quick-controls button,
 .sunfly-quick-controls input {
   font: inherit;
@@ -52,8 +45,8 @@ body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
 
 .sunfly-quick-controls__item {
   display: grid;
-  grid-template-columns: minmax(31px, auto) 20px;
-  height: 30px;
+  grid-template-columns: 38px 20px;
+  height: 34px;
   border-right: 1px solid rgba(226, 232, 240, 0.1);
 }
 
@@ -67,9 +60,31 @@ body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
 }
 
 .sunfly-quick-controls__main {
-  min-width: 34px;
-  padding: 0 5px 0 7px;
-  font-size: 10px;
+  display: flex;
+  min-width: 38px;
+  padding: 2px 4px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1;
+}
+
+.sunfly-quick-controls__main-icon {
+  display: block;
+  min-height: 15px;
+  font-size: 14px;
+  line-height: 15px;
+}
+
+.sunfly-quick-controls__main-code {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 7px;
+  line-height: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sunfly-quick-controls__power {

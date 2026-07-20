@@ -62,6 +62,8 @@ uniform float uLodExperimental;
 // Вертикальный вес детализации (1 на земле → 0 к far-границе подлёта).
 // Применяется только к наземной tile-раскладке; острова живут своей политикой.
 uniform float uVerticalDetail;
+// Пространственное растворение внешнего края окна, world units (0 = резкий край).
+uniform float uOuterEdgeFade;
 uniform float uOrganicRootsEnabled;
 uniform float uGrassGroundMaskEnabled;
 uniform float uGroundHeightMaskEnabled;
@@ -171,10 +173,22 @@ float getLodRootVisibility(float band, float rootRadius) {
     if (uLodExperimental < 0.5 && uOrganicRootsEnabled < 0.5) {
         return 1.0;
     }
+    // Внешний край окна растворяется тем же alpha coverage и той же curve, что
+    // внутренние N/M/F переходы: последняя полоса uOuterEdgeFade доводит
+    // плотность до нуля к границе окна. blend, ch на край не влияет — это
+    // отдельная настройка Outer Edge Fade.
+    float edgeK = 1.0;
+    if (uOuterEdgeFade > 0.0001) {
+        float windowHalf = uGrassWindowSize * 0.5;
+        edgeK = 1.0 - getLodTransitionK(
+            rootRadius - (windowHalf - uOuterEdgeFade),
+            uOuterEdgeFade
+        );
+    }
     if (blendWidth <= 0.0001) {
         float hardSourceCount = max(0.0, uGrassSourcePerChunk);
         return hardSourceCount > 0.0001
-            ? clamp(ownCount / hardSourceCount, 0.0, 1.0)
+            ? clamp(ownCount * edgeK / hardSourceCount, 0.0, 1.0)
             : 0.0;
     }
 
@@ -202,7 +216,7 @@ float getLodRootVisibility(float band, float rootRadius) {
 
     // Подлёт прореживает только добавочные roots поверх стабильного префикса:
     // identity не меняется, coverage растворяется как на N/M/F границах.
-    targetCount *= clamp(uVerticalDetail, 0.0, 1.0);
+    targetCount *= clamp(uVerticalDetail, 0.0, 1.0) * edgeK;
     float sourceCount = max(0.0, uGrassSourcePerChunk);
     return sourceCount > 0.0001
         ? clamp(targetCount / sourceCount, 0.0, 1.0)

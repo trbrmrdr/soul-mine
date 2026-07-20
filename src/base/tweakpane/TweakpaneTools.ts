@@ -1820,6 +1820,69 @@ export function addTweakpaneFolderCapabilityAction({
     });
 }
 
+const TEXT_ROW_CLASS = "sunfly-tp-text-row";
+let textRowStyleInjected = false;
+function ensureTextRowStyle() {
+    if (textRowStyleInjected || typeof document === "undefined") return;
+    textRowStyleInjected = true;
+    const style = document.createElement("style");
+    style.id = "sunfly-tp-text-row-style";
+    style.textContent = `
+.${TEXT_ROW_CLASS}{display:block;padding:2px 6px 4px;margin:1px 0;}
+.${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-label{font-size:10px;opacity:.62;line-height:1.2;}
+.${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-value{font-size:11px;line-height:1.35;white-space:normal;word-break:break-word;}
+`;
+    document.head.appendChild(style);
+}
+
+export type TweakpaneTextRowControl = {
+    readonly element: HTMLDivElement;
+    refresh(): void;
+    dispose(): void;
+};
+
+/**
+ * Полноширинная read-only текстовая строка внутри Folder: подпись мелко сверху,
+ * значение занимает всю ширину и переносится. Для стадий Representation и других
+ * длинных статусов, которые не читаются в узкой правой monitor-колонке.
+ */
+export function addTweakpaneTextRow({
+    folder,
+    label,
+    getValue,
+    color,
+}: {
+    folder: FolderApi;
+    label: string;
+    getValue: () => string;
+    color?: string;
+}): TweakpaneTextRowControl | null {
+    if (typeof document === "undefined") return null;
+    ensureTextRowStyle();
+    const rootEl = getFolderRootElement(folder);
+    const contentEl = rootEl ? getDirectFolderContent(rootEl) : null;
+    if (!contentEl) return null;
+    const element = document.createElement("div");
+    element.className = TEXT_ROW_CLASS;
+    const labelEl = document.createElement("div");
+    labelEl.className = `${TEXT_ROW_CLASS}-label`;
+    labelEl.textContent = label;
+    if (color) labelEl.style.color = color;
+    const valueEl = document.createElement("div");
+    valueEl.className = `${TEXT_ROW_CLASS}-value`;
+    element.append(labelEl, valueEl);
+    contentEl.appendChild(element);
+    const refresh = () => {
+        valueEl.textContent = getValue();
+    };
+    refresh();
+    return {
+        element,
+        refresh,
+        dispose: () => element.remove(),
+    };
+}
+
 export type TweakpaneInlineFolderDrawerControl = {
     readonly element: HTMLButtonElement;
     readonly panel: FolderApi;
@@ -2017,6 +2080,28 @@ export function addTweakpaneFolderLink({
  * Обычная навигационная строка внутри раскрытого service drawer. В отличие от
  * header-link она остаётся частью содержимого и не подменяет capability-toggle.
  */
+export function addTweakpaneCompactNavigationButton({
+    folder,
+    title,
+    onActivate,
+    placement = "default",
+}: {
+    folder: FolderApi;
+    title: string;
+    onActivate: () => void;
+    placement?: "default" | "first";
+}) {
+    const button = folder.addButton({ title });
+    if (button.element instanceof HTMLElement) {
+        button.element.classList.add(FOLDER_NAVIGATION_COMPACT_CLASS);
+    }
+    if (placement === "first" && button.element instanceof HTMLElement) {
+        placeFolderControlFirst(folder, button.element);
+    }
+    button.on("click", onActivate);
+    return button;
+}
+
 export function addTweakpaneFolderNavigationButton({
     folder,
     target,
@@ -2034,10 +2119,18 @@ export function addTweakpaneFolderNavigationButton({
     placement?: "default" | "first";
     compact?: boolean;
 }) {
-    const button = folder.addButton({ title });
-    if (compact && button.element instanceof HTMLElement) {
-        button.element.classList.add(FOLDER_NAVIGATION_COMPACT_CLASS);
+    if (compact) {
+        return addTweakpaneCompactNavigationButton({
+            folder,
+            title,
+            placement,
+            onActivate: () => {
+                beforeReveal?.();
+                revealTweakpaneFolder(target, targetAncestors);
+            },
+        });
     }
+    const button = folder.addButton({ title });
     if (placement === "first") {
         const buttonEl = button.element;
         if (buttonEl instanceof HTMLElement) placeFolderControlFirst(folder, buttonEl);

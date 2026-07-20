@@ -2484,7 +2484,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         tooltip: "Reset MorphMesh visibility",
                     },
                     fields: [
-                        { id: "frustum", label: "Camera Frustum (Камера)", model: lod as unknown as Record<string, any>, key: "frustum_visibility", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },
                 {
@@ -2545,9 +2544,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     },
                     fields: [
                         { id: "vertical_enabled", label: "Enabled", model: lod.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange(), quick: true },
-                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        // Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
+                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
                         { id: "vertical_hysteresis", label: "hysteresis, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },

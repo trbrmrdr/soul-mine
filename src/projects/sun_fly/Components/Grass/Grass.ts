@@ -565,6 +565,13 @@ export default class Grass extends Group {
 	private _verticalLodTier: SurfaceVerticalLod = "near";
 	private _verticalDetail = 1;
 	private readonly _verticalCameraPosition = new Vector3();
+	/** Переиспользуемые рамки Y-границ для planned trace (без аллокаций). */
+	private readonly _verticalTraceLevels = [
+		{ id: "near_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near, alpha: 0.85 },
+		{ id: "fit_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid, alpha: 0.6 },
+		{ id: "far_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far, alpha: 0.35 },
+	];
+	private readonly _emptyVerticalTraceLevels: typeof this._verticalTraceLevels = [];
 	private _windStateInitialized = false;
 	private _smoothedWindDirectionRad = Math.PI * 0.25;
 	private _smoothedWindSpeed = 0;
@@ -905,13 +912,14 @@ export default class Grass extends Group {
 			onReset: () => this.applyChunkGuiConfig(),
 			tooltip: "Reset Grass density map",
 		});
+		// Подписи одинаковых полей как у Trees/Morph (Единообразие owner-групп).
 		const densityBindings = [
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "enabled", { label: "enabled" }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "samples_per_chunk", { label: "quality", options: GRASS_DENSITY_QUALITY_OPTIONS }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "scale_ch", { label: "scale, ch", min: 0.25, max: 32, step: 0.05 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "scale_ch", { label: "patch size, chunks", min: 0.25, max: 32, step: 0.05 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "coverage", { label: "coverage", min: 0, max: 1, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "softness", { label: "softness", min: 0.01, max: 0.5, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "seed", { label: "seed", min: 0, max: 9999, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "softness", { label: "edge softness", min: 0.01, max: 0.5, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "seed", { label: "Density Seed", min: 0, max: 9999, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 		];
 		addConfigEnableToggle({
 			folder: densityFolder,
@@ -1172,9 +1180,10 @@ export default class Grass extends Group {
 					},
 					fields: [
 						{ id: "vertical_enabled", label: "Enabled", model: tiles.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: material, quick: true },
-						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 0.25, onChange: material },
-						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 0.25, onChange: material },
-						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 0.25, onChange: material },
+						// Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
+						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: material },
+						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: material },
+						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: material },
 						{ id: "vertical_hysteresis", label: "hysteresis, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: material },
 					],
 				},
@@ -1204,6 +1213,7 @@ export default class Grass extends Group {
 							const defaults = createGrassConfigDefaults().tree.camera_tiles;
 							return {
 								transition_blend_ch: defaults.transition_blend_ch,
+								edge_fade_ch: defaults.edge_fade_ch,
 								lod_transition: { ...defaults.lod_transition },
 							};
 						},
@@ -1212,6 +1222,7 @@ export default class Grass extends Group {
 					},
 					fields: [
 						{ id: "transition_blend", label: "Blend, ch", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
+						{ id: "edge_fade", label: "Outer Edge Fade, ch", model: tiles as unknown as Record<string, any>, key: "edge_fade_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
 					], curves: [
 						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
 					],
@@ -2453,6 +2464,7 @@ export default class Grass extends Group {
 				uLodTransitionCurveMap: { value: this._lodTransitionCurveTexture },
 				uLodExperimental: { value: 0 },
 					uVerticalDetail: { value: 1 },
+					uOuterEdgeFade: { value: 0 },
 				uOrganicRootsEnabled: { value: 0 },
 				uGrassGroundMaskEnabled: { value: 0 },
 				uGroundHeightMaskEnabled: { value: 0 },
@@ -2852,6 +2864,15 @@ export default class Grass extends Group {
 		const traceCenterZ = this.config.tree.camera_tiles.organic_roots_enabled
 			? Math.round(this._meshFieldCenter.y / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.y
 			: 0;
+		// Y-границы вертикали рисуются рамками тех же tier-токенов, что XZ-сетка.
+		const verticalLodConfig = this.config.tree.camera_tiles.vertical_lod;
+		let verticalTraceLevels = this._emptyVerticalTraceLevels;
+		if (traceEnabled && verticalLodConfig.enabled) {
+			this._verticalTraceLevels[0].height = verticalLodConfig.near_end_cells * zoneBudget.chunkWorld;
+			this._verticalTraceLevels[1].height = verticalLodConfig.fit_end_cells * zoneBudget.chunkWorld;
+			this._verticalTraceLevels[2].height = verticalLodConfig.far_end_cells * zoneBudget.chunkWorld;
+			verticalTraceLevels = this._verticalTraceLevels;
+		}
 		this._chunkTrace.update(
 			traceEnabled,
 			zoneBudget.chunkWorld,
@@ -2865,6 +2886,7 @@ export default class Grass extends Group {
 				+ this.config.tree.camera_tiles.debug.height_offset,
 			traceCenterX,
 			traceCenterZ,
+			verticalTraceLevels,
 		);
 		if (!enabled) {
 			this.releaseHeavyResources();
@@ -3077,6 +3099,11 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uMidHalf.value = zoneBudget.midTiles * zoneBudget.chunkWorld * 0.5;
 		this.green_mat.uniforms.uLodExperimental.value = zoneBudget.experimental ? 1 : 0;
 		this.green_mat.uniforms.uVerticalDetail.value = this._verticalDetail;
+		// Растворение внешнего края окна: чанки → world units, не шире полуокна.
+		this.green_mat.uniforms.uOuterEdgeFade.value = Math.min(
+			this.config.tree.camera_tiles.edge_fade_ch * zoneBudget.chunkWorld,
+			nextSpawnWidth * 0.5,
+		);
 		this.green_mat.uniforms.uOrganicRootsEnabled.value = this.config.tree.camera_tiles.organic_roots_enabled ? 1 : 0;
 		this.green_mat.uniforms.uGrassGroundMaskEnabled.value = this.config.tree.camera_tiles.ground_mask.mode === "off" ? 0 : 1;
 		this.green_mat.uniforms.uLodTransitionBlend.value = zoneBudget.experimental

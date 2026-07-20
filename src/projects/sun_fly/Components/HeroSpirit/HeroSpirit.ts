@@ -521,9 +521,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         }
     }
 
-    initGUI() {
+    initGUI(
+        parentFolder: FolderApi = options.gui as unknown as FolderApi,
+        parentAncestors: FolderApi[] = [],
+    ) {
         if (HeroSpirit.guiFolder) return HeroSpirit.guiFolder;
-        const folder = HeroSpirit.guiFolder = options.gui.addFolder({
+        const folder = HeroSpirit.guiFolder = parentFolder.addFolder({
             title: HERO_SPIRIT_GUI.root.title,
             expanded: false,
         });
@@ -1338,7 +1341,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         ) => {
             this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
-                ancestors,
+                ancestors: [...parentAncestors, ...ancestors],
                 target,
             }));
         };

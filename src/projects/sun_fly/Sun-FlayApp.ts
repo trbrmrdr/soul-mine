@@ -472,10 +472,9 @@ export default class SunFlyApp extends BaseApp {
 				this.grass?.debugGizmoProvider,
 				(attached) => this.grass?.setDebugGizmoHostAttached(attached),
 			);
-			this.hero?.setCameraDevelopmentObserverCompositionHandler(
-				this._onHeroCameraDevelopmentComposition,
-			);
-			this._bindHeroCameraDevelopmentInput();
+			// Композиция double-click теперь общая: Keyboard double-click-hold
+			// pan (base). Старые observer-listeners не биндим — мёртвый код
+			// второго контроллера удаляется в чистке фазы 4.
 			if (this.worldWind) {
 			this._windDebugMapDispose = this.debugMapDock.registerWorldOverlayProvider(
 				this.worldWind.debugMapProvider,
@@ -1350,6 +1349,10 @@ export default class SunFlyApp extends BaseApp {
 			title: "Travel Mode",
 			expanded: false,
 		});
+		const chunksFolder = this.options.gui.addFolder({
+			title: "Chunks",
+			expanded: false,
+		});
 
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
@@ -1373,13 +1376,16 @@ export default class SunFlyApp extends BaseApp {
 			});
 		}
 		try {
-			this.heroSpirit?.initGUI()
+			this.heroSpirit?.initGUI(
+				Hero.guiFolder ?? this.options.gui as unknown as FolderApi,
+				Hero.guiFolder ? [Hero.guiFolder] : [],
+			)
 		} catch (error) {
 			const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 			throw new Error(`[HeroSpirit GUI] ${detail}`);
 		}
 		const visualWorldFolder = this.options.gui.addFolder({
-			title: "🌐 Visual World",
+			title: "~ World ~",
 			expanded: false,
 		});
 		const worldScaleFolder = visualWorldFolder.addFolder({
@@ -1553,6 +1559,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: worldWindSpiritFolder,
 				target: spiritFolder,
+				targetAncestors: Hero.guiFolder ? [Hero.guiFolder] : [],
 				tooltip: "Open Hero Spirit flow settings",
 			});
 		}
@@ -1584,10 +1591,6 @@ export default class SunFlyApp extends BaseApp {
 				mirrorTooltip: "Open CloudField SkyTime (sun owner)",
 			});
 		}
-		const chunksFolder = this.options.gui.addFolder({
-			title: "Chunks",
-			expanded: false,
-		});
 		this.worldField?.initGUI(chunksFolder);
 		const morphInlineChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder ?? null;
 		const surfaceObjectsInlineChunkFolder = this.morph_mesh?.localSurfaceObjectLayoutGuiFolder ?? null;
@@ -1826,7 +1829,6 @@ export default class SunFlyApp extends BaseApp {
 	private _getHeroCameraDevelopmentAnchor(out: Vector3) {
 		if (!this.hero) return false;
 		this.hero.getCameraDevelopmentObserverAnchor(out);
-		out.add(this._heroCameraDevelopmentCompositionOffset);
 		return true;
 	}
 
@@ -2136,7 +2138,6 @@ export default class SunFlyApp extends BaseApp {
 
 	protected override suppressDevelopmentCameraInput() {
 		if (this._helperDragEnabled()) return true;
-		if (this._heroCameraCompositionPointerId !== null) return true;
 		return this.hero?.hasExternalInput === true;
 	}
 

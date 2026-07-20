@@ -29,6 +29,19 @@ export type ChunkLayerTraceCellOptions = {
     sampleHeight?: (x: number, z: number) => number;
 };
 
+/**
+ * Горизонтальная рамка вертикальной границы тира (Единообразие owner-групп:
+ * в объёме — только рёбра границ тиров без заливки и внутренних линий,
+ * прозрачность падает от Near к дальним уровням).
+ */
+export type ChunkLayerTraceVerticalLevel = {
+    id: string;
+    /** Высота рамки над базовой плоскостью trace, world units. */
+    height: number;
+    color: string | number;
+    alpha?: number;
+};
+
 /** Lightweight planned-layout view. It never creates production instances. */
 export class ChunkLayerTraceView extends Group {
     private readonly _geometry = new BufferGeometry();
@@ -36,11 +49,23 @@ export class ChunkLayerTraceView extends Group {
         vertexColors: true,
         transparent: true,
         opacity: 0.9,
-        depthTest: false,
+        // Единый depth-режим trace (правило «Единообразие owner-групп»):
+        // сетки прячутся за рельефом и не забивают чужие слои при наложении.
+        depthTest: true,
         depthWrite: false,
     });
     private readonly _lines = new LineSegments(this._geometry, this._material);
+    // Отдельный RGBA-слой рёбер вертикальных тиров: honest alpha на уровень.
+    private readonly _verticalGeometry = new BufferGeometry();
+    private readonly _verticalMaterial = new LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+    });
+    private readonly _verticalLines = new LineSegments(this._verticalGeometry, this._verticalMaterial);
     private _stateKey = "";
+    private _verticalStateKey = "";
 
     constructor(name: string) {
         super();
@@ -49,6 +74,11 @@ export class ChunkLayerTraceView extends Group {
         this._lines.frustumCulled = false;
         this._lines.renderOrder = 1000;
         this.add(this._lines);
+        this._verticalLines.name = `${name}:VerticalTiers`;
+        this._verticalLines.frustumCulled = false;
+        this._verticalLines.renderOrder = 1000;
+        this._verticalLines.visible = false;
+        this.add(this._verticalLines);
         this.visible = false;
     }
 
@@ -59,6 +89,7 @@ export class ChunkLayerTraceView extends Group {
         y = 0.1,
         centerX = 0,
         centerZ = 0,
+        verticalLevels: readonly ChunkLayerTraceVerticalLevel[] = [],
     ) {
         this.visible = enabled;
         if (!enabled) return;
@@ -94,6 +125,80 @@ export class ChunkLayerTraceView extends Group {
                 ...normalizedBands.map((band) => `${band.id}:${band.outerWindow}:${band.color}`),
             ].join("|"),
         });
+        this._updateVerticalLevels(
+            verticalLevels,
+            radius * safeSize + safeSize * 0.5,
+            y,
+            centerX,
+            centerZ,
+        );
+    }
+
+    /** Рёбра вертикальных границ тиров: одна квадратная рамка на уровень. */
+    private _updateVerticalLevels(
+        levels: readonly ChunkLayerTraceVerticalLevel[],
+        halfExtent: number,
+        baseY: number,
+        centerX: number,
+        centerZ: number,
+    ) {
+        this._verticalLines.visible = levels.length > 0;
+        if (!levels.length) return;
+        const stateKey = [
+            halfExtent.toFixed(4),
+            baseY.toFixed(4),
+            centerX.toFixed(4),
+            centerZ.toFixed(4),
+            ...levels.map((level) => `${level.id}:${level.height.toFixed(4)}:${level.color}:${level.alpha ?? 1}`),
+        ].join("|");
+        if (stateKey === this._verticalStateKey) return;
+        this._verticalStateKey = stateKey;
+
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const scratchColor = new Color();
+        const pushEdge = (
+            ax: number, az: number,
+            bx: number, bz: number,
+            yWorld: number,
+            color: Color,
+            alpha: number,
+        ) => {
+            positions.push(ax, yWorld, az, bx, yWorld, bz);
+            colors.push(
+                color.r, color.g, color.b, alpha,
+                color.r, color.g, color.b, alpha,
+            );
+        };
+        levels.forEach((level) => {
+            const yWorld = baseY + Math.max(0, Number(level.height) || 0);
+            const alpha = Math.max(0, Math.min(1, level.alpha ?? 1));
+            scratchColor.set(level.color as string);
+            const x0 = centerX - halfExtent;
+            const x1 = centerX + halfExtent;
+            const z0 = centerZ - halfExtent;
+            const z1 = centerZ + halfExtent;
+            pushEdge(x0, z0, x1, z0, yWorld, scratchColor, alpha);
+            pushEdge(x1, z0, x1, z1, yWorld, scratchColor, alpha);
+            pushEdge(x1, z1, x0, z1, yWorld, scratchColor, alpha);
+            pushEdge(x0, z1, x0, z0, yWorld, scratchColor, alpha);
+        });
+        const previousPosition = this._verticalGeometry.getAttribute("position");
+        const previousColor = this._verticalGeometry.getAttribute("color");
+        if (previousPosition instanceof BufferAttribute
+            && previousColor instanceof BufferAttribute
+            && previousPosition.array.length === positions.length
+            && previousColor.array.length === colors.length) {
+            previousPosition.set(positions);
+            previousColor.set(colors);
+            previousPosition.needsUpdate = true;
+            previousColor.needsUpdate = true;
+        } else {
+            if (previousPosition || previousColor) this._verticalGeometry.dispose();
+            this._verticalGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+            this._verticalGeometry.setAttribute("color", new Float32BufferAttribute(colors, 4));
+        }
+        this._verticalGeometry.computeBoundingSphere();
     }
 
     /** Draws a complete planned layout in one LineSegments draw call. */
@@ -187,6 +292,8 @@ export class ChunkLayerTraceView extends Group {
     dispose() {
         this._geometry.dispose();
         this._material.dispose();
+        this._verticalGeometry.dispose();
+        this._verticalMaterial.dispose();
         this.removeFromParent();
     }
 }

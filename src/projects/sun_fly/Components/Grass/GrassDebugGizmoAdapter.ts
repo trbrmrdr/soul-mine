@@ -241,6 +241,7 @@ export const GRASS_DEBUG_COVERAGE_EXPECTED_FIELDS = [
     "tree.camera_tiles.mid_per_chunk",
     "tree.camera_tiles.far_per_chunk",
     "tree.camera_tiles.transition_blend_ch",
+    "tree.camera_tiles.edge_fade_ch",
     "tree.camera_tiles.stream_fade.mode",
     "tree.camera_tiles.stream_fade.time",
     "tree.camera_tiles.stream_fade.depth_ch",
@@ -436,6 +437,7 @@ export const GRASS_DEBUG_COVERAGE: DebugCoverageLedger = {
         ...coverGrassFields(
             [
                 "tree.camera_tiles.transition_blend_ch",
+                "tree.camera_tiles.edge_fade_ch",
                 "tree.camera_tiles.lod_transition.curve_preset",
                 "tree.camera_tiles.lod_transition.curve",
             ],

@@ -39,6 +39,8 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     cameraPanel: "sunfly.camera.panel",
     flightControlMode: "sunfly.hero.motion.control.mode",
     poseHeadingMode: "sunfly.hero.animation.heading_mode",
+    worldPhysicsEnabled: "sunfly.hero.field.world_physics.enabled",
+    fieldController: "sunfly.hero.field.controller",
     autoMotionEnabled: "sunfly.hero.auto_motion.enabled",
     autoMotionForward: "sunfly.hero.auto_motion.forward",
     autoMotionSequence: "sunfly.hero.auto_motion.sequence",

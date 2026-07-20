@@ -164,6 +164,8 @@ type HeroMotionFrameState = {
 export class HeroMotion {
     private _disposeQuickControlTarget: (() => void) | null = null;
     private _disposePoseHeadingQuickControlTarget: (() => void) | null = null;
+    private _disposeFieldControllerQuickControlTarget: (() => void) | null = null;
+    private _disposeWorldPhysicsQuickControlTarget: (() => void) | null = null;
     conf: HeroMotionConfig = this._createDefaultConfig();
 
     private readonly _surfaceAlign = new HeroSurfaceAlign();
@@ -755,6 +757,26 @@ export class HeroMotion {
                 target: gui.poseHeadingModeBinding,
             },
         );
+        this._disposeFieldControllerQuickControlTarget?.();
+        this._disposeFieldControllerQuickControlTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.fieldController,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [gui.fieldRootFolder, gui.fieldFolder],
+                target: gui.fieldControllerBinding,
+            },
+        );
+        this._disposeWorldPhysicsQuickControlTarget?.();
+        this._disposeWorldPhysicsQuickControlTarget = gui.worldPhysicsBinding
+            ? registerSunFlyQuickControlTarget(
+                SUNFLY_QUICK_CONTROL_TARGETS.worldPhysicsEnabled,
+                {
+                    root: options.gui as unknown as FolderApi,
+                    ancestors: [gui.fieldRootFolder, gui.gravityFolder],
+                    target: gui.worldPhysicsBinding,
+                },
+            )
+            : null;
         this._syncControllerGuiVisibility();
         return gui;
     }
@@ -764,6 +786,10 @@ export class HeroMotion {
         this._disposeQuickControlTarget = null;
         this._disposePoseHeadingQuickControlTarget?.();
         this._disposePoseHeadingQuickControlTarget = null;
+        this._disposeFieldControllerQuickControlTarget?.();
+        this._disposeFieldControllerQuickControlTarget = null;
+        this._disposeWorldPhysicsQuickControlTarget?.();
+        this._disposeWorldPhysicsQuickControlTarget = null;
     }
 
     applyRuntimeConfig() {
@@ -803,6 +829,26 @@ export class HeroMotion {
         this.conf.move.world_motion = next;
         (this._worldModeFolder as any)?.refresh?.();
         if (save) this._saveConfig();
+    }
+
+    getWorldPhysicsEnabled() {
+        return this.conf.field.world_physics_enabled === true;
+    }
+
+    setWorldPhysicsEnabled(enabled: boolean, save = true) {
+        if (this.conf.field.world_physics_enabled === enabled) return;
+        this.conf.field.world_physics_enabled = enabled;
+        this.refresh(save);
+    }
+
+    getFieldControllerMode(): FieldControllerMode {
+        return this.conf.field.controller;
+    }
+
+    setFieldControllerMode(mode: FieldControllerMode, save = true) {
+        if (this.conf.field.controller === mode) return;
+        this.conf.field.controller = mode;
+        this.refresh(save);
     }
 
     setClosedSolidFieldSource(source: ClosedSolidFieldSource | null) {

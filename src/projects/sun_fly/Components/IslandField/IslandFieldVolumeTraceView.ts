@@ -23,7 +23,8 @@ export class IslandFieldVolumeTraceView extends LineSegments<BufferGeometry, Lin
                 vertexColors: true,
                 transparent: true,
                 opacity: 0.72,
-                depthTest: false,
+                // Единый depth-режим trace (правило «Единообразие owner-групп»).
+                depthTest: true,
                 depthWrite: false,
                 toneMapped: false,
             }),

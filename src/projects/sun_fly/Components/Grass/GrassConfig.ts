@@ -101,6 +101,8 @@ export type GrassCameraTilesConfig = {
     mid_per_chunk: number;
     far_per_chunk: number;
     transition_blend_ch: number;
+    /** Пространственное растворение внешнего края окна, в чанках (0 = резко). */
+    edge_fade_ch: number;
     stream_fade: GrassStreamFadeConfig;
     lod_transition: GrassLodTransitionConfig;
     density_map: {
@@ -147,67 +149,67 @@ export type GrassConfigRoot = {
     tree: GrassTreeConfig;
 };
 
+// Дефолты выровнены по эталонному Project JSON пользователя (2026-07-21).
 const DEFAULT_OUTLINE: GrassOutlineConfig = {
     enabled: false,
-    width: 0.18,
-    color: "#a8f3ff",
-    glowColor: "#37f5ff",
+    width: 0.497,
+    color: "#0d2f7d",
+    glowColor: "#9154e7",
 };
 
 const DEFAULT_ANIMATION: GrassAnimationConfig = {
     enabled: false,
-    color: "#b2fbff",
-    mix: 0.55,
-    duration: 2.6,
-    pause: 1.1,
-    softness: 0.08,
-    scatter: 0.12,
+    color: "#7b41cc",
+    mix: 1,
+    duration: 10.05,
+    pause: 3.5,
+    softness: 0.153,
+    scatter: 0.775,
 };
 
 const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
-    enabled: false,
-    down_color: "#ff2f35",
-    up_color: "#4aa7ff",
-    mix: 0.48,
-    threshold: 0.012,
-    softness: 0.045,
-    echo: 0.22,
-    tip_start: 0.46,
+    enabled: true,
+    down_color: "#0c6bba",
+    up_color: "#c34ba5",
+    mix: 0.199,
+    threshold: 0.111,
+    softness: 0.136,
+    echo: 0.973,
+    tip_start: 0.61,
 };
 
 const DEFAULT_WIND: GrassWindConfig = {
     enabled: true,
-    local_direction_deg: 45,
-    local_speed: 0.5,
-    phase_scale: 1,
-    bend_gain: 0.44,
-    variation: 0.65,
-    wave_scale: 1,
-    smoothing_time: 0.35,
+    local_direction_deg: 143.2,
+    local_speed: 12.75,
+    phase_scale: 0.97,
+    bend_gain: 0.534,
+    variation: 0.684,
+    wave_scale: 1.446,
+    smoothing_time: 0.38,
 };
 
 const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
     enabled: false,
     use_density_map: false,
-    // Пригибание прямым контактом на островах включено из коробки; строка
-    // Direct Contact в chunk-панели остаётся выключателем для тестов.
-    interaction_enabled: true,
+    interaction_enabled: false,
     density_scale: 0.35,
     edge_inset: 0.1,
     max_instances: 40_000,
 };
 
 const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
-    enabled: false,
-    experimental_enabled: false,
+    enabled: true,
+    experimental_enabled: true,
     organic_roots_enabled: true,
-    mid_ch_size: 1,
-    near_per_chunk: -1,
-    mid_per_chunk: -1,
-    far_per_chunk: -1,
-    transition_blend_ch: -1,
+    mid_ch_size: 9,
+    near_per_chunk: 3352,
+    mid_per_chunk: 1473,
+    far_per_chunk: 314,
+    transition_blend_ch: 1.78,
+    edge_fade_ch: 1.5,
     stream_fade: {
-        mode: "hybrid",
+        mode: "depth",
         time: 0.32,
         depth_ch: 1,
         curve_preset: "ease_out",
@@ -220,15 +222,22 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     density_map: {
         enabled: true,
         scale_ch: 4,
-        coverage: 0.68,
-        softness: 0.18,
+        coverage: 0.81,
+        softness: 0.37,
         seed: 37,
-        samples_per_chunk: 4,
+        samples_per_chunk: 8,
     },
     ground_mask: {
-        mode: "off",
+        mode: "multiply",
     },
-    vertical_lod: createSurfaceVerticalLodConfig(),
+    // Пороги вертикали — целые клетки (Единообразие owner-групп).
+    vertical_lod: {
+        enabled: true,
+        near_end_cells: 2,
+        fit_end_cells: 2,
+        far_end_cells: 41,
+        hysteresis_cells: 0.35,
+    },
     debug: {
         enabled: false,
         height_offset: 0,
@@ -298,9 +307,9 @@ const normalizeCurvePreset = (value: unknown, fallback: CurvePresetName): CurveP
 export function createGrassConfigDefaults(): GrassConfigRoot {
     return {
         tree: {
-            enabled: true,
-            ch_size: 1,
-            ch_size_c: 1,
+            enabled: false,
+            ch_size: 21,
+            ch_size_c: 5,
             prt_grass: conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14,
             prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
             camera_tiles: {
@@ -319,12 +328,12 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
             },
             island_surface: { ...DEFAULT_ISLAND_SURFACE },
-            border_blend: 0.12,
-            w: 0.005,
-            h: 0.37,
+            border_blend: 0.23,
+            w: 0.0187,
+            h: 0.44,
             fill: true,
-            color_b: "#290271",
-            color_t: "#290271",
+            color_b: "#45412b",
+            color_t: "#158435",
             outline: { ...DEFAULT_OUTLINE },
             animation: { ...DEFAULT_ANIMATION },
             wind_glow: { ...DEFAULT_WIND_GLOW },
@@ -415,6 +424,15 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         near_per_chunk: fittedBudget.nearPerChunk,
         mid_per_chunk: fittedBudget.midPerChunk,
         far_per_chunk: fittedBudget.farPerChunk,
+        edge_fade_ch: Math.max(
+            0,
+            Math.min(
+                8,
+                Number.isFinite(Number(cameraTilesRaw.edge_fade_ch))
+                    ? Number(cameraTilesRaw.edge_fade_ch)
+                    : DEFAULT_CAMERA_TILES.edge_fade_ch,
+            ),
+        ),
         transition_blend_ch: Math.max(
             0,
             Math.min(
@@ -502,7 +520,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     tree.island_surface = {
         enabled: islandSurfaceRaw.enabled === true,
         use_density_map: islandSurfaceRaw.use_density_map === true,
-        interaction_enabled: islandSurfaceRaw.interaction_enabled !== false,
+        interaction_enabled: islandSurfaceRaw.interaction_enabled === true,
         density_scale: Math.max(0, Math.min(
             2,
             Number.isFinite(Number(islandSurfaceRaw.density_scale))

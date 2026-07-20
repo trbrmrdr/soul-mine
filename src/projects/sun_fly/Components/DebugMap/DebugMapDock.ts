@@ -1,7 +1,12 @@
 import { Camera, DataTexture, Vector2, Vector3 } from "three";
 import type { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    addConfigDescriptionList,
+    addConfigEnableBinding,
+    addConfigResetButton,
+    addTweakpaneCompactNavigationButton,
+} from "../../../../base/tweakpane/TweakpaneTools";
 import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
@@ -713,9 +718,11 @@ export class DebugMapDock {
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
         const ownerLinksFolder = folder.addFolder({ title: "Owner Links (Источники)", expanded: false });
         DEBUG_MAP_DEFINITIONS.forEach((definition) => {
-            ownerLinksFolder.addButton({
+            addTweakpaneCompactNavigationButton({
+                folder: ownerLinksFolder,
                 title: `↗ ${DEBUG_MAP_OWNER_TITLES[definition.owner]} / ${definition.shortTitle}`,
-            }).on("click", () => revealSunFlyQuickControlTarget(definition.settingsTarget, "focus"));
+                onActivate: () => revealSunFlyQuickControlTarget(definition.settingsTarget, "focus"),
+            });
         });
         addConfigDescriptionList({ folder, expanded: false, items: DEBUG_MAP_DOCK_INFO });
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());

@@ -71,7 +71,7 @@ export function computeSurfaceRepresentationWeight(
 export function createSurfaceVerticalLodConfig(): SurfaceVerticalLodConfig {
     return {
         enabled: false,
-        near_end_cells: 1.5,
+        near_end_cells: 2,
         fit_end_cells: 4,
         far_end_cells: 12,
         hysteresis_cells: 0.35,
@@ -83,15 +83,20 @@ const clampNumber = (value: unknown, fallback: number, min: number, max: number)
     return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
 };
 
-/** Нормализация сохранённого блока; границы упорядочиваются near ≤ fit ≤ far. */
+/**
+ * Нормализация сохранённого блока: границы упорядочиваются near ≤ fit ≤ far и
+ * снапаются к целым клеткам базового куба (Единообразие owner-групп: пороги
+ * задаются только в целых клетках, шаг 1). Гистерезис порогом не является и
+ * остаётся дробным.
+ */
 export function normalizeSurfaceVerticalLodConfig(
     source: unknown,
     defaults: SurfaceVerticalLodConfig = createSurfaceVerticalLodConfig(),
 ): SurfaceVerticalLodConfig {
     const raw = (source && typeof source === "object" ? source : {}) as Record<string, unknown>;
-    const nearEnd = clampNumber(raw.near_end_cells, defaults.near_end_cells, 0, 512);
-    const fitEnd = Math.max(nearEnd, clampNumber(raw.fit_end_cells, defaults.fit_end_cells, 0, 512));
-    const farEnd = Math.max(fitEnd, clampNumber(raw.far_end_cells, defaults.far_end_cells, 0, 1024));
+    const nearEnd = Math.round(clampNumber(raw.near_end_cells, defaults.near_end_cells, 0, 512));
+    const fitEnd = Math.max(nearEnd, Math.round(clampNumber(raw.fit_end_cells, defaults.fit_end_cells, 0, 512)));
+    const farEnd = Math.max(fitEnd, Math.round(clampNumber(raw.far_end_cells, defaults.far_end_cells, 0, 1024)));
     return {
         enabled: raw.enabled === true,
         near_end_cells: nearEnd,

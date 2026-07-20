@@ -2,7 +2,7 @@ import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshSt
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
 import type { WorldField } from "../WorldField/WorldField";
@@ -37,6 +37,7 @@ import { CharacterProfile } from "../Characters/CharacterProfile";
 import {
     GrassInteractionState,
     HeroFieldDebugFocusState,
+    FieldControllerMode,
     HeroFlightControlMode,
     HeroMotionAnimationState,
     HeroMotionDebugVector,
@@ -648,6 +649,11 @@ export class Hero extends BaseHero {
             },
         });
 
+        addLabeledSectionBlade({
+            folder: Hero.guiFolder,
+            title: "Управление",
+            accent: "#38bdf8",
+        });
         const characterFolder = this.initCharacterGUI(Hero.guiFolder) ?? Hero.guiFolder;
         this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,
@@ -685,6 +691,11 @@ export class Hero extends BaseHero {
         this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
 
+        addLabeledSectionBlade({
+            folder: Hero.guiFolder,
+            title: "Эффекты",
+            accent: "#76dfff",
+        });
         this._lightFolder = Hero.guiFolder.addFolder({
             title: "Local Light · Legacy",
             expanded: false
@@ -1586,6 +1597,24 @@ export class Hero extends BaseHero {
 
     getFlightControlMode() {
         return this._heroMotion.getFlightControlMode();
+    }
+
+    getWorldPhysicsEnabled() {
+        return this._heroMotion.getWorldPhysicsEnabled();
+    }
+
+    setWorldPhysicsEnabled(enabled: boolean, save = true) {
+        this._heroMotion.setWorldPhysicsEnabled(enabled, save);
+        options.gui?.refresh?.();
+    }
+
+    getFieldControllerMode() {
+        return this._heroMotion.getFieldControllerMode();
+    }
+
+    setFieldControllerMode(mode: FieldControllerMode, save = true) {
+        this._heroMotion.setFieldControllerMode(mode, save);
+        options.gui?.refresh?.();
     }
 
     getAutoMotionConfig() {

@@ -1,5 +1,5 @@
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
-import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
+import type { FieldControllerMode, HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import { HERO_POSE_HEADING_MODE_CONTROL } from "../Hero/HeroMotionGuiMeta";
 import type {
     CloudFieldColorResponse,
@@ -80,7 +80,7 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 
 import "./SunFlyQuickControls.scss";
 
-export type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
+export type QuickPanelId = "camera" | "physics" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
 export type SunFlyQuickControlsOptions = {
     /** Ограничивает проекцию существующими панелями, не создавая второй Quick UI. */
     panels?: readonly QuickPanelId[];
@@ -148,7 +148,6 @@ export class SunFlyQuickControls {
             this._root.addEventListener(eventName, stopSceneInput, eventName === "touchstart" ? { passive: true } : undefined);
         }
         this._panel.addEventListener("wheel", stopSceneInput, { passive: true });
-        document.body.classList.add("sunfly-quick-controls-active");
         this._releaseMount = hud.mount("quick-controls", this._root);
         this._releaseTouchObstacle = hud.trackTouchObstacle(this._root, {
             gap: 10,
@@ -169,7 +168,6 @@ export class SunFlyQuickControls {
         if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
         this._releaseTouchObstacle();
         this._releaseMount();
-        document.body.classList.remove("sunfly-quick-controls-active");
     }
 
     private _render() {
@@ -181,19 +179,20 @@ export class SunFlyQuickControls {
 
     private _renderToolbar(state: SunFlyFeatureSnapshot) {
         const buttons = [
-            { id: "camera", label: "CAM", title: "Hero Camera (Камера героя)", active: state.cameraMode !== "observer", panel: true },
-            { id: "lights", label: "LGT", title: "Scene & Hero Lights (Свет сцены и героя)", active: state.lights, panel: true },
-            { id: "spirit", label: "SPR", title: "The Spirit (Дух)", active: state.spirit, panel: true },
-            { id: "sky", label: "SKY", title: "SkyBox (Небо)", active: state.skyBox, panel: true },
-            { id: "cloud", label: "CLD", title: "CloudField (Облачное поле)", active: state.cloudMode !== "off", panel: true },
-            { id: "wind", label: "WND", title: "World Wind (Объёмный ветер)", active: state.wind.enabled, panel: true },
-            { id: "morph", label: "GEO", title: "MorphMesh (Поверхность мира)", active: state.morphMesh, panel: true },
-            { id: "islands", label: "ISL", title: "IslandField (Летающие острова)", active: state.islands.enabled, panel: true },
-            { id: "grass", label: "GRS", title: "Grass (Трава)", active: state.grass, panel: true },
-            { id: "trees", label: "TRE", title: "Trees (Деревья)", active: state.trees.enabled, panel: true },
-            { id: "chunks", label: "CHK", title: "Chunk Layers (Чанковые слои)", active: state.chunks[this._activeChunkLayer].enabled, panel: true },
-            { id: "effects", label: "FX", title: "Post Effects (Постобработка)", active: state.effects.any, panel: true },
-            { id: "debug", label: "DBG", title: "Debug Maps (Отладочные карты)", active: state.debugMaps.enabled, panel: true },
+            { id: "camera", icon: "◉", label: "CAM", title: "Hero Camera (Камера героя)", active: state.cameraMode !== "observer", panel: true },
+            { id: "physics", icon: "Φ", label: "PHY", title: "World Physics (Физика мира)", active: state.physics.enabled, panel: true },
+            { id: "lights", icon: "☀", label: "LGT", title: "Scene & Hero Lights (Свет сцены и героя)", active: state.lights, panel: true },
+            { id: "spirit", icon: "✦", label: "SPR", title: "The Spirit (Дух)", active: state.spirit, panel: true },
+            { id: "sky", icon: "☆", label: "SKY", title: "SkyBox (Небо)", active: state.skyBox, panel: true },
+            { id: "cloud", icon: "☁", label: "CLD", title: "CloudField (Облачное поле)", active: state.cloudMode !== "off", panel: true },
+            { id: "wind", icon: "≋", label: "WND", title: "World Wind (Объёмный ветер)", active: state.wind.enabled, panel: true },
+            { id: "morph", icon: "◇", label: "GEO", title: "MorphMesh (Поверхность мира)", active: state.morphMesh, panel: true },
+            { id: "islands", icon: "◈", label: "ISL", title: "IslandField (Летающие острова)", active: state.islands.enabled, panel: true },
+            { id: "grass", icon: "⌇", label: "GRS", title: "Grass (Трава)", active: state.grass, panel: true },
+            { id: "trees", icon: "♣", label: "TRE", title: "Trees (Деревья)", active: state.trees.enabled, panel: true },
+            { id: "chunks", icon: "▦", label: "CHK", title: "Chunk Layers (Чанковые слои)", active: state.chunks[this._activeChunkLayer].enabled, panel: true },
+            { id: "effects", icon: "✧", label: "FX", title: "Post Effects (Постобработка)", active: state.effects.any, panel: true },
+            { id: "debug", icon: "⌖", label: "DBG", title: "Debug Maps (Отладочные карты)", active: state.debugMaps.enabled, panel: true },
         ] as const;
 
         this._toolbar.innerHTML = "";
@@ -210,8 +209,17 @@ export class SunFlyQuickControls {
                 const main = document.createElement("button");
                 main.type = "button";
                 main.className = "sunfly-quick-controls__main";
-                main.textContent = item.label;
                 main.title = item.title;
+                main.setAttribute("aria-label", item.title);
+                const icon = document.createElement("span");
+                icon.className = "sunfly-quick-controls__main-icon";
+                icon.setAttribute("aria-hidden", "true");
+                icon.textContent = item.icon;
+                const code = document.createElement("span");
+                code.className = "sunfly-quick-controls__main-code";
+                code.setAttribute("aria-hidden", "true");
+                code.textContent = item.label;
+                main.append(icon, code);
                 main.addEventListener("click", () => {
                     if ("panel" in item && item.panel) {
                         this._activePanel = this._activePanel === item.id ? null : item.id as QuickPanelId;
@@ -235,6 +243,7 @@ export class SunFlyQuickControls {
 
     private _toggleSimple(id: string, state: SunFlyFeatureSnapshot) {
         if (id === "camera") this._registry.setCameraMode(state.cameraMode === "observer" ? "game" : "observer");
+        if (id === "physics") this._registry.setWorldPhysicsEnabled(!state.physics.enabled);
         if (id === "lights") this._registry.setLights(!state.lights);
         if (id === "spirit") this._registry.setSpirit(!state.spirit);
         if (id === "sky") this._registry.setSkyBoxEnabled(!state.skyBox);
@@ -263,6 +272,7 @@ export class SunFlyQuickControls {
         const title = document.createElement("strong");
         title.textContent = {
             camera: "Camera (Камера)",
+            physics: "World Physics (Физика мира)",
             lights: "Lights (Свет)",
             spirit: "The Spirit (Дух)",
             sky: "SkyBox (Небо)",
@@ -333,6 +343,17 @@ export class SunFlyQuickControls {
                 { label: "Падение / Dive", value: state.autoMotion.dive, onChange: (value) => this._registry.setAutoMotion({ dive: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDive },
                 { label: "Горизонталь", value: state.autoMotion.horizontal, onChange: (value) => this._registry.setAutoMotion({ horizontal: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionHorizontal },
             ]);
+        }
+        if (panelId === "physics") {
+            this._addSegments<FieldControllerMode>(
+                "Отклик поля",
+                state.physics.controller,
+                [["ARCADE_FLOW", "Surface Arcade"], ["COLLIDER_ONLY", "Collider Only"]],
+                (value) => {
+                    if (value !== "NEAR_FIELD") this._registry.setFieldControllerMode(value);
+                },
+                SUNFLY_QUICK_CONTROL_TARGETS.fieldController,
+            );
         }
         if (panelId === "lights") {
             this._addSectionLabel("Lights");
@@ -1487,6 +1508,7 @@ export class SunFlyQuickControls {
         }
         const enabled = {
             camera: state.cameraMode !== "observer",
+            physics: state.physics.enabled,
             spirit: state.spirit,
             sky: state.skyBox,
             cloud: state.cloudMode !== "off",
@@ -1504,6 +1526,7 @@ export class SunFlyQuickControls {
     private _getPanelSettingsTarget(panelId: QuickPanelId): SunFlyQuickControlTargetId | null {
         return {
             camera: SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
+            physics: SUNFLY_QUICK_CONTROL_TARGETS.worldPhysicsEnabled,
             lights: null,
             spirit: SUNFLY_QUICK_CONTROL_TARGETS.spiritEnabled,
             sky: SUNFLY_QUICK_CONTROL_TARGETS.skyEnabled,

@@ -14,7 +14,7 @@ import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
-import type { HeroFlightControlMode, HeroPoseHeadingMode } from "../Hero/HeroMotionTypes";
+import type { FieldControllerMode, HeroFlightControlMode, HeroPoseHeadingMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type { IslandField } from "../IslandField/IslandField";
 import type { IslandFieldIslandType } from "../IslandField/IslandFieldConfig";
@@ -70,6 +70,10 @@ export type SunFlyFeatureSnapshot = {
     cameraMode: HeroCameraRuntimeMode;
     flightControlMode: HeroFlightControlMode;
     poseHeadingMode: HeroPoseHeadingMode;
+    physics: {
+        enabled: boolean;
+        controller: FieldControllerMode;
+    };
     lights: boolean;
     sceneLights: boolean;
     ambientLight: boolean;
@@ -487,6 +491,10 @@ export class SunFlyFeatureRegistry {
             cameraMode,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
             poseHeadingMode: hero?.getPoseHeadingMode() ?? "INTENT",
+            physics: {
+                enabled: hero?.getWorldPhysicsEnabled() ?? false,
+                controller: hero?.getFieldControllerMode() ?? "COLLIDER_ONLY",
+            },
             lights: sceneLights || ambientLight || heroLocalLight,
             sceneLights,
             ambientLight,
@@ -793,6 +801,16 @@ export class SunFlyFeatureRegistry {
 
     setPoseHeadingMode(mode: HeroPoseHeadingMode) {
         this._sources.hero()?.setPoseHeadingMode(mode);
+    }
+
+    setWorldPhysicsEnabled(enabled: boolean) {
+        this._sources.hero()?.setWorldPhysicsEnabled(enabled);
+        this._changed();
+    }
+
+    setFieldControllerMode(mode: Exclude<FieldControllerMode, "NEAR_FIELD">) {
+        this._sources.hero()?.setFieldControllerMode(mode);
+        this._changed();
     }
 
     setLights(enabled: boolean) {

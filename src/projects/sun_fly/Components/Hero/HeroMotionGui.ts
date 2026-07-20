@@ -139,7 +139,9 @@ export type HeroMotionGuiHandles = {
     poseHeadingModeBinding: { element: HTMLElement };
     fieldRootFolder: FolderApi;
     fieldFolder: FolderApi;
+    fieldControllerBinding: { element: HTMLElement };
     gravityFolder: FolderApi;
+    worldPhysicsBinding: { element: HTMLElement } | null;
     interactionFolder: FolderApi;
     interactionOffsetBinding: { disabled: boolean };
     bodyFolder: FolderApi;
@@ -884,7 +886,7 @@ export function initHeroMotionGui({
         title: "Core field",
         expanded: false,
     });
-    fieldFolder.addInput(conf.field, "controller", {
+    const fieldControllerBinding = fieldFolder.addInput(conf.field, "controller", {
         label: "response",
         options: {
             "Collider only": "COLLIDER_ONLY",
@@ -936,7 +938,7 @@ export function initHeroMotionGui({
         title: "World Physics",
         expanded: false,
     });
-    addConfigEnableBinding({
+    const worldPhysicsBinding = addConfigEnableBinding({
         folder: gravityFolder,
         model: conf.field as unknown as Record<string, any>,
         key: "world_physics_enabled",
@@ -1489,7 +1491,9 @@ export function initHeroMotionGui({
         poseHeadingModeBinding: proceduralPoseGui.headingModeBinding,
         fieldRootFolder,
         fieldFolder,
+        fieldControllerBinding,
         gravityFolder,
+        worldPhysicsBinding,
         interactionFolder,
         interactionOffsetBinding,
         bodyFolder,

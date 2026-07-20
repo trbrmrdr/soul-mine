@@ -1,5 +1,6 @@
 import type { FolderApi } from "tweakpane";
 
+import { CHUNK_TIER_COLORS } from "./ChunkTierColors";
 import "./ChunkWindowGui.scss";
 
 export type ChunkWindowBand = "active" | "near" | "mid" | "far" | "preload";
@@ -86,6 +87,15 @@ export function addChunkWindowBandGui(
             refresh();
         });
         binding.element?.classList.add("sunfly-chunk-window-band", `sunfly-chunk-window-band--${definition.band}`);
+        if (definition.band === "near"
+            || definition.band === "mid"
+            || definition.band === "far"
+            || definition.band === "preload") {
+            binding.element?.style.setProperty(
+                "--sunfly-chunk-band-color",
+                CHUNK_TIER_COLORS[definition.band],
+            );
+        }
         bindings.push(binding);
     });
 

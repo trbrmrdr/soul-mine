@@ -41,12 +41,23 @@ export class Keyboard {
         document.addEventListener('keyup', this.onKeyUp);
         document.addEventListener("mousemove", this.mouseMove);
 
+        // Double-click-hold pan: второй клик/тап в пределах 340мс и 12px с
+        // удержанием панорамирует камеру одним пальцем (аналог two-finger pan).
+        // capture-фаза перехватывает жест раньше OrbitControls.
+        this.domElement.addEventListener("pointerdown", this._onPanPointerDown, { capture: true });
+        this.domElement.addEventListener("pointermove", this._onPanPointerMove, { capture: true });
+        this.domElement.addEventListener("pointerup", this._onPanPointerEnd, { capture: true });
+        this.domElement.addEventListener("pointercancel", this._onPanPointerEnd, { capture: true });
     }
 
     dispose() {
         document.removeEventListener('keydown', this.onKeyDown);
         document.removeEventListener('keyup', this.onKeyUp);
         document.removeEventListener("mousemove", this.mouseMove);
+        this.domElement.removeEventListener("pointerdown", this._onPanPointerDown, { capture: true });
+        this.domElement.removeEventListener("pointermove", this._onPanPointerMove, { capture: true });
+        this.domElement.removeEventListener("pointerup", this._onPanPointerEnd, { capture: true });
+        this.domElement.removeEventListener("pointercancel", this._onPanPointerEnd, { capture: true });
         this.resetInputState();
         this._inputListeners.clear();
         this.controls?.dispose();
@@ -281,6 +292,108 @@ export class Keyboard {
 
     focusOrigin(distance: number | null = null) {
         this.controls?.focusOrigin(distance);
+    }
+
+    private _panPointerId: number | null = null;
+    private _panLastX = 0;
+    private _panLastY = 0;
+    private _lastTapAt = -Infinity;
+    private _lastTapX = 0;
+    private _lastTapY = 0;
+    private _tapCandidateId: number | null = null;
+    private _tapStartX = 0;
+    private _tapStartY = 0;
+    private _tapMoved = false;
+    private readonly _panRight = new Vector3();
+    private readonly _panUp = new Vector3();
+
+    private readonly _onPanPointerDown = (event: PointerEvent) => {
+        if (!this.controlEnabled || !this.controls) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        const now = performance.now();
+        const isSecondTap = now - this._lastTapAt <= 340
+            && Math.abs(event.clientX - this._lastTapX) <= 12
+            && Math.abs(event.clientY - this._lastTapY) <= 12;
+        this._lastTapAt = -Infinity;
+        if (isSecondTap && this._panPointerId === null) {
+            this._panPointerId = event.pointerId;
+            this._panLastX = event.clientX;
+            this._panLastY = event.clientY;
+            try {
+                (this.domElement as any).setPointerCapture?.(event.pointerId);
+            } catch (_e) { /* synthetic/exotic pointerId — capture необязателен */ }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        this._tapCandidateId = event.pointerId;
+        this._tapStartX = event.clientX;
+        this._tapStartY = event.clientY;
+        this._tapMoved = false;
+    };
+
+    private readonly _onPanPointerMove = (event: PointerEvent) => {
+        if (this._panPointerId === event.pointerId) {
+            const dx = event.clientX - this._panLastX;
+            const dy = event.clientY - this._panLastY;
+            this._panLastX = event.clientX;
+            this._panLastY = event.clientY;
+            this._applyPanDelta(dx, dy);
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        if (this._tapCandidateId === event.pointerId
+            && (Math.abs(event.clientX - this._tapStartX) > 12
+                || Math.abs(event.clientY - this._tapStartY) > 12)) {
+            this._tapMoved = true;
+        }
+    };
+
+    private readonly _onPanPointerEnd = (event: PointerEvent) => {
+        if (this._panPointerId === event.pointerId) {
+            this._panPointerId = null;
+            try {
+                (this.domElement as any).releasePointerCapture?.(event.pointerId);
+            } catch (_e) { /* capture мог не установиться */ }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        if (this._tapCandidateId === event.pointerId) {
+            this._tapCandidateId = null;
+            if (!this._tapMoved && event.type === "pointerup") {
+                this._lastTapAt = performance.now();
+                this._lastTapX = event.clientX;
+                this._lastTapY = event.clientY;
+            }
+        }
+    };
+
+    /** Экранная дельта → world-сдвиг camera+target на дистанции orbit-target. */
+    private _applyPanDelta(dx: number, dy: number) {
+        const controls = this.controls;
+        if (!controls || (dx === 0 && dy === 0)) return;
+        const camera = controls.object as any;
+        const height = Math.max(1, this.domElement.clientHeight || 0);
+        let worldPerPixel: number;
+        if (camera.isOrthographicCamera) {
+            worldPerPixel = (camera.top - camera.bottom) / Math.max(0.0001, camera.zoom) / height;
+        } else {
+            const dist = camera.position.distanceTo(controls.target);
+            const fov = (Number(camera.fov) || 60) * Math.PI / 180;
+            worldPerPixel = 2 * Math.max(0.01, dist) * Math.tan(fov * 0.5) / height;
+        }
+        this._panRight.setFromMatrixColumn(camera.matrix, 0).normalize();
+        this._panUp.setFromMatrixColumn(camera.matrix, 1).normalize();
+        // Контент следует за курсором, как в two-finger pan OrbitControls.
+        const moveX = -dx * worldPerPixel;
+        const moveY = dy * worldPerPixel;
+        camera.position.addScaledVector(this._panRight, moveX).addScaledVector(this._panUp, moveY);
+        controls.target.addScaledVector(this._panRight, moveX).addScaledVector(this._panUp, moveY);
+        controls.update();
+        controls.rememberOrbitState(camera);
+        this._controlStateCache = controls.exportStateCache();
     }
     _vector = new Vector3();
     private readonly _worldUp = new Vector3(0, 1, 0);

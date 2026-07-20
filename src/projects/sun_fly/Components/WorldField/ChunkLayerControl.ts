@@ -7,6 +7,7 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
+    addTweakpaneTextRow,
     type ConfigDescriptionItem,
     type DebugLegendItem,
     type MonitorListItem,
@@ -158,6 +159,12 @@ export class ChunkLayerControl {
 
     mount(folder: FolderApi, options: ChunkLayerMountOptions = {}) {
         const definition = this.definition;
+        // Первая строка inline drawer (правило «Единообразие owner-групп»):
+        // дубль D и каналы конкретных отображений слоя; header-инструменты
+        // панели при этом остаются у владельца (includeHeaderTools: false).
+        if (options.includeHeaderTools === false) {
+            this._addInlineDrawerDebugRows(folder);
+        }
         if (options.includeHeaderTools !== false) {
             addConfigDescriptionList({
                 folder,
@@ -410,6 +417,45 @@ export class ChunkLayerControl {
             : band);
     }
 
+    /** Первая строка drawer: дубль `D` слоя и каналы конкретных отображений. */
+    private _addInlineDrawerDebugRows(folder: FolderApi) {
+        const debug = this.definition.debug;
+        const master = {} as Record<string, boolean>;
+        Object.defineProperty(master, "trace", {
+            enumerable: true,
+            get: () => debug.model[debug.key] === true,
+            set: (enabled: boolean) => {
+                debug.model[debug.key] = enabled === true;
+                debug.onChange(enabled === true);
+                this.refresh();
+            },
+        });
+        const masterBinding = folder.addInput(master as any, "trace", { label: "D · trace" });
+        this._refreshers.add(() => masterBinding.refresh?.());
+        (debug.legend ?? []).forEach((item) => {
+            const channel = item.channel;
+            if (!channel) return;
+            const proxy = {} as Record<string, boolean>;
+            Object.defineProperty(proxy, "on", {
+                enumerable: true,
+                get: () => channel.isEnabled() === true,
+                set: (enabled: boolean) => {
+                    channel.setEnabled(enabled === true);
+                    // Каналы хранятся в config владельца; onChange проводит его
+                    // обычный apply/save путь без второго state.
+                    debug.onChange(debug.model[debug.key] === true);
+                    this.refresh();
+                },
+            });
+            const binding = folder.addInput(proxy as any, "on", { label: item.label });
+            const labelEl = binding.element?.querySelector?.(".tp-lblv_l") as HTMLElement | null;
+            if (labelEl) {
+                labelEl.style.color = typeof item.color === "function" ? item.color() : item.color;
+            }
+            this._refreshers.add(() => binding.refresh?.());
+        });
+    }
+
     private _addSection(
         folder: FolderApi,
         section: ChunkLayerSection,
@@ -423,14 +469,28 @@ export class ChunkLayerControl {
             ? folder.addFolder({ title: section.title, expanded: false })
             : folder;
         const ancestors = hasFolder ? [...parentAncestors, host] : parentAncestors;
+        // Representation читается полноширинными text-rows (правило
+        // «Единообразие owner-групп»); узкая monitor-колонка в ⓘ не дублируется.
+        const infoMonitors = section.id === "representation" ? undefined : section.monitors;
+        if (section.id === "representation" && section.monitors) {
+            const model = section.monitors.model as Record<string, unknown>;
+            section.monitors.items.forEach((item) => {
+                const row = addTweakpaneTextRow({
+                    folder: host,
+                    label: item.label ?? item.key,
+                    getValue: () => String(model[item.key] ?? ""),
+                });
+                if (row) this._refreshers.add(row.refresh);
+            });
+        }
         if (hasFolder) {
             if (section.info) {
                 addConfigDescriptionList({
                     folder: host,
                     expanded: false,
                     items: [...section.info],
-                    model: section.monitors?.model,
-                    monitors: section.monitors ? [...section.monitors.items] : undefined,
+                    model: infoMonitors?.model,
+                    monitors: infoMonitors ? [...infoMonitors.items] : undefined,
                     lazyMonitors: true,
                 });
             }
@@ -455,8 +515,8 @@ export class ChunkLayerControl {
                     info: section.info ? {
                         items: [...section.info],
                         expanded: false,
-                        model: section.monitors?.model,
-                        monitors: section.monitors ? [...section.monitors.items] : undefined,
+                        model: infoMonitors?.model,
+                        monitors: infoMonitors ? [...infoMonitors.items] : undefined,
                     } : undefined,
                     reset: section.reset ? {
                         target: section.reset.target,

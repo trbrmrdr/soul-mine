@@ -925,25 +925,6 @@ export class BaseApp {
         if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
-        const resetCameraButton = this.baseGroup.addButton({ title: 'Reset 00' }).on('click', () => {
-            this.targetCamera.zoom = 1;
-            this.targetCamera.setRotationFromEuler(new Euler());
-            this.targetCamera.position.copy(new Vector3(0, 0, 10));
-            // Orbit-target тоже в ноль, иначе на следующем кадре controls
-            // вернут камеру взглядом на прежний target.
-            this.keyboard?.initPos(new Vector3(0, 0, 10), new Vector3(0, 0, 0), 1);
-        })
-        resetCameraButton.element.title = "Камера в проектный ноль: позиция (0,0,10), взгляд на (0,0,0). Кадрирование актора — Development Camera → Reset to actor";
-
-
-        const baseCameraProjection = this.baseGroup.addInput(this.options.base, 'hasOrthographicCamera', {
-            label: "hasOrthographicCamera",
-        }).on('change', () => {
-            this.initCamera();
-            this.onWindowResize();
-            this.saveCamera();
-        })
-
         const baseBackgroundColor = this.baseGroup.addInput(this.options.base, 'backColor', {
             label: "backColor",
         }).on('change', (ev) => {
@@ -958,7 +939,6 @@ export class BaseApp {
             folder: this.baseGroup,
             title: "Базовые параметры приложения",
             fields: [
-                { api: baseCameraProjection, ...BASE_ROOT_FIELDS.hasOrthographicCamera },
                 { api: baseBackgroundColor, ...BASE_ROOT_FIELDS.backColor },
             ],
         });
@@ -975,6 +955,15 @@ export class BaseApp {
             developmentCamera.addMonitor(this._developmentCameraOwnerMonitor, "owner", {
                 label: "owner",
                 interval: 300,
+            });
+            // Все камерные контролы живут в одной канонической папке:
+            // проекция и Reset 00 переехали сюда с корня Base.
+            const developmentProjection = developmentCamera.addInput(this.options.base, "hasOrthographicCamera", {
+                label: "hasOrthographicCamera",
+            }).on("change", () => {
+                this.initCamera();
+                this.onWindowResize();
+                this.saveCamera();
             });
             const developmentConfig = this.getDevelopmentCameraConfig();
             const saveDevelopmentCamera = () => {
@@ -1011,6 +1000,7 @@ export class BaseApp {
                 folder: developmentCamera,
                 title: "Параметры камеры разработки",
                 fields: [
+                    { api: developmentProjection, ...BASE_ROOT_FIELDS.hasOrthographicCamera },
                     { api: developmentEnabled, ...BASE_DEVELOPMENT_CAMERA_FIELDS.enabled },
                     { api: developmentFollow, ...BASE_DEVELOPMENT_CAMERA_FIELDS.followActor },
                     { api: developmentCapture, ...BASE_DEVELOPMENT_CAMERA_FIELDS.captureInput },
@@ -1037,6 +1027,15 @@ export class BaseApp {
             });
             developmentCamera.addButton({ title: "Focus actor" }).on("click", () => this.focusDevelopmentCameraActor());
             developmentCamera.addButton({ title: "Reset to actor" }).on("click", () => this.resetDevelopmentCameraToActor());
+            const resetZeroButton = developmentCamera.addButton({ title: "Reset 00" }).on("click", () => {
+                this.targetCamera.zoom = 1;
+                this.targetCamera.setRotationFromEuler(new Euler());
+                this.targetCamera.position.copy(new Vector3(0, 0, 10));
+                // Orbit-target тоже в ноль, иначе на следующем кадре controls
+                // вернут камеру взглядом на прежний target.
+                this.keyboard?.initPos(new Vector3(0, 0, 10), new Vector3(0, 0, 0), 1);
+            });
+            resetZeroButton.element.title = "Камера в проектный ноль: позиция (0,0,10), взгляд на (0,0,0)";
         }
 
         const touchControlsFolder = this.baseGroup.addFolder({
