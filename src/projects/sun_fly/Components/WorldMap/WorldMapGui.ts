@@ -14,6 +14,10 @@ import {
     createWorldMapConfig,
     type WorldMapConfig,
 } from "./WorldMapConfig";
+import {
+    createWorldRecipeConfig,
+    type WorldRecipeConfig,
+} from "./WorldRecipe";
 import { options } from "../../options";
 import type { DevelopmentCameraConfig } from "../../../../base/camera/DevelopmentCameraController";
 import {
@@ -26,6 +30,7 @@ import {
     WORLD_MAP_MONITORS,
     WORLD_MAP_RUNTIME_INFO,
     WORLD_MAP_SURFACE_INFO,
+    WORLD_RECIPE_INFO,
 } from "./WorldMapGuiMeta";
 
 export type BuildWorldMapGuiOptions = {
@@ -76,6 +81,8 @@ const RUNTIME_OVERLAY_DEFAULT_KEYS = [
     "show_zones",
     "show_records",
     "record_limit",
+    "page_ring_enabled",
+    "page_ring",
 ] as const;
 
 const VISUAL_ROOT_DEFAULT_KEYS = [
@@ -269,6 +276,8 @@ export function buildWorldMapGui({
     addInput(config.runtime_overlay as unknown as Record<string, any>, "far", { label: "Far" });
     addInput(config.runtime_overlay as unknown as Record<string, any>, "preload", { label: "Preload" });
     addInput(config as unknown as Record<string, any>, "record_limit", { label: "proxy limit", min: 0, max: 8192, step: 32 });
+    addInput(config as unknown as Record<string, any>, "page_ring_enabled", { label: "page ring (кольцо страниц)" });
+    addInput(config as unknown as Record<string, any>, "page_ring", { label: "ring, pages", min: 0, max: 3, step: 1 });
 
     addConfigSectionBlade({
         folder,
@@ -353,6 +362,66 @@ export function buildWorldMapDocumentChunkPanel({
     addInput("selected_page_x", { label: "selected X", min: 0, max: 31, step: 1 });
     addInput("selected_page_y", { label: "selected Y", min: 0, max: 31, step: 1 });
     addInput("selected_page_z", { label: "selected Z", min: 0, max: 31, step: 1 });
+    return folder;
+}
+
+export type AddWorldRecipeFolderOptions = {
+    parentFolder: FolderApi;
+    recipe: WorldRecipeConfig;
+    status: { last_action: string };
+    onCommit: () => void;
+    onCapture: () => void;
+    onApply: () => void;
+};
+
+/** Папка рецепта мира внутри Map: поля документа + Capture/Apply (W2.4). */
+export function addWorldRecipeFolder({
+    parentFolder,
+    recipe,
+    status,
+    onCommit,
+    onCapture,
+    onApply,
+}: AddWorldRecipeFolderOptions) {
+    const folder = parentFolder.addFolder({ title: "Recipe (Рецепт мира)", expanded: false });
+    addConfigDescriptionList({ folder, expanded: false, items: WORLD_RECIPE_INFO });
+    addConfigResetButton({
+        folder,
+        target: recipe as unknown as Record<string, any>,
+        getDefaults: () => createWorldRecipeConfig() as unknown as Record<string, any>,
+        onReset: onCommit,
+        tooltip: "Reset world recipe",
+    });
+    const commit = () => {
+        onCommit();
+        refreshTweakpaneBindings(folder);
+    };
+    const add = (
+        model: Record<string, any>,
+        key: string,
+        params: Record<string, any> = {},
+    ) => (folder as any).addInput(model, key, params).on("change", commit);
+    add(recipe as unknown as Record<string, any>, "name", { label: "name" });
+    add(recipe.seeds, "terrain", { label: "terrain seed", min: 0, max: 999999, step: 1 });
+    add(recipe.seeds, "grass_density", { label: "grass seed", min: 0, max: 9999, step: 1 });
+    add(recipe.seeds, "tree_density", { label: "tree seed", min: 0, max: 999999, step: 1 });
+    add(recipe.seeds, "island", { label: "island seed", min: -2147483648, max: 2147483647, step: 1 });
+    add(recipe.island, "density", { label: "island density", min: 0, max: 1, step: 0.01 });
+    add(recipe.island, "spacing_cells", { label: "island spacing", min: 1, max: 12, step: 1 });
+    add(recipe.island, "island_type", {
+        label: "island type",
+        options: { Balanced: "balanced", Plateau: "plateau", Spire: "spire" },
+    });
+    add(recipe.hero_start, "x", { label: "hero x", step: 0.5 });
+    add(recipe.hero_start, "y", { label: "hero y", step: 0.5 });
+    add(recipe.hero_start, "z", { label: "hero z", step: 0.5 });
+    add(recipe.hero_start, "yaw_deg", { label: "hero yaw°", min: -180, max: 180, step: 1 });
+    (folder as any).addButton({ title: "Capture from world" }).on("click", () => {
+        onCapture();
+        refreshTweakpaneBindings(folder);
+    });
+    (folder as any).addButton({ title: "Apply to world" }).on("click", onApply);
+    (folder as any).addMonitor(status, "last_action", { label: "last action" });
     return folder;
 }
 

@@ -8,6 +8,11 @@ import {
 } from "../../../../base/tweakpane/MotionCurve";
 import { normalizeGrassDensitySamplesPerChunk } from "./GrassDensityMap";
 import { GrassTrailConfigModel, type GrassTrailConfig } from "./GrassTrailConfig";
+import {
+    createSurfaceVerticalLodConfig,
+    normalizeSurfaceVerticalLodConfig,
+    type SurfaceVerticalLodConfig,
+} from "../WorldField/SurfaceVerticalLodPolicy";
 
 // UI safety rails. Current production presets stay below 1k / chunk and about
 // 250k total. These limits leave tuning headroom without allowing one slider
@@ -109,6 +114,8 @@ export type GrassCameraTilesConfig = {
     ground_mask: {
         mode: GrassGroundMaskMode;
     };
+    /** Вертикальная политика по общему WorldField/SurfaceVerticalLodPolicy. */
+    vertical_lod: SurfaceVerticalLodConfig;
     debug: {
         enabled: boolean;
         height_offset: number;
@@ -182,7 +189,9 @@ const DEFAULT_WIND: GrassWindConfig = {
 const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
     enabled: false,
     use_density_map: false,
-    interaction_enabled: false,
+    // Пригибание прямым контактом на островах включено из коробки; строка
+    // Direct Contact в chunk-панели остаётся выключателем для тестов.
+    interaction_enabled: true,
     density_scale: 0.35,
     edge_inset: 0.1,
     max_instances: 40_000,
@@ -219,6 +228,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     ground_mask: {
         mode: "off",
     },
+    vertical_lod: createSurfaceVerticalLodConfig(),
     debug: {
         enabled: false,
         height_offset: 0,
@@ -305,6 +315,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
                 },
                 density_map: { ...DEFAULT_CAMERA_TILES.density_map },
                 ground_mask: { ...DEFAULT_CAMERA_TILES.ground_mask },
+                vertical_lod: { ...DEFAULT_CAMERA_TILES.vertical_lod },
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
             },
             island_surface: { ...DEFAULT_ISLAND_SURFACE },
@@ -474,6 +485,10 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                 ? groundMaskRaw.mode
                 : "off",
         },
+        vertical_lod: normalizeSurfaceVerticalLodConfig(
+            cameraTilesRaw.vertical_lod,
+            DEFAULT_CAMERA_TILES.vertical_lod,
+        ),
         debug: {
             enabled: cameraTilesDebugRaw.enabled === true,
             height_offset: Math.max(-20, Math.min(
@@ -487,7 +502,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     tree.island_surface = {
         enabled: islandSurfaceRaw.enabled === true,
         use_density_map: islandSurfaceRaw.use_density_map === true,
-        interaction_enabled: islandSurfaceRaw.interaction_enabled === true,
+        interaction_enabled: islandSurfaceRaw.interaction_enabled !== false,
         density_scale: Math.max(0, Math.min(
             2,
             Number.isFinite(Number(islandSurfaceRaw.density_scale))

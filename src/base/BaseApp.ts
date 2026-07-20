@@ -2226,6 +2226,9 @@ export class BaseApp {
 
     protected usesExternalDevelopmentCameraControl() { return false; }
 
+    /** Transient-подавление dev-ввода (drag гизмо, composition-pan и т.п.). */
+    protected suppressDevelopmentCameraInput() { return false; }
+
     protected getDevelopmentCameraAnchor(_out: Vector3) { return false; }
 
     protected getDevelopmentCameraUp(_out: Vector3) { return false; }
@@ -2255,7 +2258,7 @@ export class BaseApp {
             this.keyboard.controls?.target ?? null,
         );
         if (config.enabled) {
-            this.keyboard.controlEnabled = config.captureInput;
+            this.keyboard.controlEnabled = config.captureInput && !this.suppressDevelopmentCameraInput();
             if (config.captureInput && !this.keyboard.controls) {
                 this._developmentCameraInitialPosition.copy(this.camera.position);
                 if (!this.getDevelopmentCameraAnchor(this._developmentCameraInitialTarget)) {

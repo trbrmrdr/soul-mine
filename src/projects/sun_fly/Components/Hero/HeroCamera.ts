@@ -520,7 +520,11 @@ export class HeroCamera {
         return this.isDevelopmentObserverRequested() ? "debug" : "observer";
     }
 
-    setRuntimeMode(mode: HeroCameraRuntimeMode, focus: Vector3 | null = null) {
+    setRuntimeMode(
+        mode: HeroCameraRuntimeMode,
+        focus: Vector3 | null = null,
+        { save = true }: { save?: boolean } = {},
+    ) {
         this.resetCompositionOffset();
         this.conf.enable = mode === "game";
         if (mode === "debug") {
@@ -531,7 +535,7 @@ export class HeroCamera {
             this.conf.debug.preview = false;
         }
         this.refresh({
-            save: true,
+            save,
             focus,
             debugVisible: mode === "debug" || this._rootDebugVisible,
             resetCollision: true,

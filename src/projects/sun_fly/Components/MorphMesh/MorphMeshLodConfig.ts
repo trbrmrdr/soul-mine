@@ -1,3 +1,10 @@
+import {
+    createSurfaceVerticalLodConfig,
+    normalizeSurfaceVerticalLodConfig,
+    type SurfaceVerticalLod,
+    type SurfaceVerticalLodConfig,
+} from "../WorldField/SurfaceVerticalLodPolicy";
+
 export type MorphMeshLodBand = "near" | "mid" | "far";
 export type MorphMeshLodWindowKey = MorphMeshLodBand;
 export type MorphMeshLodResolutionKey = MorphMeshLodBand;
@@ -11,6 +18,8 @@ export type MorphMeshLodConfig = {
     near_resolution: number;
     mid_resolution: number;
     far_resolution: number;
+    /** Вертикальная политика по общему WorldField/SurfaceVerticalLodPolicy. */
+    vertical_lod: SurfaceVerticalLodConfig;
     debug: {
         enabled: boolean;
         height_offset: number;
@@ -83,6 +92,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
         near_resolution: nearResolution,
         mid_resolution: getMidResolutionDefault(nearResolution, farResolution),
         far_resolution: farResolution,
+        vertical_lod: createSurfaceVerticalLodConfig(),
         debug: {
             enabled: false,
             height_offset: 0,
@@ -123,6 +133,7 @@ export function normalizeMorphMeshLodConfig(
             nearResolution,
         ),
         far_resolution: farResolution,
+        vertical_lod: normalizeSurfaceVerticalLodConfig(raw.vertical_lod, defaults.vertical_lod),
         debug: {
             enabled: rawDebug.enabled === true,
             height_offset: Math.max(-20, Math.min(
@@ -182,9 +193,22 @@ export function constrainMorphMeshLodResolution(
     lod.far_resolution = far;
 }
 
+// Вертикальный tier понижает пер-band разрешение правилом «итог = более
+// дальняя ось»: fit опускает Near до Mid-разрешения, far/off — все зоны до
+// Far. XZ-окна и identity секторов не меняются; смена tier — обычная
+// пересборка по stateKey (гистерезис policy делает её редкой).
+const VERTICAL_TIER_BAND_INDEX: Record<SurfaceVerticalLod, number> = {
+    near: 0,
+    fit: 1,
+    far: 2,
+    off: 2,
+};
+const BAND_BY_INDEX: readonly MorphMeshLodBand[] = ["near", "mid", "far"];
+
 export function createMorphMeshLodLayout(
     config: MorphMeshLodConfig,
     availableWindow: number,
+    verticalTier: SurfaceVerticalLod = "near",
 ): MorphMeshLodLayout {
     const available = normalizeOddWindow(availableWindow, config.far_window);
     const farWindow = Math.min(normalizeOddWindow(config.far_window, 1), available);
@@ -195,10 +219,16 @@ export function createMorphMeshLodLayout(
     );
     const nearResolution = clampInt(config.near_resolution, 16, RESOLUTION_MIN, RESOLUTION_MAX);
     const farResolution = clampInt(config.far_resolution, 8, RESOLUTION_MIN, nearResolution);
-    const resolutions = {
+    const baseResolutions = {
         near: nearResolution,
         mid: clampInt(config.mid_resolution, nearResolution, farResolution, nearResolution),
         far: farResolution,
+    };
+    const tierIndex = VERTICAL_TIER_BAND_INDEX[verticalTier] ?? 0;
+    const resolutions = {
+        near: baseResolutions[BAND_BY_INDEX[Math.max(0, tierIndex)]],
+        mid: baseResolutions[BAND_BY_INDEX[Math.max(1, tierIndex)]],
+        far: baseResolutions.far,
     };
 
     return {

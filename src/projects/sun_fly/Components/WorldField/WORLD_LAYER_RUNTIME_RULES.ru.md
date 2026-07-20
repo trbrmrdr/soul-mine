@@ -243,10 +243,10 @@ Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхни�
 
 | Владелец | World-port | Snapshot | Drawer `▦` | Representation | LOD | Debug `D` |
 |---|---|---|---|---|---|---|
-| MorphMesh | ✅ источник портов | ✅ | ✅ эталон | ✅ эталон | ⚠️ без preload/vertical | ✅ |
+| MorphMesh | ✅ источник портов | ✅ | ✅ эталон | ✅ эталон | ⚠️ vertical есть (tier→разрешения секторов), без preload | ✅ |
 | Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ |
 | Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | ⚠️ |
-| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle | ✅ Blade / N-M-F blend / `GrassDensityField.sample`; host disabled с причиной | ⚠️ N/M/F без preload/vertical (отдельная задача по CHUNK_SYSTEM) | ✅ |
+| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle | ✅ Blade / N-M-F blend / `GrassDensityField.sample`; host disabled с причиной | ⚠️ N/M/F + vertical (weight→coverage, off→draw 0), без preload | ✅ |
 | Trees | ✅ `TreesWorldContext`/`TreesWindContext`/island surface port + neutral/static/no-record stubs | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle | ✅ GLTF / Legacy Far Proxy / records + `TreeDensityField`; host disabled с причиной | ✅ preload + vertical | ✅ |
 | Surface Objects | n/a — внутренний scatter-слой Morph, отдельный port/owner запрещён | n/a — provider уже у Morph (`morph_mesh/environment_scatter`) | ✅ `[⏻][▦][ⓘ][D][↺]` | ✅ отдельный generic descriptor + records/density sampler; host disabled с причиной | ⚠️ Near/Mid/Purple preload готовы, vertical altitude policy не подключена | ✅ |
 | IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ inline drawer | ✅ стадии + status-monitors | ✅ XYZ + preload, без vertical | ✅ |

@@ -51,6 +51,9 @@ export type WorldMapConfig = {
     height_exaggeration: number;
     record_limit: number;
     refresh_interval_s: number;
+    /** Page-ring: полные прокси только вокруг выбранной страницы документа. */
+    page_ring_enabled: boolean;
+    page_ring: number;
 };
 
 export type WorldMapConfigPatch = Omit<Partial<WorldMapConfig>, "editor" | "document" | "runtime_overlay"> & {
@@ -92,6 +95,8 @@ export function createWorldMapConfig(): WorldMapConfig {
         height_exaggeration: 1,
         record_limit: 2048,
         refresh_interval_s: 0.2,
+        page_ring_enabled: false,
+        page_ring: 1,
     };
 }
 
@@ -197,6 +202,8 @@ export function normalizeWorldMapConfig(
         height_exaggeration: Math.max(0, Math.min(8, finite(source.height_exaggeration, defaults.height_exaggeration))),
         record_limit: int(source.record_limit, defaults.record_limit, 0, 8192),
         refresh_interval_s: Math.max(0.05, Math.min(2, finite(source.refresh_interval_s, defaults.refresh_interval_s))),
+        page_ring_enabled: source.page_ring_enabled === true,
+        page_ring: int(source.page_ring, defaults.page_ring, 0, 3),
     };
 }
 

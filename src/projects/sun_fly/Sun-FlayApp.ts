@@ -10,6 +10,7 @@ import { options } from './options';
 
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
+import type { HeroCameraRuntimeMode } from './Components/Hero/HeroCamera';
 import type { HeroInputMode } from './Components/Hero/BaseHero';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { FolderApi, TabApi } from 'tweakpane';
@@ -59,8 +60,19 @@ import {
 } from './Components/WorldMap/WorldMapConfig';
 import {
 	addWorldMapGuiFolder,
+	addWorldRecipeFolder,
 	placeWorldMapGuiFolder,
 } from './Components/WorldMap/WorldMapGui';
+import {
+	applyWorldRecipe,
+	captureWorldRecipe,
+	createWorldRecipeConfig,
+	normalizeWorldRecipeConfigInPlace,
+	WORLD_RECIPE_STORAGE_KEY,
+	type WorldRecipeConfig,
+	type WorldRecipeWorldPorts,
+} from './Components/WorldMap/WorldRecipe';
+import { overlayDefinedProjectSaveConfig } from './RuntimeConfig/SunFlyProjectSaveOverlay';
 import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
 import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
@@ -95,6 +107,7 @@ import {
 	DevelopmentCameraController,
 	type DevelopmentCameraActor,
 } from '../../base/camera/DevelopmentCameraController';
+import { CameraCoordinator } from '../../base/camera/CameraCoordinator';
 import { registerSunFlyPresetAdapters } from './RuntimeConfig/SunFlyPresetAdapters';
 import {
 	startSunFlyUnrealBridgeRuntime,
@@ -139,7 +152,6 @@ export default class SunFlyApp extends BaseApp {
 	private readonly _cloudSunDirection = new Vector3();
 	private readonly _debugMapTravelDelta = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
-	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
 	private _spiritPostPass: HeroSpiritPostPass | null = null;
 	private _cloudComposerScale: number | null = null;
@@ -154,9 +166,17 @@ export default class SunFlyApp extends BaseApp {
 	private _disposeChunkControlPanel: (() => void) | null = null;
 	private readonly _islandNavigationDisposers: Array<() => void> = [];
 	private _worldMap: WorldMapRuntime | null = null;
-	private _worldMapEditorWasActive = false;
-	private _worldMapPreviousHeroCameraEnabled = false;
-	private _worldMapPreviousHeroInputMode: HeroInputMode | null = null;
+	private _worldRecipe: WorldRecipeConfig | null = null;
+	private readonly _worldRecipeStatus = { last_action: "—" };
+	/**
+	 * Единая машина владения камерой (CAMERA_RUNTIME_RULES.ru.md). Пока
+	 * usesExternalDevelopmentCameraControl=true она обслуживает только
+	 * контекст Map editor; герой/QuickControls/XR переезжают в фазе 3b.
+	 */
+	private readonly _cameraCoordinator = new CameraCoordinator({
+		getDevelopmentConfig: () => this.getDevelopmentCameraConfig(),
+		persistDevelopmentConfig: () => this.options.saveBase(),
+	});
 	private _worldMapPauseStartedAt: number | null = null;
 	private _worldMapPauseOffset = 0;
 	private _worldMapFrozenElapsed = 0;
@@ -396,6 +416,42 @@ export default class SunFlyApp extends BaseApp {
 			this._worldMap.visible = false;
 			this.mainGroup.add(this._worldMap);
 			this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(true);
+			// W2.1: карта рисует schematic-стадии владельцев (эллипсоиды островов,
+			// конусы деревьев, тайлы травы) — хосты подключены.
+			this.islandField?.chunkRepresentationProvider.setSchematicHostAvailability(true);
+			this.grass?.setGrassSchematicHostAvailability(true);
+			this.worldVisualLab?.setTreeSchematicHostAvailability(true);
+			this.cloudField?.chunkRepresentationProvider.setSchematicHostAvailability(
+				false,
+				"Map cloud volumes are planned for a later pass",
+			);
+			// W2.4: документ-рецепт мира; сохраняется и входит в Project Save.
+			const worldRecipe = normalizeWorldRecipeConfigInPlace(options.Read(
+				WORLD_RECIPE_STORAGE_KEY,
+				createWorldRecipeConfig(),
+				true,
+			));
+			this._worldRecipe = worldRecipe;
+			this.registerRuntimeConfigAdapter({
+				id: "sunfly.world-recipe",
+				storageKey: WORLD_RECIPE_STORAGE_KEY,
+				target: worldRecipe as unknown as Record<string, any>,
+				priority: 55,
+				capabilities: {},
+				defaultCapability: "discrete",
+				normalize: (value) => overlayDefinedProjectSaveConfig(
+					worldRecipe as unknown as Record<string, any>,
+					value,
+				),
+				apply: () => {
+					normalizeWorldRecipeConfigInPlace(worldRecipe);
+					this._applyWorldRecipe("preset");
+				},
+				rollback: () => {
+					normalizeWorldRecipeConfigInPlace(worldRecipe);
+				},
+				refreshGui: () => (options.gui as any)?.refresh?.(),
+			});
 			this.morph_mesh?.setSurfaceObjectSchematicHostAvailability(
 				false,
 				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
@@ -490,6 +546,10 @@ export default class SunFlyApp extends BaseApp {
 		}
 		this._featureRegistry = new SunFlyFeatureRegistry({
 			hero: () => this.hero,
+			cameraMode: {
+				get: () => this.hero?.getCameraRuntimeMode() ?? "observer",
+				set: (mode) => this._applyQuickCameraRuntimeMode(mode),
+			},
 			lights: () => this.lights ?? null,
 			spirit: () => this.heroSpirit,
 			skyBox: () => this.skyBox,
@@ -966,32 +1026,128 @@ export default class SunFlyApp extends BaseApp {
 		});
 	}
 
-	private _syncWorldMapEditorOwnership() {
+	/** Ленивая регистрация production Hero в координаторе с runtime-снапшотом. */
+	private _ensureCameraCoordinatorActor() {
 		const hero = this.hero;
+		const capability = hero?.cameraOwnershipCapability ?? null;
+		if (!capability || this._cameraCoordinator.capability === capability) return;
+		const runtimeGame = hero.getCameraRuntimeMode() === "game";
+		this._cameraCoordinator.state.requestedViewCamera = runtimeGame ? "hero" : "development";
+		this._cameraCoordinator.state.requestedInputOwner = "hero";
+		this._cameraCoordinator.registerActor(capability, {
+			viewActive: runtimeGame,
+			inputActive: hero.getInputMode() === "interactive",
+		});
+	}
+
+	private _reconcileCameraCoordinatorActorView() {
+		const hero = this.hero;
+		if (!hero || this._cameraCoordinator.capability === null) return;
+		this._cameraCoordinator.reconcileExternalActorView(hero.getCameraRuntimeMode() === "game");
+	}
+
+	/**
+	 * Quick CAM: Game — риг героя; Debug — наблюдение со стороны, Shift+WASD
+	 * остаются у героя (Observe & Play); Off — полностью свободная камера,
+	 * клавиши и Shift-boost целиком у неё. Режим не персистится в сейв
+	 * персонажа (CAMERA_RUNTIME_RULES.ru.md §3).
+	 */
+	private _applyQuickCameraRuntimeMode(mode: HeroCameraRuntimeMode) {
+		const hero = this.hero;
+		if (!hero) return;
+		this._ensureCameraCoordinatorActor();
+		if (mode === "game") {
+			this._cameraCoordinator.setMode("hero", { persist: false });
+		} else if (mode === "debug") {
+			// Debug = Developer Follow: клавиши у камеры, камера следует за
+			// героем, риг продолжает считаться и рисует debug preview.
+			this._cameraCoordinator.setMode("follow", { persist: false });
+		} else {
+			this._cameraCoordinator.setMode("free", { persist: false });
+		}
+		if (mode !== "game" || hero.getCameraRuntimeMode() !== "game") {
+			hero.setCameraRuntimeMode(mode, { save: false });
+		}
+	}
+
+	/**
+	 * Map editor владеет камерой через контекст координатора: push при входе
+	 * (Hero отпускает scene-camera и input runtime-only), pop при выходе
+	 * восстанавливает прежний режим. Заменяет старую мини-машину
+	 * _syncWorldMapEditorOwnership; ничего не персистится.
+	 */
+	private _syncWorldMapEditorContext() {
 		const editor = this._worldMap?.config.editor;
-		const active = editor?.enabled === true;
-		if (!hero || !active) {
-			if (hero && this._worldMapEditorWasActive) {
-				hero.confCamera.enable = this._worldMapPreviousHeroCameraEnabled;
-				if (this._worldMapPreviousHeroInputMode) {
-					hero.setInputMode(this._worldMapPreviousHeroInputMode);
-				}
-			}
-			this._worldMapEditorWasActive = false;
-			this._worldMapPreviousHeroInputMode = null;
+		const active = editor?.enabled === true && this._cameraCoordinator.capability !== null;
+		if (!active) {
+			this._cameraCoordinator.popContext("map_editor");
 			return;
 		}
+		this._cameraCoordinator.pushContext("map_editor", {
+			viewCamera: editor.view_camera === "hero" ? "hero" : "development",
+			inputOwner: editor.input_owner === "hero"
+				? "hero"
+				: editor.input_owner === "inspect" ? "inspect" : "none",
+		});
+	}
 
-		if (!this._worldMapEditorWasActive) {
-			this._worldMapEditorWasActive = true;
-			this._worldMapPreviousHeroCameraEnabled = hero.confCamera.enable;
-			this._worldMapPreviousHeroInputMode = hero.getInputMode();
-		}
+	private _worldRecipePorts(): WorldRecipeWorldPorts {
+		return {
+			readTerrainSeed: this.morph_mesh
+				? () => this.morph_mesh!.config.environment.terrain.seed
+				: undefined,
+			readGrassDensitySeed: this.grass
+				? () => this.grass!.config.tree.camera_tiles.density_map.seed
+				: undefined,
+			readTreeDensitySeed: this.worldVisualLab
+				? () => this.worldVisualLab!.config.trees.density_seed
+				: undefined,
+			readIsland: this.islandField
+				? () => ({
+					seed: this.islandField!.config.generation.seed,
+					density: this.islandField!.config.generation.density,
+					spacing_cells: this.islandField!.config.generation.spacing_cells,
+					island_type: this.islandField!.config.generation.island_type,
+				})
+				: undefined,
+			applyIsland: this.islandField
+				? (patch) => this.islandField!.applyQuickPatch({
+					seed: patch.seed,
+					density: patch.density,
+					spacingCells: patch.spacingCells,
+					islandType: patch.islandType,
+				})
+				: undefined,
+			readHeroStart: this.hero
+				? () => ({
+					x: this.hero!.position.x,
+					y: this.hero!.position.y,
+					z: this.hero!.position.z,
+					// Курс героя порт пока не знает: capture сохраняет прежний yaw.
+					yaw_deg: Number.NaN,
+				})
+				: undefined,
+		};
+	}
 
-		// Temporary ownership override only: the Hero camera config is not saved
-		// here and is restored verbatim when Map Editor is disabled.
-		hero.confCamera.enable = editor.view_camera === "hero";
-		hero.setInputMode(editor.input_owner === "hero" ? "interactive" : "disabled");
+	private _commitWorldRecipe() {
+		if (!this._worldRecipe) return;
+		normalizeWorldRecipeConfigInPlace(this._worldRecipe);
+		options.Set(WORLD_RECIPE_STORAGE_KEY, this._worldRecipe);
+	}
+
+	private _captureWorldRecipe() {
+		if (!this._worldRecipe) return;
+		const report = captureWorldRecipe(this._worldRecipe, this._worldRecipePorts());
+		this._worldRecipeStatus.last_action = `capture: ${report.applied.join(", ") || "—"}`;
+		this._commitWorldRecipe();
+	}
+
+	private _applyWorldRecipe(sourceLabel = "manual") {
+		if (!this._worldRecipe) return;
+		const report = applyWorldRecipe(this._worldRecipe, this._worldRecipePorts());
+		this._worldRecipeStatus.last_action = `${sourceLabel} apply: ${report.applied.join(", ") || "—"} · skip ${report.skipped.length}`;
+		this._commitWorldRecipe();
 	}
 
 	private _commitWorldMapConfig() {
@@ -1070,7 +1226,7 @@ export default class SunFlyApp extends BaseApp {
 	override dispose() {
 		this._restoreWorldMapProductionVisibility();
 		if (this._worldMap) this._worldMap.config.editor.enabled = false;
-		this._syncWorldMapEditorOwnership();
+		this._syncWorldMapEditorContext();
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
 		this._disposePresetAdapters?.();
@@ -1118,6 +1274,12 @@ export default class SunFlyApp extends BaseApp {
 			false,
 			"World Map host disposed",
 		);
+		this.islandField?.chunkRepresentationProvider.setSchematicHostAvailability(
+			false,
+			"World Map host disposed",
+		);
+		this.grass?.setGrassSchematicHostAvailability(false, "World Map host disposed");
+		this.worldVisualLab?.setTreeSchematicHostAvailability(false, "World Map host disposed");
 		this.worldVisualLab?.setTreeSchematicHostAvailability(
 			false,
 			"World Map host disposed",
@@ -1237,6 +1399,16 @@ export default class SunFlyApp extends BaseApp {
 				layerOptions: this._worldMap.getLayerOwnerOptions(),
 			});
 			worldMapGuiFolder = worldMapGui.folder;
+			if (this._worldRecipe) {
+				addWorldRecipeFolder({
+					parentFolder: worldMapGui.folder,
+					recipe: this._worldRecipe,
+					status: this._worldRecipeStatus,
+					onCommit: () => this._commitWorldRecipe(),
+					onCapture: () => this._captureWorldRecipe(),
+					onApply: () => this._applyWorldRecipe(),
+				});
+			}
 		}
 		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
 		this.cloudField?.initGUI(visualWorldFolder, [visualWorldFolder])
@@ -1948,12 +2120,34 @@ export default class SunFlyApp extends BaseApp {
 		super.saveCamera()
 	}
 
+	// Паритет-хуки для фазы 3c: пока external-флаг включён, base-путь их не
+	// зовёт (кроме скрытых GUI-actions), после флипа base Development Camera
+	// получает якорь героя и handoff через координатор без второго контроллера.
+	protected override getDevelopmentCameraAnchor(out: Vector3) {
+		return this._getHeroCameraDevelopmentAnchor(out);
+	}
+
+	protected override handoffDevelopmentCameraToGameplay(
+		camera: THREE.Camera,
+		orbitTarget: Vector3 | null,
+	) {
+		return this._cameraCoordinator.handoffToActor(camera, orbitTarget);
+	}
+
+	protected override suppressDevelopmentCameraInput() {
+		if (this._helperDragEnabled()) return true;
+		if (this._heroCameraCompositionPointerId !== null) return true;
+		return this.hero?.hasExternalInput === true;
+	}
+
 	// TODO(camera-coordinator): временное external-owner исключение (фаза 3).
 	// SunFly — единственное приложение с собственным DevelopmentCameraController
 	// (_heroCameraDevelopmentObserver) вопреки правилу единственной Base
 	// Development Camera; снять после паритета CameraCoordinator
 	// (карта → герой/QuickControls → XR). См. src/base/camera/CAMERA_RUNTIME_RULES.ru.md.
-	protected override usesExternalDevelopmentCameraControl() { return true; }
+	// ФЛИП 3c (2026-07-20): base Development Camera владеет SunFly. Откат —
+	// вернуть true (второй контроллер ещё на месте до фазы чистки).
+	protected override usesExternalDevelopmentCameraControl() { return false; }
 
 	protected override beforeMainSceneRender(camera: THREE.Camera) {
 		const renderCamera = this._debugGizmoFrameCamera ?? camera;
@@ -1965,10 +2159,9 @@ export default class SunFlyApp extends BaseApp {
 		if (!this.hero) return;
 
 		if (active) {
-			if (this._xrPrevHeroCameraEnable === null) {
-				this._xrPrevHeroCameraEnable = this.hero.confCamera.enable;
-			}
-			this.hero.confCamera.enable = true;
+			// XR владеет ракурсом через контекст координатора: риг героя пишет
+			// scene-camera, ввод остаётся у героя; pop восстановит прежний режим.
+			this._cameraCoordinator.pushContext("xr", { viewCamera: "hero", inputOwner: "hero" });
 			if (this.targetCamera !== this.perspectCamera) {
 				this.options.base.hasOrthographicCamera = false;
 				this.initCamera(false);
@@ -1977,10 +2170,7 @@ export default class SunFlyApp extends BaseApp {
 			return;
 		}
 
-		if (this._xrPrevHeroCameraEnable !== null) {
-			this.hero.confCamera.enable = this._xrPrevHeroCameraEnable;
-			this._xrPrevHeroCameraEnable = null;
-		}
+		this._cameraCoordinator.popContext("xr");
 	}
 
 	private _applyXrInput(input: SunFlyXRFrameInput | null) {
@@ -2004,7 +2194,9 @@ export default class SunFlyApp extends BaseApp {
 		// Schematic visibility is render-only. Restore owner visibility before
 		// every simulation frame so snapshots stay authoritative.
 		this._restoreWorldMapProductionVisibility();
-		this._syncWorldMapEditorOwnership();
+		this._ensureCameraCoordinatorActor();
+		this._reconcileCameraCoordinatorActorView();
+		this._syncWorldMapEditorContext();
 		const rawFrameDelta = this.delta;
 		const simulationFrame = this._resolveWorldMapSimulationFrame(elapsed, rawFrameDelta);
 		const frameElapsed = simulationFrame.elapsed;
@@ -2059,7 +2251,11 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero) {
 			this.hero.prepareFrame(this._heroWorldContext, frameCamera, frameDelta);
-			if (xrActive || this.hero.confCamera.enable || this.hero.hasShift || this.hero.hasExternalInput) {
+			// Shift отдаёт клавиатуру герою только пока ввод принадлежит герою
+			// (Observe-режим). В свободном режиме (inspect) Shift ускоряет камеру.
+			const heroShiftSteal = this.hero.hasShift
+				&& this._cameraCoordinator.state.inputOwner !== "inspect";
+			if (xrActive || this.hero.confCamera.enable || heroShiftSteal || this.hero.hasExternalInput) {
 				allowBaseCameraControl = false;
 			}
 		}
@@ -2068,15 +2264,19 @@ export default class SunFlyApp extends BaseApp {
 		}
 		const mapEditor = this._worldMap?.config.editor;
 		if (mapEditor?.enabled === true) {
-			allowBaseCameraControl = mapEditor.view_camera === "development"
-				&& mapEditor.input_owner === "inspect";
+			// Картой владеет CameraCoordinator: клавиатура у свободной камеры
+			// ровно тогда, когда координатор отдал ей view и input.
+			const developmentConfig = this.getDevelopmentCameraConfig();
+			allowBaseCameraControl = developmentConfig.enabled && developmentConfig.captureInput;
 		}
 
-		this.keyboard.controlEnabled = allowBaseCameraControl;
+		// Клавиатурой владеет base syncDevelopmentCameraMode (координатор +
+		// suppressDevelopmentCameraInput); локальный гейт остался только как
+		// расчёт для чистки в фазе 4.
+		void allowBaseCameraControl;
 
 		if (this.hero) {
 			this.hero.finishFrame(this._heroWorldContext, frameCamera, frameDelta);
-			if (!xrActive) this._syncHeroCameraDevelopmentObserver();
 		}
 		// Когда hero-camera выключена, её игровой ракурс всё равно может жить в
 		// debug preview. Для camera-culling травы именно он является player view;

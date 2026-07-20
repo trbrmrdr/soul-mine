@@ -583,6 +583,20 @@ export const GRASS_CHUNK_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const GRASS_CHUNK_VERTICAL_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Vertical LOD",
+        label: "Вертикаль",
+        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над фактической поверхностью в клетках чанка выбирает стабильный tier near/fit/far/off с гистерезисом. Подлёт растворяет только добавочные roots поверх стабильного префикса (identity не пересеивается, rebuild нет); выше far-границы слой перестаёт рисоваться, но буферы и streaming сохраняются для мгновенного возврата. Работает в tile-раскладке (N/M/F или Camera Tiles); legacy-окно получает только полное выключение. Островная трава живёт своей политикой записей.",
+        fieldHelp: false,
+    },
+    { name: "near end, cells", label: "Конец полного качества", desc: "До этой высоты (в клетках чанка над поверхностью) трава рисуется в полном качестве.", showInInfo: false },
+    { name: "fit end, cells", label: "Конец среднего", desc: "До этой высоты действует средний вес; дальше плотность плавно падает к нулю на far.", showInInfo: false },
+    { name: "far end, cells", label: "Конец видимости", desc: "На этой высоте плотность доходит до нуля и слой выключается (tier off).", showInInfo: false },
+    { name: "hysteresis, cells", label: "Мёртвая зона", desc: "Запас у каждой границы против мигания tier при зависании на границе.", showInInfo: false },
+    { name: "cost", fieldHelp: false, desc: "Стоимость: один uniform и одна выборка высоты на кадр; пересборка буферов не выполняется. При off draw-стоимость травы ноль." },
+];
+
 export const GRASS_CHUNK_STREAM_INFO: ConfigDescriptionItem[] = [
     { name: "Driver", desc: "Time, Depth или Hybrid выбирает источник линейного progress только для входящего/выходящего внешнего края." },
     { name: "Time, s", desc: "Длительность time-driven появления и ухода внешнего края." },
@@ -773,6 +787,9 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "visible_far_instances", label: "visible far", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "tiles", label: "tiles", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "visible_tiles", label: "visible tiles", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "vertical_lod", label: "vertical tier" },
+    { key: "altitude_cells", label: "altitude, cells", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "vertical_detail", label: "vertical detail", view: "graph", min: 0, max: 1 },
     { key: "rebuilds", label: "rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "stream_updates", label: "field edge updates", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "stream_active", label: "stream active", format: (v: number) => Number(v || 0).toFixed(0) },
@@ -788,4 +805,5 @@ export const GRASS_ISLAND_SURFACE_MONITORS: MonitorListItem[] = [
     { key: "island_grass_requested_instances", label: "island requested", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "island_grass_budget_limited", label: "island cap active" },
     { key: "island_grass_rebuilds", label: "island rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "island_grass_buffer_kb", label: "instance memory, KiB", format: (v: number) => Number(v || 0).toFixed(1) },
 ];

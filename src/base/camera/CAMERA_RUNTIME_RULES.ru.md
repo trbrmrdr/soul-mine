@@ -69,21 +69,31 @@ Observe & Play — легитимный вспомогательный режи�
 |---|---|---|
 | `usesExternalDevelopmentCameraControl() → true` + второй `DevelopmentCameraController` | `Sun-FlayApp.ts` (TODO(camera-coordinator)) | фаза 3 |
 | Travel-слайдеры speed/boost в панели Map editor | `WorldMapGui.ts` | фаза 3a |
-| Персист runtime-режима в `confCamera` | `HeroCamera.setRuntimeMode` | фаза 2 |
-| Мини-машина владения редактора карты | `Sun-FlayApp._syncWorldMapEditorOwnership` | фаза 3a |
+| Персист runtime-режима в `confCamera` | снят 2026-07-20: capability и SunFly Quick CAM идут через координатор с `save:false`; Shift-перехват героя гейтится resolved input-owner (в inspect Shift ускоряет камеру) | — |
+| Мини-машина владения редактора карты | снята 2026-07-20: Map editor работает через `CameraCoordinator.pushContext/popContext("map_editor")` | — |
 
 ## 6. Фазы миграции
 
 - **M0 (сделано 2026-07-20):** boost default 1→6 (+миграция «мёртвых» сейвов),
   travel-слайдеры в панели карты, порядок follow, `Reset 00`, Hand Tracking
   отдельно, owner-readout.
-- **Фаза 2:** `CameraCoordinator` в base (поднять ownership-машину из
-  HeroLabApp), режим Developer Follow с клавишами на камере, runtime-only
-  режим; эталон — HeroLab.
-- **Фаза 3a:** редактор карты — первый потребитель координатора в SunFly
-  (push/pop вместо мини-машины, слайдеры → ссылка на канон).
-- **Фаза 3b:** герой/QuickControls/XR через координатор; паритет double-click
-  композиции; убрать перехват `hero.hasShift`.
+- **Фаза 2 (сделано 2026-07-20):** `CameraCoordinator` в
+  `src/base/camera/CameraCoordinator.ts` (ownership-машина поднята из
+  HeroLabApp; лаборатория поставляет только host-хуки), режим Developer Follow
+  с клавишами на камере (пресет + Quick CAM Debug), runtime-переключения через
+  capability больше не персистятся в `confCamera`; эталон — HeroLab.
+- **Фаза 3a (сделано 2026-07-20):** редактор карты — первый потребитель
+  координатора в SunFly: контекст-стек `pushContext/popContext` в
+  `CameraCoordinator`, регистрация production Hero c runtime-снапшотом
+  (`_ensureCameraCoordinatorActor`), покадровый reconcile, замена
+  `_syncWorldMapEditorOwnership`; keyboard-гейт карты читает решение
+  координатора. Travel-слайдеры остаются до флипа флага (3c).
+- **Фаза 3b (сделано 2026-07-20):** Quick CAM (`cameraMode`-источник реестра →
+  `_applyQuickCameraRuntimeMode`: Game=hero/hero, Debug=development/hero
+  Observe-гибрид, Off=development/inspect свободная камера) и XR (контекст
+  `"xr"` вместо `_xrPrevHeroCameraEnable`) через координатор, всё `save:false`;
+  Shift-перехват героя действует только при input-owner `hero` — в свободном
+  режиме Shift ускоряет камеру. Паритет double-click композиции — в 3c.
 - **Фаза 3c:** флип `usesExternalDevelopmentCameraControl` отдельным коммитом,
   затем удаление второго контроллера и pointer-listeners.
 - **Фаза 4:** QuickControls `Hero / Follow / Free` (+Advanced), развести два

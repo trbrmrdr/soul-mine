@@ -4,6 +4,7 @@ import {
     BufferAttribute,
     BufferGeometry,
     Color,
+    ConeGeometry,
     DoubleSide,
     DynamicDrawUsage,
     Float32BufferAttribute,
@@ -16,6 +17,7 @@ import {
     Mesh,
     MeshBasicMaterial,
     Quaternion,
+    SphereGeometry,
     Vector3,
 } from "three";
 
@@ -75,6 +77,7 @@ export class WorldMapRuntime extends Group {
         available_layers: 0,
         retained_records: 0,
         shown_records: 0,
+        ring_culled: 0,
         surface_samples: 0,
         meters_per_unit: 0,
         base_cell_size: 0,
@@ -114,6 +117,15 @@ export class WorldMapRuntime extends Group {
     private _recordMeshes: TierMeshMap;
     private _recordCapacity = 0;
     private readonly _recordCounts = { near: 0, mid: 0, far: 0, preload: 0 };
+    // Schematic-проекция (W2.1): формы стадий владельцев вместо wireframe-боксов.
+    private readonly _ellipsoidGeometry = new SphereGeometry(0.5, 12, 8);
+    private readonly _coneGeometry = new ConeGeometry(0.5, 1, 8);
+    private _ellipsoidMeshes: TierMeshMap;
+    private _coneMeshes: TierMeshMap;
+    private _tileMeshes: TierMeshMap;
+    private readonly _ellipsoidCounts = { near: 0, mid: 0, far: 0, preload: 0 };
+    private readonly _coneCounts = { near: 0, mid: 0, far: 0, preload: 0 };
+    private readonly _tileCounts = { near: 0, mid: 0, far: 0, preload: 0 };
     private readonly _matrix = new Matrix4();
     private readonly _position = new Vector3();
     private readonly _scale = new Vector3();
@@ -212,6 +224,24 @@ export class WorldMapRuntime extends Group {
         this._heroVectors.name = "WorldMapHeroVectors";
         this._heroVectors.frustumCulled = false;
         this._recordMeshes = this._createRecordMeshes(Math.max(1, this.config.record_limit));
+        this._ellipsoidMeshes = this._createShapePool(
+            "IslandSchematic",
+            this._ellipsoidGeometry,
+            false,
+            Math.max(1, this.config.record_limit),
+        );
+        this._coneMeshes = this._createShapePool(
+            "TreeSchematic",
+            this._coneGeometry,
+            false,
+            Math.max(1, this.config.record_limit),
+        );
+        this._tileMeshes = this._createShapePool(
+            "GrassSchematic",
+            this._recordGeometry,
+            false,
+            Math.max(1, this.config.record_limit),
+        );
         this.add(
             this._documentGrid,
             this._pageGrid,
@@ -221,6 +251,7 @@ export class WorldMapRuntime extends Group {
             this._zones,
         );
         TIER_ORDER.forEach(tier => this.add(this._recordMeshes[tier]));
+        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => this.add(pool[tier])));
         this.add(this._heroProxy, this._heroVectors);
         this.applyConfig(this.config);
     }
@@ -306,10 +337,16 @@ export class WorldMapRuntime extends Group {
         this._axes.geometry.dispose();
         disposeMaterial(this._axes.material);
         this._recordGeometry.dispose();
+        this._ellipsoidGeometry.dispose();
+        this._coneGeometry.dispose();
         TIER_ORDER.forEach(tier => {
             this._recordMeshes[tier].dispose();
             disposeMaterial(this._recordMeshes[tier].material);
         });
+        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => {
+            pool[tier].dispose();
+            disposeMaterial(pool[tier].material);
+        }));
         this._heroProxy.geometry.dispose();
         disposeMaterial(this._heroProxy.material);
         this._heroVectors.geometry.dispose();
@@ -566,27 +603,60 @@ export class WorldMapRuntime extends Group {
     ) {
         const counts = this._recordCounts;
         counts.near = counts.mid = counts.far = counts.preload = 0;
+        this._forEachSchematicPool((_pool, poolCounts) => {
+            poolCounts.near = poolCounts.mid = poolCounts.far = poolCounts.preload = 0;
+        });
         this.monitors.providers = 0;
         this.monitors.available_layers = 0;
         this.monitors.retained_records = 0;
-        if (this._isExternalRepresentationOnly()) {
-            this.monitors.shown_records = 0;
-            this._zones.visible = false;
+        const hideAllRecordPools = () => {
             TIER_ORDER.forEach(tier => {
                 this._recordMeshes[tier].count = 0;
                 this._recordMeshes[tier].visible = false;
             });
+            this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => {
+                pool[tier].count = 0;
+                pool[tier].visible = false;
+            }));
+        };
+        if (this._isExternalRepresentationOnly()) {
+            this.monitors.shown_records = 0;
+            this._zones.visible = false;
+            hideAllRecordPools();
             return;
         }
         if (!this.config.runtime_overlay.enabled) {
             this.monitors.shown_records = 0;
             this._zones.visible = false;
-            TIER_ORDER.forEach(tier => {
-                this._recordMeshes[tier].count = 0;
-                this._recordMeshes[tier].visible = false;
-            });
+            hideAllRecordPools();
             return;
         }
+        // Schematic-проекция редактора: стадии владельцев вместо wireframe-боксов.
+        const schematicProjection = this.config.editor.enabled
+            && this.config.editor.view !== "production"
+            && this.config.enabled;
+        // Page-ring (W2.3): полная детализация только выбранной страницы и кольца
+        // соседей; дальние страницы представлены рамками сетки документа.
+        const ringLayout = this.config.page_ring_enabled && this.config.editor.enabled
+            ? this._documentLayout
+            : null;
+        let ringMinX = -Infinity;
+        let ringMaxX = Infinity;
+        let ringMinY = -Infinity;
+        let ringMaxY = Infinity;
+        let ringMinZ = -Infinity;
+        let ringMaxZ = Infinity;
+        if (ringLayout) {
+            const page = ringLayout.selectedPage.bounds;
+            const ring = Math.max(0, Math.floor(this.config.page_ring));
+            ringMinX = Math.max(ringLayout.bounds.minX, page.minX - page.sizeX * ring);
+            ringMaxX = Math.min(ringLayout.bounds.maxX, page.maxX + page.sizeX * ring);
+            ringMinY = Math.max(ringLayout.bounds.minY, page.minY - page.sizeY * ring);
+            ringMaxY = Math.min(ringLayout.bounds.maxY, page.maxY + page.sizeY * ring);
+            ringMinZ = Math.max(ringLayout.bounds.minZ, page.minZ - page.sizeZ * ring);
+            ringMaxZ = Math.min(ringLayout.bounds.maxZ, page.maxZ + page.sizeZ * ring);
+        }
+        let ringCulled = 0;
         let zoneSnapshot: Readonly<WorldLayerSnapshot> | null = null;
         let proxyCount = 0;
         const canProjectGroundRecords = morphProvider != null
@@ -606,12 +676,51 @@ export class WorldMapRuntime extends Group {
             const projectTreeGround = canProjectGroundRecords
                 && snapshot.ownerId === "world_visual_lab_trees"
                 && snapshot.layerId === "ground";
+            // Выбор schematic-формы по владельцу; без формы остаётся общий box.
+            let shapeMeshes: TierMeshMap | null = null;
+            let shapeCounts = counts;
+            let flatTile = false;
+            if (schematicProjection) {
+                if (snapshot.ownerId === "island_field") {
+                    shapeMeshes = this._ellipsoidMeshes;
+                    shapeCounts = this._ellipsoidCounts;
+                } else if (snapshot.ownerId === "world_visual_lab_trees") {
+                    shapeMeshes = this._coneMeshes;
+                    shapeCounts = this._coneCounts;
+                } else if (snapshot.ownerId === "grass") {
+                    shapeMeshes = this._tileMeshes;
+                    shapeCounts = this._tileCounts;
+                    flatTile = true;
+                }
+            }
+            const targetMeshes = shapeMeshes ?? this._recordMeshes;
+            const targetCounts = shapeMeshes ? shapeCounts : counts;
             provider.forEachWorldLayerRecord(record => {
                 if (proxyCount >= this.config.record_limit) return;
                 if (record.phase === "hidden") return;
                 const tier = this._normalizeTier(record.tier);
                 if (!this.config.runtime_overlay[tier]) return;
-                const index = counts[tier];
+                // Кольцо действует только ВНУТРИ документа: дальние страницы
+                // сворачиваются к рамкам. Записи вне документа — обычный
+                // runtime-overlay вокруг камеры/героя, их кольцо не трогает.
+                if (ringLayout) {
+                    const documentBounds = ringLayout.bounds;
+                    const insideDocument = record.centerX >= documentBounds.minX
+                        && record.centerX <= documentBounds.maxX
+                        && record.centerY >= documentBounds.minY
+                        && record.centerY <= documentBounds.maxY
+                        && record.centerZ >= documentBounds.minZ
+                        && record.centerZ <= documentBounds.maxZ;
+                    if (insideDocument && (
+                        record.centerX < ringMinX || record.centerX > ringMaxX
+                        || record.centerY < ringMinY || record.centerY > ringMaxY
+                        || record.centerZ < ringMinZ || record.centerZ > ringMaxZ
+                    )) {
+                        ringCulled++;
+                        return;
+                    }
+                }
+                const index = targetCounts[tier];
                 if (index >= this._recordCapacity) return;
                 const presence = Math.max(0.04, Math.min(1, record.presenceRender));
                 let centerY = record.centerY;
@@ -637,12 +746,14 @@ export class WorldMapRuntime extends Group {
                 this._position.set(record.centerX, centerY, record.centerZ);
                 this._scale.set(
                     Math.max(0.02, record.halfX * 2 * presence),
-                    Math.max(0.02, record.halfY * 2 * presence),
+                    flatTile
+                        ? 0.06
+                        : Math.max(0.02, record.halfY * 2 * presence),
                     Math.max(0.02, record.halfZ * 2 * presence),
                 );
                 this._matrix.compose(this._position, this._identityRotation, this._scale);
-                this._recordMeshes[tier].setMatrixAt(index, this._matrix);
-                counts[tier]++;
+                targetMeshes[tier].setMatrixAt(index, this._matrix);
+                targetCounts[tier]++;
                 proxyCount++;
             });
         });
@@ -655,7 +766,19 @@ export class WorldMapRuntime extends Group {
             mesh.instanceMatrix.needsUpdate = true;
             shown += mesh.count;
         });
+        this._forEachSchematicPool((pool, poolCounts) => {
+            TIER_ORDER.forEach(tier => {
+                const mesh = pool[tier];
+                mesh.count = Math.min(poolCounts[tier], this._recordCapacity);
+                mesh.visible = schematicProjection
+                    && this.config.show_records
+                    && this.config.runtime_overlay[tier];
+                mesh.instanceMatrix.needsUpdate = true;
+                shown += mesh.count;
+            });
+        });
         this.monitors.shown_records = shown;
+        this.monitors.ring_culled = ringCulled;
         this._syncZones(zoneSnapshot);
     }
 
@@ -862,32 +985,54 @@ export class WorldMapRuntime extends Group {
             : "near";
     }
 
-    private _createRecordMeshes(capacity: number): TierMeshMap {
+    private _createShapePool(
+        name: string,
+        geometry: BufferGeometry,
+        wireframe: boolean,
+        capacity: number,
+    ): TierMeshMap {
         const create = (tier: keyof TierMeshMap) => {
             const mesh = new InstancedMesh(
-                this._recordGeometry,
+                geometry,
                 new MeshBasicMaterial({
                     color: WORLD_MAP_COLORS[tier],
                     transparent: true,
-                    opacity: tier === "preload" ? 0.28 : 0.4,
-                    wireframe: true,
+                    opacity: wireframe
+                        ? (tier === "preload" ? 0.28 : 0.4)
+                        : (tier === "preload" ? 0.22 : 0.5),
+                    wireframe,
                     depthWrite: false,
                 }),
                 capacity,
             );
-            mesh.name = `WorldMapRecords:${tier}`;
+            mesh.name = `WorldMap${name}:${tier}`;
             mesh.instanceMatrix.setUsage(DynamicDrawUsage);
             mesh.count = 0;
             mesh.frustumCulled = false;
             return mesh;
         };
-        this._recordCapacity = capacity;
         return {
             near: create("near"),
             mid: create("mid"),
             far: create("far"),
             preload: create("preload"),
         };
+    }
+
+    private _createRecordMeshes(capacity: number): TierMeshMap {
+        this._recordCapacity = capacity;
+        return this._createShapePool("Records", this._recordGeometry, true, capacity);
+    }
+
+    private _forEachSchematicPool(
+        callback: (
+            pool: TierMeshMap,
+            poolCounts: { near: number; mid: number; far: number; preload: number },
+        ) => void,
+    ) {
+        callback(this._ellipsoidMeshes, this._ellipsoidCounts);
+        callback(this._coneMeshes, this._coneCounts);
+        callback(this._tileMeshes, this._tileCounts);
     }
 
     private _replaceRecordMeshes(capacity: number) {
@@ -902,5 +1047,15 @@ export class WorldMapRuntime extends Group {
             previous[tier].dispose();
             disposeMaterial(previous[tier].material);
         });
+        const previousShapePools = [this._ellipsoidMeshes, this._coneMeshes, this._tileMeshes];
+        this._ellipsoidMeshes = this._createShapePool("IslandSchematic", this._ellipsoidGeometry, false, capacity);
+        this._coneMeshes = this._createShapePool("TreeSchematic", this._coneGeometry, false, capacity);
+        this._tileMeshes = this._createShapePool("GrassSchematic", this._recordGeometry, false, capacity);
+        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => this.add(pool[tier])));
+        previousShapePools.forEach(pool => TIER_ORDER.forEach(tier => {
+            this.remove(pool[tier]);
+            pool[tier].dispose();
+            disposeMaterial(pool[tier].material);
+        }));
     }
 }

@@ -82,6 +82,7 @@ import {
 	GRASS_CHUNK_POPULATION_INFO,
 	GRASS_CHUNK_REPRESENTATION_INFO,
 	GRASS_CHUNK_STREAM_INFO,
+	GRASS_CHUNK_VERTICAL_INFO,
 	GRASS_BLADE_RENDERER_INFO,
 	GRASS_DISTRIBUTION_INFO,
 	GRASS_ISLAND_SURFACE_INFO,
@@ -122,6 +123,11 @@ import {
 	type GrassWindInput,
 } from "./GrassWindContext";
 import { GrassChunkRepresentationAdapter } from "./GrassChunkRepresentation";
+import {
+	computeSurfaceRepresentationWeight,
+	resolveSurfaceVerticalLod,
+	type SurfaceVerticalLod,
+} from "../WorldField/SurfaceVerticalLodPolicy";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -354,6 +360,7 @@ export default class Grass extends Group {
 		const lodTransition = cameraTiles.lod_transition ?? { ...nextTree.camera_tiles.lod_transition };
 		const densityMap = cameraTiles.density_map ?? { ...nextTree.camera_tiles.density_map };
 		const groundMask = cameraTiles.ground_mask ?? { ...nextTree.camera_tiles.ground_mask };
+		const verticalLod = cameraTiles.vertical_lod ?? { ...nextTree.camera_tiles.vertical_lod };
 		const interaction = tree.interaction;
 		const interactionPulse = interaction.pulse;
 		const interactionPulseDebugChannels = interactionPulse.debug_channels ?? { ...nextTree.interaction.pulse.debug_channels };
@@ -376,12 +383,14 @@ export default class Grass extends Group {
 		Object.assign(lodTransition, nextTree.camera_tiles.lod_transition);
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
 		Object.assign(groundMask, nextTree.camera_tiles.ground_mask);
+		Object.assign(verticalLod, nextTree.camera_tiles.vertical_lod);
 		Object.assign(cameraTiles, nextTree.camera_tiles);
 		cameraTiles.debug = cameraTilesDebug;
 		cameraTiles.stream_fade = streamFade;
 		cameraTiles.lod_transition = lodTransition;
 		cameraTiles.density_map = densityMap;
 		cameraTiles.ground_mask = groundMask;
+		cameraTiles.vertical_lod = verticalLod;
 		tree.camera_tiles = cameraTiles;
 		Object.assign(islandSurface, nextTree.island_surface);
 		tree.island_surface = islandSurface;
@@ -552,6 +561,10 @@ export default class Grass extends Group {
 	);
 	private readonly _lodTransitionCurveState = new Float64Array(4);
 	private _lodTransitionCurveInitialized = false;
+	/** Вертикальная политика: стабильный tier + плавный вес детализации. */
+	private _verticalLodTier: SurfaceVerticalLod = "near";
+	private _verticalDetail = 1;
+	private readonly _verticalCameraPosition = new Vector3();
 	private _windStateInitialized = false;
 	private _smoothedWindDirectionRad = Math.PI * 0.25;
 	private _smoothedWindSpeed = 0;
@@ -615,6 +628,9 @@ export default class Grass extends Group {
 		stream_updates: 0,
 		stream_active: 0,
 		stream_k: 1,
+		vertical_lod: "Off",
+		altitude_cells: 0,
+		vertical_detail: 1,
 		island_grass_records: 0,
 		island_grass_visible_records: 0,
 		island_grass_instances: 0,
@@ -623,6 +639,7 @@ export default class Grass extends Group {
 		island_grass_requested_instances: 0,
 		island_grass_rebuilds: 0,
 		island_grass_budget_limited: "no",
+		island_grass_buffer_kb: 0,
 	};
 	private _islandGrassMonitor = {
 		records: 0,
@@ -633,6 +650,7 @@ export default class Grass extends Group {
 		requested_instances: 0,
 		rebuilds: 0,
 		budget_limited: "no",
+		buffer_kb: 0,
 	};
 
 	applyChunkGuiConfig() {
@@ -1140,6 +1158,26 @@ export default class Grass extends Group {
 							{ id: "island_max_instances", label: "Max Instances", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
 						],
 					},
+				{
+					// Вертикаль по общему SurfaceVerticalLodPolicy: только вес
+					// детализации и off-гейт, без rebuild — onChange дешёвый.
+					id: "vertical_lod",
+					title: "Vertical LOD (Вертикаль)",
+					info: GRASS_CHUNK_VERTICAL_INFO,
+					reset: {
+						target: tiles.vertical_lod as unknown as Record<string, any>,
+						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.vertical_lod }),
+						onReset: material,
+						tooltip: "Reset Grass vertical LOD",
+					},
+					fields: [
+						{ id: "vertical_enabled", label: "Enabled", model: tiles.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: material, quick: true },
+						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 0.25, onChange: material },
+						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 0.25, onChange: material },
+						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 0.25, onChange: material },
+						{ id: "vertical_hysteresis", label: "hysteresis, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: material },
+					],
+				},
 				{
 					id: "stream_transition", title: "Streaming Edge",
 					info: GRASS_CHUNK_STREAM_INFO,
@@ -2414,6 +2452,7 @@ export default class Grass extends Group {
 				uLodTransitionBlend: { value: 0 },
 				uLodTransitionCurveMap: { value: this._lodTransitionCurveTexture },
 				uLodExperimental: { value: 0 },
+					uVerticalDetail: { value: 1 },
 				uOrganicRootsEnabled: { value: 0 },
 				uGrassGroundMaskEnabled: { value: 0 },
 				uGroundHeightMaskEnabled: { value: 0 },
@@ -2804,6 +2843,8 @@ export default class Grass extends Group {
 		// fallback — legacy-окно над пустой плоскостью.
 		const tileRendererActive = (zoneBudget.experimental || zoneBudget.cameraTiles)
 			&& world.worldField != null;
+		this._syncVerticalLod(world, camera, zoneBudget.chunkWorld);
+		const verticalOff = this._verticalLodTier === "off";
 
 		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
 			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
@@ -3035,6 +3076,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uCenterHalf.value = Math.min(nextSpawnWidth, nextCenterSpawnWidth) * 0.5;
 		this.green_mat.uniforms.uMidHalf.value = zoneBudget.midTiles * zoneBudget.chunkWorld * 0.5;
 		this.green_mat.uniforms.uLodExperimental.value = zoneBudget.experimental ? 1 : 0;
+		this.green_mat.uniforms.uVerticalDetail.value = this._verticalDetail;
 		this.green_mat.uniforms.uOrganicRootsEnabled.value = this.config.tree.camera_tiles.organic_roots_enabled ? 1 : 0;
 		this.green_mat.uniforms.uGrassGroundMaskEnabled.value = this.config.tree.camera_tiles.ground_mask.mode === "off" ? 0 : 1;
 		this.green_mat.uniforms.uLodTransitionBlend.value = zoneBudget.experimental
@@ -3050,6 +3092,13 @@ export default class Grass extends Group {
 
 		this._updateCameraTiles(world, camera, zoneBudget, delta, tileRendererActive);
 		this._updateIslandGrass(islandField, camera, zoneBudget, heroInteraction);
+		// Вертикальный off: рендер наземной травы гаснет (стоимость draw = 0),
+		// но буферы и streaming сохраняются для мгновенного возврата; гистерезис
+		// не даёт миганию на границе. Островная трава живёт своей политикой.
+		if (verticalOff) {
+			if (this._grassMesh) this._grassMesh.visible = false;
+			if (this._cameraTileRenderer) this._cameraTileRenderer.visible = false;
+		}
 		if (world.worldField) {
 			this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, true, tileRendererActive);
 		}
@@ -3087,6 +3136,44 @@ export default class Grass extends Group {
 		monitor.schematic = snapshot.schematicAvailable
 			? "available · density plane"
 			: `unavailable · ${snapshot.schematicUnavailableReason}`;
+	}
+
+	/**
+	 * Вертикальная политика по общему SurfaceVerticalLodPolicy: высота камеры
+	 * над фактической поверхностью в клетках → стабильный tier near/fit/far/off
+	 * с гистерезисом + плавный вес детализации. Полёт по Y меняет только
+	 * качество представления; XZ identity и retained records не пересеиваются.
+	 */
+	private _syncVerticalLod(
+		world: GrassWorldContext,
+		camera: Camera | null,
+		chunkWorld: number,
+	) {
+		const config = this.config.tree.camera_tiles.vertical_lod;
+		const worldField = world.worldField;
+		if (!config.enabled || !camera || !worldField) {
+			this._verticalLodTier = "near";
+			this._verticalDetail = 1;
+			this._cameraTileMonitor.vertical_lod = !config.enabled
+				? "Off"
+				: !camera ? "No camera" : "No world port";
+			this._cameraTileMonitor.altitude_cells = 0;
+			this._cameraTileMonitor.vertical_detail = 1;
+			return;
+		}
+		camera.getWorldPosition(this._verticalCameraPosition);
+		const surfaceY = worldField.sampleHeightWorld(this._verticalCameraPosition);
+		const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
+		const altitudeCells = altitudeWorld / Math.max(0.0001, chunkWorld);
+		this._verticalLodTier = resolveSurfaceVerticalLod(
+			altitudeCells,
+			this._verticalLodTier,
+			config,
+		);
+		this._verticalDetail = computeSurfaceRepresentationWeight(altitudeCells, config);
+		this._cameraTileMonitor.vertical_lod = this._verticalLodTier;
+		this._cameraTileMonitor.altitude_cells = altitudeCells;
+		this._cameraTileMonitor.vertical_detail = this._verticalDetail;
 	}
 
 	/** Drawer `▦` и Representation читают доступность порта мира между кадрами. */
@@ -3335,6 +3422,7 @@ export default class Grass extends Group {
 			requested_instances: 0,
 			rebuilds: 0,
 			budget_limited: "no",
+			buffer_kb: 0,
 		});
 		this._copyIslandGrassMonitors();
 	}
@@ -3348,6 +3436,7 @@ export default class Grass extends Group {
 		this._cameraTileMonitor.island_grass_requested_instances = this._islandGrassMonitor.requested_instances;
 		this._cameraTileMonitor.island_grass_rebuilds = this._islandGrassMonitor.rebuilds;
 		this._cameraTileMonitor.island_grass_budget_limited = this._islandGrassMonitor.budget_limited;
+		this._cameraTileMonitor.island_grass_buffer_kb = this._islandGrassMonitor.buffer_kb;
 	}
 
 	// Постоянная решётка render-tiles. Она не читает WorldField.activeChunks и

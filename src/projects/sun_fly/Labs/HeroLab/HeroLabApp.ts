@@ -4,6 +4,10 @@ import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { FolderApi } from "tweakpane";
 
 import { BaseApp } from "../../../../base/BaseApp";
+import {
+    CameraCoordinator,
+    type ActorCameraCapability,
+} from "../../../../base/camera/CameraCoordinator";
 import { DebugGizmoHost } from "../../../../base/debug/DebugGizmoHost";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import options from "../../options";
@@ -86,7 +90,7 @@ type LoadSelectedAssetOptions = {
 
 type StudioLightId = "key" | "fill" | "rim" | "back";
 type StudioLightHandleKind = "source" | "target";
-type HeroLabMotionControlPreset = "inspect" | "observe_play" | "hero_play";
+type HeroLabMotionControlPreset = "inspect" | "follow" | "observe_play" | "hero_play";
 
 type StudioLightRig = {
     id: StudioLightId;
@@ -102,14 +106,10 @@ type StudioLightRig = {
 export type { HeroLabInputOwner, HeroLabViewCamera } from "./HeroLabConfig";
 
 /**
- * Adapter будущего Motion runtime. Он делегирует production Hero/HeroCamera,
- * но не создаёт в lab второй camera/input controller.
+ * Adapter Motion runtime. Делегирует production Hero/HeroCamera и совпадает с
+ * base-контрактом координатора: второй camera/input controller в lab запрещён.
  */
-export type HeroLabHeroCameraCapability = {
-    setViewActive: (active: boolean) => void;
-    setInputActive: (active: boolean) => void;
-    handoffFromDevelopment: (camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) => boolean;
-};
+export type HeroLabHeroCameraCapability = ActorCameraCapability;
 
 export class HeroLabApp extends BaseApp {
     private readonly _canvas: HTMLCanvasElement;
@@ -218,21 +218,39 @@ export class HeroLabApp extends BaseApp {
         surface_boundary: "off",
         grounded: "no",
     };
-    private readonly _cameraOwnership = {
-        requestedViewCamera: "development" as HeroLabViewCamera,
-        requestedInputOwner: "inspect" as HeroLabInputOwner,
-        viewCamera: "development" as HeroLabViewCamera,
-        inputOwner: "inspect" as HeroLabInputOwner,
-        heroAvailable: false,
-        controlMode: "Inspect / Free",
-        controls: "WASD · Space/Ctrl · Shift: camera",
-        reason: "",
-    };
+    /**
+     * Единая машина владения камерой живёт в base CameraCoordinator;
+     * лаборатория поставляет только хост-хуки и persisted-предпочтения.
+     */
+    private readonly _cameraCoordinator = new CameraCoordinator({
+        getDevelopmentConfig: () => this.getDevelopmentCameraConfig(),
+        persistDevelopmentConfig: () => options.saveBase(),
+        onInspectInputReleased: () => this._resetLightKeyboardInput(),
+        onOwnershipApplied: (previousView) => {
+            if (
+                this._motionHero
+                && this._cameraCoordinator.state.viewCamera === "development"
+                && (previousView !== "development" || this._motionDevelopmentFrameDeferred)
+            ) {
+                this._requestMotionCameraFrame(false);
+                this._serviceMotionCameraFrame();
+            }
+        },
+        onExternalActorViewChange: (actorViewActive) => {
+            if (actorViewActive) {
+                this._config.motion.view_camera = "hero";
+                this._config.motion.input_owner = "hero";
+            } else {
+                this._config.motion.view_camera = "development";
+                this._requestMotionCameraFrame(false);
+            }
+            this._saveConfig();
+            options.gui?.refresh?.();
+        },
+    });
+    private readonly _cameraOwnership = this._cameraCoordinator.state;
     private readonly _motionControlBindings: Array<{ disabled: boolean; }> = [];
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
-    private _heroCameraCapability: HeroLabHeroCameraCapability | null = null;
-    private _heroViewActive = false;
-    private _heroInputActive = false;
     private _debugHost: DebugGizmoHost | null = null;
     private readonly _gameHudRoot: GameHudRoot;
     private readonly _debugMapDock: DebugMapDock;
@@ -356,7 +374,7 @@ export class HeroLabApp extends BaseApp {
                 this._saveConfig();
             },
         });
-        this._applyCameraOwnership(false);
+        this._cameraCoordinator.applyRequest({ persist: false });
 
         this._renderer.outputColorSpace = THREE.SRGBColorSpace;
         this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -409,24 +427,14 @@ export class HeroLabApp extends BaseApp {
         }
     }
 
-    /** Вызывается будущим Motion/Play owner после создания production Hero. */
+    /** Вызывается Motion/Play owner после создания production Hero. */
     attachHeroCameraCapability(capability: HeroLabHeroCameraCapability | null) {
-        if (this._heroCameraCapability === capability) return () => undefined;
-        this._setHeroViewActive(false);
-        this._setHeroInputActive(false);
-        this._heroCameraCapability = capability;
-        this._applyCameraOwnership(false);
-        return () => {
-            if (this._heroCameraCapability !== capability) return;
-            this.attachHeroCameraCapability(null);
-        };
+        return this._cameraCoordinator.registerActor(capability);
     }
 
     /** Единственная точка смены camera view и владельца input в Hero Lab. */
     setCameraOwnership(viewCamera: HeroLabViewCamera, inputOwner: HeroLabInputOwner) {
-        this._cameraOwnership.requestedViewCamera = viewCamera;
-        this._cameraOwnership.requestedInputOwner = inputOwner;
-        this._applyCameraOwnership(true);
+        this._cameraCoordinator.requestOwnership(viewCamera, inputOwner);
     }
 
     getCameraOwnership() {
@@ -448,9 +456,7 @@ export class HeroLabApp extends BaseApp {
         }
         this._loadToken++;
         this._disposeMotionHero();
-        this._setHeroInputActive(false);
-        this._setHeroViewActive(false);
-        this._heroCameraCapability = null;
+        this._cameraCoordinator.releaseActor();
         this._debugHost?.dispose();
         this._debugHost = null;
         this._disposeMotionQuickControls();
@@ -817,6 +823,10 @@ export class HeroLabApp extends BaseApp {
         inspect.on("click", () => {
             this._applyMotionControlPreset("inspect", true);
         });
+        const follow = folder.addButton({ title: "Developer Follow" });
+        follow.on("click", () => {
+            this._applyMotionControlPreset("follow", true);
+        });
         const observePlay = folder.addButton({ title: "Observe & Play" });
         observePlay.on("click", () => {
             this._applyMotionControlPreset("observe_play", true);
@@ -825,7 +835,7 @@ export class HeroLabApp extends BaseApp {
         heroPlay.on("click", () => {
             this._applyMotionControlPreset("hero_play", true);
         });
-        this._motionControlBindings.push(inspect, observePlay, heroPlay);
+        this._motionControlBindings.push(inspect, follow, observePlay, heroPlay);
 
         const advanced = folder.addFolder({
             title: "Advanced ownership",
@@ -887,6 +897,11 @@ export class HeroLabApp extends BaseApp {
             this._config.motion.view_camera = "development";
             this._config.motion.input_owner = "inspect";
             followActor = false;
+        } else if (preset === "follow") {
+            // Developer Follow: клавиши остаются у камеры, камера едет за актором.
+            this._config.motion.view_camera = "development";
+            this._config.motion.input_owner = "inspect";
+            followActor = true;
         } else if (preset === "observe_play") {
             this._config.motion.view_camera = "development";
             this._config.motion.input_owner = "hero";
@@ -900,9 +915,11 @@ export class HeroLabApp extends BaseApp {
         // но не имеют права отключить текущий input Development Camera.
         if (this._config.mode === "motion") {
             development.followActor = followActor;
-            this._cameraOwnership.requestedViewCamera = this._config.motion.view_camera;
-            this._cameraOwnership.requestedInputOwner = this._config.motion.input_owner;
-            this._applyCameraOwnership(save);
+            this._cameraCoordinator.requestOwnership(
+                this._config.motion.view_camera,
+                this._config.motion.input_owner,
+                { persist: save },
+            );
         }
         if (save) {
             this._saveConfig();
@@ -915,13 +932,15 @@ export class HeroLabApp extends BaseApp {
         if (mode === "game") {
             this._applyMotionControlPreset("hero_play", true);
         } else if (mode === "debug") {
+            // Debug = Developer Follow: сцену и клавиши держит Development
+            // Camera, риг героя продолжает считаться и рисует debug preview.
             // Сначала освобождаем scene-camera, затем включаем независимый
             // preview-pass. Иначе setViewActive(false) затрёт debug режим.
-            this._applyMotionControlPreset("observe_play", true);
+            this._applyMotionControlPreset("follow", true);
         } else {
             this._applyMotionControlPreset("inspect", true);
         }
-        hero.setCameraRuntimeMode(mode);
+        hero.setCameraRuntimeMode(mode, { save: false });
         this._syncHeroCameraPreviewState();
         syncConfigDebugToggles();
         options.gui?.refresh?.();
@@ -2152,15 +2171,14 @@ export class HeroLabApp extends BaseApp {
     }
 
     protected override onDevelopmentCameraInputCaptureChange(_captured: boolean) {
-        this._syncResolvedCameraOwnership();
+        this._cameraCoordinator.syncResolved();
     }
 
     protected override handoffDevelopmentCameraToGameplay(
         camera: THREE.Camera,
         orbitTarget: THREE.Vector3 | null,
     ) {
-        if (this._cameraOwnership.viewCamera !== "hero") return false;
-        return this._heroCameraCapability?.handoffFromDevelopment(camera, orbitTarget) === true;
+        return this._cameraCoordinator.handoffToActor(camera, orbitTarget);
     }
 
     override draw(elapsed = 0, skipAnimation = false) {
@@ -2170,7 +2188,7 @@ export class HeroLabApp extends BaseApp {
 
     protected override beforeMainSceneRender(camera: THREE.Camera) {
         this._reconcileExternalHeroCameraMode();
-        this._syncResolvedCameraOwnership();
+        this._cameraCoordinator.syncResolved();
         const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
         this._elapsed += delta;
 
@@ -2323,129 +2341,14 @@ export class HeroLabApp extends BaseApp {
 
     /**
      * Hero Camera GUI остаётся production GUI и может поменять `enable`
-     * напрямую. Здесь лаборатория принимает это изменение и возвращает Base
-     * Development Camera вместо зависшего кадра.
+     * напрямую. Координатор принимает это изменение и возвращает Base
+     * Development Camera вместо зависшего кадра (config-эффекты лаборатории —
+     * в onExternalActorViewChange).
      */
     private _reconcileExternalHeroCameraMode() {
         const hero = this._motionHero;
         if (!hero) return;
-        const runtimeGame = hero.getCameraRuntimeMode() === "game";
-        if (runtimeGame === this._heroViewActive) return;
-
-        this._heroViewActive = runtimeGame;
-        const development = this.getDevelopmentCameraConfig();
-        if (runtimeGame) {
-            this._config.motion.view_camera = "hero";
-            this._config.motion.input_owner = "hero";
-            this._cameraOwnership.requestedViewCamera = "hero";
-            this._cameraOwnership.requestedInputOwner = "hero";
-            development.enabled = false;
-            development.captureInput = false;
-        } else if (this._cameraOwnership.requestedViewCamera === "hero") {
-            this._config.motion.view_camera = "development";
-            this._cameraOwnership.requestedViewCamera = "development";
-            development.enabled = true;
-            development.captureInput = false;
-            development.followActor = true;
-            this._requestMotionCameraFrame(false);
-        }
-        this._saveConfig();
-        options.saveBase();
-        options.gui?.refresh?.();
-    }
-
-    private _applyCameraOwnership(persistBase: boolean) {
-        const previousResolvedView = this._cameraOwnership.viewCamera;
-        const heroAvailable = this._heroCameraCapability !== null;
-        const requestedView = this._cameraOwnership.requestedViewCamera;
-        const requestedInput = this._cameraOwnership.requestedInputOwner;
-        const resolvedView: HeroLabViewCamera = requestedView === "hero" && heroAvailable
-            ? "hero"
-            : "development";
-        const resolvedInput: HeroLabInputOwner = requestedInput === "hero"
-            ? heroAvailable ? "hero" : "none"
-            : requestedInput === "inspect" && resolvedView === "development"
-                ? "inspect"
-                : "none";
-
-        const development = this.getDevelopmentCameraConfig();
-        development.enabled = resolvedView === "development";
-        development.captureInput = resolvedInput === "inspect";
-        this._cameraOwnership.heroAvailable = heroAvailable;
-        this._syncResolvedCameraOwnership();
-        if (
-            this._motionHero
-            && this._cameraOwnership.viewCamera === "development"
-            && (previousResolvedView !== "development" || this._motionDevelopmentFrameDeferred)
-        ) {
-            this._requestMotionCameraFrame(false);
-            this._serviceMotionCameraFrame();
-        }
-        if (persistBase) options.saveBase();
-    }
-
-    private _syncResolvedCameraOwnership() {
-        const development = this.getDevelopmentCameraConfig();
-        const heroAvailable = this._heroCameraCapability !== null;
-        const requestedView = this._cameraOwnership.requestedViewCamera;
-        const requestedInput = this._cameraOwnership.requestedInputOwner;
-        const viewCamera: HeroLabViewCamera = !development.enabled && heroAvailable && requestedView === "hero"
-            ? "hero"
-            : "development";
-        const inputOwner: HeroLabInputOwner = development.enabled && development.captureInput
-            ? "inspect"
-            : heroAvailable && requestedInput === "hero"
-                ? "hero"
-                : "none";
-        const reasons: string[] = [];
-
-        if (requestedView === "hero" && !heroAvailable) {
-            reasons.push("HeroCamera unavailable until Motion Hero is attached");
-        }
-        if (requestedInput === "hero" && !heroAvailable) {
-            reasons.push("Hero input unavailable until Motion Hero is attached");
-        }
-        if (requestedInput === "inspect" && viewCamera === "hero") {
-            reasons.push("inspect input requires development view");
-        }
-        if (viewCamera === "development" && !development.enabled) {
-            reasons.push("Development Camera is disabled in Base");
-        }
-
-        this._cameraOwnership.viewCamera = viewCamera;
-        this._cameraOwnership.inputOwner = inputOwner;
-        this._cameraOwnership.heroAvailable = heroAvailable;
-        if (viewCamera === "development" && inputOwner === "inspect") {
-            this._cameraOwnership.controlMode = "Inspect / Free";
-            this._cameraOwnership.controls = "WASD · Space/Ctrl · Shift: camera";
-        } else if (viewCamera === "development" && inputOwner === "hero") {
-            this._cameraOwnership.controlMode = development.followActor
-                ? "Observe & Play"
-                : "Observe & Play · free view";
-            this._cameraOwnership.controls = "Shift+WASD · Space/Ctrl: Hero";
-        } else if (viewCamera === "hero" && inputOwner === "hero") {
-            this._cameraOwnership.controlMode = "Hero Play";
-            this._cameraOwnership.controls = "Shift+WASD · Space/Ctrl: Hero";
-        } else {
-            this._cameraOwnership.controlMode = "Observe only";
-            this._cameraOwnership.controls = "input is released";
-        }
-        this._cameraOwnership.reason = reasons.join("; ");
-        if (inputOwner !== "inspect") this._resetLightKeyboardInput();
-        this._setHeroViewActive(viewCamera === "hero");
-        this._setHeroInputActive(inputOwner === "hero");
-    }
-
-    private _setHeroViewActive(active: boolean) {
-        if (this._heroViewActive === active) return;
-        this._heroViewActive = active;
-        this._heroCameraCapability?.setViewActive(active);
-    }
-
-    private _setHeroInputActive(active: boolean) {
-        if (this._heroInputActive === active) return;
-        this._heroInputActive = active;
-        this._heroCameraCapability?.setInputActive(active);
+        this._cameraCoordinator.reconcileExternalActorView(hero.getCameraRuntimeMode() === "game");
     }
 
     private _applyMode(save: boolean) {
@@ -2595,7 +2498,7 @@ export class HeroLabApp extends BaseApp {
         this._motionBoundsHelper.visible = false;
         this._disposeMotionQuickControls();
         this._motionDebugProviderDisposers.splice(0).forEach((dispose) => dispose());
-        if (this._heroCameraCapability) this.attachHeroCameraCapability(null);
+        this.attachHeroCameraCapability(null);
         const hero = this._motionHero;
         this._motionHero = null;
         if (!hero) return;

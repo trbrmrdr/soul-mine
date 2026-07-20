@@ -104,8 +104,12 @@ export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
         desc: "Включает Development Camera, помещает полностью загруженную модель в кадр по её реальным visual bounds и отдаёт камере inspect-ввод.",
     },
     {
+        name: "Developer Follow",
+        desc: "Development Camera следует за персонажем, а WASD/Shift остаются у камеры: смотреть на актора со стороны, не управляя им. Канонический второй режим по CAMERA_RUNTIME_RULES.",
+    },
+    {
         name: "Observe & Play",
-        desc: "Оставляет Development Camera активной и следующей за персонажем, а gameplay-ввод передаёт production Hero.",
+        desc: "Оставляет Development Camera активной и следующей за персонажем, а gameplay-ввод передаёт production Hero. Advanced-режим: картинка с камеры разработки, клавиши — у героя.",
     },
     {
         name: "Hero Play",
@@ -113,7 +117,7 @@ export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Quick CAM Debug",
-        desc: "Debug в Quick CAM использует production HeroCamera: в основном мире показывает её D-гизмо направления/подвеса, а слева включает тот же camera preview-pass. Отдельной debug-камеры лаборатория не создаёт.",
+        desc: "Debug в Quick CAM = Developer Follow плюс debug production HeroCamera: клавиши у Development Camera, риг продолжает считаться, в мире видны его D-гизмо, слева — camera preview-pass. Отдельной debug-камеры лаборатория не создаёт.",
     },
 ];
 

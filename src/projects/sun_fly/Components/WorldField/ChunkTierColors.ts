@@ -1,0 +1,14 @@
+/**
+ * Единые цвета residency-тиров для ВСЕХ проекций: band-подписи Window Bands,
+ * легенды, planned-trace и карта мира. Локальные HEX-дубли запрещены —
+ * подключать только этот токен (правило «Единообразие owner-групп»
+ * в CHUNK_SYSTEM.md).
+ */
+export const CHUNK_TIER_COLORS = {
+    near: "#36d66b",
+    mid: "#ffd84a",
+    far: "#ff5a52",
+    preload: "#9a72ff",
+} as const;
+
+export type ChunkTierColorKey = keyof typeof CHUNK_TIER_COLORS;

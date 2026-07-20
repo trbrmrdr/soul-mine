@@ -155,6 +155,22 @@ export const MORPH_MESH_SURFACE_LAYOUT_MONITORS: MonitorListItem[] = [
     { key: "near_width", label: "near world", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "mid_width", label: "mid world", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "far_width", label: "far world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "vertical_lod", label: "vertical tier" },
+    { key: "altitude_cells", label: "altitude, cells", format: (v: number) => Number(v || 0).toFixed(2) },
+];
+
+export const MORPH_MESH_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Vertical LOD",
+        label: "Вертикаль",
+        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над поверхностью в клетках выбирает tier near/fit/far/off с гистерезисом. Tier понижает пер-band разрешение секторов (fit: Near→Mid, far: все→Far) обычной пересборкой по stateKey; окна и identity секторов не меняются. При off поверхность остаётся на Far-разрешении и не исчезает — дыра в мире хуже низкополигональной земли.",
+        fieldHelp: false,
+    },
+    { name: "near end, cells", label: "Конец полного качества", desc: "До этой высоты сектора строятся штатными разрешениями зон.", showInInfo: false },
+    { name: "fit end, cells", label: "Конец среднего", desc: "До этой высоты Near-зона строится Mid-разрешением.", showInInfo: false },
+    { name: "far end, cells", label: "Дальняя граница", desc: "Выше все зоны строятся Far-разрешением.", showInInfo: false },
+    { name: "hysteresis, cells", label: "Мёртвая зона", desc: "Запас у границ против частой пересборки при зависании на границе.", showInInfo: false },
+    { name: "cost", fieldHelp: false, desc: "Стоимость: одна выборка высоты на кадр; пересборка секторов происходит только при смене tier (редко благодаря гистерезису), как при обычной смене разрешения." },
 ];
 
 export const MORPH_MESH_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
@@ -313,6 +329,11 @@ export const MORPH_MESH_SURFACE_COVERAGE_FIELDS = [
     "config.lod.near_resolution",
     "config.lod.mid_resolution",
     "config.lod.far_resolution",
+    "config.lod.vertical_lod.enabled",
+    "config.lod.vertical_lod.near_end_cells",
+    "config.lod.vertical_lod.fit_end_cells",
+    "config.lod.vertical_lod.far_end_cells",
+    "config.lod.vertical_lod.hysteresis_cells",
     "config.lod.debug.enabled",
     "config.lod.debug.height_offset",
     "runtime.surface_records",
@@ -333,6 +354,11 @@ export const MORPH_MESH_SURFACE_DEBUG_COVERAGE: DebugCoverageLedger = {
         { field: "config.lod.near_resolution", consumer: "MorphMesh._appendSurfaceSector", datum: null, backend: "info", status: "active" },
         { field: "config.lod.mid_resolution", consumer: "MorphMesh._appendSurfaceSector", datum: null, backend: "info", status: "active" },
         { field: "config.lod.far_resolution", consumer: "MorphMesh._appendSurfaceSector", datum: null, backend: "info", status: "active" },
+        { field: "config.lod.vertical_lod.enabled", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
+        { field: "config.lod.vertical_lod.near_end_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
+        { field: "config.lod.vertical_lod.fit_end_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
+        { field: "config.lod.vertical_lod.far_end_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
+        { field: "config.lod.vertical_lod.hysteresis_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
         { field: "config.lod.debug.enabled", consumer: "MorphMesh._syncLodDebug", datum: null, backend: "legend", status: "active" },
         { field: "config.lod.debug.height_offset", consumer: "MorphMeshLodDebug.sync", datum: null, backend: "info", status: "active" },
         { field: "runtime.surface_records", consumer: "MorphMesh._surfaceMeshes", datum: null, backend: "monitor", status: "active" },

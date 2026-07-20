@@ -231,7 +231,9 @@ export class Hero extends BaseHero {
     private _developmentObserverCompositionHandler: ((xDelta: number, yDelta: number) => void) | null = null;
     readonly cameraOwnershipCapability: HeroCameraOwnershipCapability = {
         setViewActive: (active) => {
-            this.setCameraRuntimeMode(active ? "game" : "observer");
+            // Runtime-переключение ракурса не персистится в character config
+            // (CAMERA_RUNTIME_RULES.ru.md §3): сейв хранит только тюнинг рига.
+            this.setCameraRuntimeMode(active ? "game" : "observer", { save: false });
         },
         setInputActive: (active) => {
             this.setInputMode(active ? "interactive" : "disabled");
@@ -1454,8 +1456,8 @@ export class Hero extends BaseHero {
         this._developmentObserverCompositionHandler = handler;
     }
 
-    setCameraRuntimeMode(mode: HeroCameraRuntimeMode) {
-        this._heroCamera.setRuntimeMode(mode, this._getFocusPoint());
+    setCameraRuntimeMode(mode: HeroCameraRuntimeMode, { save = true }: { save?: boolean } = {}) {
+        this._heroCamera.setRuntimeMode(mode, this._getFocusPoint(), { save });
     }
 
     override setInputMode(mode: HeroInputMode) {

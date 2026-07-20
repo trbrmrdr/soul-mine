@@ -1,4 +1,5 @@
 import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import type { WorldMapConfig } from "./WorldMapConfig";
 
 export const WORLD_MAP_ACCENT = "#58d9ff";
@@ -7,10 +8,11 @@ export const WORLD_MAP_COLORS = {
     document: "#203849",
     pages: "#38627b",
     selectedPage: "#58d9ff",
-    near: "#36d66b",
-    mid: "#ffd84a",
-    far: "#ff5a52",
-    preload: "#9a72ff",
+    // Цвета тиров — общий токен; локальные HEX запрещены правилом единообразия.
+    near: CHUNK_TIER_COLORS.near,
+    mid: CHUNK_TIER_COLORS.mid,
+    far: CHUNK_TIER_COLORS.far,
+    preload: CHUNK_TIER_COLORS.preload,
     hero: "#58d9ff",
     velocity: "#ff7bd5",
     heading: "#fff27a",
@@ -86,6 +88,8 @@ export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
         fieldHelp: false,
     },
     { name: "selected_layer", label: "Owner", desc: "Фильтрует record proxy и выбирает owner live-зон.", showInInfo: false },
+    { name: "page_ring_enabled", label: "Кольцо страниц", desc: "Внутри документа полные record-прокси рисуются только в выбранной странице и кольце соседей; дальние страницы остаются рамками. Записи ВНЕ документа кольцо не трогает — runtime-overlay вокруг камеры виден всегда. По умолчанию выключено; отсечённое считает монитор ring culled.", showInInfo: false },
+    { name: "page_ring", label: "Радиус кольца", desc: "Сколько страниц-соседей вокруг выбранной входят в полную детализацию; 0 — только выбранная страница.", showInInfo: false },
     { name: "record_limit", label: "Proxy limit", desc: "Общий предел pooled box-proxy; production records не меняются.", showInInfo: false },
 ];
 
@@ -125,11 +129,31 @@ export function createWorldMapRuntimeLegend(
     });
 }
 
+export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Recipe (Рецепт мира)",
+        desc: "Документ-рецепт: seeds и параметры детерминированных функций мира плюс старт героя. Хранит параметры, а не пиксели; применяется только через публичные патчи владельцев.",
+        bullets: [
+            "Capture from world — считывает текущие значения владельцев в рецепт.",
+            "Apply to world — v1 применяет IslandField (seed/density/spacing/type); seeds Morph/Grass/Trees подключаются owner-патчами их паспортов, hero start применит live-режим (W2.5).",
+            "Рецепт сохраняется (world_recipe_v1) и входит в Project Save.",
+        ],
+        fieldHelp: false,
+    },
+    { name: "name", label: "Имя рецепта", desc: "Человеческое имя документа мира; в identity генерации не участвует.", showInInfo: false },
+    { name: "terrain", label: "Seed рельефа", desc: "Seed terrain-слоёв MorphMesh (environment.terrain.seed).", showInInfo: false },
+    { name: "grass_density", label: "Seed травы", desc: "Seed карты плотности травы (density_map.seed).", showInInfo: false },
+    { name: "tree_density", label: "Seed деревьев", desc: "Seed карты плотности деревьев (trees.density_seed).", showInInfo: false },
+    { name: "island", label: "Seed островов", desc: "Seed детерминированного hash-размещения IslandField.", showInInfo: false },
+    { name: "yaw_deg", label: "Курс героя", desc: "Начальное направление героя/камеры в градусах.", showInInfo: false },
+];
+
 export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "providers", label: "providers" },
     { key: "available_layers", label: "available layers" },
     { key: "retained_records", label: "retained records" },
     { key: "shown_records", label: "shown proxies" },
+    { key: "ring_culled", label: "ring culled" },
     { key: "surface_samples", label: "surface samples" },
     { key: "base_cell_size", label: "base cell", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "document_pages", label: "document pages" },

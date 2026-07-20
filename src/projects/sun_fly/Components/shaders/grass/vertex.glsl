@@ -59,6 +59,9 @@ uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
 uniform sampler2D uLodTransitionCurveMap;
 uniform float uLodExperimental;
+// Вертикальный вес детализации (1 на земле → 0 к far-границе подлёта).
+// Применяется только к наземной tile-раскладке; острова живут своей политикой.
+uniform float uVerticalDetail;
 uniform float uOrganicRootsEnabled;
 uniform float uGrassGroundMaskEnabled;
 uniform float uGroundHeightMaskEnabled;
@@ -197,6 +200,9 @@ float getLodRootVisibility(float band, float rootRadius) {
         targetCount = mix(midCount, farCount, k);
     }
 
+    // Подлёт прореживает только добавочные roots поверх стабильного префикса:
+    // identity не меняется, coverage растворяется как на N/M/F границах.
+    targetCount *= clamp(uVerticalDetail, 0.0, 1.0);
     float sourceCount = max(0.0, uGrassSourcePerChunk);
     return sourceCount > 0.0001
         ? clamp(targetCount / sourceCount, 0.0, 1.0)

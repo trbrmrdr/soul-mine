@@ -19,6 +19,10 @@ import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import {
+    resolveSurfaceVerticalLod,
+    type SurfaceVerticalLod,
+} from "../WorldField/SurfaceVerticalLodPolicy";
+import {
     advanceWorldFieldSamplingTime,
     computeWorldFieldSamplingTimeScale,
     createWorldFieldSamplingClock,
@@ -52,6 +56,7 @@ import {
     MORPH_MESH_SURFACE_LAYOUT_INFO,
     MORPH_MESH_SURFACE_LAYOUT_MONITORS,
     MORPH_MESH_SURFACE_RESOLUTION_INFO,
+    MORPH_MESH_VERTICAL_LOD_INFO,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
 import {
@@ -260,7 +265,12 @@ export class MorphMesh extends THREE.Group {
         near_width: 0,
         mid_width: 0,
         far_width: 0,
+        vertical_lod: "Off",
+        altitude_cells: 0,
     }
+    /** Вертикальная политика по общему SurfaceVerticalLodPolicy. */
+    private _verticalLodTier: SurfaceVerticalLod = "near";
+    private readonly _verticalCameraPosition = new Vector3();
 
     config = {
         enable: true,
@@ -687,7 +697,37 @@ export class MorphMesh extends THREE.Group {
         return createMorphMeshLodLayout(
             this.config.lod,
             normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size),
+            this._verticalLodTier,
         );
+    }
+
+    /**
+     * Вертикальная политика: высота камеры над фактической поверхностью в
+     * клетках выбирает tier near/fit/far/off с гистерезисом. Tier понижает
+     * пер-band разрешение секторов через обычный stateKey-rebuild; при off
+     * поверхность остаётся на Far-разрешении и не исчезает (дыра в мире хуже
+     * низкополигональной земли).
+     */
+    private _syncVerticalLodTier(camera: Camera | null) {
+        const config = this.config.lod.vertical_lod;
+        if (!config.enabled || !camera) {
+            this._verticalLodTier = "near";
+            this._surfaceLayoutRuntime.vertical_lod = config.enabled ? "No camera" : "Off";
+            this._surfaceLayoutRuntime.altitude_cells = 0;
+            return;
+        }
+        camera.getWorldPosition(this._verticalCameraPosition);
+        const surfaceY = this.worldField.sampleHeightWorld(this._verticalCameraPosition);
+        const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
+        const chunkSize = Math.max(0.0001, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        const altitudeCells = altitudeWorld / chunkSize;
+        this._verticalLodTier = resolveSurfaceVerticalLod(
+            altitudeCells,
+            this._verticalLodTier,
+            config,
+        );
+        this._surfaceLayoutRuntime.vertical_lod = this._verticalLodTier;
+        this._surfaceLayoutRuntime.altitude_cells = altitudeCells;
     }
 
     private _getForcedRepresentationLodBand(): MorphMeshLodBand | null {
@@ -1946,6 +1986,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const time = advanceWorldFieldSamplingTime(this._fieldSamplingClock, inputTime, !fixedTime);
         this._syncWorldFieldState(time);
         this._syncEnvironmentSun(renderer, camera);
+        this._syncVerticalLodTier(camera);
         if (!this.config.enable) {
             this._setMeshesVisible(false);
             this._syncLodDebug();
@@ -2488,6 +2529,26 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         { id: "near_resolution", label: "Near Resolution (Ближнее)", model: lod as unknown as Record<string, any>, key: "near_resolution", min: 2, max: 300, step: 1, onChange: resolutionChanged("near"), quick: true },
                         { id: "mid_resolution", label: "Mid Resolution (Среднее)", model: lod as unknown as Record<string, any>, key: "mid_resolution", min: 2, max: 240, step: 1, onChange: resolutionChanged("mid"), quick: true },
                         { id: "far_resolution", label: "Far Resolution (Дальнее)", model: lod as unknown as Record<string, any>, key: "far_resolution", min: 2, max: 200, step: 1, onChange: resolutionChanged("far"), quick: true },
+                    ],
+                },
+                {
+                    // Вертикаль по общему SurfaceVerticalLodPolicy: границы меняют
+                    // только выбор tier; пересборка идёт штатным stateKey-путём.
+                    id: "vertical_lod",
+                    title: "Vertical LOD (Вертикаль)",
+                    info: MORPH_MESH_VERTICAL_LOD_INFO,
+                    reset: {
+                        target: lod.vertical_lod as unknown as Record<string, any>,
+                        getDefaults: () => ({ ...createMorphMeshLodConfig().vertical_lod }),
+                        onReset: () => this.applySurfaceLayoutRuntimeChange(),
+                        tooltip: "Reset MorphMesh vertical LOD",
+                    },
+                    fields: [
+                        { id: "vertical_enabled", label: "Enabled", model: lod.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange(), quick: true },
+                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 0.25, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },
             ],

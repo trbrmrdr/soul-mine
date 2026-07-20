@@ -1,5 +1,8 @@
 import "../../../../../styles/style.scss";
+import { installDevRafShimFromQuery } from "../../../../helper/DevRafShim";
 import { HeroLabApp } from "./HeroLabApp";
+
+installDevRafShimFromQuery();
 
 declare global {
     interface Window {

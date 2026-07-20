@@ -225,6 +225,8 @@ export class IslandGrassRenderer extends Group {
         requested_instances: 0,
         rebuilds: 0,
         budget_limited: "no",
+        /** Точная память instance-атрибутов (offset3+orient4+stretch+sin+cos+rank = 44 B). */
+        buffer_kb: 0,
     };
     readonly worldLayerState = {
         topologyRevision: 0,
@@ -474,8 +476,12 @@ export class IslandGrassRenderer extends Group {
         visibleRecords = 0;
         let enteringRecords = 0;
         let retiringRecords = 0;
+        // 11 float32 на инстанс: offset(3) + orientation(4) + stretch + sin + cos + rank.
+        const instanceBytes = 44;
+        let bufferBytes = 0;
         this._entries.forEach((entry) => {
             actualInstances += entry.instances + entry.outgoingInstances;
+            bufferBytes += (entry.instances + entry.outgoingInstances) * instanceBytes;
             if (entry.mesh.visible) visibleInstances += entry.instances;
             if (entry.outgoingMesh?.visible) visibleInstances += entry.outgoingInstances;
             if (entry.mesh.visible || entry.outgoingMesh?.visible) visibleRecords++;
@@ -491,6 +497,7 @@ export class IslandGrassRenderer extends Group {
         this.monitors.visible_instances = visibleInstances;
         this.monitors.requested_instances = requestedTotal;
         this.monitors.budget_limited = allocatedInstances < requestedTotal ? "yes" : "no";
+        this.monitors.buffer_kb = bufferBytes / 1024;
         this.worldLayerState.topologyRevision = islandField.metrics.residencyRevision;
         this.worldLayerState.retainedRecordCount = this._entries.size;
         this.worldLayerState.enteringRecords = enteringRecords;
@@ -1051,6 +1058,7 @@ export class IslandGrassRenderer extends Group {
         this.monitors.visible_instances = 0;
         this.monitors.requested_instances = 0;
         this.monitors.budget_limited = "no";
+        this.monitors.buffer_kb = 0;
     }
 
     dispose() {
