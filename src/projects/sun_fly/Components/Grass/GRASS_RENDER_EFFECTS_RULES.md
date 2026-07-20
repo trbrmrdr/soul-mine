@@ -54,7 +54,19 @@ production trail-memory.
 - выключение одного эффекта не сбрасывает и не перенастраивает остальные;
 - `Ambient Pulse` использует собственное время и не называется физическим ветром;
 - `Wind Glow` читает фазу и resolved Local/World/Blend activity после smoothing; Wind/Consumer `Off` даёт ноль;
-- `Pressure Pulse` читает actual-contact `peak/age` из `A`; predictive bend из `B` не красит траву;
+- `Pressure Pulse` имеет два механизма одного owner-config (`pulse.mode`).
+  `Press` (default) — состояние: цвет повторяет применённый изгиб (линейно
+  отфильтрованный `B`) под гейтом фактического контакта из `A`, поэтому краска
+  растёт с `open` и гаснет с `close` синхронно с позой; travel/fade/soft в этом
+  режиме не участвуют и скрыты. `Impulse` — событие: разовый конверт по касанию,
+  который читает actual-contact `peak/age` из `A`. В обоих режимах predictive
+  front из `B` не запускает цвет: без фактического контакта краски нет;
+- в `Impulse` тайминги конверта синхронизированы с памятью следа общим
+  контрактом связанных чисел: `travel ↔ Timing/open`, `fade ↔ Timing/close`
+  (`pulse.travel_link_open` / `pulse.fade_link_close`, по умолчанию включены).
+  Ручная правка отвязывает число, `↺` восстанавливает связь; рассинхрон
+  «прижимание vs заливка» проверяется графиками `bend applied` / `paint output`
+  в Pressure Pulse `ⓘ` — обе кривые собираются с одних и тех же живых текселей;
 - `Island Influence` читает готовое поле распространения и не ищет соседние roots в shader.
 
 `Pressure Pulse` и `Island Influence` имеют разные цвета. Островной канал является
@@ -97,13 +109,18 @@ Group Info объясняет поток данных и стоимость. Н�
 - Выключенный Island Influence освобождает полноразмерную texture и рабочие arrays,
   оставляя только `1x1` fallback.
 - Sparse Contact Debug публикуется через стабильный `debugGizmoProvider`: point,
-  bounds, forward/motion vectors и height/speed/pressure/close gauges используют
-  только production runtime values. Dense tiles, roots и island records остаются
-  WorldLayer/Debug Map backend и не превращаются в пообъектные scene gizmos.
-- До подключения общего scene host legacy `GrassInteractionContactDebugView`
-  является fallback. После `setDebugGizmoHostAttached(true)` он обязан быть скрыт,
-  чтобы один datum не рисовался двумя renderer-ами. `D Off` не вызывает sampling
-  surface и не собирает snapshot.
+  core/soft bounds, forward/motion vectors и height/speed/pressure/close gauges
+  используют только production runtime values. Dense tiles, roots и island records
+  остаются WorldLayer/Debug Map backend и не превращаются в пообъектные scene gizmos.
+- Contact-датумы разделены между двумя renderer-ами без дублирования. Общий
+  scene host рисует sparse линии, reach-цилиндр и заполняемые шкалы; двухцветный
+  градиентный Stamp gradient (диск фактической записи, front-сектор цветом
+  упреждения) принадлежит `GrassInteractionContactDebugView` и живёт под тем же
+  `Contact Footprint D`. Заливка — независимый канал легенды
+  (`preview.contact_fill`), выключаемый и из агрегированной легенды корневого
+  Grass `D`. После `setDebugGizmoHostAttached(true)` view скрывает только
+  продублированные host-ом линии, но не заливку; без host view остаётся полным
+  fallback. `D Off` не вызывает sampling surface и не собирает snapshot.
 - `GRASS_DEBUG_COVERAGE` хранится рядом с Grass debug metadata и связывает поле,
   production consumer и фактический backend (`gizmo / map / dense`).
 

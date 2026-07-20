@@ -15,8 +15,6 @@ import {
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 
-import { MorphMesh } from "../MorphMesh/MorphMesh";
-import { WorldField } from "../WorldField/WorldField";
 import TreeObject from "../Three/Three";
 import { TreeAssetRegistry, type TreeAssetProviderId } from "./TreeAssetRegistry";
 import { TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
@@ -25,6 +23,7 @@ import {
     getTreeSpeciesIndex,
     TREE_SPECIES_CATALOG,
 } from "./TreeSpeciesCatalog";
+import type { TreesWorldContext } from "./TreesWorldContext";
 
 type CalibrationInstance = {
     root: Group;
@@ -39,7 +38,7 @@ const MODEL_COLOR = new Color("#a7f36d");
 const UNCALIBRATED_MODEL_COLOR = new Color("#ff73c8");
 
 export class TreeCalibrationLab extends Group {
-    readonly worldField: WorldField;
+    readonly world: TreesWorldContext;
     private readonly _treesConfig: WorldVisualLabConfig["trees"];
     private readonly _assets: TreeAssetRegistry;
     private readonly _instances: CalibrationInstance[] = [];
@@ -51,13 +50,13 @@ export class TreeCalibrationLab extends Group {
     private _loadedCount = 0;
 
     constructor(
-        worldField: WorldField,
+        world: TreesWorldContext,
         treesConfig: WorldVisualLabConfig["trees"],
         assets: TreeAssetRegistry,
     ) {
         super();
         this.name = "tree_calibration_lab";
-        this.worldField = worldField;
+        this.world = world;
         this._treesConfig = treesConfig;
         this._assets = assets;
         this.visible = false;
@@ -81,7 +80,7 @@ export class TreeCalibrationLab extends Group {
         this.markDirty();
     }
 
-    update(delta: number, morphMesh: MorphMesh, heroPos: Vector3 | null) {
+    update(delta: number, heroPos: Vector3 | null) {
         const config = this._treesConfig.calibration;
         this.visible = config.enabled;
         if (!config.enabled) {
@@ -100,10 +99,10 @@ export class TreeCalibrationLab extends Group {
         const metersPerUnit = Math.max(0.001, config.meters_per_world_unit);
         const anchor = config.anchor === "hero" && heroPos
             ? this._anchorWorld.copy(heroPos)
-            : this._anchorWorld.copy(morphMesh.position);
+            : this.world.getAnchorPosition(this._anchorWorld);
         anchor.x += config.offset_x_m / metersPerUnit;
         anchor.z += config.offset_z_m / metersPerUnit;
-        anchor.y = this.worldField.sampleHeightWorld(anchor) + config.offset_y_m / metersPerUnit;
+        anchor.y = this.world.sampleHeightWorld(anchor) + config.offset_y_m / metersPerUnit;
         this.position.copy(anchor);
 
         const animationDelta = config.animation ? delta * config.animation_speed : 0;

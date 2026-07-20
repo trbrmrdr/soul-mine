@@ -5,6 +5,8 @@ export type { GrassNumericInterval } from "./GrassInteractionMath";
 export type GrassTrailPreviewConfig = {
     enabled: boolean;
     contact_enabled: boolean;
+    /** Градиентная заливка Contact Footprint (диск фактического stamp). */
+    contact_fill: boolean;
     height: number;
     opacity: number;
     mode: GrassTrailPreviewMode;
@@ -49,12 +51,24 @@ export type GrassInteractionIslandDebugChannels = {
     active: boolean;
 };
 
+/**
+ * Два механизма закраски: `impulse` — разовый конверт по касанию
+ * (travel/fade), `press` — состояние «насколько трава прижата сейчас»
+ * (следует применённому изгибу, гейт по фактическому контакту).
+ */
+export type GrassInteractionPulseMode = "impulse" | "press";
+
 export type GrassInteractionPulseConfig = {
     enabled: boolean;
+    mode: GrassInteractionPulseMode;
     color: string;
     mix: number;
     travel_time: number;
+    /** Связь travel_time ↔ Timing/open: заливка входит вместе с изгибом. */
+    travel_link_open: boolean;
     fade_time: number;
+    /** Связь fade_time ↔ Timing/close: заливка гаснет вместе с изгибом. */
+    fade_link_close: boolean;
     softness: number;
     pressure_range: GrassNumericInterval;
     debug_map_enabled: boolean;
@@ -164,10 +178,13 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     speed_range: { min: 0.2, max: 1.2 },
     pulse: {
         enabled: false,
+        mode: "press",
         color: "#c34bff",
         mix: 0.85,
         travel_time: 0.55,
+        travel_link_open: true,
         fade_time: 0.85,
+        fade_link_close: true,
         softness: 0.1,
         pressure_range: { min: 0.08, max: 0.2 },
         debug_map_enabled: false,
@@ -207,6 +224,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     preview: {
         enabled: false,
         contact_enabled: false,
+        contact_fill: true,
         height: 1.25,
         opacity: 0.92,
         mode: "applied",
@@ -375,10 +393,13 @@ export class GrassTrailConfigModel {
             ),
             pulse: {
                 enabled: pulseRaw.enabled === true,
+                mode: pulseRaw.mode === "impulse" ? "impulse" : "press",
                 color: typeof pulseRaw.color === "string" ? pulseRaw.color : defaults.pulse.color,
                 mix: clampNumber(pulseRaw.mix, defaults.pulse.mix, GRASS_TRAIL_LIMITS.pulseMix.min, GRASS_TRAIL_LIMITS.pulseMix.max),
                 travel_time: clampNumber(pulseRaw.travel_time, defaults.pulse.travel_time, GRASS_TRAIL_LIMITS.pulseTravel.min, GRASS_TRAIL_LIMITS.pulseTravel.max),
+                travel_link_open: pulseRaw.travel_link_open !== false,
                 fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
+                fade_link_close: pulseRaw.fade_link_close !== false,
                 softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
                 pressure_range: readInterval(
                     pulseRaw.pressure_range,
@@ -447,6 +468,7 @@ export class GrassTrailConfigModel {
             preview: {
                 enabled: previewRaw.enabled === true || raw.preview === true,
                 contact_enabled: previewRaw.contact_enabled === true,
+                contact_fill: previewRaw.contact_fill !== false,
                 height: clampNumber(previewRaw.height ?? raw.previewHeight, defaults.preview.height, GRASS_TRAIL_LIMITS.previewHeight.min, GRASS_TRAIL_LIMITS.previewHeight.max),
                 opacity: clampNumber(previewRaw.opacity ?? raw.previewOpacity, defaults.preview.opacity, GRASS_TRAIL_LIMITS.previewOpacity.min, GRASS_TRAIL_LIMITS.previewOpacity.max),
                 mode: readPreviewMode(previewRaw.mode ?? raw.previewMode, defaults.preview.mode),

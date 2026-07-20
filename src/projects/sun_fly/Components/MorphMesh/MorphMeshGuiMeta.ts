@@ -13,6 +13,10 @@ export const MORPH_MESH_SCATTER_COLORS = {
     preload: "#9a72ff",
 } as const;
 
+export const MORPH_MESH_SCATTER_GUI = {
+    accent: "#b892ff",
+} as const;
+
 export const MORPH_MESH_LOD_LEGEND: readonly DebugLegendItem[] = [
     {
         id: "morph_lod_near",

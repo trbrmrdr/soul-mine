@@ -21,6 +21,9 @@ import { HERO_STATIC_WORLD_CONTEXT, type HeroWorldMotionContext } from "../../Co
 import Grass from "../../Components/Grass/Grass";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { createMorphMeshHeroWorldContext } from "../../Components/MorphMesh/MorphMeshHeroWorldAdapter";
+import { createMorphMeshGrassWorldContext } from "../../Components/MorphMesh/MorphMeshGrassWorldAdapter";
+import { createMorphMeshTreesWorldContext } from "../../Components/MorphMesh/MorphMeshTreesWorldAdapter";
+import type { GrassWorldContext } from "../../Components/Grass/GrassWorldContext";
 import { WorldField } from "../../Components/WorldField/WorldField";
 import { initChunkControlPanel } from "../../Components/WorldField/ChunkGuiCoordinator";
 import { WorldLayerSnapshotRegistry } from "../../Components/WorldField/WorldLayerSnapshotRegistry";
@@ -62,6 +65,7 @@ export class WorldMapLabApp extends BaseApp {
     private readonly _worldField: WorldField;
     private readonly _morphMesh: MorphMesh;
     private readonly _morphHeroWorld: HeroWorldMotionContext;
+    private readonly _grassWorld: GrassWorldContext;
     private readonly _grass: Grass;
     private readonly _worldVisualLab: WorldVisualLab;
     private readonly _hero: Hero;
@@ -112,8 +116,9 @@ export class WorldMapLabApp extends BaseApp {
         this._worldField = new WorldField();
         this._morphMesh = new MorphMesh(this._worldField);
         this._morphHeroWorld = createMorphMeshHeroWorldContext(this._morphMesh);
+        this._grassWorld = createMorphMeshGrassWorldContext(this._morphMesh);
         this._grass = new Grass();
-        this._worldVisualLab = new WorldVisualLab(this._worldField);
+        this._worldVisualLab = new WorldVisualLab(createMorphMeshTreesWorldContext(this._morphMesh));
         this._hero = createHeroByCharacter();
         (this._hero as HeroRendererBoundary).setRenderer?.(this.webGLRenderer);
         this._hero.init(
@@ -160,6 +165,7 @@ export class WorldMapLabApp extends BaseApp {
         // that exact object instead of maintaining a mirror copy.
         this._config.map = this._map.config;
         this.mainGroup.add(this._map);
+        this._worldVisualLab.setTreeSchematicHostAvailability(true);
 
         this._applyConfig(false);
         options.Set(CONFIG_KEY, this._config);
@@ -176,6 +182,7 @@ export class WorldMapLabApp extends BaseApp {
         this._debugProviderDisposers.splice(0).forEach(dispose => dispose());
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = null;
+        this._worldVisualLab.setTreeSchematicHostAvailability(false, "World Map host disposed");
         this._registry.clear();
         this._debugHost.dispose();
         this._map.dispose();
@@ -371,11 +378,12 @@ export class WorldMapLabApp extends BaseApp {
         const grassInteraction = simulated
             ? this._hero.getGrassInteractionState(this._worldField)
             : null;
+        // Лаборатория без WorldWind: wind-порт остаётся заглушкой «без ветра».
         this._grass.update(
             this.webGLRenderer,
             delta,
             this._elapsed,
-            this._morphMesh,
+            this._grassWorld,
             grassInteraction,
             camera,
             null,
@@ -387,7 +395,6 @@ export class WorldMapLabApp extends BaseApp {
         this._worldVisualLab.update(
             delta,
             this._elapsed,
-            this._morphMesh,
             this._hero.posHero,
             heroVelocity,
             camera,
@@ -441,8 +448,9 @@ export class WorldMapLabApp extends BaseApp {
             ?? this._morphMesh.surfaceLayoutGuiFolder
             ?? morphFolder;
         const surfaceObjectsFolder = this._morphMesh.surfaceObjectsGuiFolder;
+        const surfaceObjectsInlineChunkFolder = this._morphMesh.localSurfaceObjectLayoutGuiFolder;
         const treesFolder = this._worldVisualLab.treeGuiFolder;
-        const treeChunkFolder = this._worldVisualLab.treeChunkGuiFolder ?? treesFolder;
+        const treesInlineChunkFolder = this._worldVisualLab.treeChunkGuiFolder;
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = initChunkControlPanel({
             folder: chunks,
@@ -455,12 +463,12 @@ export class WorldMapLabApp extends BaseApp {
             grassFolder,
             grassAncestors: [root, production, content],
             surfaceObjectsFolder,
+            surfaceObjectsInlineChunkFolder,
             surfaceObjectsAncestors: [root, production, content],
             worldVisualLab: this._worldVisualLab,
-            treesFolder: treeChunkFolder,
-            treesAncestors: treeChunkFolder && treeChunkFolder !== treesFolder && treesFolder
-                ? [root, production, content, treesFolder]
-                : [root, production, content],
+            treesFolder,
+            treesInlineChunkFolder,
+            treesAncestors: [root, production, content],
         });
     }
 

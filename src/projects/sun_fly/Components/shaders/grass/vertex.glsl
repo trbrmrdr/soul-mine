@@ -38,6 +38,8 @@ uniform float uInteractionDebugMix;
 uniform float uInteractionDebugTrailOnly;
 uniform float uInteractionWindowSize;
 uniform float uInteractionPulseEnabled;
+// 0 = impulse (конверт по касанию), 1 = press (следует применённому изгибу).
+uniform float uInteractionPulseMode;
 uniform float uInteractionPulseTravelTime;
 uniform float uInteractionPulseFadeTime;
 uniform float uInteractionPulseSoftness;
@@ -633,22 +635,36 @@ void main() {
             float travelTime = max(0.01, uInteractionPulseTravelTime);
             float pulseSoftness = max(0.001, uInteractionPulseSoftness);
             if(uInteractionPulseEnabled > 0.5) {
-                float pressureK = smoothstep(pulsePressureMin, pulsePressureMax, pulsePeak);
-                float travelK = clamp(pressureK + pulseAge / travelTime, 0.0, 1.0);
-                float pulseFront = 1.0 - travelK;
-                float verticalFill = smoothstep(
-                    pulseFront - pulseSoftness,
-                    pulseFront,
-                    clamp(frc, 0.0, 1.0)
-                );
-                float pulseFade = uInteractionPulseFadeTime <= 0.0001
-                    ? 1.0 - step(travelTime, pulseAge)
-                    : 1.0 - smoothstep(
-                        travelTime,
-                        travelTime + uInteractionPulseFadeTime,
-                        pulseAge
+                if (uInteractionPulseMode > 0.5) {
+                    // Press: закраска = текущая применённая сила изгиба
+                    // (линейно отфильтрованный B) под гейтом фактического
+                    // контакта (A по центру текселя). Краска растёт с open и
+                    // гаснет с close синхронно с позой; predictive front
+                    // по-прежнему не запускает цвет.
+                    float contactGate = step(0.002, pulsePeak);
+                    vInteractionPulse = smoothstep(
+                        pulsePressureMin,
+                        pulsePressureMax,
+                        interactionMixFiltered
+                    ) * contactGate;
+                } else {
+                    float pressureK = smoothstep(pulsePressureMin, pulsePressureMax, pulsePeak);
+                    float travelK = clamp(pressureK + pulseAge / travelTime, 0.0, 1.0);
+                    float pulseFront = 1.0 - travelK;
+                    float verticalFill = smoothstep(
+                        pulseFront - pulseSoftness,
+                        pulseFront,
+                        clamp(frc, 0.0, 1.0)
                     );
-                vInteractionPulse = verticalFill * pulseFade * pressureK;
+                    float pulseFade = uInteractionPulseFadeTime <= 0.0001
+                        ? 1.0 - step(travelTime, pulseAge)
+                        : 1.0 - smoothstep(
+                            travelTime,
+                            travelTime + uInteractionPulseFadeTime,
+                            pulseAge
+                        );
+                    vInteractionPulse = verticalFill * pulseFade * pressureK;
+                }
             }
 
             if(uInteractionPulseSpreadEnabled > 0.5) {

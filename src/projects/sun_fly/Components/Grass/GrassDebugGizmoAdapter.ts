@@ -309,10 +309,13 @@ export const GRASS_DEBUG_COVERAGE_EXPECTED_FIELDS = [
     "tree.interaction.close",
     "tree.interaction.speed_range",
     "tree.interaction.pulse.enabled",
+    "tree.interaction.pulse.mode",
     "tree.interaction.pulse.color",
     "tree.interaction.pulse.mix",
     "tree.interaction.pulse.travel_time",
+    "tree.interaction.pulse.travel_link_open",
     "tree.interaction.pulse.fade_time",
+    "tree.interaction.pulse.fade_link_close",
     "tree.interaction.pulse.softness",
     "tree.interaction.pulse.pressure_range",
     "tree.interaction.pulse.debug_map_enabled",
@@ -342,6 +345,7 @@ export const GRASS_DEBUG_COVERAGE_EXPECTED_FIELDS = [
     "tree.interaction.application.trail_only",
     "tree.interaction.preview.enabled",
     "tree.interaction.preview.contact_enabled",
+    "tree.interaction.preview.contact_fill",
     "tree.interaction.preview.height",
     "tree.interaction.preview.opacity",
     "tree.interaction.preview.mode",
@@ -542,9 +546,24 @@ export const GRASS_DEBUG_COVERAGE: DebugCoverageLedger = {
             { consumer: "GrassInteractionField.update", datum: "contact_trail_map", backend: "map", status: "dependent" },
         ),
         ...coverGrassFields(
-            ["tree.interaction.pulse.color", "tree.interaction.pulse.mix"],
+            ["tree.interaction.pulse.mode", "tree.interaction.pulse.color", "tree.interaction.pulse.mix"],
             { consumer: "Grass material uniforms", datum: null, backend: "info", status: "active" },
         ),
+        ...coverGrassFields(
+            [
+                "tree.interaction.pulse.travel_link_open",
+                "tree.interaction.pulse.fade_link_close",
+            ],
+            {
+                consumer: "Tweakpane linked numbers (travel↔open, fade↔close)",
+                datum: null,
+                backend: "info",
+                status: "active",
+                note: "Синхрон «прижимание ↔ заливка»: link-state сохраняется в config, объясняется в Pressure Pulse ⓘ.",
+            },
+        ),
+        // Канал легенды Contact Footprint: градиентный Stamp gradient owner-view.
+        { field: "tree.interaction.preview.contact_fill", consumer: "GrassInteractionContactDebugView", datum: null, backend: "legend", status: "active" },
         { field: "tree.interaction.preview.enabled", consumer: "GrassInteractionField._syncPreview", datum: null, backend: "legend", status: "active" },
         ...coverGrassFields(
             [
@@ -703,7 +722,7 @@ export class GrassDebugGizmoAdapter {
         };
     }
 
-    sync(worldField: WorldField, interaction: GrassInteractionState | null, debug: InteractionDebugState) {
+    sync(worldField: WorldField | null, interaction: GrassInteractionState | null, debug: InteractionDebugState) {
         this._worldField = worldField;
         this._interaction = interaction;
         this._debug = debug;

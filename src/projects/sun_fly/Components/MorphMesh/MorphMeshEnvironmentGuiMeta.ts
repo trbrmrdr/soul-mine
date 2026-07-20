@@ -71,8 +71,16 @@ export const MORPH_ENV_MATERIAL_ALPHA_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const MORPH_ENV_SCATTER_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Один стабильный набор камней, кустов и ground-cover проходит Purple/Mid/Near без смены identity. В Purple объекты вырастают из scale 0, дальше меняется только LOD."),
+    groupInfo(
+        "Chunk-aware scatter-слой принадлежит MorphMesh: один config/lifecycle создаёт стабильные records камней, кустов и ground-cover без второй texture или отдельного owner-а.",
+        [
+            "Near использует полную геометрию, Mid — упрощённую; Purple/Preload сохраняет тот же LOD и добавляет scale-fade появления.",
+            "CPU хранит стабильные transforms и records, GPU получает instanced batches; выключенный debug не запускает schematic sampling.",
+        ],
+    ),
     fieldInfo("enable surface objects", "Объекты поверхности", "Включает весь scatter-слой окружения."),
+    fieldInfo("Records Map", "Карта records", "Показывает retained scatter records в общем DebugMapDock; не включает 3D chunk trace."),
+    fieldInfo("Trace Height Offset, world", "Смещение высоты trace", "Сдвигает только 3D planned-layout trace по мировой оси Y."),
     fieldInfo("rocks", "Камни", "Разрешает генерацию камней."),
     fieldInfo("desert shrubs", "Пустынные кусты", "Разрешает desert scrub независимо от текущего biome; preset только выбирает стартовый набор."),
     fieldInfo("temperate ground cover", "Умеренный ground cover", "Разрешает травяной ground-cover независимо от текущего biome; preset только выбирает стартовый набор."),
@@ -88,6 +96,39 @@ export const MORPH_ENV_SCATTER_INFO: ConfigDescriptionItem[] = [
     fieldInfo("shrub size, m", "Размер куста", "Номинальный физический размер куста в метрах."),
     fieldInfo("ground cover size, m", "Размер ground cover", "Номинальный физический размер ground-cover instance."),
     fieldInfo("cast shadows", "Отбрасывать тени", "Разрешает scatter-объектам участвовать в shadow pass."),
+];
+
+export const MORPH_ENV_SCATTER_POPULATION_INFO: ConfigDescriptionItem[] = [
+    groupInfo("Задаёт максимальное число production candidates каждого типа в одном chunk record. Ground Height Mask и slope-фильтр могут уменьшить фактически принятое количество."),
+    fieldInfo("rock_per_chunk", "Камней на чанк", "Число детерминированных rock-candidates до фильтра Ground Height Mask и slope."),
+    fieldInfo("scrub_per_chunk", "Кустов на чанк", "Число детерминированных shrub-candidates до production-фильтров."),
+    fieldInfo("cover_per_chunk", "Покрова на чанк", "Число детерминированных ground-cover candidates до production-фильтров."),
+];
+
+export const MORPH_ENV_SCATTER_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    groupInfo("Управляет существующим scale-fade входящих и уходящих records. Identity, распределение и выбранная геометрия при этом не пересеиваются."),
+    fieldInfo("fade_seconds", "Время появления и ухода", "Время, за которое presence/scale record следует к целевому состоянию на границе окна."),
+];
+
+export const MORPH_ENV_SCATTER_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Read-only паспорт реальных представлений слоя morph_mesh/environment_scatter; отдельного selector-а нет, потому что scatter не публикует owner apply/save capability для force LOD.",
+        [
+            "Production — THREE.InstancedMesh rocks и shrub/cover cards; текущий carrier не использует GLTF.",
+            "Simplified — Near LOD 0, общий Mid/Purple LOD 1; Purple/Preload является presence/scale-fade, а не LOD 2.",
+            "Schematic — retained record points либо тот же density/slope candidate sampler без geometry, material и texture assets.",
+        ],
+    ),
+    fieldInfo("identityEvidence", "Владелец и слой", "Стабильная пара ownerId/layerId существующего MorphMesh snapshot."),
+    fieldInfo("stageEvidence", "Реальные стадии", "Перечисляет production, simplified и schematic стадии generic ChunkRepresentation."),
+    fieldInfo("lodEvidence", "LOD-политика", "Показывает два реальных уровня геометрии и отдельный Purple scale-fade."),
+    fieldInfo("activeLodCount", "Активные LOD", "Фиксирует две реально существующие геометрические ступени scatter без фиктивного Purple LOD."),
+    fieldInfo("requestedMode", "Запрошенный режим", "Всегда auto: scatter не объявляет редактируемую force/preview capability."),
+    fieldInfo("effectiveMode", "Применённый режим", "Остаётся auto; отдельные availability monitors объясняют готовность production и schematic."),
+    fieldInfo("effectiveAvailable", "Production доступен", "Показывает готовность фактических retained records и принятых instances."),
+    fieldInfo("effectiveUnavailableReason", "Причина недоступности production", "Объясняет выключенный Morph/environment/scatter, отсутствие WorldField data, records или принятых instances."),
+    fieldInfo("schematicSource", "Источник схемы", "Выбирается автоматически: retained records, asset-free density sampler или none с причиной."),
+    fieldInfo("schematicUnavailableReason", "Причина недоступности схемы", "Объясняет отсутствие WorldField data, active chunks или включённой population."),
 ];
 
 export const MORPH_ENV_SCATTER_GROUND_MASK_INFO: ConfigDescriptionItem[] = [

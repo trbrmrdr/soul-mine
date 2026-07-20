@@ -229,7 +229,9 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.showSkeleton = config.showSkeleton === true;
     config.background = normalizeHex(config.background, def.background);
     config.floorColor = normalizeHex(config.floorColor, def.floorColor);
-    config.floorMode = config.floorMode === "manual_zero" || config.floorMode === "manual"
+    config.floorMode = config.floorMode === "below_model"
+        || config.floorMode === "manual_zero"
+        || config.floorMode === "manual"
         ? config.floorMode
         : def.floorMode;
     config.floorY = clampNumber(config.floorY, def.floorY, -100, 100);

@@ -16,6 +16,11 @@ import {
     type MorphWorldLayerAggregateState,
     type MorphWorldLayerRecordState,
 } from "./MorphMeshWorldLayerAdapter";
+import {
+    MorphMeshScatterChunkRepresentationAdapter,
+    type MorphMeshScatterSchematicPointKind,
+    type MorphMeshScatterSchematicPointVisitor,
+} from "./MorphMeshScatterChunkRepresentation";
 
 const COVER_ASSET_ROOT = "assets/sun_fly/environment/seedthree/ground-cover";
 const UP = new THREE.Vector3(0, 1, 0);
@@ -143,6 +148,20 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _worldLayerEnvironment: MorphMeshEnvironmentConfig | null = null;
     private _worldLayerMorphEnabled = false;
     private _forcedReleaseRecords = 0;
+    private _retainedInstances = 0;
+    private _retainedPoints = 0;
+    private _representationTopologyRevision = 0;
+    private readonly _representationWorldTopology = {
+        enabled: false,
+        activeChunkCount: -1,
+        centerChunkX: Number.NaN,
+        centerChunkZ: Number.NaN,
+        chunkSize: Number.NaN,
+        chunkResolution: Number.NaN,
+        samplePointCount: -1,
+        surfaceMin: Number.NaN,
+        surfaceMax: Number.NaN,
+    };
     private readonly _worldLayerFocusWorld = new THREE.Vector3();
     private readonly _worldLayerOriginWorld = new THREE.Vector3();
     private readonly _worldLayerRecordCenter = new THREE.Vector3();
@@ -180,6 +199,21 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             forEachRecord: visit => this._forEachWorldLayerRecord(visit),
         },
     });
+    readonly chunkRepresentationProvider = new MorphMeshScatterChunkRepresentationAdapter({
+        isProductionEnabled: () => this._isProductionEnabled(),
+        getProductionDisabledReason: () => this._getProductionDisabledReason(),
+        isWorldDataAvailable: () => this._isWorldDataAvailable(),
+        getWorldDataUnavailableReason: () => this._getWorldDataUnavailableReason(),
+        hasActiveChunks: () => (this._worldLayerWorldField?.activeChunks.size ?? 0) > 0,
+        hasEnabledPopulation: () => this._hasEnabledPopulation(),
+        getRetainedRecordCount: () => this.runtime.near_chunks
+            + this.runtime.mid_chunks
+            + this.runtime.preload_chunks,
+        getRetainedInstanceCount: () => this._retainedInstances,
+        getRetainedPointCount: () => this._retainedPoints,
+        getTopologyRevision: () => this._representationTopologyRevision,
+        forEachSchematicPoint: visit => this._forEachSchematicPoint(visit),
+    });
 
     constructor() {
         super();
@@ -202,6 +236,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._worldLayerWorldField = worldField;
         this._worldLayerEnvironment = environment;
         this._worldLayerMorphEnabled = morphEnabled;
+        this._syncRepresentationWorldTopology(worldField);
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
@@ -223,6 +258,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 this._traceChunks = [];
                 this._resetDebugGeometry();
             }
+            this.chunkRepresentationProvider.refresh();
             this._lastElapsed = elapsed;
             return;
         }
@@ -242,6 +278,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (distributionKey !== this._distributionKey) {
             this._clearRecords("topology_reset");
             this._distributionKey = distributionKey;
+            this._representationTopologyRevision++;
         }
 
         const desired = this._collectDesiredChunks(worldField, environment);
@@ -257,6 +294,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._updateTransitions(dt, worldField, environment);
         this._updateWind(elapsed, dt, environment, worldWind);
         this._syncRuntime();
+        this.chunkRepresentationProvider.refresh();
         const debugFadeKey = config.debug_enabled
             ? Array.from(this._records.values()).map(record => `${record.id}:${Math.round(record.fade * 10)}`).join("|")
             : "";
@@ -270,6 +308,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
 
     invalidate() {
         this._desiredKey = "";
+        this._representationTopologyRevision++;
     }
 
     getDebugChunks(): MorphScatterDebugChunk[] {
@@ -290,22 +329,136 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     forEachDebugPoint(
         visit: (fieldX: number, fieldZ: number, band: MorphScatterBand, fade: number) => void,
     ) {
+        this.chunkRepresentationProvider.forEachSchematicPoint(
+            (fieldX, _fieldY, fieldZ, _kind, band, presence) => {
+                visit(fieldX, fieldZ, band, presence);
+            },
+        );
+    }
+
+    private _forEachSchematicPoint(visit: MorphMeshScatterSchematicPointVisitor) {
+        let hasRetainedRecords = false;
         this._records.forEach(record => {
             if (!record.retained) return;
+            hasRetainedRecords = true;
             for (let index = 0; index < record.debugPoints.length; index += 3) {
                 visit(
                     record.debugPoints[index],
+                    record.debugPoints[index + 1],
                     record.debugPoints[index + 2],
+                    "record",
                     record.band,
                     record.fade,
                 );
             }
         });
+        if (hasRetainedRecords) return;
+
+        const worldField = this._worldLayerWorldField;
+        const environment = this._worldLayerEnvironment;
+        if (!worldField || !environment || !this._isWorldDataAvailable()) return;
+
+        const desired = this._collectDesiredChunks(worldField, environment);
+        const config = environment.scatter;
+        desired.forEach(({ chunk, band }) => {
+            const baseSeed = config.seed
+                ^ Math.imul(chunk.chunkX, 73856093)
+                ^ Math.imul(chunk.chunkZ, 19349663);
+            const presence = band === "preload" ? 0 : 1;
+            const emit = (
+                kind: Exclude<MorphMeshScatterSchematicPointKind, "record">,
+                count: number,
+                salt: number,
+            ) => this._forEachAcceptedCandidate(
+                worldField,
+                chunk,
+                count,
+                baseSeed,
+                salt,
+                config.max_slope,
+                kind,
+                environment,
+                (_matrix, _variant, fieldX, fieldY, fieldZ) => {
+                    visit(fieldX, fieldY, fieldZ, kind, band, presence);
+                },
+            );
+            if (config.rocks) emit("rock", config.rock_per_chunk, 101);
+            if (config.scrub) emit("scrub", config.scrub_per_chunk, 211);
+            if (config.ground_cover) emit("cover", config.cover_per_chunk, 307);
+        });
+    }
+
+    private _isProductionEnabled() {
+        const environment = this._worldLayerEnvironment;
+        return this._worldLayerMorphEnabled
+            && environment?.enabled === true
+            && environment.scatter.enabled === true;
+    }
+
+    private _getProductionDisabledReason() {
+        const environment = this._worldLayerEnvironment;
+        if (!this._worldLayerWorldField || !environment) return "Morph scatter runtime has not updated yet";
+        if (!this._worldLayerMorphEnabled) return "MorphMesh surface is disabled";
+        if (!environment.enabled) return "MorphMesh environment is disabled";
+        if (!environment.scatter.enabled) return "Surface Objects are disabled";
+        return "";
+    }
+
+    private _isWorldDataAvailable() {
+        return this._worldLayerWorldField?.chunkConfig.enabled === true;
+    }
+
+    private _getWorldDataUnavailableReason() {
+        if (!this._worldLayerWorldField || !this._worldLayerEnvironment) {
+            return "Morph scatter runtime has not updated yet";
+        }
+        return this._worldLayerWorldField.chunkConfig.enabled
+            ? ""
+            : "WorldField data is disabled";
+    }
+
+    private _hasEnabledPopulation() {
+        const config = this._worldLayerEnvironment?.scatter;
+        if (!config) return false;
+        return (config.rocks && config.rock_per_chunk > 0)
+            || (config.scrub && config.scrub_per_chunk > 0)
+            || (config.ground_cover && config.cover_per_chunk > 0);
+    }
+
+    /** Обновляет revision схемы без строк, обхода чанков и создания объектов. */
+    private _syncRepresentationWorldTopology(worldField: WorldField) {
+        const source = worldField.chunkDebug;
+        const target = this._representationWorldTopology;
+        const enabled = worldField.chunkConfig.enabled === true;
+        if (target.enabled === enabled
+            && target.activeChunkCount === worldField.activeChunks.size
+            && Object.is(target.centerChunkX, source.centerChunkX)
+            && Object.is(target.centerChunkZ, source.centerChunkZ)
+            && Object.is(target.chunkSize, source.chunkSize)
+            && Object.is(target.chunkResolution, source.chunkResolution)
+            && target.samplePointCount === source.samplePointCount
+            && Object.is(target.surfaceMin, source.surfaceMin)
+            && Object.is(target.surfaceMax, source.surfaceMax)) return;
+
+        target.enabled = enabled;
+        target.activeChunkCount = worldField.activeChunks.size;
+        target.centerChunkX = source.centerChunkX;
+        target.centerChunkZ = source.centerChunkZ;
+        target.chunkSize = source.chunkSize;
+        target.chunkResolution = source.chunkResolution;
+        target.samplePointCount = source.samplePointCount;
+        target.surfaceMin = source.surfaceMin;
+        target.surfaceMax = source.surfaceMax;
+        this._representationTopologyRevision++;
     }
 
     dispose() {
         this._clearRecords("dispose");
         this._disposeAssets();
+        this._worldLayerWorldField = null;
+        this._worldLayerEnvironment = null;
+        this._worldLayerMorphEnabled = false;
+        this.chunkRepresentationProvider.refresh();
         this._chunkTrace.dispose();
         this._debugPoints.geometry.dispose();
         (this._debugPoints.material as THREE.Material).dispose();
@@ -438,6 +591,37 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         seed: number, salt: number, maxSlope: number, kind: "rock" | "scrub" | "cover",
         environment: MorphMeshEnvironmentConfig,
     ) {
+        this._forEachAcceptedCandidate(
+            worldField,
+            chunk,
+            count,
+            seed,
+            salt,
+            maxSlope,
+            kind,
+            environment,
+            (matrix, variant) => target.push({ matrix: matrix.clone(), variant }),
+        );
+    }
+
+    /** Общий production/schematic sampler сохраняет seed, фильтры и порядок вычислений. */
+    private _forEachAcceptedCandidate(
+        worldField: WorldField,
+        chunk: WorldFieldChunk,
+        count: number,
+        seed: number,
+        salt: number,
+        maxSlope: number,
+        kind: "rock" | "scrub" | "cover",
+        environment: MorphMeshEnvironmentConfig,
+        visit: (
+            matrix: THREE.Matrix4,
+            variant: number,
+            fieldX: number,
+            fieldY: number,
+            fieldZ: number,
+        ) => void,
+    ) {
         const physical = environment.scale.object_scale / Math.max(0.001, environment.scale.meters_per_unit);
         const baseMeters = kind === "rock" ? environment.scatter.rock_size_m : kind === "scrub" ? environment.scatter.scrub_size_m : environment.scatter.cover_size_m;
         const baseSize = baseMeters * physical;
@@ -451,7 +635,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             worldField.sampleNormalField(fieldX, fieldZ, 0.45, this._normal);
             if (1 - this._normal.y > maxSlope) continue;
             const sizeNoise = 0.65 + hash01(index, salt, seed, 4) * 0.8;
-            this._position.set(fieldX, worldField.sampleHeightField(fieldX, fieldZ), fieldZ);
+            const fieldY = worldField.sampleHeightField(fieldX, fieldZ);
+            this._position.set(fieldX, fieldY, fieldZ);
             this._yaw.setFromAxisAngle(UP, hash01(index, salt, seed, 3) * Math.PI * 2);
             if (kind === "rock") {
                 this._tilt.setFromUnitVectors(UP, this._normal);
@@ -462,7 +647,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 this._scale.setScalar(baseSize * sizeNoise);
             }
             this._matrix.compose(this._position, this._rotation, this._scale);
-            target.push({ matrix: this._matrix.clone(), variant: Math.floor(hash01(index, salt, seed, 5) * 3) });
+            visit(
+                this._matrix,
+                Math.floor(hash01(index, salt, seed, 5) * 3),
+                fieldX,
+                fieldY,
+                fieldZ,
+            );
         }
     }
 
@@ -634,11 +825,17 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         let instances = 0;
         let visibleInstances = 0;
         let transitions = 0;
+        let retainedInstances = 0;
+        let retainedPoints = 0;
         this._records.forEach(record => {
             active++;
-            if (record.retained && record.band === "near") near++;
-            else if (record.retained && record.band === "mid") mid++;
-            else if (record.retained && record.band === "preload") preload++;
+            if (record.retained) {
+                if (record.band === "near") near++;
+                else if (record.band === "mid") mid++;
+                else if (record.band === "preload") preload++;
+                retainedInstances += record.instances;
+                retainedPoints += Math.floor(record.debugPoints.length / 3);
+            }
             instances += record.instances;
             visibleInstances += record.instances * record.fade;
             if (record.fade > 0.001 && record.fade < 0.999) transitions++;
@@ -650,6 +847,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this.runtime.instances = instances;
         this.runtime.visible_instances = Math.round(visibleInstances);
         this.runtime.transitions = transitions;
+        this._retainedInstances = retainedInstances;
+        this._retainedPoints = retainedPoints;
     }
 
     private _syncDebugGeometry(environment: MorphMeshEnvironmentConfig) {
@@ -735,6 +934,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
 
     private _resetDebugGeometry() {
         this._chunkTrace.hide();
+        if (this._debugGeometryKey === "off") return;
         this._replaceDebugPointGeometry([], []);
         this._debugGeometryKey = "off";
     }

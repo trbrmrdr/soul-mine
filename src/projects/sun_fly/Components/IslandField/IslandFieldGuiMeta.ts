@@ -153,6 +153,19 @@ export const ISLAND_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     field("receive_shadows", "Принимать тени", "Разрешает освещению сцены затенять материалы острова."),
 ];
 
+export const ISLAND_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Representation (Стадии вида)",
+        "Read-only декларация реально существующих представлений IslandField для chunk-drawer и карты мира; runtime она не переключает и planned trace за production не выдаёт.",
+        [
+            "production — закрытые shell-меши записей; геометрия существует только в camera-frustum.",
+            "simplified — те же records с пониженным Mid/Far shell-разрешением; canonical LOD-политика остаётся в per-tier resolution.",
+            "schematic — эллипсоид из getIslandFieldSurfaceBounds без геометрии и PBR; хост отображения подключает карта.",
+            "Force/preview LOD не является capability IslandField: maximumSupportedLodCount сам по себе не создаёт control.",
+        ],
+    ),
+];
+
 export const ISLAND_FIELD_TRANSITION_INFO: ConfigDescriptionItem[] = [
     group(
         "Stable record transition",

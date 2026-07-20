@@ -193,6 +193,30 @@ Mask без runtime time phase и `WORLD_SCROLL`.
 и low-memory bridge. Старые сохранения не являются отдельным runtime-режимом:
 нормализация всегда выдаёт канонический N/M/F schema.
 
+Surface Objects не является отдельным owner-ом: его
+`surfaceObjectChunkRepresentationProvider` структурно удовлетворяет общему
+`ChunkRepresentationSnapshot`, но публикует descriptor существующего слоя
+`morph_mesh/environment_scatter`:
+
+- `Production` — фактические `THREE.InstancedMesh` rocks и shrub/cover card batches.
+  Текущий carrier процедурный и texture-backed, но не GLTF;
+- `Simplified` — Near использует detail-1 rocks и crossed cards, Mid и
+  Purple/Preload — detail-0 rocks и single cards. Это два LOD; Purple добавляет
+  record presence/scale-fade, не создавая LOD 2;
+- `Schematic` сначала читает точки retained records, а при их отсутствии запускает
+  общий детерминированный density/slope candidate sampler. Этот pull-path не
+  создаёт geometry, materials, textures или production records;
+- descriptor хранит requested/effective status и точные unavailable reasons
+  in-place. Отдельный force-selector не показывается, потому что у scatter нет
+  собственного apply/commit/save capability для принудительной ступени;
+- monotonic `topologyRevision` учитывает изменения owner config и O(1) world
+  topology state и не обнуляется при освобождении production assets, поэтому
+  asset-free schematic не наследует lifecycle geometry/textures.
+
+Закрытый debug не вызывает schematic iterator и не пересобирает пустую debug
+geometry. Distribution, Ground Height Mask, seed, spawn и fade остаются одним
+production path `MorphMeshEnvironmentScatter`.
+
 ## Источник
 
 Идеи biome-слоёв, процедурного terrain и исходные PBR textures адаптированы из

@@ -246,10 +246,10 @@ Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхни�
 | MorphMesh | ✅ источник портов | ✅ | ✅ эталон | ✅ эталон | ⚠️ без preload/vertical | ✅ |
 | Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ |
 | Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | ⚠️ |
-| Grass | ❌ concrete Morph/Wind | ✅ | ⚠️ compat-ссылка | ❌ | ⚠️ N/M/F без preload/vertical | ✅ |
-| Trees | ❌ concrete Morph/WorldField | ✅ | ⚠️ compat-ссылка | ⚠️ weight, не стадии | ✅ preload + vertical | ✅ |
-| Surface Objects | ✅ внутри Morph | ⚠️ в составе Morph | ⚠️ compat-ссылка | ❌ | ⚠️ без staged LOD | ✅ |
-| IslandField | ⚠️ узкий тип, не эталон | ✅ | ⚠️ compat-ссылка | ❌ | ✅ XYZ + preload, без vertical | ✅ |
+| Grass | ✅ порты мира+ветра (`GrassWorldContext`/`GrassWindContext`) | ✅ | ✅ inline drawer | ✅ стадии + read-only monitors, без force-selector | ⚠️ N/M/F без preload/vertical (отдельная задача по CHUNK_SYSTEM) | ✅ |
+| Trees | ✅ `TreesWorldContext` + neutral plane + production adapter | ✅ | ✅ inline drawer `[⏻][▦]` + disabled reason | ✅ GLTF / Legacy Far Proxy / records + `TreeDensityField` | ✅ preload + vertical | ✅ |
+| Surface Objects | ✅ внутри Morph | n/a — snapshot уже у Morph (`morph_mesh/environment_scatter`) | ✅ inline drawer | ✅ staged | ✅ Near/Mid/Purple (preload) scale-fade | ✅ |
+| IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ inline drawer | ✅ стадии + status-monitors | ✅ XYZ + preload, без vertical | ✅ |
 | CloudField | ❌ concrete WorldField | ✅ | ❌ вне Chunks | ❌ | n/a интервалы demand | ⚠️ свой debug |
 | WorldWind | ❌ concrete WorldField | ❌ после Region Grid | ⚠️ compat-ссылка | ❌ | ✅ XYZ + preload, без vertical | ✅ |
 

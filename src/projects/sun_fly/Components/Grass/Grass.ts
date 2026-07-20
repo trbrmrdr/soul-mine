@@ -12,15 +12,13 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
-import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, addTweakpaneInlineFolderDrawer, linkTweakpaneNumberBindings, type DebugLegendItem, type TweakpaneInlineFolderDrawerControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import type { WorldField } from "../WorldField/WorldField";
-import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
 import { IslandGrassRenderer } from "./IslandGrassRenderer";
 import type { IslandField } from "../IslandField/IslandField";
@@ -79,6 +77,7 @@ import {
 	GRASS_CHUNK_LEGACY_INFO,
 	GRASS_CHUNK_LOD_TRANSITION_INFO,
 	GRASS_CHUNK_POPULATION_INFO,
+	GRASS_CHUNK_REPRESENTATION_INFO,
 	GRASS_CHUNK_STREAM_INFO,
 	GRASS_BLADE_RENDERER_INFO,
 	GRASS_DISTRIBUTION_INFO,
@@ -104,7 +103,20 @@ import {
 } from "../QuickControls/SunFlyQuickControlNavigation";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
-import type { WorldWind, WorldWindResolvedState } from "../WorldWind/WorldWind";
+import {
+	GRASS_STATIC_WORLD_CONTEXT,
+	resolveGrassWorldContext,
+	type GrassSurfaceWindSyncState,
+	type GrassWorldContext,
+	type GrassWorldInput,
+} from "./GrassWorldContext";
+import {
+	resolveGrassWindContext,
+	type GrassResolvedWindState,
+	type GrassWindContext,
+	type GrassWindInput,
+} from "./GrassWindContext";
+import { GrassChunkRepresentationAdapter } from "./GrassChunkRepresentation";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -447,7 +459,30 @@ export default class Grass extends Group {
 	static guiFolder: FolderApi | null = null
 	private _surfaceLayoutGuiFolder: FolderApi | null = null;
 	private _localChunkLayoutGuiFolder: FolderApi | null = null;
+	private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
+	/** null до первого update: порт мира ещё не приходил. */
+	private _lastWorldAttached: boolean | null = null;
 	private _chunkLayerControl: ChunkLayerControl | null = null;
+	/** Read-only descriptor стадий Representation для drawer и карты. */
+	readonly chunkRepresentationProvider = new GrassChunkRepresentationAdapter({
+		isEnabled: () => this.config.tree.enabled !== false,
+		isWorldAttached: () => this._lastWorldAttached === true,
+		isExperimentalLayout: () => this.config.tree.camera_tiles.experimental_enabled === true,
+		isTileRendererActive: () => this._cameraTileRenderer != null,
+		getAcceptedInstanceCount: () => this._cameraTileMonitor.instances,
+		getSubmittedInstanceCount: () => this._cameraTileMonitor.visible_instances,
+		getNearPerChunk: () => this.config.tree.camera_tiles.near_per_chunk,
+		getMidPerChunk: () => this.config.tree.camera_tiles.mid_per_chunk,
+		getFarPerChunk: () => this.config.tree.camera_tiles.far_per_chunk,
+		getTopologyRevision: () => this._cameraTileMonitor.rebuilds,
+	});
+	private readonly _representationMonitor = {
+		mode: "auto · Center / Outer",
+		production: "—",
+		simplified: "—",
+		schematic: "—",
+	};
+	private _representationMonitorMask = -1;
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
@@ -500,11 +535,16 @@ export default class Grass extends Group {
 	private _smoothedWindSpeed = 0;
 	private _smoothedWindStrength = 0;
 	private _smoothedWindWaveScale = 1;
-	private readonly _worldWindResolved: WorldWindResolvedState = {
-		velocity: new Vector3(),
+	private readonly _resolvedWindState: GrassResolvedWindState = {
 		directionToDeg: 45,
 		horizontalSpeed: 0,
-		verticalSpeed: 0,
+		worldHorizontalSpeed: 0,
+	};
+	private readonly _surfaceWindSyncState: GrassSurfaceWindSyncState = {
+		directionDeg: 45,
+		speed: 0,
+		bendStrength: 0,
+		waveScale: 1,
 	};
 	private readonly _windMonitor = {
 		source: "Local",
@@ -1004,6 +1044,20 @@ export default class Grass extends Group {
 						{ id: "organic_roots", label: "Organic Roots", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
 					],
 				},
+				{
+					// Read-only декларация стадий: у Grass нет force/preview-режима,
+					// поэтому selector не создаётся (fake mode запрещён), только
+					// monitor-строки того же descriptor, который читает карта.
+					id: "representation",
+					title: "Representation (Отображение)",
+					info: GRASS_CHUNK_REPRESENTATION_INFO,
+					fields: [
+						{ id: "representation_mode", label: "mode · read-only", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_production", label: "production", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_simplified", label: "simplified", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_schematic", label: "schematic", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
+					],
+				},
 					{
 						id: "population", title: "Population",
 						info: GRASS_CHUNK_POPULATION_INFO,
@@ -1108,12 +1162,14 @@ export default class Grass extends Group {
 		return this._chunkLayerControl;
 	}
 
-	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false) {
+	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false, inlineOwnerDrawer = false) {
 		this._surfaceLayoutGuiFolder = folder;
 		if (registerLocalQuickTarget) this._localChunkLayoutGuiFolder = folder;
 		decorateGrassRenderLayoutFolder(folder);
 		const control = this.getChunkLayerControl();
-		control.mount(folder);
+		control.mount(folder, inlineOwnerDrawer
+			? { includeEnabled: false, includeHeaderTools: false }
+			: undefined);
 		if (registerLocalQuickTarget && !this._islandSurfaceQuickTargetRegistered && this._guiFolder) {
 			const target = control.getMountedFieldTarget("island_grass_enabled", folder);
 			if (target) {
@@ -1158,8 +1214,37 @@ export default class Grass extends Group {
 			sourceBinding: grassEnabledBinding,
 		});
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
-		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout", expanded: false });
-		this.addChunkLayoutGui(chunkLayoutFolder, true);
+		// Chunk capability живёт в header владельца строгим порядком [⏻][▦]:
+		// `▦` раскрывает верхнюю inline-панель и сам никуда не переходит.
+		this._chunkDrawer?.dispose();
+		this._chunkDrawer = addTweakpaneInlineFolderDrawer({
+			folder: gui,
+			panelTitle: "Grass Chunks",
+			label: "▦",
+			tooltip: "Показать настройки чанков Grass",
+			buildPanel: (panel) => this.addChunkLayoutGui(panel, true, true),
+		});
+		if (this._lastWorldAttached === false) {
+			this._chunkDrawer?.setAvailability(
+				false,
+				GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "",
+			);
+		}
+		// Header tools chunk-панели подняты в корень Grass, потому что header
+		// самой inline-панели скрыт framework-ом.
+		const grassChunkDefinition = this.getChunkLayerControl().definition;
+		addConfigDebugToggle({
+			folder: gui,
+			model: grassChunkDefinition.debug.model,
+			key: grassChunkDefinition.debug.key,
+			title: "D",
+			tooltip: grassChunkDefinition.debug.tooltip,
+			legend: grassChunkDefinition.debug.legend,
+			onChange: (enabled) => {
+				grassChunkDefinition.debug.onChange(enabled);
+				this.getChunkLayerControl().refresh();
+			},
+		});
 		const distributionFolder = gui.addFolder({
 			title: "Distribution",
 			expanded: false,
@@ -1497,8 +1582,23 @@ export default class Grass extends Group {
 			model: trailPreview as unknown as Record<string, any>,
 			key: "contact_enabled",
 			title: "D",
-			tooltip: "World-space Contact Footprint, height reach and pressure gauge",
-			legend: GRASS_INTERACTION_CONTACT_DEBUG_LEGEND,
+			tooltip: "World-space Contact Footprint, height reach and stamp gradient",
+			// Градиентная заливка — независимый канал легенды с маской в config;
+			// её можно выключать и из агрегированной легенды корневого Grass D.
+			legend: GRASS_INTERACTION_CONTACT_DEBUG_LEGEND.map((item) => (
+				item.id === "grass_contact_pressure_fill"
+					? {
+						...item,
+						channel: {
+							isEnabled: () => trailPreview.contact_fill !== false,
+							setEnabled: (enabled: boolean) => {
+								trailPreview.contact_fill = enabled;
+								saveTrail();
+							},
+						},
+					}
+					: item
+			)),
 			onChange: saveTrail,
 		});
 		addConfigResetButton({
@@ -1521,7 +1621,9 @@ export default class Grass extends Group {
 			},
 			tooltip: "Reset Contact Footprint",
 			onReset: () => {
-				trailPreview.contact_enabled = createGrassConfigDefaults().tree.interaction.preview.contact_enabled;
+				const previewDefaults = createGrassConfigDefaults().tree.interaction.preview;
+				trailPreview.contact_enabled = previewDefaults.contact_enabled;
+				trailPreview.contact_fill = previewDefaults.contact_fill;
 				saveTrail();
 			},
 		});
@@ -1558,9 +1660,9 @@ export default class Grass extends Group {
 			model: this._interactionField.debugState,
 			monitors: GRASS_SHAPE_GRAPH_MONITORS,
 		});
-		interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
+		const interactionOpenBinding = interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'turn', { label: 'turn', min: GRASS_TRAIL_LIMITS.turn.min, max: GRASS_TRAIL_LIMITS.turn.max, step: GRASS_TRAIL_LIMITS.turn.step }).on('change', saveTrail);
-		interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
+		const interactionCloseBinding = interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'speed_range', { label: 'speed', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
 		addConfigResetButton({
 			folder: interactionResponseFolder,
@@ -1593,6 +1695,9 @@ export default class Grass extends Group {
 			),
 			onChange: saveTrail,
 		});
+		// После группового reset link-флаги снова true — пересинхронизировать
+		// связанные тайминги от текущих open/close.
+		const pulseLinkSyncs: Array<() => void> = [];
 		addConfigResetButton({
 			folder: interactionPulseFolder,
 			target: trailPulse as unknown as Record<string, any>,
@@ -1601,7 +1706,11 @@ export default class Grass extends Group {
 				return defaults as unknown as Record<string, any>;
 			},
 			tooltip: "Reset Pressure Pulse",
-			onReset: saveTrail,
+			onReset: () => {
+				pulseLinkSyncs.forEach((sync) => sync());
+				syncPulseModeVisibility();
+				saveTrail();
+			},
 		});
 		const interactionPulseEnabledInput = interactionPulseFolder.addInput(trailPulse, 'enabled', { label: 'enable' }).on('change', saveTrail);
 		addConfigEnableToggle({
@@ -1611,14 +1720,70 @@ export default class Grass extends Group {
 				trailPulse.enabled = enabled;
 				saveTrail();
 			},
-			tooltip: "Добавляет цветовой импульс в уже рассчитанную карту контакта",
+			tooltip: "Добавляет цветовую реакцию контакта поверх рассчитанной карты следа",
 			sourceBinding: interactionPulseEnabledInput,
+		});
+		// Принципиальный переключатель механизма закраски — на корневом уровне
+		// группы. Поля конверта (travel/fade/soft) видимы только в Impulse.
+		let syncPulseModeVisibility = () => {};
+		interactionPulseFolder.addInput(trailPulse, 'mode', {
+			label: 'mode',
+			options: {
+				"Press · от прижатия": "press",
+				"Impulse · по касанию": "impulse",
+			},
+		}).on('change', () => {
+			syncPulseModeVisibility();
+			saveTrail();
 		});
 		interactionPulseFolder.addInput(trailPulse, 'color', { label: 'color' }).on('change', saveTrail);
 		const interactionPulseMixInput = interactionPulseFolder.addInput(trailPulse, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.pulseMix.min, max: GRASS_TRAIL_LIMITS.pulseMix.max, step: GRASS_TRAIL_LIMITS.pulseMix.step }).on('change', saveTrail);
-		interactionPulseFolder.addInput(trailPulse, 'travel_time', { label: 'travel, s', min: GRASS_TRAIL_LIMITS.pulseTravel.min, max: GRASS_TRAIL_LIMITS.pulseTravel.max, step: GRASS_TRAIL_LIMITS.pulseTravel.step }).on('change', saveTrail);
-		interactionPulseFolder.addInput(trailPulse, 'fade_time', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.pulseFade.min, max: GRASS_TRAIL_LIMITS.pulseFade.max, step: GRASS_TRAIL_LIMITS.pulseFade.step }).on('change', saveTrail);
-		interactionPulseFolder.addInput(trailPulse, 'softness', { label: 'soft', min: GRASS_TRAIL_LIMITS.pulseSoftness.min, max: GRASS_TRAIL_LIMITS.pulseSoftness.max, step: GRASS_TRAIL_LIMITS.pulseSoftness.step }).on('change', saveTrail);
+		const pulseTravelBinding = interactionPulseFolder.addInput(trailPulse, 'travel_time', { label: 'travel, s', min: GRASS_TRAIL_LIMITS.pulseTravel.min, max: GRASS_TRAIL_LIMITS.pulseTravel.max, step: GRASS_TRAIL_LIMITS.pulseTravel.step }).on('change', saveTrail);
+		const pulseFadeBinding = interactionPulseFolder.addInput(trailPulse, 'fade_time', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.pulseFade.min, max: GRASS_TRAIL_LIMITS.pulseFade.max, step: GRASS_TRAIL_LIMITS.pulseFade.step }).on('change', saveTrail);
+		// Синхрон «прижимание ↔ заливка»: тайминги заливки по умолчанию связаны
+		// с таймингами памяти следа (правило связанных чисел). Ручная правка
+		// отвязывает, ↺ восстанавливает связь, ↗ ведёт к источнику в Timing.
+		const pulseTimingSourceAncestors = [gui, interactionFolder, interactionResponseFolder];
+		const travelLink = linkTweakpaneNumberBindings({
+			targetBinding: pulseTravelBinding,
+			targetModel: trailPulse as unknown as Record<string, any>,
+			targetKey: "travel_time",
+			sourceBinding: interactionOpenBinding,
+			sourceModel: trail as unknown as Record<string, any>,
+			sourceKey: "open",
+			linkModel: trailPulse as unknown as Record<string, any>,
+			linkKey: "travel_link_open",
+			sourceAncestors: pulseTimingSourceAncestors,
+			sourceTooltip: "Open Timing / open — вход заливки связан со входом изгиба",
+			restoreTooltip: "Restore link to Timing / open (вернуть синхрон входа)",
+			onChange: saveTrail,
+		});
+		const fadeLink = linkTweakpaneNumberBindings({
+			targetBinding: pulseFadeBinding,
+			targetModel: trailPulse as unknown as Record<string, any>,
+			targetKey: "fade_time",
+			sourceBinding: interactionCloseBinding,
+			sourceModel: trail as unknown as Record<string, any>,
+			sourceKey: "close",
+			linkModel: trailPulse as unknown as Record<string, any>,
+			linkKey: "fade_link_close",
+			sourceAncestors: pulseTimingSourceAncestors,
+			sourceTooltip: "Open Timing / close — затухание заливки связано с восстановлением травы",
+			restoreTooltip: "Restore link to Timing / close (вернуть синхрон затухания)",
+			onChange: saveTrail,
+		});
+		pulseLinkSyncs.push(
+			() => travelLink.restoreLink(),
+			() => fadeLink.restoreLink(),
+		);
+		const pulseSoftBinding = interactionPulseFolder.addInput(trailPulse, 'softness', { label: 'soft', min: GRASS_TRAIL_LIMITS.pulseSoftness.min, max: GRASS_TRAIL_LIMITS.pulseSoftness.max, step: GRASS_TRAIL_LIMITS.pulseSoftness.step }).on('change', saveTrail);
+		syncPulseModeVisibility = () => {
+			const impulse = trailPulse.mode === "impulse";
+			pulseTravelBinding.hidden = !impulse;
+			pulseFadeBinding.hidden = !impulse;
+			pulseSoftBinding.hidden = !impulse;
+		};
+		syncPulseModeVisibility();
 		interactionPulseFolder.addInput(trailPulse, 'pressure_range', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pulsePressure.min, max: GRASS_TRAIL_LIMITS.pulsePressure.max, step: GRASS_TRAIL_LIMITS.pulsePressure.step }).on('change', saveTrail);
 		const interactionPulseInfoFolder = addConfigDescriptionList({
 			folder: interactionPulseFolder,
@@ -2252,6 +2417,7 @@ export default class Grass extends Group {
 					uInteractionThin: { value: 0.0 },
 					uInteractionWindowSize: { value: nextSpawnWidth },
 					uInteractionPulseEnabled: { value: this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0 },
+					uInteractionPulseMode: { value: this.config.tree.interaction.pulse.mode === "press" ? 1 : 0 },
 					uInteractionPulseColor: { value: hexToVec4Color(this.config.tree.interaction.pulse.color) },
 					uInteractionPulseIslandColor: { value: hexToVec4Color(this.config.tree.interaction.pulse.island.color) },
 					uInteractionPulseMix: { value: this.config.tree.interaction.pulse.mix },
@@ -2304,6 +2470,7 @@ export default class Grass extends Group {
 	}
 
 	_flowOffset = new Vector2()
+	private readonly _fieldShiftScratch = new Vector3()
 	_interactionRootOffset = new Vector2()
 	_interactionWindowCenter = new Vector2()
 	_interactionWindowFieldCenter = new Vector2()
@@ -2313,28 +2480,28 @@ export default class Grass extends Group {
 	_interactionCarrierContact = new Vector2()
 	_interactionLegacyCenter = new Vector2()
 	_interactionCarrierCenter = new Vector2()
-	private _getWindowWidth(morphMesh: MorphMesh) {
-		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
+	private _getWindowWidth(world: GrassWorldContext) {
+		return world.getWindowWidth(this.config.tree.ch_size);
 	}
 
-	private _getCenterWindowWidth(morphMesh: MorphMesh) {
+	private _getCenterWindowWidth(world: GrassWorldContext) {
 		return Math.min(
-			this._getWindowWidth(morphMesh),
-			getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size_c, 1)
+			this._getWindowWidth(world),
+			world.getWindowWidth(this.config.tree.ch_size_c)
 		);
 	}
 
-	private _getZoneChunkCounts(morphMesh: MorphMesh) {
-		const windowTiles = getEffectiveWindowChSize(morphMesh.worldField, this.config.tree.ch_size, 1);
+	private _getZoneChunkCounts(world: GrassWorldContext) {
+		const windowTiles = world.getWindowChSize(this.config.tree.ch_size, 1);
 		const nearTiles = Math.min(
 			windowTiles,
-			getEffectiveWindowChSize(morphMesh.worldField, this.config.tree.ch_size_c, 1),
+			world.getWindowChSize(this.config.tree.ch_size_c, 1),
 		);
 		const midTiles = Math.max(
 			nearTiles,
 			Math.min(
 				windowTiles,
-				getEffectiveWindowChSize(morphMesh.worldField, this.config.tree.camera_tiles.mid_ch_size, nearTiles),
+				world.getWindowChSize(this.config.tree.camera_tiles.mid_ch_size, nearTiles),
 			),
 		);
 		const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
@@ -2351,8 +2518,8 @@ export default class Grass extends Group {
 		};
 	}
 
-	private _getZoneBudget(morphMesh: MorphMesh): GrassZoneBudget {
-		const counts = this._getZoneChunkCounts(morphMesh);
+	private _getZoneBudget(world: GrassWorldContext): GrassZoneBudget {
+		const counts = this._getZoneChunkCounts(world);
 		const cameraTiles = this.config.tree.camera_tiles.enabled === true;
 		const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
 		const requestedNearInstances = Math.round(this.config.tree.camera_tiles.near_per_chunk * counts.nearChunks);
@@ -2383,7 +2550,7 @@ export default class Grass extends Group {
 				: experimental ? "Full tile layout" : "Legacy full window",
 			cameraTiles,
 			experimental,
-			chunkWorld: Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1),
+			chunkWorld: Math.max(1, Number(world.getChunkWorldSize()) || 1),
 			windowTiles: counts.windowTiles,
 			nearTiles: counts.nearTiles,
 			midTiles: counts.midTiles,
@@ -2536,10 +2703,10 @@ export default class Grass extends Group {
 		].join("|");
 	}
 
-	private _getInteractionWindowWidth(morphMesh: MorphMesh, grassWindowWidth = this._getWindowWidth(morphMesh)) {
+	private _getInteractionWindowWidth(world: GrassWorldContext, grassWindowWidth = this._getWindowWidth(world)) {
 		return Math.max(
 			grassWindowWidth,
-			getChunkWindowWidth(morphMesh.worldField, this.config.tree.interaction.ch_size, 1)
+			world.getWindowWidth(this.config.tree.interaction.ch_size)
 		);
 	}
 
@@ -2547,19 +2714,22 @@ export default class Grass extends Group {
 		renderer: WebGLRenderer,
 		delta: number,
 		elapsed: number,
-		morphMesh: MorphMesh,
+		worldInput: GrassWorldInput,
 		heroInteraction: GrassInteractionState | null,
 		camera: Camera | null = null,
-		worldWind: WorldWind | null = null,
+		windInput: GrassWindInput = null,
 		islandField: IslandField | null = null,
 	) {
+		const world = resolveGrassWorldContext(worldInput);
+		const wind = resolveGrassWindContext(windInput);
+		this._syncWorldAvailability(world);
 		this._normalizeConfig();
 		this._syncLodTransitionCurveTexture();
 		const enabled = this._isEnabled();
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
-		this.position.copy(morphMesh.position);
-		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
-		this._densityMapPeriod = morphMesh.worldField.getWorldPeriod();
+		world.getAnchorPosition(this.position);
+		world.worldToFieldPosition(this.position, this._meshFieldCenter);
+		this._densityMapPeriod = world.getWorldPeriod();
 		if (this._grassMesh) {
 			this._grassMesh.visible = enabled;
 		}
@@ -2572,16 +2742,19 @@ export default class Grass extends Group {
 			nextCenterSpawnWidth = this._stableRenderLayout.centerSpawnWidth;
 			zoneBudget = this._stableRenderLayout.zoneBudget;
 		} else {
-			nextSpawnWidth = this._getWindowWidth(morphMesh);
-			nextCenterSpawnWidth = this._getCenterWindowWidth(morphMesh);
-			zoneBudget = this._getZoneBudget(morphMesh);
+			nextSpawnWidth = this._getWindowWidth(world);
+			nextCenterSpawnWidth = this._getCenterWindowWidth(world);
+			zoneBudget = this._getZoneBudget(world);
 			this._stableRenderLayout = {
 				spawnWidth: nextSpawnWidth,
 				centerSpawnWidth: nextCenterSpawnWidth,
 				zoneBudget,
 			};
 		}
-		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
+		// Tile renderer читает concrete WorldField (density/ground mask). Без
+		// порта мира честный fallback — legacy-окно над пустой плоскостью.
+		const tileRendererActive = (zoneBudget.experimental || zoneBudget.cameraTiles)
+			&& world.worldField != null;
 
 		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
 			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
@@ -2597,7 +2770,7 @@ export default class Grass extends Group {
 				{ id: "mid", outerWindow: zoneBudget.midTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
 				{ id: "far", outerWindow: zoneBudget.windowTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
 			],
-			Math.abs(morphMesh.worldField.amplitude)
+			Math.abs(world.getTerrainAmplitude())
 				+ 0.08
 				+ this.config.tree.camera_tiles.debug.height_offset,
 			traceCenterX,
@@ -2607,8 +2780,11 @@ export default class Grass extends Group {
 			this.releaseHeavyResources();
 			this._chunkTrace.visible = traceEnabled;
 			this.visible = traceEnabled;
-			this._syncWorldLayerAdapters(morphMesh.worldField, islandField, zoneBudget, false, tileRendererActive);
-			this._debugGizmoAdapter.sync(morphMesh.worldField, null, this._interactionField.debugState);
+			if (world.worldField) {
+				this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, false, tileRendererActive);
+			}
+			this._syncRepresentationMonitor();
+			this._debugGizmoAdapter.sync(world.worldField, null, this._interactionField.debugState);
 			return;
 		}
 		this.visible = true;
@@ -2624,7 +2800,7 @@ export default class Grass extends Group {
 		this._cameraTileMonitor.transition_blend_world = zoneBudget.experimental
 			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
 			: 0;
-		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh, nextSpawnWidth);
+		const nextInteractionWidth = this._getInteractionWindowWidth(world, nextSpawnWidth);
 		const nextInteractionThin = this._getInteractionThin(zoneBudget);
 		this._interactionField.setDebugUiState({
 			showHeightMeter: this.config.tree.interaction.preview.enabled === true,
@@ -2643,21 +2819,24 @@ export default class Grass extends Group {
 		}
 
 		if (!this.green_mat) return;
-		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
-		this.position.copy(morphMesh.position);
+		world.bindMaterialUniforms(this.green_mat);
+		world.getAnchorPosition(this.position);
 
-		const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
-		this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
+		// Trail-memory и волна распространения живут в field-space концентрического
+		// WorldField; без порта мира они честно простаивают.
+		const interactionWorldField = world.worldField;
+		world.getFieldShiftWorld(this._fieldShiftScratch);
+		this._interactionRootOffset.set(this._fieldShiftScratch.x, this._fieldShiftScratch.z);
 		this._flowOffset.copy(this._interactionRootOffset);
 		this.green_mat.uniforms.uInteractionRootOffset.value.copy(this._interactionRootOffset);
 
-		if (this.config.tree.interaction.enabled) {
+		if (this.config.tree.interaction.enabled && interactionWorldField) {
 			this._interactionField.update(
 				renderer,
 				delta,
 				elapsed,
 				heroInteraction,
-				morphMesh.worldField,
+				interactionWorldField,
 				nextInteractionWidth,
 				this.config.tree.interaction,
 				this.config.tree.h,
@@ -2669,10 +2848,11 @@ export default class Grass extends Group {
 		this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
 		const pulseIsland = this.config.tree.interaction.pulse.island;
 		const pulseSpreadEnabled = this.config.tree.interaction.enabled
-			&& pulseIsland.enabled;
-		if (pulseSpreadEnabled) {
-			const chunkWorld = Math.max(0.25, Number(morphMesh.worldField.chunkConfig.chunkSize) || 0.25);
-			this._pulseSpreadMaskWorldField = morphMesh.worldField;
+			&& pulseIsland.enabled
+			&& interactionWorldField != null;
+		if (pulseSpreadEnabled && interactionWorldField) {
+			const chunkWorld = Math.max(0.25, Number(world.getChunkWorldSize()) || 0.25);
+			this._pulseSpreadMaskWorldField = interactionWorldField;
 			this._pulseSpreadMaskChunkWorld = chunkWorld;
 			this._pulsePropagationField.update({
 				elapsed,
@@ -2683,7 +2863,7 @@ export default class Grass extends Group {
 				samplesPerChunk: pulseIsland.cells_per_chunk > 0
 					? pulseIsland.cells_per_chunk
 					: this.config.tree.camera_tiles.density_map.samples_per_chunk,
-				maskKey: this._getPulseSpreadMaskKey(morphMesh.worldField, chunkWorld),
+				maskKey: this._getPulseSpreadMaskKey(interactionWorldField, chunkWorld),
 				pulsePressureMin: this.config.tree.interaction.pulse.pressure_range.min,
 				pulsePressureMax: this.config.tree.interaction.pulse.pressure_range.max,
 				pulseTravelTime: this.config.tree.interaction.pulse.travel_time,
@@ -2704,7 +2884,7 @@ export default class Grass extends Group {
 
 		const debugState = this._interactionField.debugState;
 		if (heroInteraction) {
-			morphMesh.worldField.worldToFieldPosition(heroInteraction.position, this._interactionContactField);
+			world.worldToFieldPosition(heroInteraction.position, this._interactionContactField);
 			debugState.contact_field_x = this._interactionContactField.x;
 			debugState.contact_field_z = this._interactionContactField.y;
 		} else {
@@ -2776,6 +2956,7 @@ export default class Grass extends Group {
 			this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 			this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 			this.green_mat.uniforms.uInteractionPulseEnabled.value = this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0;
+			this.green_mat.uniforms.uInteractionPulseMode.value = this.config.tree.interaction.pulse.mode === "press" ? 1 : 0;
 			this.green_mat.uniforms.uInteractionPulseColor.value = hexToVec4Color(this.config.tree.interaction.pulse.color);
 			this.green_mat.uniforms.uInteractionPulseIslandColor.value = hexToVec4Color(this.config.tree.interaction.pulse.island.color);
 			this.green_mat.uniforms.uInteractionPulseMix.value = this.config.tree.interaction.pulse.mix;
@@ -2798,7 +2979,7 @@ export default class Grass extends Group {
 				this.green_mat.uniforms.uInteractionPulseSpreadReach.value = getGrassIslandReachWorld(pulseIsland);
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;
 
-		this._updateWindUniforms(this.green_mat, delta, morphMesh, heroInteraction, worldWind);
+		this._updateWindUniforms(this.green_mat, delta, world, heroInteraction, wind);
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
@@ -2818,10 +2999,56 @@ export default class Grass extends Group {
 
 		// this.updateWeed(morphMesh);
 
-		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
+		this._updateCameraTiles(world, camera, zoneBudget, delta, tileRendererActive);
 		this._updateIslandGrass(islandField, camera, zoneBudget, heroInteraction);
-		this._syncWorldLayerAdapters(morphMesh.worldField, islandField, zoneBudget, true, tileRendererActive);
-		this._debugGizmoAdapter.sync(morphMesh.worldField, heroInteraction, this._interactionField.debugState);
+		if (world.worldField) {
+			this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, true, tileRendererActive);
+		}
+		this._syncRepresentationMonitor();
+		this._debugGizmoAdapter.sync(world.worldField, heroInteraction, this._interactionField.debugState);
+	}
+
+	/**
+	 * Read-only строки Representation в chunk-панели. Строки пересобираются
+	 * только при смене состояния, поэтому steady-state не аллоцирует.
+	 */
+	private _syncRepresentationMonitor() {
+		const snapshot = this.chunkRepresentationProvider.refresh();
+		const mask = (snapshot.enabled ? 1 : 0)
+			| (snapshot.productionAvailable ? 2 : 0)
+			| (snapshot.simplifiedAvailable ? 4 : 0)
+			| (snapshot.simplifiedActive ? 8 : 0)
+			| (snapshot.schematicAvailable ? 16 : 0)
+			| (snapshot.schematicSourceAvailable ? 32 : 0)
+			| (snapshot.layoutMode === "near_mid_far" ? 64 : 0);
+		if (mask === this._representationMonitorMask) return;
+		this._representationMonitorMask = mask;
+		const monitor = this._representationMonitor;
+		monitor.mode = snapshot.layoutMode === "near_mid_far"
+			? "auto · Near / Mid / Far"
+			: "auto · Center / Outer";
+		monitor.production = snapshot.productionAvailable
+			? "available · blade renderer"
+			: `unavailable · ${snapshot.productionUnavailableReason}`;
+		monitor.simplified = snapshot.simplifiedAvailable
+			? snapshot.simplifiedActive
+				? "active · reduced Mid/Far budgets"
+				: "available · equal band budgets"
+			: `unavailable · ${snapshot.simplifiedUnavailableReason}`;
+		monitor.schematic = snapshot.schematicAvailable
+			? "available · density plane"
+			: `unavailable · ${snapshot.schematicUnavailableReason}`;
+	}
+
+	/** Drawer `▦` и Representation читают доступность порта мира между кадрами. */
+	private _syncWorldAvailability(world: GrassWorldContext) {
+		const attached = world.worldField != null;
+		if (this._lastWorldAttached === attached) return;
+		this._lastWorldAttached = attached;
+		this._chunkDrawer?.setAvailability(
+			attached,
+			world.unavailableReason ?? GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "",
+		);
 	}
 
 	/** Future scene wiring: общий host регистрирует provider и гасит legacy view. */
@@ -2863,9 +3090,9 @@ export default class Grass extends Group {
 	private _updateWindUniforms(
 		material: RawShaderMaterial,
 		delta: number,
-		morphMesh: MorphMesh,
+		world: GrassWorldContext,
 		heroInteraction: GrassInteractionState | null,
-		worldWind: WorldWind | null,
+		windContext: GrassWindContext,
 	) {
 		const dt = Math.max(0, Math.min(0.1, delta));
 		if (this.config.tree.animation.enabled) {
@@ -2874,56 +3101,49 @@ export default class Grass extends Group {
 		material.uniforms.uAmbientPulseTime.value = this._ambientPulseTime;
 
 		const wind = this.config.tree.wind;
-		const environment = morphMesh.config.environment;
-		const syncEnvironmentWind = environment.enabled
-			&& environment.wind.enabled
-			&& environment.wind.sync_grass;
+		// Legacy Surface Wind sync приходит через порт мира, а не прямым чтением
+		// MorphMesh Environment.
+		const syncEnvironmentWind = world.getSurfaceWindSync(this._surfaceWindSyncState);
 		const localWindDirection = syncEnvironmentWind
-			? environment.wind.direction
+			? this._surfaceWindSyncState.directionDeg
 			: wind.local_direction_deg;
 		const localWindSpeed = syncEnvironmentWind
-			? environment.wind.speed
+			? this._surfaceWindSyncState.speed
 			: wind.local_speed;
 		const localWindStrength = syncEnvironmentWind
-			? environment.wind.strength
+			? this._surfaceWindSyncState.bendStrength
 			: wind.bend_gain;
 		const localWaveScale = syncEnvironmentWind
-			? environment.wind.wave_scale
+			? this._surfaceWindSyncState.waveScale
 			: wind.wave_scale;
-		const consumer = worldWind?.config.consumers.grass;
-		const consumerMode = consumer?.mode ?? "local";
+		const consumerMode = windContext.available ? windContext.getConsumerMode() : "off";
 		let targetDirectionDeg = localWindDirection;
 		let targetPhysicalSpeed = localWindSpeed;
 		let targetBendStrength = localWindStrength;
 		let targetWaveScale = localWaveScale;
 		let source = syncEnvironmentWind ? "Local · Surface Legacy" : "Local · Grass";
 
-		if (worldWind) {
-			const resolved = worldWind.resolveDirectionalConsumer(
-				"grass",
+		if (windContext.available) {
+			const resolved = windContext.resolveDirectionalWind(
 				localWindDirection,
 				localWindSpeed,
-				heroInteraction?.position ?? morphMesh.position,
-				this._worldWindResolved,
+				heroInteraction?.position ?? this.position,
+				this._resolvedWindState,
 			);
 			targetDirectionDeg = resolved.directionToDeg;
 			targetPhysicalSpeed = resolved.horizontalSpeed;
-			const referenceSpeed = Math.max(
-				0.001,
-				worldWind.system.runtime.referenceSpeed,
-				worldWind.config.base.speed,
-			);
+			const referenceSpeed = windContext.getReferenceSpeed();
 			const worldBendStrength = wind.bend_gain
 				* Math.max(0, Math.min(
 					2.5,
-					(resolved.worldHorizontalSpeed ?? targetPhysicalSpeed) / referenceSpeed,
+					resolved.worldHorizontalSpeed / referenceSpeed,
 				));
 			if (consumerMode === "world") {
 				targetBendStrength = worldBendStrength;
 				targetWaveScale = wind.wave_scale;
 				source = "World";
 			} else if (consumerMode === "blend") {
-				const blend = clamp01(consumer?.mix ?? 0);
+				const blend = clamp01(windContext.getConsumerMix());
 				targetBendStrength = mixNumber(localWindStrength, worldBendStrength, blend);
 				targetWaveScale = mixNumber(localWaveScale, wind.wave_scale, blend);
 				source = syncEnvironmentWind ? "Blend · Surface + World" : "Blend · Grass + World";
@@ -2933,6 +3153,11 @@ export default class Grass extends Group {
 				targetWaveScale = wind.wave_scale;
 				source = "Off · Consumer";
 			}
+		} else {
+			// Заглушка «без ветра»: порт не даёт мировых значений, трава неподвижна.
+			targetPhysicalSpeed = 0;
+			targetBendStrength = 0;
+			source = "Off · No wind provider";
 		}
 
 		if (!wind.enabled) {
@@ -3080,12 +3305,13 @@ export default class Grass extends Group {
 	// не создаёт/удаляет меши от полёта. N/M/F использует её всегда: Camera
 	// Tiles лишь включает ручной frustum-test фактической render/debug/XR камеры.
 	private _updateCameraTiles(
-		morphMesh: MorphMesh,
+		world: GrassWorldContext,
 		camera: Camera | null,
 		zoneBudget: GrassZoneBudget,
 		delta: number,
+		tileRendererActive: boolean,
 	) {
-		const active = (zoneBudget.experimental || zoneBudget.cameraTiles) && !!this.green_mat;
+		const active = tileRendererActive && !!this.green_mat && world.worldField != null;
 
 		if (!active) {
 			this._cameraTileRenderer?.dispose();
@@ -3142,7 +3368,7 @@ export default class Grass extends Group {
 		}
 		this._cameraTileRenderer.visible = true;
 
-		const worldField = morphMesh.worldField;
+		const worldField = world.worldField!;
 
 		try {
 			this._cameraTileRenderer.update({
@@ -3209,6 +3435,8 @@ export default class Grass extends Group {
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		this._interactionActorGuiFolder = null;
 		this._interactionActorGuiAncestors = [];
+		this._chunkDrawer?.dispose();
+		this._chunkDrawer = null;
 		if (this._renderLayoutApplyTimer !== null) {
 			clearTimeout(this._renderLayoutApplyTimer);
 			this._renderLayoutApplyTimer = null;

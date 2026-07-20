@@ -41,11 +41,17 @@ const setVec3 = (target: { x: number; y: number; z: number }, x: number, y: numb
     target.z = z;
 };
 
-/** Появление островов монотонно; retiring возможен только на world-edge unload. */
+/**
+ * Record-присутствие острова бинарно: retained запись резидентна независимо от
+ * визуального renderFade — fade стартует только в camera-frustum и остаётся
+ * appearance-деталью (её публикуют prepared/frustumVisible/submitted). Иначе
+ * карта не видела бы острова, пока игровая камера на них не посмотрит.
+ * Retiring возможен только на world-edge unload.
+ */
 const resolveRecordPhase = (record: IslandFieldRecordView): WorldLayerPresencePhase => {
-    if (record.renderFade >= 0.999) return "resident";
-    if (record.renderFade <= 0.001) return "hidden";
-    return record.retained ? "entering" : "retiring";
+    if (record.retained) return "resident";
+    if (record.renderFade > 0.001) return "retiring";
+    return "hidden";
 };
 
 /**
@@ -220,7 +226,9 @@ export class IslandFieldWorldLayerAdapter implements WorldLayerSnapshotProvider 
             scratch.tier = TIER_BY_RESIDENCY[record.tier];
             scratch.phase = resolveRecordPhase(record);
             scratch.presenceLinear = record.renderFade;
-            scratch.presenceRender = record.renderFade;
+            // Map-прокси масштабируются presenceRender: retained запись видна
+            // полностью, визуальный fade остаётся производственной деталью.
+            scratch.presenceRender = record.retained ? 1 : record.renderFade;
             scratch.lodProgress = record.lodProgress;
             scratch.prepared = record.hasMesh;
             scratch.frustumVisible = record.frustumVisible;

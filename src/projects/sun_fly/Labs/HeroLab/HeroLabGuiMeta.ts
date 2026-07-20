@@ -1,12 +1,9 @@
 import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
-import { HERO_MODEL_DEBUG_LEGEND } from "../../Components/Hero/HeroDebugGuiMeta";
 import { HERO_LAB_DEBUG_COLORS } from "./HeroLabDebugColors";
 
 export const HERO_LAB_BOUNDS_DEBUG_LEGEND: DebugLegendItem[] = [
-    { id: "bounds", label: "Bounds", description: "World-space bounds загруженной модели.", color: HERO_LAB_DEBUG_COLORS.bounds, shape: "volume" },
+    { id: "bounds", label: "Bounds", description: "World-space bounds Studio asset или текущего animated Motion Hero.", color: HERO_LAB_DEBUG_COLORS.bounds, shape: "volume" },
 ];
-
-export const HERO_LAB_MODEL_DEBUG_LEGEND = HERO_MODEL_DEBUG_LEGEND;
 
 export const HERO_LAB_LIGHT_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "key", label: "Key", description: "Source handle и направление Key light.", color: HERO_LAB_DEBUG_COLORS.lightKey, shape: "point" },
@@ -31,7 +28,7 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "World Scale / Character Size",
-        desc: "Общий для Studio и Motion блок показывает габариты активной модели в world units и метрах относительно канонического MorphMesh World Scale. В Studio Fit меняет character-scoped Model mount.scale; в Motion размеры читаются из live bounds production Hero без второго scale-config.",
+        desc: "Общий для Studio и Motion блок показывает габариты активной модели в world units и метрах. В Motion измеряются реальные render-mesh bounds загруженного Hero, но scale автоматически не меняется.",
     },
 ];
 
@@ -67,18 +64,44 @@ export const HERO_LAB_STUDIO_INFO: ConfigDescriptionItem[] = [
 export const HERO_LAB_REFERENCE_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
         name: "reference surface",
-        desc: "Синяя плоскость и сетка — визуальный эталон Y=0. В Motion та же аналитическая плоскость является surface provider героя, а lab-only floor guard не даёт потерять actor при выключенном Space Field. Это не MorphMesh и не второй production collider.",
+        desc: "Синяя плоскость и сетка используют одну высоту с аналитическим surface sampler героя. Это не MorphMesh и не второй production collider: в Motion персонаж читает обычный Hero world-context этой лаборатории.",
     },
     {
         name: "motion placement",
-        desc: "В Motion физическая и визуальная поверхность закреплены на Y=0. floor_mode/floor_y/floor_gap используются только в Studio для осмотра модели.",
+        desc: "В Motion zero закрепляет поверхность на Y=0, manual y переносит одновременно mesh, grid, sampler и collision guard. below model относится к Studio и в Motion безопасно означает world zero.",
+    },
+    {
+        name: "actor root / visual bottom",
+        desc: "Физический Actor Root и нижняя точка GLTF могут не совпадать из-за authored origin и Model mount. Лаборатория не исправляет mount автоматически: положение модели настраивается в Hero → Character → Model mount и проверяется существующими D-гизмо.",
+    },
+    {
+        name: "physics gate",
+        desc: "При активных Space Field и Surface Boundary поверхность удерживает Hero. Field Off, Surface Off, boundary_k=0 или полный pass-through разрешают пройти сквозь лабораторный пол; скрытие floor/grid меняет только отображение.",
+    },
+    {
+        name: "floor_mode",
+        label: "Режим высоты поверхности",
+        desc: "zero использует Y=0; manual y читает floor_y; below model автоматически ставит пол под Studio-модель и в Motion не следует за движущимся Hero.",
+        showInInfo: false,
+    },
+    {
+        name: "floor_y",
+        label: "Высота поверхности",
+        desc: "В режиме manual y задаёт общую мировую высоту визуального пола, grid, аналитического sampler и collision guard.",
+        showInInfo: false,
+    },
+    {
+        name: "floor_gap",
+        label: "Отступ Studio-пола",
+        desc: "Используется только режимом below model в Studio и не смещает Actor Root или Model mount.",
+        showInInfo: false,
     },
 ];
 
 export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
     {
         name: "Inspect / Free",
-        desc: "Включает Development Camera и отдаёт ей inspect-ввод: свободный осмотр сцены без управления Hero.",
+        desc: "Включает Development Camera, помещает полностью загруженную модель в кадр по её реальным visual bounds и отдаёт камере inspect-ввод.",
     },
     {
         name: "Observe & Play",
@@ -89,16 +112,27 @@ export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
         desc: "Одним handoff включает production HeroCamera и передаёт gameplay-ввод тому же Hero. Это стартовый Motion-режим.",
     },
     {
+        name: "Quick CAM Debug",
+        desc: "Debug в Quick CAM использует production HeroCamera: в основном мире показывает её D-гизмо направления/подвеса, а слева включает тот же camera preview-pass. Отдельной debug-камеры лаборатория не создаёт.",
+    },
+];
+
+export const HERO_LAB_CAMERA_OWNERSHIP_ADVANCED_INFO: ConfigDescriptionItem[] = [
+    {
         name: "view_camera",
-        desc: "Advanced override: development использует единственную BaseApp Development Camera; hero доступен только в Motion при подключённой production HeroCamera.",
+        label: "Камера отображения",
+        desc: "development использует единственную BaseApp Development Camera; hero доступен только в Motion при подключённой production HeroCamera.",
+        showInInfo: false,
     },
     {
         name: "input_owner",
-        desc: "Advanced override: inspect отдаёт ввод Base ControlCamera, hero — production Hero, none явно освобождает обоих владельцев. Несовместимая пара hero view + inspect больше не сохраняется как молчаливый no-input режим.",
+        label: "Владелец ввода",
+        desc: "inspect отдаёт ввод Base ControlCamera, hero — production Hero, none явно освобождает обоих владельцев.",
+        showInInfo: false,
     },
     {
-        name: "handoff",
-        desc: "Переход development → hero проходит через BaseApp handoffDevelopmentCameraToGameplay. Возврат включает Base camera на последней общей pose без второго controller.",
+        name: "ownership contract",
+        desc: "Ручной override для диагностики. Несовместимая пара Hero Camera + Inspect нормализуется, чтобы лаборатория не оставалась без активного input owner.",
     },
 ];
 
@@ -109,11 +143,15 @@ export const HERO_LAB_MOTION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "flat lab ground",
-        desc: "Motion получает дешёвую аналитическую поверхность Y=0 с нормалью вверх и нулевым flow. Contact/landing использует штатный Space Field, а независимый lab floor guard сохраняет actor над плоскостью при выключенном поле. MorphMesh, чанки, textures и streaming не создаются.",
+        desc: "Motion получает дешёвую аналитическую плоскость с настраиваемой высотой, нормалью вверх и нулевым flow. Contact/landing использует штатный Space Field; при выключенной физике плоскость становится pass-through. MorphMesh, чанки, textures и streaming не создаются.",
+    },
+    {
+        name: "debug scope",
+        desc: "Hero Motion, Hero Camera, Model mount, Bounds и Studio Lights используют свои канонические D-каналы. Dense Field Debug чанков/узлов не монтируется, потому что flat-lab не создаёт WorldField; это не скрытый выключатель.",
     },
     {
         name: "character switch",
-        desc: "Смена персонажа в Motion пересоздаёт production Hero с character-scoped конфигом (confHero/confCamera/анимации) под lab namespace. Внутренний селект Hero → Character тоже работает; селект лаборатории следует за ним.",
+        desc: "Смена персонажа в Motion пересоздаёт production Hero с character-scoped конфигом. После готовности нового render mesh Development Camera один раз кадрирует его по фактическим bounds; внутренний Hero-селект ожидает завершения асинхронной загрузки.",
     },
 ];
 

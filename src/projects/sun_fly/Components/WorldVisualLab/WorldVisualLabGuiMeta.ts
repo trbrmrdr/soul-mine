@@ -23,6 +23,10 @@ const fieldInfo = (name: string, label: string, desc: string): ConfigDescription
     showInInfo: false,
 });
 
+export const WORLD_VISUAL_LAB_TREE_GUI = {
+    accent: "#79d78d",
+} as const;
+
 export const WORLD_VISUAL_LAB_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "bounds", label: "Bounds", description: "Общий world-space box активных visual layers.", color: WORLD_VISUAL_LAB_DEBUG_COLORS.bounds, shape: "volume" },
 ];
@@ -134,14 +138,14 @@ export const WORLD_VISUAL_LAB_JELLYFISH_INFO: ConfigDescriptionItem[] = [
 export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Назначение",
-        "Детерминированный лес поверх реальных WorldField chunks с единым бюджетом, картой плотности и Near/Mid/Far/Preload представлениями.",
+        "Детерминированный лес поверх chunk views из TreesWorldContext с единым бюджетом, картой плотности и Near/Mid/Far/Preload представлениями.",
         [
             "Near — полная GLTF и анимация; динамические тени разрешены только здесь.",
             "Mid — статичная полная модель как совместимый fallback до появления отдельной упрощённой геометрии вида.",
             "Far — статичная настоящая GLTF без анимации и динамической тени; cone proxy оставлен только как явный legacy diagnostic toggle.",
             "Preload невидим: заранее фиксирует candidate identities и готовность ассетов, но не рисует заглушку и не держит скрытые GLTF clones.",
             "Радиус считается на одну сторону: 1 = окно 3×3, 2 = 5×5, 3 = 7×7. Near/Mid/Far доступны до 40; Preload добавляется поверх Far.",
-            "Если Tree outer window больше текущего WorldField data window, data window автоматически только расширяется после commit; обратно оно не сжимается, чтобы не ломать другие слои.",
+            "Production Morph adapter только расширяет data window после commit; neutral world оставляет одну стабильную cell на плоскости y=0 и продолжает использовать TreeDensityField.",
         ],
     ),
     fieldInfo("Near +cells/side", "Радиус Near", "Число ячеек от центра на каждую сторону: 1 показывает Near-окно 3×3."),
@@ -150,7 +154,7 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("Preload", "Предзагрузка", "Дополнительная полностью невидимая кромка: раскладка уже стабильна, а модель берётся из pool при входе в Far."),
     fieldInfo("legacy cone proxy", "Legacy-заглушка", "Диагностический старый cone proxy. По умолчанию выключен, потому что его силуэт заметно подменяет настоящее дерево."),
     fieldInfo("Clear radius", "Чистая центральная зона", "Исключает деревья вокруг центра активного WorldField-окна; задаётся в долях чанка."),
-    groupInfo("LOD debug", "Кнопка D в заголовке Chunk LOD показывает 3D-трассировку реальных Tree chunk records и candidate points цветными квадратами на поверхности. Карта Tree LOD Records в DebugMapDock имеет отдельный флаг."),
+    groupInfo("LOD debug", "Кнопка D в корневом Trees и центральном Chunks → Trees показывает 3D-трассировку реальных Tree chunk records и candidate points цветными квадратами на поверхности. Карта Tree LOD Records в DebugMapDock имеет отдельный флаг."),
     fieldInfo("root_y", "Сдвиг корня", "Вертикальная поправка корня дерева относительно sampled surface."),
     fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
 ];
@@ -189,7 +193,7 @@ export const WORLD_VISUAL_LAB_TREE_SOURCE_INFO: ConfigDescriptionItem[] = [
         "Оба источника используют один TreeChunkLodRenderer, одну density-карту и одну retained identity. SeedThree является opt-in baked asset provider.",
         [
             "SeedThree Off: нет manifest, GLB и texture запросов; его clones/pools и provider GPU-ресурсы освобождаются сразу, поэтому это явный hard source switch, а не visual crossfade.",
-            "Auto связывает palette с текущим Morph biome; Density Map по-прежнему определяет лесные пятна.",
+            "Auto связывает palette с biome из world-port; production adapter читает Morph biome, neutral world использует All.",
             "Каталог показывает все upstream-файлы постранично и загружает миниатюры только открытой страницы.",
             "WorldWind speed приходит из канонического consumer Trees; отдельного локального wind owner здесь нет.",
         ],
@@ -241,6 +245,47 @@ export const WORLD_VISUAL_LAB_TREE_POPULATION_INFO: ConfigDescriptionItem[] = [
     fieldInfo("count", "Количество деревьев", "Общий предел наземных tree identities во всех активных чанках."),
 ];
 
+export const WORLD_VISUAL_LAB_TREE_CHUNK_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Tree Chunks (Чанки деревьев)",
+        "Единственная production-раскладка Trees: retained records проходят Near/Mid/Far и невидимый Preload без второго lifecycle или mirror-config.",
+        [
+            "Near/Mid/Far задают радиусы на одну сторону; Preload только готовит identities и assets.",
+            "Кнопка D показывает существующие production records и candidates, не создавая отдельную debug-геометрию при выключенном debug.",
+            "Reset изменяет canonical trees config in-place, сохраняет identity объекта и применяет новое окно через world-port.",
+        ],
+    ),
+];
+
+export const WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Representation contract (Паспорт представлений)",
+        "Read-only декларация реальных стадий Trees. Отдельного selector-а нет: owner не публикует force/preview apply/save capability, поэтому requestedMode и effectiveMode остаются auto.",
+        [
+            "production — три логических GLTF-ступени Near/Mid/Far; legacy asset может честно ссылаться на одну GLTF во всех трёх слотах.",
+            "simplified — существующий Legacy Far Proxy; при far_proxy_enabled=false строка показывает unavailable с причиной.",
+            "schematic — retained record points/boxes из TreeDensityField без загрузки GLTF, textures или mixers; это не четвёртый LOD.",
+            "maximumSupportedLodCount=3; существующие representation-weight и Vertical LOD продолжают выбирать детализацию внутри production renderer.",
+            "Snapshot обновляется in-place и сам не создаёт mesh, texture, lifecycle или покадровые коллекции.",
+        ],
+    ),
+    fieldInfo("productionStatus", "Production status", "Показывает готовность трёх GLTF LOD и точную причину недоступности production records/assets."),
+    fieldInfo("simplifiedStatus", "Simplified status", "Показывает состояние существующего Legacy Far Proxy и причину disabled/unavailable."),
+    fieldInfo("schematicStatus", "Schematic status", "Показывает готовность retained records + TreeDensityField и подключение внешнего schematic host."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "LOD Records Map (Карта records)",
+        "Независимая 2D-проекция retained tree records в общем DebugMapDock; она не включает 3D chunk trace и не меняет production LOD.",
+        [
+            "Header D меняет только lod_map_debug; 3D planned-layout trace принадлежит корневому Trees D и canonical Chunks → Trees.",
+            "Карта читает те же records и fade, не создавая второй tree lifecycle, texture или config.",
+        ],
+    ),
+    fieldInfo("lod_map_debug", "LOD records map", "Включает только 2D retained-record overlay Trees в общем DebugMapDock."),
+];
+
 export const WORLD_VISUAL_LAB_TREE_SPECIAL_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Особые случаи",
@@ -276,6 +321,7 @@ export const WORLD_VISUAL_LAB_TREE_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
             "Height — Tree Density обходится, дерево принимается общей маской видимой земли.",
             "Height × Density — сначала формируются лесные пятна, затем они ограничиваются видимой Height-землёй.",
             "Ready означает, что Morph Terrain Alpha включена и использует source = Height.",
+            "В neutral world режим эффективно становится Off с явной причиной, а TreeDensityField продолжает работать на плоскости y=0.",
         ],
     ),
     fieldInfo("mode", "Источник распределения", "Выбирает собственную Tree Density, общую Height-маску или их произведение."),

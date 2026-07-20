@@ -19,6 +19,11 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { createMorphMeshHeroWorldContext } from './Components/MorphMesh/MorphMeshHeroWorldAdapter';
 import { createMorphMeshParticleWorldContext } from './Components/MorphMesh/MorphMeshParticleWorldAdapter';
+import { createMorphMeshGrassWorldContext } from './Components/MorphMesh/MorphMeshGrassWorldAdapter';
+import { createMorphMeshTreesWorldContext } from './Components/MorphMesh/MorphMeshTreesWorldAdapter';
+import { createWorldWindGrassContext } from './Components/WorldWind/WorldWindGrassAdapter';
+import type { GrassWorldContext } from './Components/Grass/GrassWorldContext';
+import type { GrassWindContext } from './Components/Grass/GrassWindContext';
 import type { HeroWorldMotionContext } from './Components/Hero/HeroWorldContext';
 import { SkyBox } from './Components/SkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
@@ -69,6 +74,7 @@ import {
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
 import {
 	addTweakpaneFolderLink,
+	addTweakpaneFolderNavigationButton,
 	linkTweakpaneFolders,
 	placeTweakpaneFoldersInOrder,
 } from '../../base/tweakpane/TweakpaneTools';
@@ -191,6 +197,7 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.morph_mesh = new MorphMesh(this.worldField);
 		this._heroWorldContext = createMorphMeshHeroWorldContext(this.morph_mesh);
+		this._grassWorldContext = createMorphMeshGrassWorldContext(this.morph_mesh);
 		const legacyEnvironment = this.morph_mesh.config.environment;
 		const legacyWind = {
 			...legacyEnvironment.wind,
@@ -201,6 +208,7 @@ export default class SunFlyApp extends BaseApp {
 			legacyWind,
 		);
 		this.morph_mesh.setWorldWind(this.worldWind);
+		this._grassWindContext = createWorldWindGrassContext(this.worldWind);
 		return [
 			this.islandField,
 			this.morph_mesh,
@@ -219,11 +227,13 @@ export default class SunFlyApp extends BaseApp {
 				this.skyBox = new SkyBox(),
 				this.cloudField = new CloudField(this.worldField),
 				this.grass = new Grass(),
-			this.worldVisualLab = new WorldVisualLab(this.worldField),
+			this.worldVisualLab = new WorldVisualLab(createMorphMeshTreesWorldContext(this.morph_mesh)),
 		]
 	}
 	morph_mesh: MorphMesh | null;
 	private _heroWorldContext: HeroWorldMotionContext | null;
+	private _grassWorldContext: GrassWorldContext | null;
+	private _grassWindContext: GrassWindContext | null;
 	islandField: IslandField | null;
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
@@ -375,6 +385,7 @@ export default class SunFlyApp extends BaseApp {
 			this._worldMap.visible = false;
 			this.mainGroup.add(this._worldMap);
 			this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(true);
+			this.worldVisualLab?.setTreeSchematicHostAvailability(true);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -1080,6 +1091,10 @@ export default class SunFlyApp extends BaseApp {
 			false,
 			"World Map host disposed",
 		);
+		this.worldVisualLab?.setTreeSchematicHostAvailability(
+			false,
+			"World Map host disposed",
+		);
 		this._worldMap?.dispose();
 		this._worldMap = null;
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
@@ -1095,6 +1110,8 @@ export default class SunFlyApp extends BaseApp {
 			this.heroSpirit?.dispose?.();
 			this.morph_mesh?.dispose?.();
 		this._heroWorldContext = null;
+		this._grassWorldContext = null;
+		this._grassWindContext = null;
 			this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
 		this.debugGizmoHost?.dispose();
@@ -1365,7 +1382,32 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.worldField?.initGUI(chunksFolder);
 		const morphInlineChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder ?? null;
-		const treeChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? treesFolder;
+		const surfaceObjectsInlineChunkFolder = this.morph_mesh?.localSurfaceObjectLayoutGuiFolder ?? null;
+		const grassInlineChunkFolder = this.grass?.localChunkLayoutGuiFolder ?? null;
+		const islandInlineChunkFolder = this.islandField?.localIslandLayoutGuiFolder ?? null;
+		const treesInlineChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? null;
+		// Ссылочные проекции острова: где настраиваются трава и деревья на
+		// островах. Компоненты друг о друге не знают — связи строит App.
+		// TODO: нацелить на точные island-подпапки Grass/Trees, когда владельцы
+		// опубликуют их публичные handles.
+		if (islandFolder && grassFolder) {
+			addTweakpaneFolderNavigationButton({
+				folder: islandFolder,
+				target: grassFolder,
+				targetAncestors: [visualWorldFolder, surfaceContentFolder],
+				title: "↗ Grass · трава на островах",
+				compact: true,
+			});
+		}
+		if (islandFolder && treesFolder) {
+			addTweakpaneFolderNavigationButton({
+				folder: islandFolder,
+				target: treesFolder,
+				targetAncestors: [visualWorldFolder, surfaceContentFolder],
+				title: "↗ Trees · деревья на островах",
+				compact: true,
+			});
+		}
 
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = initChunkControlPanel({
@@ -1376,17 +1418,19 @@ export default class SunFlyApp extends BaseApp {
 			morphAncestors: [visualWorldFolder, worldSurfaceFolder],
 			grass: this.grass,
 			grassFolder,
+			grassInlineChunkFolder,
 			grassAncestors: [visualWorldFolder, surfaceContentFolder],
 			surfaceObjectsFolder,
+			surfaceObjectsInlineChunkFolder,
 			surfaceObjectsAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldVisualLab: this.worldVisualLab,
-			treesFolder: treeChunkFolder,
-			treesAncestors: treeChunkFolder !== treesFolder && treesFolder
-				? [visualWorldFolder, surfaceContentFolder, treesFolder]
-				: [visualWorldFolder, surfaceContentFolder],
+			treesFolder,
+			treesInlineChunkFolder,
+			treesAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldWind: this.worldWind,
 			islandField: this.islandField,
 			islandFolder,
+			islandInlineChunkFolder,
 			islandAncestors: [visualWorldFolder, worldSurfaceFolder],
 			windParticlesFolder: worldWindGui?.particlesFolder ?? null,
 			windParticlesAncestors: worldWindGui
@@ -1464,21 +1508,28 @@ export default class SunFlyApp extends BaseApp {
 		if (islandFolder) {
 			const islandAncestors = this._islandGuiAncestors;
 			const islandControl = this.islandField?.getChunkLayerControl();
+			// Локальная проекция чанков живёт в inline drawer `▦`: quick-цели
+			// ищутся в его панели, и панель входит в цепочку раскрытия.
+			const islandPanel = this.islandField?.localIslandLayoutGuiFolder ?? null;
 			const registerIslandField = (
 				id: SunFlyQuickControlTargetId,
 				fieldId: string,
 			) => {
-				const mounted = islandControl?.getMountedFieldTarget(fieldId, islandFolder);
-				if (!mounted) return;
-				register(id, [...islandAncestors, ...mounted.ancestors], mounted.binding);
+				const mounted = islandPanel
+					? islandControl?.getMountedFieldTarget(fieldId, islandPanel)
+					: null;
+				if (!mounted || !islandPanel) return;
+				register(id, [...islandAncestors, islandPanel, ...mounted.ancestors], mounted.binding);
 			};
 			const registerIslandWindow = (
 				id: SunFlyQuickControlTargetId,
 				band: string,
 			) => {
-				const mounted = islandControl?.getMountedWindowTarget(band, islandFolder);
-				if (!mounted) return;
-				register(id, [...islandAncestors, ...mounted.ancestors], mounted.binding);
+				const mounted = islandPanel
+					? islandControl?.getMountedWindowTarget(band, islandPanel)
+					: null;
+				if (!mounted || !islandPanel) return;
+				register(id, [...islandAncestors, islandPanel, ...mounted.ancestors], mounted.binding);
 			};
 			register(SUNFLY_QUICK_CONTROL_TARGETS.islandRoot, islandAncestors, islandFolder);
 			register(SUNFLY_QUICK_CONTROL_TARGETS.islandEnabled, islandAncestors, islandFolder);
@@ -1492,6 +1543,24 @@ export default class SunFlyApp extends BaseApp {
 			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandNearWindow, "near");
 			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandMidWindow, "mid");
 			registerIslandWindow(SUNFLY_QUICK_CONTROL_TARGETS.islandFarWindow, "far");
+		}
+
+		const treeTargets = this.worldVisualLab?.treeGuiTargets;
+		if (treeTargets) {
+			const registerTree = (
+				id: SunFlyQuickControlTargetId,
+				target: typeof treeTargets.enabled,
+			) => register(id, [...target.ancestors], target.target);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled, treeTargets.enabled);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesCount, treeTargets.count);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesScale, treeTargets.scale);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity, treeTargets.density);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod, treeTargets.lod);
+			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask, treeTargets.groundMask);
+			registerTree(
+				SUNFLY_QUICK_CONTROL_TARGETS.treesIslandSurfaceEnabled,
+				treeTargets.islandSurface,
+			);
 		}
 
 		const effects = this._postEffects;
@@ -2026,7 +2095,6 @@ export default class SunFlyApp extends BaseApp {
 		this.worldVisualLab?.update(
 			frameDelta,
 			frameElapsed,
-			this.morph_mesh,
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 			optimizationCamera,
@@ -2052,10 +2120,10 @@ export default class SunFlyApp extends BaseApp {
 			this.webGLRenderer,
 			frameDelta,
 			frameElapsed,
-			this.morph_mesh,
+			this._grassWorldContext,
 			this.hero?.getGrassInteractionState(this.morph_mesh?.worldField) ?? null,
 			optimizationCamera,
-			this.worldWind,
+			this._grassWindContext,
 			this.islandField,
 		);
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.hero);

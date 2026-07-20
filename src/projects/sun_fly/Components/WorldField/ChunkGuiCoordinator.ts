@@ -12,8 +12,9 @@ import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { IslandField } from "../IslandField/IslandField";
 import { ISLAND_FIELD_GUI } from "../IslandField/IslandFieldGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
-import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
+import { MORPH_MESH_GUI, MORPH_MESH_SCATTER_GUI } from "../MorphMesh/MorphMeshGuiMeta";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import { WORLD_VISUAL_LAB_TREE_GUI } from "../WorldVisualLab/WorldVisualLabGuiMeta";
 import type { WorldWind } from "../WorldWind/WorldWind";
 import { WORLD_WIND_GUI } from "../WorldWind/WorldWindGuiMeta";
 import {
@@ -26,8 +27,8 @@ export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
     morph: MORPH_MESH_GUI.accent,
     grass: GRASS_GUI.accent,
-    objects: "#b892ff",
-    trees: "#79d78d",
+    objects: MORPH_MESH_SCATTER_GUI.accent,
+    trees: WORLD_VISUAL_LAB_TREE_GUI.accent,
     wind: WORLD_WIND_GUI.accent,
     islands: ISLAND_FIELD_GUI.accent,
     field: "#ffad66",
@@ -63,17 +64,21 @@ export type ChunkGuiInput = {
     morphAncestors?: FolderApi[];
     grass: Grass | null;
     grassFolder: FolderApi | null;
+    grassInlineChunkFolder?: FolderApi | null;
     grassAncestors?: FolderApi[];
     surfaceObjectsFolder?: FolderApi | null;
+    surfaceObjectsInlineChunkFolder?: FolderApi | null;
     surfaceObjectsAncestors?: FolderApi[];
     worldVisualLab: WorldVisualLab | null;
     treesFolder?: FolderApi | null;
+    treesInlineChunkFolder?: FolderApi | null;
     treesAncestors?: FolderApi[];
     worldWind?: WorldWind | null;
     windParticlesFolder?: FolderApi | null;
     windParticlesAncestors?: FolderApi[];
     islandField?: IslandField | null;
     islandFolder?: FolderApi | null;
+    islandInlineChunkFolder?: FolderApi | null;
     islandAncestors?: FolderApi[];
     fieldDebug?: FieldDebugSystem | null;
     fieldFolder?: FolderApi | null;
@@ -92,6 +97,7 @@ function linkObjectToChunkPage({
     accent,
     objectTitle,
     chunkPath,
+    inlineNavigationTitle,
     ownerHeaderCapabilities,
     navigationDisposers,
 }: {
@@ -105,6 +111,7 @@ function linkObjectToChunkPage({
     accent: string;
     objectTitle: string;
     chunkPath: string;
+    inlineNavigationTitle?: string;
     ownerHeaderCapabilities: readonly ChunkGuiOwnerHeaderCapability[];
     navigationDisposers: Array<() => void>;
 }) {
@@ -117,7 +124,7 @@ function linkObjectToChunkPage({
             target: layout,
             targetAncestors: [chunksRoot],
             beforeReveal: () => { page.selected = true; },
-            title: `↗ Chunks · ${objectTitle}`,
+            title: inlineNavigationTitle ?? `↗ Chunks · ${objectTitle}`,
             placement: "first",
             compact: true,
         });
@@ -167,17 +174,21 @@ export function initChunkControlPanel({
     morphAncestors = [],
     grass,
     grassFolder,
+    grassInlineChunkFolder = null,
     grassAncestors = [],
     surfaceObjectsFolder = null,
+    surfaceObjectsInlineChunkFolder = null,
     surfaceObjectsAncestors = [],
     worldVisualLab,
     treesFolder = null,
+    treesInlineChunkFolder = null,
     treesAncestors = [],
     worldWind = null,
     windParticlesFolder = null,
     windParticlesAncestors = [],
     islandField = null,
     islandFolder = null,
+    islandInlineChunkFolder = null,
     islandAncestors = [],
     fieldDebug = null,
     fieldFolder = null,
@@ -236,10 +247,6 @@ export function initChunkControlPanel({
     }
 
     if (grass) {
-        const localGrassLayout = grass.localChunkLayoutGuiFolder;
-        if (grassFolder && localGrassLayout) {
-            decorateTweakpaneFolder(grassFolder, CHUNK_GUI_COLORS.grass);
-        }
         const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
         grass.addChunkLayoutGui(layout);
         const grassControl = grass.getChunkLayerControl();
@@ -278,13 +285,12 @@ export function initChunkControlPanel({
             chunksRoot: folder,
             page: grassPage,
             layout,
-            objectFolder: localGrassLayout ?? grassFolder,
-            objectAncestors: localGrassLayout && grassFolder
-                ? [...grassAncestors, grassFolder]
-                : grassAncestors,
+            objectFolder: grassFolder,
+            inlineChunkFolder: grassInlineChunkFolder,
+            objectAncestors: grassAncestors,
             ownerId: "grass",
             accent: CHUNK_GUI_COLORS.grass,
-            objectTitle: "Grass Chunk Layout",
+            objectTitle: "Grass",
             chunkPath: "Grass / Grass Layout",
             ownerHeaderCapabilities,
             navigationDisposers,
@@ -305,6 +311,7 @@ export function initChunkControlPanel({
             page: objectsPage,
             layout,
             objectFolder: surfaceObjectsFolder,
+            inlineChunkFolder: surfaceObjectsInlineChunkFolder,
             objectAncestors: surfaceObjectsAncestors,
             ownerId: "objects",
             accent: CHUNK_GUI_COLORS.objects,
@@ -313,11 +320,23 @@ export function initChunkControlPanel({
             ownerHeaderCapabilities,
             navigationDisposers,
         });
+        const surfaceObjectsHostAvailable = surfaceObjectsFolder != null
+            && surfaceObjectsInlineChunkFolder != null;
+        morphMesh.setSurfaceObjectChunkHostAvailability(
+            surfaceObjectsHostAvailable,
+            "Центральная страница Chunks → Objects не подключена",
+        );
+        if (surfaceObjectsHostAvailable) {
+            navigationDisposers.push(() => morphMesh.setSurfaceObjectChunkHostAvailability(
+                false,
+                "Центральная страница Chunks → Objects отключена",
+            ));
+        }
     }
 
     if (worldVisualLab) {
         const layout = treesPage.addFolder({ title: "Tree Layout", expanded: true });
-        worldVisualLab.addTreeChunkLayoutGui(layout, [folder, layout], [treesPage]);
+        worldVisualLab.addTreeChunkLayoutGui(layout);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees, {
             root: folder,
             ancestors: [folder, layout],
@@ -329,14 +348,27 @@ export function initChunkControlPanel({
             page: treesPage,
             layout,
             objectFolder: treesFolder,
+            inlineChunkFolder: treesInlineChunkFolder,
             objectAncestors: treesAncestors,
             ownerId: "trees",
             accent: CHUNK_GUI_COLORS.trees,
             objectTitle: "Trees",
             chunkPath: "Trees / Tree Layout",
+            inlineNavigationTitle: "Открыть в Chunks → Trees",
             ownerHeaderCapabilities,
             navigationDisposers,
         });
+        const treesHostAvailable = treesFolder != null && treesInlineChunkFolder != null;
+        worldVisualLab.setTreeChunkDrawerAvailability(
+            treesHostAvailable,
+            "Центральная страница Chunks → Trees не подключена",
+        );
+        if (treesHostAvailable) {
+            navigationDisposers.push(() => worldVisualLab.setTreeChunkDrawerAvailability(
+                false,
+                "Центральная страница Chunks → Trees отключена",
+            ));
+        }
     }
 
     if (worldWind) {
@@ -419,6 +451,7 @@ export function initChunkControlPanel({
             page: islandsPage,
             layout,
             objectFolder: islandFolder ?? islandField.guiFolder,
+            inlineChunkFolder: islandInlineChunkFolder,
             objectAncestors: islandAncestors,
             ownerId: "islands",
             accent: CHUNK_GUI_COLORS.islands,

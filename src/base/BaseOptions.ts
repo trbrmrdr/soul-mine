@@ -70,7 +70,6 @@ export default class BaseOptions {
         "hero_actor_profile",
         "character_animation_config",
         "bird_performance_details_config",
-        TWEAKPANE_STATE_STORAGE_KEY,
     ])
 
     static camera = null
@@ -368,10 +367,13 @@ export default class BaseOptions {
             onReset: () => this.restoreProjectDefaults(),
         });
         this.bindGuiInteractionTracking();
+        const tweakpaneStateNamespace = String(this.mainKey || this.name_versiones || "default");
         this.tweakpaneStateManager = TweakpaneStateManager.attach(this.gui, {
-            namespace: String(this.mainKey || this.name_versiones || "default"),
-            read: () => this.Get(TWEAKPANE_STATE_STORAGE_KEY, null),
-            write: (state) => this.Set(TWEAKPANE_STATE_STORAGE_KEY, state),
+            namespace: tweakpaneStateNamespace,
+            // Fold/tab/editor state belongs to the project UI. Character changes
+            // during runtime must not redirect later writes to another namespace.
+            read: () => SS.Get(TWEAKPANE_STATE_STORAGE_KEY, null, tweakpaneStateNamespace),
+            write: (state) => SS.Set(TWEAKPANE_STATE_STORAGE_KEY, state, tweakpaneStateNamespace),
             initialPaneWidth: this.readProjectPaneWidth(),
             onPaneWidthChange: (width) => {
                 SS.Set(TWEAKPANE_PANE_WIDTH_STORAGE_KEY, width, this.mainKey);

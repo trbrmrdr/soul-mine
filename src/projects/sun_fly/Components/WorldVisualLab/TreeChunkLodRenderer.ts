@@ -22,8 +22,6 @@ import {
     ChunkLayerTraceView,
     type ChunkLayerTraceCell,
 } from "../WorldField/ChunkLayerTraceView";
-import type { WorldField } from "../WorldField/WorldField";
-import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { TreeDensityField } from "./TreeDensityField";
@@ -36,6 +34,11 @@ import {
     type SurfaceVerticalLod,
 } from "./TreeSurfaceLodPolicy";
 import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
+import type {
+    TreesChunkWindowState,
+    TreesWorldChunkView,
+    TreesWorldContext,
+} from "./TreesWorldContext";
 import { WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
 import type { TreeSpeciesCalibration, WorldVisualLabConfig } from "./WorldVisualLabConfig";
 
@@ -225,12 +228,22 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private readonly _quaternion = new Quaternion();
     private readonly _matrix = new Matrix4();
     private readonly _fieldShift = new Vector3();
+    private readonly _worldOrigin = new Vector3();
     private readonly _cameraPosition = new Vector3();
+    private readonly _windowState: TreesChunkWindowState = {
+        chunkSize: 1,
+        windowSize: 1,
+        centerChunkX: 0,
+        centerChunkZ: 0,
+        centerFieldX: 0,
+        centerFieldZ: 0,
+    };
     private _layoutKey = "";
     private _paletteKey = "";
     private _speciesIds: string[] = [];
     private _verticalLod: SurfaceVerticalLod = "near";
     private _debugGeometryKey = "";
+    private _cleared = true;
 
     constructor() {
         super();
@@ -246,7 +259,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
 
     update(
         delta: number,
-        worldField: WorldField,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
         models: TreeLodModel[],
         speciesIds: readonly string[],
@@ -257,7 +270,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const enabled = productionEnabled || debugEnabled;
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
-            : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
+            : !world.available
+                ? "Off · Tree Density (neutral world)"
+                : world.isGroundHeightMaskAvailable() ? "Ready" : "Morph Height Alpha off";
         if (!enabled) {
             this.clearRecords(true);
             this._verticalLod = "near";
@@ -268,41 +283,44 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             return;
         }
 
-        this._syncVerticalLod(worldField, config, camera);
+        this._syncVerticalLod(world, config, camera);
 
-        const layoutKey = this._getLayoutKey(worldField, config);
+        const layoutKey = this._getLayoutKey(world, config);
         if (layoutKey !== this._layoutKey) {
             this.clearRecords();
             this._layoutKey = layoutKey;
         }
+        this._cleared = false;
         this.visible = true;
 
+        world.getOriginPosition(this._worldOrigin);
+        world.getFlowOffset(this._fieldShift);
         this.position.set(
-            worldField.origin.x + worldField.getFieldShiftWorld(1, this._fieldShift).x,
-            worldField.origin.y,
-            worldField.origin.z + this._fieldShift.z,
+            this._worldOrigin.x + this._fieldShift.x,
+            this._worldOrigin.y,
+            this._worldOrigin.z + this._fieldShift.z,
         );
 
-        const desired = this._collectDesiredChunks(worldField, config);
+        const desired = this._collectDesiredChunks(world, config);
         this.plannedCellCount = desired.size;
-        this._syncPlannedChunkTrace(desired, worldField, config);
+        this._syncPlannedChunkTrace(desired, world, config);
         if (!productionEnabled) {
             if (this._records.size > 0 || this._emptyRecordIds.size > 0) {
                 this._clearProductionRecords();
             }
-            this._syncRuntime(worldField, config);
+            this._syncRuntime(world, config);
             this._syncDebugGeometry(config);
             return;
         }
 
         this._syncPalette(speciesIds, config);
-        this._syncRecords(desired, worldField, config);
+        this._syncRecords(desired, world, config);
         this._syncPresentation(config);
         this._syncModelAvailability(models, config);
         this._records.forEach(record => this._syncRecordRepresentation(record, config));
         this._updateRecords(Math.min(0.1, Math.max(0, delta)), config);
         this._prunePool(Math.max(0, Math.floor(config.count)));
-        this._syncRuntime(worldField, config);
+        this._syncRuntime(world, config);
         this._syncDebugGeometry(config);
     }
 
@@ -317,9 +335,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         fieldZ: number,
         chunkSize: number,
         config: WorldVisualLabConfig["trees"],
-        worldField: WorldField,
+        world: TreesWorldContext,
     ) {
-        return this._sampleDistributionDensity(fieldX, fieldZ, chunkSize, config, worldField);
+        return this._sampleDistributionDensity(fieldX, fieldZ, chunkSize, config, world);
     }
 
     sampleOwnDensityAtField(
@@ -372,12 +390,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     }
 
     clearRecords(releasePool = false) {
+        if (this._cleared && (!releasePool || this._treePool.size === 0)) return;
         this.plannedCellCount = 0;
         this._clearProductionRecords();
         if (releasePool) this._clearPool();
         this._chunkTrace.hide();
         this._debugRoot.visible = false;
         this.visible = false;
+        this._cleared = true;
     }
 
     private _clearProductionRecords() {
@@ -394,6 +414,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     }
 
     private _clearPool(predicate: ((key: string) => boolean) | null = null) {
+        if (this._treePool.size === 0) return;
         Array.from(this._treePool.entries()).forEach(([key, pool]) => {
             if (predicate && !predicate(key)) return;
             pool.forEach(tree => {
@@ -455,25 +476,27 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this.clear();
     }
 
-    private _getLayoutKey(worldField: WorldField, config: WorldVisualLabConfig["trees"]) {
+    private _getLayoutKey(world: TreesWorldContext, config: WorldVisualLabConfig["trees"]) {
+        const window = world.getChunkWindowState(this._windowState);
+        const groundMaskMode = world.available ? config.ground_mask_mode : "off";
         return [
             config.enabled ? 1 : 0,
             config.count,
             config.clear_radius_ch.toFixed(3),
             config.density_enabled ? 1 : 0,
-            config.ground_mask_mode,
-            config.ground_mask_mode === "off" ? "-" : worldField.getGroundHeightMaskKey(),
+            groundMaskMode,
+            groundMaskMode === "off" ? "-" : world.getGroundHeightMaskRevision(),
             config.density_seed,
             config.density_scale_ch.toFixed(3),
             config.density_coverage.toFixed(3),
             config.density_softness.toFixed(3),
-            worldField.chunkConfig.chunkSize,
-            worldField.chunkDebug.windowSize,
+            window.chunkSize,
+            window.windowSize,
         ].join("|");
     }
 
     private _syncVerticalLod(
-        worldField: WorldField,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
         camera: Camera | null,
     ) {
@@ -486,9 +509,10 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             return;
         }
         camera.getWorldPosition(this._cameraPosition);
-        const surfaceY = worldField.sampleHeightWorld(this._cameraPosition);
+        const surfaceY = world.sampleHeightWorld(this._cameraPosition);
         const altitudeWorld = Math.max(0, this._cameraPosition.y - surfaceY);
-        const altitudeCells = altitudeWorld / Math.max(0.0001, worldField.chunkConfig.chunkSize);
+        const chunkSize = world.getChunkWindowState(this._windowState).chunkSize;
+        const altitudeCells = altitudeWorld / Math.max(0.0001, chunkSize);
         this._verticalLod = resolveSurfaceVerticalLod(
             altitudeCells,
             this._verticalLod,
@@ -543,12 +567,13 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         }));
     }
 
-    private _collectDesiredChunks(worldField: WorldField, config: WorldVisualLabConfig["trees"]) {
-        const desired = new Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>();
+    private _collectDesiredChunks(world: TreesWorldContext, config: WorldVisualLabConfig["trees"]) {
+        const desired = new Map<string, { chunk: TreesWorldChunkView; band: TreeLodBand }>();
         const maxRadius = config.far_chunks + config.preload_chunks;
-        const cx = worldField.chunkDebug.centerChunkX;
-        const cz = worldField.chunkDebug.centerChunkZ;
-        worldField.activeChunks.forEach(chunk => {
+        const window = world.getChunkWindowState(this._windowState);
+        const cx = window.centerChunkX;
+        const cz = window.centerChunkZ;
+        world.forEachChunk(chunk => {
             const distance = Math.max(Math.abs(chunk.chunkX - cx), Math.abs(chunk.chunkZ - cz));
             if (distance > maxRadius) return;
             const band: TreeLodBand = distance <= config.near_chunks
@@ -562,8 +587,8 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     }
 
     private _syncPlannedChunkTrace(
-        desired: Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>,
-        worldField: WorldField,
+        desired: Map<string, { chunk: TreesWorldChunkView; band: TreeLodBand }>,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
         if (!config.lod_debug) {
@@ -581,17 +606,18 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             .map(([key, { band }]) => `${key}:${band}`)
             .sort()
             .join("|");
+        const chunkSize = world.getChunkWindowState(this._windowState).chunkSize;
         this._chunkTrace.updateCells(true, cells, {
             stateKey,
-            yOffset: Math.max(0.03, worldField.chunkConfig.chunkSize * 0.0015)
+            yOffset: Math.max(0.03, chunkSize * 0.0015)
                 + config.lod_debug_height_offset,
-            sampleHeight: (x, z) => worldField.sampleHeightField(x, z),
+            sampleHeight: (x, z) => world.sampleHeightField(x, z),
         });
     }
 
     private _syncRecords(
-        desired: Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>,
-        worldField: WorldField,
+        desired: Map<string, { chunk: TreesWorldChunkView; band: TreeLodBand }>,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
         const newRecords: TreeChunkRecord[] = [];
@@ -606,7 +632,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             let record = this._records.get(id);
             if (!record) {
                 if (this._emptyRecordIds.has(id)) return;
-                record = this._createRecord(id, chunk, band, worldField, config);
+                record = this._createRecord(id, chunk, band, world, config);
                 if (record.entries.length === 0) {
                     this._emptyRecordIds.add(id);
                     return;
@@ -636,14 +662,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
 
     private _createRecord(
         id: string,
-        chunk: WorldFieldChunk,
+        chunk: TreesWorldChunkView,
         band: TreeLodBand,
-        worldField: WorldField,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ): TreeChunkRecord {
         const group = new Group();
         group.name = `tree_chunk_${chunk.key}`;
-        const entries = this._createEntries(chunk, worldField, config);
+        const entries = this._createEntries(chunk, world, config);
         const fullVisible = this._usesFullRepresentation(band, config);
         const record: TreeChunkRecord = {
             id,
@@ -668,23 +694,25 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     }
 
     private _createEntries(
-        chunk: WorldFieldChunk,
-        worldField: WorldField,
+        chunk: TreesWorldChunkView,
+        world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
         if (config.count <= 0) return [];
         const speciesIds = this._speciesIds;
         if (speciesIds.length === 0) return [];
-        const dataRadius = Math.max(0, Math.floor((worldField.chunkDebug.windowSize - 1) * 0.5));
+        const window = world.getChunkWindowState(this._windowState);
+        const dataRadius = Math.max(0, Math.floor((window.windowSize - 1) * 0.5));
         const effectiveRadius = Math.max(0, Math.min(config.far_chunks, dataRadius));
         const cells = Math.max(1, (effectiveRadius * 2 + 1) ** 2);
-        const usesOwnDensity = config.ground_mask_mode !== "replace" && config.density_enabled;
+        const groundMaskMode = world.available ? config.ground_mask_mode : "off";
+        const usesOwnDensity = groundMaskMode !== "replace" && config.density_enabled;
         const expectedDensity = usesOwnDensity ? Math.max(0.1, config.density_coverage) : 1;
         const candidates = Math.max(1, Math.ceil(config.count / cells / expectedDensity));
         const acceptance = Math.min(1, config.count / Math.max(1, cells * candidates * expectedDensity));
         const clearRadius = config.clear_radius_ch * chunk.size;
-        const centerX = worldField.chunkDebug.centerFieldX;
-        const centerZ = worldField.chunkDebug.centerFieldZ;
+        const centerX = window.centerFieldX;
+        const centerZ = window.centerFieldZ;
         const entries: TreeEntry[] = [];
         for (let slot = 0; slot < candidates; slot++) {
             const canonicalId = ((chunk.chunkX * 73856093) ^ (chunk.chunkZ * 19349663) ^ (slot * 83492791)) | 0;
@@ -692,7 +720,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             const fieldX = chunk.centerX + (hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 1) - 0.5) * chunk.size * 0.9;
             const fieldZ = chunk.centerZ + (hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 2) - 0.5) * chunk.size * 0.9;
             if (Math.max(Math.abs(fieldX - centerX), Math.abs(fieldZ - centerZ)) < clearRadius) continue;
-            const density = this._sampleDistributionDensity(fieldX, fieldZ, chunk.size, config, worldField);
+            const density = this._sampleDistributionDensity(fieldX, fieldZ, chunk.size, config, world);
             if (stableSpawnRank(canonicalId, config.density_seed + 2903) > density) continue;
             const speciesId = speciesIds[Math.floor(hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 3) * speciesIds.length) % speciesIds.length];
             const preset = config.species[speciesId];
@@ -710,7 +738,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 fullTier: null,
                 fieldX,
                 fieldZ,
-                localHeight: chunk.sampleHeightWorld(fieldX, fieldZ),
+                localHeight: world.sampleHeightField(fieldX, fieldZ),
                 scale,
                 rootOffset,
                 yaw: hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 4) * Math.PI * 2,
@@ -730,16 +758,17 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         fieldZ: number,
         chunkSize: number,
         config: WorldVisualLabConfig["trees"],
-        worldField: WorldField,
+        world: TreesWorldContext,
     ) {
-        const ownDensity = config.ground_mask_mode === "replace"
+        const groundMaskMode = world.available ? config.ground_mask_mode : "off";
+        const ownDensity = groundMaskMode === "replace"
             ? 1
             : this._density.sample(fieldX, fieldZ, chunkSize, config);
-        const groundDensity = config.ground_mask_mode === "off"
+        const groundDensity = groundMaskMode === "off"
             ? 1
-            : worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
-        if (config.ground_mask_mode === "replace") return groundDensity;
-        if (config.ground_mask_mode === "multiply") return ownDensity * groundDensity;
+            : world.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+        if (groundMaskMode === "replace") return groundDensity;
+        if (groundMaskMode === "multiply") return ownDensity * groundDensity;
         return ownDensity;
     }
 
@@ -1087,15 +1116,18 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
 
     private _resetDebugGeometry() {
         this._debugGeometryKey = "";
+        const position = this._debugPoints.geometry.getAttribute("position");
+        if (!position || position.count === 0) return;
         const pointGeometry = createEmptyDebugGeometry("TreeChunkLodDebugPoints");
         this._debugPoints.geometry.dispose();
         this._debugPoints.geometry = pointGeometry;
     }
 
-    private _syncRuntime(worldField: WorldField, config: WorldVisualLabConfig["trees"]) {
+    private _syncRuntime(world: TreesWorldContext, config: WorldVisualLabConfig["trees"]) {
         this._syncRuntimeEmpty();
         this.runtime.active_chunks = this._records.size;
-        this.runtime.data_window_limited = Math.floor((worldField.chunkDebug.windowSize - 1) * 0.5) < config.far_chunks + config.preload_chunks;
+        const windowSize = world.getChunkWindowState(this._windowState).windowSize;
+        this.runtime.data_window_limited = Math.floor((windowSize - 1) * 0.5) < config.far_chunks + config.preload_chunks;
         this.runtime.near_window = `${config.near_chunks * 2 + 1}×${config.near_chunks * 2 + 1}`;
         this.runtime.mid_window = `${config.mid_chunks * 2 + 1}×${config.mid_chunks * 2 + 1}`;
         this.runtime.far_window = `${config.far_chunks * 2 + 1}×${config.far_chunks * 2 + 1}`;

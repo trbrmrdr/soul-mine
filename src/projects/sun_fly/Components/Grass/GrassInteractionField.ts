@@ -76,6 +76,8 @@ type TrailDebugState = {
     pulse_pressure_k: number;
     pulse_age: number;
     pulse_fill: number;
+    /** Применённый изгиб (канал B) в тех же живых текселях — для графика синхрона. */
+    pulse_bend_applied: number;
     pulse_output: number;
     pulse_pixels: number;
     contact_field_x: number;
@@ -400,6 +402,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _collectAtlasMetrics = false;
     private _debugMapEnabled = false;
     private _lastPulseEnabled = false;
+    private _lastPulseModePress = true;
     private _lastPulsePressureMin = 0.08;
     private _lastPulsePressureMax = 0.2;
     private _lastPulseTravelTime = 0.55;
@@ -438,6 +441,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         pulse_pressure_k: 0,
         pulse_age: 0,
         pulse_fill: 0,
+        pulse_bend_applied: 0,
         pulse_output: 0,
         pulse_pixels: 0,
         contact_field_x: 0,
@@ -565,7 +569,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             min: this._lastPulsePressureMin,
             max: this._lastPulsePressureMax,
         });
-        if (this._lastPulseEnabled && pressureK > EPS) {
+        if (this._lastPulseEnabled && this._lastPulseModePress) {
+            // Press: закраска = текущая применённая сила изгиба (B) под
+            // гейтом фактического контакта — та же формула, что в шейдере.
+            pulseOutput = trail
+                ? evaluateGrassPressure(strength, {
+                    min: this._lastPulsePressureMin,
+                    max: this._lastPulsePressureMax,
+                })
+                : 0;
+        } else if (this._lastPulseEnabled && pressureK > EPS) {
             const fade = this._lastPulseFadeTime <= EPS
                 ? (age < this._lastPulseTravelTime ? 1 : 0)
                 : 1 - smoothstep01(
@@ -598,10 +611,14 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._showHeightMeter = state.showHeightMeter === true;
     }
 
-    /** Отключает legacy sparse view, когда те же датумы принял общий scene host. */
+    /**
+     * Датум-сплит с общим scene host: host рисует sparse линии/gauges, а
+     * градиентные Pressure dome / Stamp gradient остаются у Contact Footprint
+     * view — эти датумы host не публикует, дублирования нет.
+     */
     setSharedDebugGizmoActive(active: boolean) {
         this._sharedDebugGizmoActive = active === true;
-        if (this._sharedDebugGizmoActive) this._contactDebugView.hide();
+        this._contactDebugView.setSharedGizmoActive(this._sharedDebugGizmoActive);
     }
 
     setPulseMetricsEnabled(enabled: boolean) {
@@ -611,6 +628,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
+        this.debugState.pulse_bend_applied = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
     }
@@ -655,6 +673,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
+        this.debugState.pulse_bend_applied = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
         this.debugState.contact_age = 0;
@@ -884,7 +903,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.contact_history_active = historyActive ? 1 : 0;
 
         this._composeAtlas(elapsed, interactionConfig, atlasUpdateMode);
-        const pulseLifetime = interactionConfig.pulse.enabled
+        const pulseLifetime = interactionConfig.pulse.enabled && interactionConfig.pulse.mode !== "press"
             ? Math.max(0.0, interactionConfig.pulse.travel_time) + Math.max(0.0, interactionConfig.pulse.fade_time)
             : interactionConfig.pulse.island.enabled ? PULSE_SEED_FRESH_TIME : 0.0;
         this._pruneExpiredChunks(elapsed, interactionConfig.close, pulseLifetime);
@@ -1470,6 +1489,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             ? performance.now()
             : 0;
         const pulseEnabled = interactionConfig.pulse.enabled === true;
+        const pulseModePress = interactionConfig.pulse.mode === "press";
         const pulsePressureMin = clamp01(interactionConfig.pulse.pressure_range.min);
         const pulsePressureMax = Math.max(
             pulsePressureMin + EPS,
@@ -1477,9 +1497,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         );
         const pulseTravelTime = Math.max(0.01, interactionConfig.pulse.travel_time);
         const pulseFadeTime = Math.max(0.0, interactionConfig.pulse.fade_time);
-        const pulseLifetime = pulseEnabled ? pulseTravelTime + pulseFadeTime : 0.0;
+        // Press живёт часами bend (close) и не требует собственного хвоста;
+        // отдельное удержание нужно только island-seed окну.
+        const pulseLifetime = pulseEnabled
+            ? pulseModePress
+                ? (interactionConfig.pulse.island.enabled ? PULSE_SEED_FRESH_TIME : 0.0)
+                : pulseTravelTime + pulseFadeTime
+            : 0.0;
         this._debugMapEnabled = interactionConfig.pulse.debug_map_enabled === true;
         this._lastPulseEnabled = pulseEnabled;
+        this._lastPulseModePress = pulseModePress;
         this._lastPulsePressureMin = pulsePressureMin;
         this._lastPulsePressureMax = pulsePressureMax;
         this._lastPulseTravelTime = pulseTravelTime;
@@ -1497,6 +1524,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_pressure_k = 0;
         this.debugState.pulse_age = 0;
         this.debugState.pulse_fill = 0;
+        this.debugState.pulse_bend_applied = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
         this.debugState.atlas_visible_chunks = 0;
@@ -1643,6 +1671,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 const pulseSource = pulsePressureK > EPS;
                 const pulseAlive = pulseEnabled && pulseSource && contactAge < pulseLifetime;
 
+                const strength = strengthFromPeakAge(bendPeak, bendAge, closeTime);
                 if (this._collectPulseMetrics) {
                     this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, contactPeak);
                     this.debugState.pulse_pressure_k = Math.max(
@@ -1655,7 +1684,22 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                             this.debugState.pulse_age = contactAge;
                         }
                     }
-                    if (pulseAlive) {
+                    // Тот же тексель, те же часы: рядом с paint output видно,
+                    // совпадают ли кривые прижимания и заливки.
+                    this.debugState.pulse_bend_applied = Math.max(
+                        this.debugState.pulse_bend_applied,
+                        strength,
+                    );
+                    if (pulseEnabled && this._lastPulseModePress) {
+                        // Press: выход = применённый изгиб под гейтом контакта.
+                        if (contactPeak > EPS) {
+                            const pressOutput = evaluateGrassPressure(strength, {
+                                min: pulsePressureMin,
+                                max: pulsePressureMax,
+                            });
+                            this.debugState.pulse_output = Math.max(this.debugState.pulse_output, pressOutput);
+                        }
+                    } else if (pulseAlive) {
                         const pulseFill = clamp01(pulsePressureK + contactAge / pulseTravelTime);
                         const pulseFade = pulseFadeTime <= EPS
                             ? (contactAge < pulseTravelTime ? 1.0 : 0.0)
@@ -1672,7 +1716,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     }
                 }
 
-                const strength = strengthFromPeakAge(bendPeak, bendAge, closeTime);
                 if (strength <= EPS && !pulseAlive) {
                     if (bendPeak > EPS && bendAge > cleanupAge) {
                         chunk.data[srcIndex] = 0;
@@ -1727,8 +1770,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     private _syncPreview(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
-        if (this._sharedDebugGizmoActive) this._contactDebugView.hide();
-        else this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
+        this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
             this._previewMesh.visible = false;

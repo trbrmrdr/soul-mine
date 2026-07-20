@@ -19,6 +19,7 @@
 - уничтожать GUI нужно только через `BaseOptions.disposeGui()`, чтобы одновременно снять state manager, resize handle и глобальные listeners;
 - прямой `gui.dispose()` в проекте или лаборатории запрещён;
 - ширина хранится как project-level layout state и не зависит от выбранного персонажа;
+- fold-state Folder, выбранные Tab и локальные диапазоны/шаги числовых редакторов хранятся только в browser-local project namespace, не зависят от выбранного персонажа и не входят в Project JSON;
 - resize-стили принадлежат `TweakpanePaneResizer.scss` и применяются только к `.soulmine-tp-resizable`; глобально переопределять ширину всех `.tp-dfwv` запрещено;
 - локальные проекты не задают собственные width/min-width для корневого Pane и не создают дополнительные resize handles;
 - во время drag меняется только визуальная ширина; сохранение выполняется после завершения drag или дискретного keyboard resize.

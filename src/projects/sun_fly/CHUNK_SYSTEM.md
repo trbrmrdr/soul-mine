@@ -260,6 +260,12 @@ world-layer и подключается к карте отдельным actor s
 классификация Grass/Trees/Islands/Wind/Cloud и правила Map находятся в
 `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`.
 
+**Вывод паспорта Surface Objects:** это не отдельный runtime-owner, а chunk-aware
+слой `MorphMesh.environment.scatter`. Его config/apply/save, production records и
+snapshot остаются у MorphMesh под существующей парой
+`morph_mesh/environment_scatter`; отдельные `ownerId`, world-port и snapshot-adapter
+не создаются.
+
 У retained record четыре render-фазы: `hidden / entering / resident / retiring`.
 `planned/preload/prepared` остаются отдельными eligibility/resource состояниями;
 released record уже не публикуется. Frustum меняет только submission, LOD — только
@@ -585,6 +591,17 @@ MorphMesh не управляют сроком жизни этих production-д
   Composition host временно скрывает только production carrier/depth meshes и
   показывает существующий `WorldMapSurfaceProxy`; D-trace владельца остаётся
   доступным, выход из режима восстанавливает carrier visibility.
+
+Scatter-слой Surface Objects публикует отдельный descriptor того же Morph owner-а:
+
+- `Production` — существующие `THREE.InstancedMesh` камней и карточек
+  shrubs/ground-cover; текущий production carrier не является GLTF;
+- `Simplified` — два реальных уровня geometry: Near и общий Mid/Purple. Purple
+  является Preload/presence scale-fade того же LOD, а не третьей ступенью;
+- `Schematic` — точки retained records либо тот же density/slope sampler без
+  geometry, materials, textures и второго scatter lifecycle;
+- force/preview selector не создаётся: у scatter нет отдельной owner capability с
+  apply/commit/save path для принудительного LOD.
 
 ### Map-scale: страничная сетка карты
 

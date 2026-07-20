@@ -22,9 +22,18 @@ type FlatSurfaceSamplerPort = Pick<
 class HeroLabFlatSurfaceSampler implements FlatSurfaceSamplerPort {
     readonly speed = new Vector2();
     private readonly _normal = new Vector3(0, 1, 0);
+    private _surfaceY = 0;
+
+    setSurfaceY(surfaceY: number) {
+        this._surfaceY = Number.isFinite(surfaceY) ? surfaceY : 0;
+    }
+
+    getSurfaceY() {
+        return this._surfaceY;
+    }
 
     sampleHeightWorld(_position: Vector3) {
-        return 0;
+        return this._surfaceY;
     }
 
     sampleNormalWorld(_position: Vector3, _eps = FLAT_SURFACE_SAMPLE_SPACING) {
@@ -57,6 +66,14 @@ export class HeroLabFlatWorldContext implements HeroWorldMotionContext {
         };
     }
 
+    setSurfaceY(surfaceY: number) {
+        this._sampler.setSurfaceY(surfaceY);
+    }
+
+    getSurfaceY() {
+        return this._sampler.getSurfaceY();
+    }
+
     beginSamplingFrame(_simulatedDelta: number) {
         return undefined;
     }
@@ -82,6 +99,6 @@ export class HeroLabFlatWorldContext implements HeroWorldMotionContext {
     }
 }
 
-export function createHeroLabFlatWorldContext(): HeroWorldMotionContext {
+export function createHeroLabFlatWorldContext(): HeroLabFlatWorldContext {
     return new HeroLabFlatWorldContext();
 }

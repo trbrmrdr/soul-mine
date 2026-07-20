@@ -10,7 +10,15 @@ import {
 } from "three";
 import type { FolderApi } from "tweakpane";
 
-import { addConfigEnableBinding, decorateTweakpaneFolder } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    addConfigDebugToggle,
+    addConfigDescriptionList,
+    addConfigEnableBinding,
+    addConfigResetButton,
+    addTweakpaneInlineFolderDrawer,
+    decorateTweakpaneFolder,
+    type TweakpaneInlineFolderDrawerControl,
+} from "../../../../base/tweakpane/TweakpaneTools";
 import {
     ChunkLayerControl,
     type ChunkLayerId,
@@ -49,6 +57,8 @@ import {
 } from "./IslandFieldSolid";
 import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
 import { IslandFieldWorldLayerAdapter } from "./IslandFieldWorldLayerAdapter";
+import { IslandFieldChunkRepresentationAdapter } from "./IslandFieldChunkRepresentation";
+import { resolveIslandFieldWorldField } from "./IslandFieldWorldContext";
 import {
     ISLAND_FIELD_APPEARANCE_INFO,
     ISLAND_FIELD_FADE_MODE_OPTIONS,
@@ -63,6 +73,7 @@ import {
     ISLAND_FIELD_SHAPE_INFO,
     ISLAND_FIELD_TRANSITION_INFO,
     ISLAND_FIELD_PHYSICS_INFO,
+    ISLAND_FIELD_REPRESENTATION_INFO,
 } from "./IslandFieldGuiMeta";
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 
@@ -142,7 +153,8 @@ export type IslandFieldConfigListener = (
 ) => void;
 
 export interface IslandFieldOptions {
-    worldField: WorldVolumeGridWorldField;
+    /** null/undefined монтирует identity-заглушку для лабораторий. */
+    worldField?: WorldVolumeGridWorldField | null;
     config?: IslandFieldConfig;
 }
 
@@ -233,6 +245,17 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 
     readonly config: IslandFieldConfig;
     readonly metrics: IslandFieldMetrics = createMetrics();
+    /** Read-only Representation-дескриптор (generic `WorldField/ChunkRepresentation`). */
+    readonly chunkRepresentationProvider = new IslandFieldChunkRepresentationAdapter({
+        isEnabled: () => this.config.enabled === true,
+        getRecordCount: () => this._records.size,
+        getShellMeshCount: () => this.metrics.meshCount,
+        getVisibleShellCount: () => this.metrics.visibleMeshes,
+        getNearResolution: () => this.config.residency.near_resolution,
+        getMidResolution: () => this.config.residency.mid_resolution,
+        getFarResolution: () => this.config.residency.far_resolution,
+        getTopologyRevision: () => this._generationStateKey,
+    });
     guiFolder: FolderApi | null = null;
     chunkGuiFolder: FolderApi | null = null;
 
@@ -256,6 +279,8 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private _materials: IslandFadeMaterial[] | null = null;
     private _debugTrace: IslandFieldVolumeTraceView | null = null;
     private _chunkLayerControl: ChunkLayerControl | null = null;
+    private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
+    private _localIslandLayoutGuiFolder: FolderApi | null = null;
     private _generationStateKey = "";
     private _residencyStateKey = "";
     private _appearanceStateKey = "";
@@ -264,14 +289,20 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private _disposed = false;
     private _hasCameraFrustum = false;
 
-    constructor(options: IslandFieldOptions | WorldVolumeGridWorldField) {
+    constructor(options: IslandFieldOptions | WorldVolumeGridWorldField | null = null) {
         super();
         this.name = "IslandField";
         this.matrixAutoUpdate = true;
-        const resolvedOptions: IslandFieldOptions = "worldField" in options
-            ? options as IslandFieldOptions
-            : { worldField: options as WorldVolumeGridWorldField };
-        this._worldField = resolvedOptions.worldField;
+        // Прямой WorldField распознаётся по функции порта, а не по имени поля:
+        // options-объект может не содержать worldField (лаборатория без мира).
+        const isWorldFieldLike = options != null
+            && typeof (options as WorldVolumeGridWorldField).worldToLayoutFieldXZ === "function";
+        const resolvedOptions: IslandFieldOptions = isWorldFieldLike
+            ? { worldField: options as WorldVolumeGridWorldField }
+            : (options as IslandFieldOptions | null) ?? {};
+        // Без внешнего мира монтируется identity-заглушка: острова генерируются
+        // из того же детерминированного hash и в лаборатории без WorldField.
+        this._worldField = resolveIslandFieldWorldField(resolvedOptions.worldField);
         this.config = resolvedOptions.config
             ? normalizeIslandFieldConfig(resolvedOptions.config, resolvedOptions.config)
             : createIslandFieldConfig();
@@ -526,11 +557,20 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         return this._chunkLayerControl;
     }
 
-    addChunkLayoutGui(folder: FolderApi) {
+    addChunkLayoutGui(folder: FolderApi, inlineOwnerDrawer = false) {
         this.chunkGuiFolder = folder;
         decorateTweakpaneFolder(folder, ISLAND_FIELD_GUI.accent);
-        this.getChunkLayerControl().mount(folder);
+        // Drawer использует header-инструменты и ⏻ владельца, поэтому панель
+        // монтируется без собственных дублей; центральный Chunks — полный mount.
+        this.getChunkLayerControl().mount(folder, inlineOwnerDrawer
+            ? { includeEnabled: false, includeHeaderTools: false }
+            : undefined);
         return folder;
+    }
+
+    /** Панель локального inline drawer `▦`; null до построения GUI. */
+    get localIslandLayoutGuiFolder() {
+        return this._localIslandLayoutGuiFolder;
     }
 
     addGui(folder: FolderApi) {
@@ -546,7 +586,93 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 this._notifyConfig("enabled.header", true);
             },
         });
-        this.getChunkLayerControl().mount(folder, { includeEnabled: false });
+        // Chunk capability владельца: `▦` сразу после `⏻` сворачивает/раскрывает
+        // локальную панель того же builder-а и сам никуда не переходит. Панель
+        // свёрнута по умолчанию: корень папки держит визуальные настройки ниже,
+        // а pre-expanded вложенная панель провоцирует обрезание высоты Tweakpane.
+        this._chunkDrawer?.dispose();
+        this._chunkDrawer = addTweakpaneInlineFolderDrawer({
+            folder,
+            panelTitle: "Island Chunks",
+            tooltip: "Показать настройки чанков IslandField",
+            buildPanel: (panel) => {
+                this._localIslandLayoutGuiFolder = this.addChunkLayoutGui(panel, true);
+            },
+        });
+        // Header-инструменты владельца: ⓘ/D/↺ живут у папки объекта, панель
+        // drawer их не дублирует (includeHeaderTools: false).
+        const definition = this.getChunkLayerControl().definition;
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: definition.info,
+            model: definition.monitors?.model,
+            monitors: definition.monitors?.items,
+            lazyMonitors: true,
+        });
+        addConfigDebugToggle({
+            folder,
+            model: definition.debug.model,
+            key: definition.debug.key,
+            title: "D",
+            tooltip: definition.debug.tooltip,
+            legend: definition.debug.legend,
+            onChange: (enabled) => {
+                definition.debug.onChange(enabled);
+                this.getChunkLayerControl().refresh();
+            },
+        });
+        addConfigResetButton({
+            folder,
+            target: definition.reset.target,
+            getDefaults: definition.reset.getDefaults,
+            onReset: () => {
+                definition.reset.onReset();
+                this.getChunkLayerControl().refresh();
+            },
+            tooltip: definition.reset.tooltip,
+        });
+        // Визуальные настройки живут в корне владельца: они не пространственные
+        // и по контракту Chunks-пульта в него не входят.
+        const applyAppearance = (reason: string) => (ev?: { last?: boolean }) => {
+            const commit = ev?.last !== false;
+            if (commit) this.applyConfig();
+            else {
+                normalizeIslandFieldConfigInPlace(this.config);
+                this._applyAppearance();
+            }
+            this._notifyConfig(reason, commit);
+        };
+        const appearanceFolder = folder.addFolder({
+            title: ISLAND_FIELD_GUI.appearance,
+            expanded: false,
+        });
+        decorateTweakpaneFolder(appearanceFolder, ISLAND_FIELD_GUI.accent);
+        addConfigDescriptionList({
+            folder: appearanceFolder,
+            expanded: false,
+            items: ISLAND_FIELD_APPEARANCE_INFO,
+        });
+        addConfigResetButton({
+            folder: appearanceFolder,
+            target: this.config.appearance as unknown as Record<string, any>,
+            getDefaults: () => createIslandFieldConfig().appearance as unknown as Record<string, any>,
+            onReset: () => {
+                normalizeIslandFieldConfigInPlace(this.config);
+                this.applyConfig();
+                this._notifyConfig("reset.appearance", true);
+            },
+            tooltip: "Reset Island appearance",
+        });
+        const appearanceModel = this.config.appearance as unknown as Record<string, any>;
+        appearanceFolder.addInput(appearanceModel, "top_color", { label: "Top Color" }).on("change", applyAppearance("appearance.top_color"));
+        appearanceFolder.addInput(appearanceModel, "side_color", { label: "Side Color" }).on("change", applyAppearance("appearance.side_color"));
+        appearanceFolder.addInput(appearanceModel, "bottom_color", { label: "Bottom Color" }).on("change", applyAppearance("appearance.bottom_color"));
+        appearanceFolder.addInput(appearanceModel, "roughness", { label: "Roughness", min: 0, max: 1, step: 0.01 }).on("change", applyAppearance("appearance.roughness"));
+        appearanceFolder.addInput(appearanceModel, "metalness", { label: "Metalness", min: 0, max: 1, step: 0.01 }).on("change", applyAppearance("appearance.metalness"));
+        appearanceFolder.addInput(appearanceModel, "flat_shading", { label: "Flat Shading" }).on("change", applyAppearance("appearance.flat_shading"));
+        appearanceFolder.addInput(appearanceModel, "cast_shadows", { label: "Cast Shadows" }).on("change", applyAppearance("appearance.cast_shadows"));
+        appearanceFolder.addInput(appearanceModel, "receive_shadows", { label: "Receive Shadows" }).on("change", applyAppearance("appearance.receive_shadows"));
         return folder;
     }
 
@@ -565,6 +691,9 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this.visible = false;
         this._releaseRuntimeResources();
         this._configListeners.clear();
+        this._chunkDrawer?.dispose();
+        this._chunkDrawer = null;
+        this._localIslandLayoutGuiFolder = null;
         this._chunkLayerControl = null;
         this.guiFolder = null;
         this.chunkGuiFolder = null;
@@ -598,6 +727,29 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             get far_resolution() { return config.residency.far_resolution; },
             set far_resolution(value: number) { config.residency.far_resolution = value; },
         } as unknown as Record<string, any>;
+        // Read-only проекция Representation-дескриптора: getters дёргают
+        // pull-refresh адаптера только пока открыт локальный ⓘ/monitors.
+        const representation = this.chunkRepresentationProvider;
+        const representationStatus = {
+            get production() {
+                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
+                return snapshot.productionAvailable
+                    ? `ready · shells ${snapshot.productionMeshCount} (${snapshot.visibleMeshCount} visible)`
+                    : snapshot.productionUnavailableReason;
+            },
+            get simplified() {
+                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
+                return snapshot.simplifiedActive
+                    ? `active · rings ${snapshot.nearResolution}/${snapshot.midResolution}/${snapshot.farResolution}`
+                    : "uniform resolutions — no reduction";
+            },
+            get schematic() {
+                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
+                return snapshot.schematicAvailable
+                    ? "ready · bounds gizmo"
+                    : snapshot.schematicUnavailableReason;
+            },
+        };
         return new ChunkLayerControl({
             id: ISLAND_FIELD_CHUNK_LAYER_ID as ChunkLayerId,
             title: "Island Chunks",
@@ -810,27 +962,19 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     ],
                 },
                 {
-                    id: "appearance",
-                    title: ISLAND_FIELD_GUI.appearance,
+                    id: "representation",
+                    title: "Representation",
                     foldable: true,
-                    advanced: true,
-                    info: ISLAND_FIELD_APPEARANCE_INFO,
-                    reset: {
-                        target: config.appearance as unknown as Record<string, any>,
-                        getDefaults: () => createIslandFieldConfig().appearance as unknown as Record<string, any>,
-                        onReset: () => applySectionReset("appearance"),
-                        tooltip: "Reset Island appearance",
+                    info: ISLAND_FIELD_REPRESENTATION_INFO,
+                    fields: [],
+                    monitors: {
+                        model: representationStatus as unknown as Record<string, any>,
+                        items: [
+                            { key: "production", label: "production" },
+                            { key: "simplified", label: "simplified" },
+                            { key: "schematic", label: "schematic" },
+                        ],
                     },
-                    fields: [
-                        { id: "top_color", label: "Top Color", model: config.appearance as unknown as Record<string, any>, key: "top_color", onChange: apply("appearance.top_color") },
-                        { id: "side_color", label: "Side Color", model: config.appearance as unknown as Record<string, any>, key: "side_color", onChange: apply("appearance.side_color") },
-                        { id: "bottom_color", label: "Bottom Color", model: config.appearance as unknown as Record<string, any>, key: "bottom_color", onChange: apply("appearance.bottom_color") },
-                        { id: "roughness", label: "Roughness", model: config.appearance as unknown as Record<string, any>, key: "roughness", min: 0, max: 1, step: 0.01, onChange: apply("appearance.roughness") },
-                        { id: "metalness", label: "Metalness", model: config.appearance as unknown as Record<string, any>, key: "metalness", min: 0, max: 1, step: 0.01, onChange: apply("appearance.metalness") },
-                        { id: "flat_shading", label: "Flat Shading", model: config.appearance as unknown as Record<string, any>, key: "flat_shading", kind: "boolean", onChange: apply("appearance.flat_shading") },
-                        { id: "cast_shadows", label: "Cast Shadows", model: config.appearance as unknown as Record<string, any>, key: "cast_shadows", kind: "boolean", onChange: apply("appearance.cast_shadows") },
-                        { id: "receive_shadows", label: "Receive Shadows", model: config.appearance as unknown as Record<string, any>, key: "receive_shadows", kind: "boolean", onChange: apply("appearance.receive_shadows") },
-                    ],
                 },
             ],
         });
