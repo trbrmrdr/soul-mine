@@ -16,10 +16,11 @@ import type {
     WorldWindRegionDepthMode,
     WorldWindRegionGridConfig,
     WorldWindRegionId,
+    WorldWindRegionProfile,
 } from "./WorldWindConfig";
 import {
-    WORLD_WIND_HEIGHT_LAYER_COLORS,
     WORLD_WIND_REGION_COLORS,
+    WORLD_WIND_REGION_PROFILE_COLORS,
 } from "./WorldWindGuiMeta";
 import type {
     WorldWindRegionSetLayout,
@@ -36,10 +37,10 @@ const REGION_COLORS: Record<WorldWindRegionId, Color> = {
     sky: new Color(WORLD_WIND_REGION_COLORS.sky),
 };
 
-const PROFILE_COLORS: Record<WorldWindRegionId, Color> = {
-    ground: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.surface),
-    mid: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.air),
-    sky: new Color(WORLD_WIND_HEIGHT_LAYER_COLORS.cloud),
+const PROFILE_COLORS: Record<WorldWindRegionProfile, Color> = {
+    ground: new Color(WORLD_WIND_REGION_PROFILE_COLORS.ground),
+    mid: new Color(WORLD_WIND_REGION_PROFILE_COLORS.mid),
+    sky: new Color(WORLD_WIND_REGION_PROFILE_COLORS.sky),
 };
 
 const RESIDENCY_COLORS = {
@@ -48,6 +49,7 @@ const RESIDENCY_COLORS = {
     far: new Color(WORLD_WIND_REGION_COLORS.far),
     preload: new Color(WORLD_WIND_REGION_COLORS.preload),
 };
+const PLANNED_COLOR = new Color(WORLD_WIND_REGION_COLORS.planned);
 const DEBUG_WHITE = new Color(WORLD_WIND_REGION_COLORS.origin);
 
 // A debug trace must never turn an accidental 255×255×4096 region into
@@ -193,6 +195,9 @@ export class WorldWindRegionTraceView extends Group {
             showFocusCell ? 1 : 0,
             debug.show_origin ? 1 : 0,
             debug.color_by,
+            this._resolveRegionProfile(layout.regions[0]),
+            this._resolveRegionProfile(layout.regions[1]),
+            this._resolveRegionProfile(layout.regions[2]),
         ].join("|");
         if (key === this._geometryKey) return;
         this._geometryKey = key;
@@ -213,7 +218,11 @@ export class WorldWindRegionTraceView extends Group {
             if (!region.configured) continue;
             if (!debug.show_all_regions && region.id !== debug.selected_region) continue;
             const selected = region.id === debug.selected_region;
-            const plannedColor = this._resolveRegionColor(region.id, debug.color_by);
+            const plannedColor = this._resolveRegionColor(
+                region.id,
+                this._resolveRegionProfile(region),
+                debug.color_by,
+            );
             this._mutedColor.copy(plannedColor);
             if (!region.enabled) this._mutedColor.multiplyScalar(0.3);
             else if (!selected && debug.show_all_regions) this._mutedColor.multiplyScalar(0.68);
@@ -285,11 +294,25 @@ export class WorldWindRegionTraceView extends Group {
 
     private _resolveRegionColor(
         id: WorldWindRegionId,
+        profile: WorldWindRegionProfile,
         colorBy: WorldWindRegionGridConfig["debug"]["color_by"],
     ) {
-        if (colorBy === "domain") return PROFILE_COLORS[id];
-        if (colorBy === "residency") return RESIDENCY_COLORS.preload;
+        if (colorBy === "profile") return PROFILE_COLORS[profile];
+        // Planned registry bounds — отдельное evidence от фактически resident
+        // Preload. В Residency mode они получают нейтральный собственный цвет.
+        if (colorBy === "residency") return PLANNED_COLOR;
         return REGION_COLORS[id];
+    }
+
+    private _resolveRegionProfile(region: WorldWindResolvedRegionLayout) {
+        const profile = (region as WorldWindResolvedRegionLayout & {
+            profile?: WorldWindRegionProfile;
+        }).profile;
+        // В layout до schema 9 не было profile metadata; исходные стабильные
+        // records мигрируют в одноимённый профиль по id.
+        return profile === "ground" || profile === "mid" || profile === "sky"
+            ? profile
+            : region.id;
     }
 
     private _pushResidencyBounds(
@@ -304,7 +327,11 @@ export class WorldWindRegionTraceView extends Group {
             color: Color,
         ) => void,
     ) {
-        const regionColor = this._resolveRegionColor(region.id, colorBy);
+        const regionColor = this._resolveRegionColor(
+            region.id,
+            this._resolveRegionProfile(region),
+            colorBy,
+        );
         this._pushResidencyBound(
             region.active,
             colorBy === "residency" ? RESIDENCY_COLORS.preload : regionColor,
@@ -507,6 +534,7 @@ export class WorldWindRegionTraceView extends Group {
         const selected = region.id === debug.selected_region;
         const color = this._resolveResidencyPointColor(
             region.id,
+            this._resolveRegionProfile(region),
             tierIndex,
             debug.color_by,
             selected,
@@ -548,12 +576,13 @@ export class WorldWindRegionTraceView extends Group {
 
     private _resolveResidencyPointColor(
         regionId: WorldWindRegionId,
+        profile: WorldWindRegionProfile,
         tierIndex: number,
         colorBy: WorldWindRegionGridConfig["debug"]["color_by"],
         selected: boolean,
         showAllRegions: boolean,
     ) {
-        let baseColor = this._resolveRegionColor(regionId, colorBy);
+        let baseColor = this._resolveRegionColor(regionId, profile, colorBy);
         if (colorBy === "residency") {
             if (tierIndex === 0) baseColor = RESIDENCY_COLORS.near;
             else if (tierIndex === 1) baseColor = RESIDENCY_COLORS.mid;

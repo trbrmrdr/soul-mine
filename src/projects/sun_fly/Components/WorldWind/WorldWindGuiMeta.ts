@@ -46,7 +46,7 @@ export const WORLD_WIND_GUI = {
     particleRendering: "Rendering",
     particleIndicators: "Flow Indicators",
     particleLifecycle: "Lifecycle",
-    particleSpatial: "Legacy Slab",
+    particleSpatial: "Legacy Slab · Migration",
     particleAppearanceBudget: "Appearance & Budget",
     regionGrid: "Region Grid",
     regionWorldGrid: "World Grid",
@@ -79,9 +79,15 @@ export const WORLD_WIND_REGION_OPTIONS = {
     Sky: "sky",
 } as const;
 
+export const WORLD_WIND_REGION_PROFILE_OPTIONS = {
+    Ground: "ground",
+    Mid: "mid",
+    Sky: "sky",
+} as const;
+
 export const WORLD_WIND_REGION_COLOR_BY_OPTIONS = {
     Region: "region",
-    "Profile Domain": "domain",
+    Profile: "profile",
     Residency: "residency",
 } as const;
 
@@ -200,11 +206,18 @@ export const WORLD_WIND_BRANCH_COLORS = {
     particles: "#c99cff",
 } as const;
 
-/** Shared semantic palette for particles, XYZ trace and its legend. */
+/** Палитра семплируемых физических доменов Surface / Free Air / Cloud. */
 export const WORLD_WIND_HEIGHT_LAYER_COLORS = {
     surface: "#70e39a",
     air: "#63c9ff",
     cloud: "#c792ff",
+} as const;
+
+/** Палитра назначенных профилей Ground / Mid / Sky, независимая от Region и Domain. */
+export const WORLD_WIND_REGION_PROFILE_COLORS = {
+    ground: "#f5a742",
+    mid: "#34d1bf",
+    sky: "#b58cff",
 } as const;
 
 /** Shared Region Grid palette for the world trace, legends and owner GUI. */
@@ -216,6 +229,7 @@ export const WORLD_WIND_REGION_COLORS = {
     midResidency: "#ffd166",
     far: "#ff9b73",
     preload: "#9aa7b8",
+    planned: "#5f6b7a",
     focus: "#ffffff",
     origin: "#ffffff",
 } as const;
@@ -476,7 +490,7 @@ export function createWorldWindSampleColorLegend(
         {
             id: "wind_sample_residency_far",
             label: "Sample Far",
-            description: "Sample находится в дальней XYZ residency-зоне.",
+            description: "Sample находится в дальней видимой XYZ residency-зоне.",
             color: WORLD_WIND_REGION_COLORS.far,
             shape: "point",
             visible: visible("residency"),
@@ -484,7 +498,7 @@ export function createWorldWindSampleColorLegend(
         {
             id: "wind_sample_residency_preload",
             label: "Sample Preload",
-            description: "Плановая Preload-клетка; particle instance здесь может отсутствовать.",
+            description: "Resident/prepared Preload-клетка; она ещё не входит в видимый Far draw.",
             color: WORLD_WIND_REGION_COLORS.preload,
             shape: "point",
             visible: visible("residency"),
@@ -595,30 +609,39 @@ export function createWorldWindRegionGridLegend(
             channel: plannedChannel,
         },
         {
-            id: "wind_region_surface_domain",
+            id: "wind_region_ground_profile",
             label: "Ground profile",
-            description: "Цвет профиля Surface, назначенный Ground Region; это не terrain sampling.",
-            color: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
+            description: "Назначенный профиль Ground; один профиль может использоваться несколькими Region records.",
+            color: WORLD_WIND_REGION_PROFILE_COLORS.ground,
             shape: "volume",
-            visible: () => debug.color_by === "domain",
+            visible: () => debug.color_by === "profile",
             channel: plannedChannel,
         },
         {
-            id: "wind_region_air_domain",
+            id: "wind_region_mid_profile",
             label: "Mid profile",
-            description: "Цвет профиля Free Air, назначенный Mid Region; это не физическая карта высоты.",
-            color: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
+            description: "Назначенный профиль Mid; это metadata региона, а не физическая карта высоты.",
+            color: WORLD_WIND_REGION_PROFILE_COLORS.mid,
             shape: "volume",
-            visible: () => debug.color_by === "domain",
+            visible: () => debug.color_by === "profile",
             channel: plannedChannel,
         },
         {
-            id: "wind_region_cloud_domain",
+            id: "wind_region_sky_profile",
             label: "Sky profile",
-            description: "Цвет профиля Cloud, назначенный Sky Region; реальные CloudField bounds не семплируются.",
-            color: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
+            description: "Назначенный профиль Sky; реальные CloudField bounds остаются отдельным Physical Domain.",
+            color: WORLD_WIND_REGION_PROFILE_COLORS.sky,
             shape: "volume",
-            visible: () => debug.color_by === "domain",
+            visible: () => debug.color_by === "profile",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_planned_bounds",
+            label: "Planned bounds",
+            description: "Нейтральные fixed planned bounds; не обозначают фактическую resident/prepared Preload-зону.",
+            color: WORLD_WIND_REGION_COLORS.planned,
+            shape: "volume",
+            visible: () => debug.color_by === "residency",
             channel: plannedChannel,
         },
         {
@@ -642,7 +665,7 @@ export function createWorldWindRegionGridLegend(
         {
             id: "wind_region_far",
             label: "Far",
-            description: "Дальняя XYZ-зона активной residency.",
+            description: "Дальняя видимая XYZ-зона resident particle pool.",
             color: WORLD_WIND_REGION_COLORS.far,
             shape: "volume",
             visible: () => debug.color_by === "residency",
@@ -651,7 +674,7 @@ export function createWorldWindRegionGridLegend(
         {
             id: "wind_region_preload",
             label: "Preload",
-            description: "Плановая/debug XYZ-зона перед Far; первая версия не создаёт в ней particle instances.",
+            description: "Resident/prepared XYZ-зона перед Far, включая swept path быстрого пролёта.",
             color: WORLD_WIND_REGION_COLORS.preload,
             shape: "volume",
             visible: () => debug.color_by === "residency",
@@ -873,9 +896,10 @@ export const WORLD_WIND_PARTICLE_LIFECYCLE_INFO: readonly ConfigDescriptionItem[
 
 export const WORLD_WIND_PARTICLE_SPATIAL_INFO: readonly ConfigDescriptionItem[] = [
     group(
-        "legacy slab",
-        "Старый single-slab layout делит произвольный диапазон min/max на Y Cells. Он доступен только в Legacy Slab, не является мировой кубической решёткой и сохранён для сравнения прежнего вида.",
+        "legacy slab migration",
+        "Migration-only группа старого single-slab layout. Она делит произвольный диапазон min/max на Y Cells и сохранена только для сравнения и перевода прежних сохранений.",
     ),
+    field("layout_mode", "Режим миграции", "Переключает старый Legacy Slab и canonical Region Grid. Legacy-поля скрыты и заблокированы, пока выбран Region Grid."),
     field("height_reference", "Отсчёт высоты", "World Field фиксирует min/max относительно мировой плоскости поля Y=0. Anchor Legacy сохраняет прежнее вертикальное следование за Hero/Camera."),
     field("window_chunks", "Окно чанков", "Нечётная ширина XZ-окна в логических WorldField cells."),
     field("vertical_cells", "Ячейки по высоте", "Нечётное число стабильных Y-ячеек внутри диапазона min/max; оно не создаёт production-чанки."),
@@ -914,6 +938,7 @@ export const WORLD_WIND_REGION_INFO: readonly ConfigDescriptionItem[] = [
         "Один record реестра задаёт неподвижную область ветра в global cell coordinates. Coverage определяет, ограничена ли область по XZ или продолжается как мировая атмосферная страта.",
     ),
     field("enabled", "Регион активен", "Включает этот record без изменения настроек двух остальных регионов."),
+    field("profile", "Профиль", "Назначает региону Ground, Mid или Sky profile. Это metadata региона и отдельная классификация от Physical Domain и Residency."),
     field("coverage", "Охват региона", "World Stratum фиксирует только Y-диапазон и использует текущее XZ residency-окно; Bounded дополнительно использует Center/Size XZ."),
     field("center_cell_x", "Центр X, чанки", "Целочисленная X-координата центра ограниченного региона в общей мировой решётке."),
     field("center_cell_z", "Центр Z, чанки", "Целочисленная Z-координата центра ограниченного региона в общей мировой решётке."),
@@ -931,14 +956,17 @@ export const WORLD_WIND_REGION_RESIDENCY_INFO: readonly ConfigDescriptionItem[] 
         "Полные нечётные XYZ-окна вокруг Hero/Camera focus cell. Каждое следующее окно не меньше предыдущего; меняется только пересечение с фиксированными регионами.",
         [
             "Near — ближайшие клетки максимальной важности.",
-            "Mid и Far — последовательно более дальние оболочки.",
-            "Preload — пока плановая/debug оболочка; GPU instances заканчиваются на Far.",
+            "Mid и Far — последовательно более дальние видимые оболочки.",
+            "Preload — resident/prepared оболочка; swept preload покрывает быстрый пролёт до заданного лимита.",
+            "Hysteresis удерживает переход около границы и подавляет ping-pong при остановке или реверсе.",
         ],
     ),
     field("near_window", "Окно Near", "Полная нечётная ширина кубического Near-окна в базовых клетках."),
     field("mid_window", "Окно Mid", "Полная нечётная ширина Mid-окна; начало зоны вычисляется из Near."),
-    field("far_window", "Окно Far", "Полная нечётная ширина Far-окна; начало зоны вычисляется из Mid."),
-    field("preload_window", "Окно Preload", "Полная нечётная ширина плановой/debug оболочки. В первой версии она не создаёт particle instances за пределами Far."),
+    field("far_window", "Окно Far", "Полная нечётная ширина видимого Far-окна; начало зоны вычисляется из Mid."),
+    field("preload_window", "Окно Preload", "Полная нечётная ширина resident/prepared оболочки вокруг Far."),
+    field("hysteresis_cells", "Hysteresis, клетки", "Доля базовой клетки 0…0.49, удерживающая focus на прежней стороне границы до уверенного пересечения."),
+    field("swept_preload_max_cells", "Swept preload, клетки", "Максимальная длина подготовленного пути между предыдущим и новым focus cell. 0 отключает swept extension; teleport остаётся bounded reset."),
 ];
 
 export const WORLD_WIND_REGION_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
@@ -948,16 +976,16 @@ export const WORLD_WIND_REGION_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
         [
             "Color by относится только к линиям planned/residency trace.",
             "Sample color by относится только к точкам/частицам выборки и использует отдельную легенду.",
-            "Profile Domain у trace является назначением Region; Physical Domain у samples читается из реального height sampling.",
+            "Profile у trace является назначением Region; Physical Domain у samples читается из реального terrain/CloudField sampling.",
         ],
     ),
     field("selected_region", "Выбранный регион", "Выбирает регион для усиленной линии и локальной проверки; при Show All Regions остальные области остаются видимыми."),
     field("show_all_regions", "Показывать все регионы", "Оставляет одновременно Ground/Mid/Sky; выключение изолирует выбранный record только для debug."),
     field("show_planned", "Planned bounds", "Показывает фиксированные запланированные границы region records независимо от particle density и frustum."),
     field("show_focus_cell", "Focus cell", "Показывает одну текущую global XYZ-клетку Hero/Camera, вокруг которой строятся Near/Mid/Far/Preload."),
-    field("show_residency_cells", "Residency shell samples", "Показывает XYZ-samples математического пересечения регионов с Near/Mid/Far/Preload. Это eligibility/debug shell; Preload ещё не означает particle allocation."),
+    field("show_residency_cells", "Residency shell samples", "Показывает XYZ-samples фактических Near/Mid/Far/Preload ranges: Far видим, Preload resident/prepared."),
     field("show_origin", "World origin", "Показывает неподвижный origin и базовую мировую cell-метрику."),
-    field("color_by", "Раскраска trace", "Переключает независимые легенды Region, назначенного Profile Domain и Residency. Profile Domain не выдаётся за terrain/CloudField sampling."),
+    field("color_by", "Раскраска trace", "Переключает независимые легенды Region, назначенного Profile и Residency. Profile не выдаётся за Physical Domain terrain/CloudField sampling."),
     field("sample_color_by", "Раскраска samples", "Выбирает отдельную семантику цвета точек: художественный вид, Region owner, реальный Physical Domain, Residency, Strength или Density."),
     field("depth_mode", "Глубина Region Debug", "Scene учитывает непрозрачную геометрию; X-Ray показывает debug сквозь мир; Depth Aware включает специальный debug depth-path без постоянного загрязнения scene depth."),
 ];
@@ -1076,6 +1104,15 @@ export const WORLD_WIND_REGION_RUNTIME_MONITORS: readonly MonitorListItem[] = [
     { key: "focus_cell_x", label: "focus X" },
     { key: "focus_cell_y", label: "focus Y" },
     { key: "focus_cell_z", label: "focus Z" },
+    { key: "residency_focus_cell_x", label: "residency focus X" },
+    { key: "residency_focus_cell_y", label: "residency focus Y" },
+    { key: "residency_focus_cell_z", label: "residency focus Z" },
+    { key: "surface_full_delta_y", label: "Surface full ΔY", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "surface_fade_delta_y", label: "Surface fade ΔY", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "cloud_core_bottom_y", label: "Cloud core bottom Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "cloud_core_top_y", label: "Cloud core top Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "cloud_fade_bottom_y", label: "Cloud fade bottom Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "cloud_fade_top_y", label: "Cloud fade top Y", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "ground_min_y", label: "Ground min Y", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "ground_max_y", label: "Ground max Y", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "mid_min_y", label: "Mid min Y", format: (value: number) => Number(value || 0).toFixed(2) },
@@ -1083,10 +1120,26 @@ export const WORLD_WIND_REGION_RUNTIME_MONITORS: readonly MonitorListItem[] = [
     { key: "sky_min_y", label: "Sky min Y", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "sky_max_y", label: "Sky max Y", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "planned_region_cells", label: "planned cells" },
-    { key: "active_region_cells", label: "Far resident cells" },
+    { key: "resident_region_cells", label: "resident cells" },
+    { key: "preload_region_cells", label: "Preload prepared cells" },
+    { key: "visible_region_cells", label: "visible Far cells" },
+    { key: "sampled_resident_cells", label: "sampled resident cells" },
+    { key: "packed_resident_ranges", label: "packed resident ranges" },
+    { key: "retained_region_cells", label: "retained cells" },
+    { key: "incoming_region_cells", label: "incoming cells" },
+    { key: "outgoing_region_cells", label: "outgoing cells" },
+    { key: "plane_delta_stable", label: "plane delta stable", format: (value: any) => value ? "yes" : "no" },
+    { key: "swept_preload", label: "swept preload", format: (value: any) => value ? "yes" : "no" },
+    { key: "hysteresis_cells", label: "hysteresis cells", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "teleport_reset", label: "teleport reset", format: (value: any) => value ? "yes" : "no" },
+    { key: "frustum_culled_cells", label: "frustum culled" },
+    { key: "altitude_policy_culled_cells", label: "altitude-policy culled" },
+    { key: "residency_culled_cells", label: "residency culled" },
     { key: "stable_particles_per_cell", label: "stable slots / cell" },
     { key: "sparse_pool", label: "sparse cap fallback" },
-    { key: "distribution_stride", label: "cell permutation stride" },
+    { key: "sparse_step_x", label: "sparse step X" },
+    { key: "sparse_step_y", label: "sparse step Y" },
+    { key: "sparse_step_z", label: "sparse step Z" },
 ];
 
 export const WORLD_WIND_SAMPLE_MONITORS: readonly MonitorListItem[] = [
@@ -1194,6 +1247,8 @@ export const WORLD_WIND_CONTROL_LIMITS = {
             mid_window: { min: 1, max: 31, step: 2 },
             far_window: { min: 1, max: 31, step: 2 },
             preload_window: { min: 1, max: 31, step: 2 },
+            hysteresis_cells: { min: 0, max: 0.49, step: 0.01 },
+            swept_preload_max_cells: { min: 0, max: 31, step: 1 },
         },
     },
     debug: {

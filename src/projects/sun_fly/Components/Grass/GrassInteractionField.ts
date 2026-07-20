@@ -21,7 +21,7 @@ import {
     WebGLRenderer,
 } from "three";
 import type { GrassInteractionState } from "../Hero/Hero";
-import type { WorldField } from "../WorldField/WorldField";
+import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import type {
     GrassTrailAtlasUpdateMode,
     GrassTrailConfig,
@@ -709,7 +709,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         delta: number,
         elapsed: number,
         interactionState: GrassInteractionState | null,
-        worldField: WorldField,
+        worldField: GrassWorldFieldPort,
         windowSize: number,
         interactionConfig: GrassTrailConfig,
         grassHeight = 0.35,
@@ -995,7 +995,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewGrid.geometry = geometry;
     }
 
-    private _updateWindowCenter(worldField: WorldField, currentField: Vector2) {
+    private _updateWindowCenter(worldField: GrassWorldFieldPort, currentField: Vector2) {
         const chunkX = worldField.generator.getChunkIndex(currentField.x, this._chunkSize);
         const chunkZ = worldField.generator.getChunkIndex(currentField.y, this._chunkSize);
 
@@ -1131,7 +1131,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         delta: number,
         elapsed: number,
         interactionConfig: GrassTrailConfig,
-        worldField: WorldField,
+        worldField: GrassWorldFieldPort,
     ) {
         const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter + frontLength);
         const minX = Math.min(from.x, to.x) - margin;
@@ -1769,7 +1769,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         });
     }
 
-    private _syncPreview(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
+    private _syncPreview(worldField: GrassWorldFieldPort, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
         this._contactDebugView.update(worldField, interactionState, interactionConfig, this.debugState);
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
@@ -1814,7 +1814,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._syncHeightMeter(worldField, interactionState, interactionConfig);
     }
 
-    private _syncHeightMeter(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig) {
+    private _syncHeightMeter(worldField: GrassWorldFieldPort, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig) {
         const reactHeight = Math.max(0.0, this.debugState.grass_react_h || interactionConfig.react_height);
         const showMeter = this._showHeightMeter && !!interactionState && reactHeight > EPS;
         if (!showMeter || !interactionState) {

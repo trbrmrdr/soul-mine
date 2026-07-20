@@ -1,6 +1,12 @@
 import { Vector3 } from "three";
 
-import type { GrassResolvedWindState, GrassWindContext } from "../Grass/GrassWindContext";
+import {
+    GRASS_NO_SURFACE_WIND_SYNC,
+    type GrassResolvedWindState,
+    type GrassSurfaceWindSyncSource,
+    type GrassSurfaceWindSyncState,
+    type GrassWindContext,
+} from "../Grass/GrassWindContext";
 import type { WorldWind, WorldWindResolvedState } from "./WorldWind";
 
 /**
@@ -17,7 +23,10 @@ export class WorldWindGrassAdapter implements GrassWindContext {
         verticalSpeed: 0,
     };
 
-    constructor(private readonly _source: WorldWind) {}
+    constructor(
+        private readonly _source: WorldWind,
+        private readonly _surfaceWind: GrassSurfaceWindSyncSource = GRASS_NO_SURFACE_WIND_SYNC,
+    ) {}
 
     get available() {
         return true;
@@ -61,8 +70,15 @@ export class WorldWindGrassAdapter implements GrassWindContext {
         out.worldHorizontalSpeed = resolved.worldHorizontalSpeed ?? resolved.horizontalSpeed;
         return out;
     }
+
+    getSurfaceWindSync(out: GrassSurfaceWindSyncState) {
+        return this._surfaceWind.getSurfaceWindSync(out);
+    }
 }
 
-export function createWorldWindGrassContext(source: WorldWind) {
-    return new WorldWindGrassAdapter(source);
+export function createWorldWindGrassContext(
+    source: WorldWind,
+    surfaceWind: GrassSurfaceWindSyncSource = GRASS_NO_SURFACE_WIND_SYNC,
+) {
+    return new WorldWindGrassAdapter(source, surfaceWind);
 }

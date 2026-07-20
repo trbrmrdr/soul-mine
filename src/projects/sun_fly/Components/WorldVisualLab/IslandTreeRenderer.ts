@@ -7,7 +7,10 @@ import {
 } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 
-import type { IslandField, IslandFieldRecordView } from "../IslandField/IslandField";
+import type {
+    IslandSurfaceContext,
+    IslandSurfaceRecordView,
+} from "../IslandField/IslandFieldSurfaceContext";
 import {
     getIslandFieldBoundaryRadiusAtAngle,
     hashIslandFieldCell,
@@ -83,7 +86,7 @@ type IslandTreeRecord = {
 };
 
 export type IslandTreeUpdateInput = {
-    islandField: IslandField | null;
+    islandField: IslandSurfaceContext | null;
     camera: Camera | null;
     config: WorldVisualLabConfig["trees"];
     /** Debounced/applied placement snapshot; live visual scalars stay in config. */
@@ -107,7 +110,7 @@ const tierToBand = (tier: WorldVolumeResidencyTier): IslandTreeBand | null => {
 };
 
 export function resolveIslandTreeCandidateSpecies(
-    record: IslandFieldRecordView,
+    record: IslandSurfaceRecordView,
     slot: number,
     speciesIds: readonly string[],
     densitySeed: number,
@@ -166,7 +169,7 @@ export function allocateIslandTreeBudget(
 }
 
 export function createIslandTreeCandidates(
-    record: IslandFieldRecordView,
+    record: IslandSurfaceRecordView,
     count: number,
     cellSize: number,
     edgeInset: number,
@@ -308,12 +311,12 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
         input.camera?.getWorldPosition(this._cameraWorld);
 
         const requests: Array<{
-            record: IslandFieldRecordView;
+            record: IslandSurfaceRecordView;
             band: IslandTreeBand;
             requested: number;
             layoutKey: string;
         }> = [];
-        const retiringRecords: IslandFieldRecordView[] = [];
+        const retiringRecords: IslandSurfaceRecordView[] = [];
         islandField.forEachRecord(record => {
             if (record.tier === "preload") {
                 this._collectPreloadDemand(record, input.speciesIds, input.config.density_seed);
@@ -401,7 +404,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
 
         const updateRuntimeRecord = (
             runtimeRecord: IslandTreeRecord,
-            record: IslandFieldRecordView,
+            record: IslandSurfaceRecordView,
             syncAssets: boolean,
         ) => {
             runtimeRecord.group.position.set(record.localX, record.localY, record.localZ);
@@ -595,7 +598,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
     }
 
     private _createRecord(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         band: IslandTreeBand,
         allocation: number,
         layoutKey: string,
@@ -732,7 +735,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
     private _updateEntryVisual(
         entry: IslandTreeEntry,
         runtimeRecord: IslandTreeRecord,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         delta: number,
         config: WorldVisualLabConfig["trees"],
     ) {
@@ -856,7 +859,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
     }
 
     private _collectPreloadDemand(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         speciesIds: readonly string[],
         seed: number,
     ) {
@@ -876,7 +879,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
     }
 
     private _makeLayoutKey(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         cellSize: number,
         edgeInset: number,
         densityKey: string,
@@ -901,7 +904,7 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
         ].join("|");
     }
 
-    private _isOccludedFromBelow(record: IslandFieldRecordView, cellSize: number) {
+    private _isOccludedFromBelow(record: IslandSurfaceRecordView, cellSize: number) {
         const worldX = this._rootWorld.x + record.localX;
         const worldY = this._rootWorld.y + record.localY;
         const worldZ = this._rootWorld.z + record.localZ;

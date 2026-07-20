@@ -1,4 +1,5 @@
-export const WORLD_WIND_SCHEMA_VERSION = 8 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 9 as const;
+const WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION = 8;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -10,6 +11,7 @@ export const WORLD_WIND_CONSUMER_IDS = [
 ] as const;
 
 export const WORLD_WIND_REGION_IDS = ["ground", "mid", "sky"] as const;
+export const WORLD_WIND_REGION_PROFILES = ["ground", "mid", "sky"] as const;
 
 export type WorldWindConsumerId = typeof WORLD_WIND_CONSUMER_IDS[number];
 export type WorldWindConsumerMode = "off" | "local" | "world" | "blend";
@@ -24,8 +26,9 @@ export type WorldWindParticleSizeSpace = "screen" | "world";
 export type WorldWindHeightReference = "world_field" | "anchor_legacy";
 export type WorldWindLayoutMode = "legacy_slab" | "world_regions_v1";
 export type WorldWindRegionId = typeof WORLD_WIND_REGION_IDS[number];
+export type WorldWindRegionProfile = typeof WORLD_WIND_REGION_PROFILES[number];
 export type WorldWindRegionCoverage = "bounded" | "world_stratum";
-export type WorldWindRegionDebugColorBy = "region" | "domain" | "residency";
+export type WorldWindRegionDebugColorBy = "region" | "profile" | "residency";
 export type WorldWindRegionSampleColorBy =
     | "appearance"
     | "region"
@@ -41,6 +44,7 @@ export type WorldWindDebugSceneScope = "slice" | "all_regions" | "resident_cells
 
 export type WorldWindRegionConfig = {
     enabled: boolean;
+    profile: WorldWindRegionProfile;
     coverage: WorldWindRegionCoverage;
     center_cell_x: number;
     center_cell_z: number;
@@ -59,6 +63,8 @@ export type WorldWindRegionGridConfig = {
         mid_window: number;
         far_window: number;
         preload_window: number;
+        hysteresis_cells: number;
+        swept_preload_max_cells: number;
     };
     debug: {
         selected_region: WorldWindRegionId;
@@ -188,7 +194,7 @@ export type WorldWindConfig = {
         /** XZ always follows anchor; this selects only the vertical frame of reference. */
         height_reference: WorldWindHeightReference;
         anchor: WorldWindParticleAnchor;
-        /** Lightweight planned WorldField-cell trace; never creates more particles. */
+        /** Lightweight fixed-region/residency trace; never creates more particles. */
         chunk_debug_enabled: boolean;
         chunk_debug_height_offset: number;
         window_chunks: number;
@@ -325,12 +331,24 @@ const regionCoverage = (
     ? value
     : fallback;
 
+const regionProfile = (
+    value: unknown,
+    fallback: WorldWindRegionProfile,
+): WorldWindRegionProfile => value === "ground" || value === "mid" || value === "sky"
+    ? value
+    : fallback;
+
 const regionDebugColorBy = (
     value: unknown,
     fallback: WorldWindRegionDebugColorBy,
-): WorldWindRegionDebugColorBy => value === "region" || value === "domain" || value === "residency"
-    ? value
-    : fallback;
+): WorldWindRegionDebugColorBy => {
+    // В schema 8 назначенные профили Region назывались `domain`. Сохраняем этот
+    // выбор, но не смешиваем его с семплируемыми Surface/Air/Cloud domains.
+    if (value === "domain") return "profile";
+    return value === "region" || value === "profile" || value === "residency"
+        ? value
+        : fallback;
+};
 
 const regionSampleColorBy = (
     value: unknown,
@@ -473,6 +491,7 @@ function createRegionDefaults(
 ): WorldWindRegionConfig {
     return {
         enabled: values.enabled ?? true,
+        profile: values.profile ?? "ground",
         coverage: values.coverage ?? "world_stratum",
         center_cell_x: values.center_cell_x ?? 0,
         center_cell_z: values.center_cell_z ?? 0,
@@ -605,12 +624,16 @@ function createRawDefaults(): WorldWindConfig {
         },
         region_grid: {
             regions: {
-                ground: createRegionDefaults(),
+                ground: createRegionDefaults({
+                    profile: "ground",
+                }),
                 mid: createRegionDefaults({
+                    profile: "mid",
                     base_cell_y: 2,
                     priority: 1,
                 }),
                 sky: createRegionDefaults({
+                    profile: "sky",
                     base_cell_y: 4,
                     height_cells: 3,
                     priority: 2,
@@ -621,6 +644,8 @@ function createRawDefaults(): WorldWindConfig {
                 mid_window: 5,
                 far_window: 7,
                 preload_window: 9,
+                hysteresis_cells: 0.15,
+                swept_preload_max_cells: 8,
             },
             debug: {
                 selected_region: "ground",
@@ -759,6 +784,7 @@ function normalizeRegion(
 
     return {
         enabled: bool(source.enabled, fallback.enabled),
+        profile: regionProfile(source.profile, fallback.profile),
         coverage,
         center_cell_x: clampInt(source.center_cell_x, fallback.center_cell_x, -1000000, 1000000),
         center_cell_z: clampInt(source.center_cell_z, fallback.center_cell_z, -1000000, 1000000),
@@ -807,7 +833,7 @@ export function normalizeWorldWindConfig(
         visualization.mode,
         defaults.visualization.mode,
     );
-    const legacyVectorDisplay = sourceSchema < WORLD_WIND_SCHEMA_VERSION
+    const legacyVectorDisplay = sourceSchema < WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION
         && (storedVisualizationMode === "vectors" || storedVisualizationMode === "both");
     const legacyMapEnabled = bool(debug.map_enabled, defaults.debug.map_density_enabled);
     const legacy = findLegacyConfig(legacySource) ?? findLegacyConfig(input);
@@ -928,6 +954,18 @@ export function normalizeWorldWindConfig(
             31,
         ),
     );
+    const regionHysteresisCells = clamp(
+        regionGridResidency.hysteresis_cells,
+        defaults.region_grid.residency.hysteresis_cells,
+        0,
+        0.49,
+    );
+    const regionSweptPreloadMaxCells = clampInt(
+        regionGridResidency.swept_preload_max_cells,
+        defaults.region_grid.residency.swept_preload_max_cells,
+        0,
+        31,
+    );
     const showResidencyCells = bool(
         regionGridDebug.show_residency_cells ?? regionGridDebug.show_residency,
         defaults.region_grid.debug.show_residency_cells,
@@ -944,7 +982,7 @@ export function normalizeWorldWindConfig(
         || visualization.layout_mode === "world_regions_v1";
     const normalizedLayoutMode = layoutMode(
         visualization.layout_mode,
-        sourceSchema < WORLD_WIND_SCHEMA_VERSION
+        sourceSchema < WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION
             && hasStoredWorldWindConfig
             && !hasValidStoredLayoutMode
             ? "legacy_slab"
@@ -1036,7 +1074,8 @@ export function normalizeWorldWindConfig(
             // Schema v3 owns scene vectors through Debug Views. Migrate the old
             // Vectors-only selector without leaving an invisible particle layer
             // that has no editable mode control in the new GUI.
-            enabled: sourceSchema < WORLD_WIND_SCHEMA_VERSION && storedVisualizationMode === "vectors"
+            enabled: sourceSchema < WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION
+                && storedVisualizationMode === "vectors"
                 ? false
                 : bool(visualization.enabled, defaults.visualization.enabled),
             layout_mode: normalizedLayoutMode,
@@ -1107,7 +1146,8 @@ export function normalizeWorldWindConfig(
             ),
             height_reference: heightReference(
                 visualization.height_reference,
-                sourceSchema < WORLD_WIND_SCHEMA_VERSION && hasStoredVisualization
+                sourceSchema < WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION
+                    && hasStoredVisualization
                     ? "anchor_legacy"
                     : defaults.visualization.height_reference,
             ),
@@ -1156,7 +1196,8 @@ export function normalizeWorldWindConfig(
             ),
             layer_color_mix: clamp(
                 visualization.layer_color_mix,
-                sourceSchema < WORLD_WIND_SCHEMA_VERSION && hasStoredVisualization
+                sourceSchema < WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION
+                    && hasStoredVisualization
                     ? 0
                     : defaults.visualization.layer_color_mix,
                 0,
@@ -1203,6 +1244,8 @@ export function normalizeWorldWindConfig(
                 mid_window: regionMidWindow,
                 far_window: regionFarWindow,
                 preload_window: regionPreloadWindow,
+                hysteresis_cells: regionHysteresisCells,
+                swept_preload_max_cells: regionSweptPreloadMaxCells,
             },
             debug: {
                 selected_region: regionId(

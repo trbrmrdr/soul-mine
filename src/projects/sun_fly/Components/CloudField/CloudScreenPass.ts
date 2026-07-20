@@ -19,7 +19,7 @@ import {
 } from "three";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 
-import { WorldField } from "../WorldField/WorldField";
+import type { CloudFieldWorldContext } from "./CloudFieldWorldContext";
 import type { IslandField } from "../IslandField/IslandField";
 import type { IslandFieldSurfaceBounds } from "../IslandField/IslandFieldGenerator";
 import {
@@ -2117,7 +2117,7 @@ export class CloudScreenPass extends Pass {
         upper: this._upperCameraDemandBounds,
         island: this._islandCameraDemandBounds,
     };
-    private _worldField: WorldField | null = null;
+    private _worldField: CloudFieldWorldContext | null = null;
     private _skipCloudMarch = false;
     private _baseWidth = 1;
     private _baseHeight = 1;
@@ -2519,7 +2519,7 @@ export class CloudScreenPass extends Pass {
     // Художественные uniforms + привязка к field-space; вызывается CloudField-ом каждый кадр.
     syncFromField(
         config: CloudFieldConfig,
-        worldField: WorldField,
+        worldField: CloudFieldWorldContext,
         time: number,
         fogColor: string,
         fieldShift: Vector3,
@@ -2943,7 +2943,7 @@ export class CloudScreenPass extends Pass {
 
     private _syncCameraVolumeDemand(
         config: CloudFieldConfig,
-        worldField: WorldField,
+        worldField: CloudFieldWorldContext,
         time: number,
         cameraPos: Vector3,
         verticalBounds: CloudFieldVerticalBounds,

@@ -144,6 +144,7 @@ const INLINE_DRAWER_TOGGLE_CLASS = "tp-inline-drawer-toggle";
 const INLINE_DRAWER_TOGGLE_ACTIVE_CLASS = "tp-inline-drawer-toggle-active";
 const INLINE_DRAWER_PANEL_CLASS = "tp-inline-drawer-panel";
 const INLINE_SERVICE_FOLDER_CLASS = "tp-inline-service-folder";
+const FOLDER_HEADER_TOOL_CLASS = "tp-folder-header-tool";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
 const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
@@ -170,6 +171,7 @@ const ENABLE_INLINE_PARENT_CLASS = "tp-enable-parent-inline";
 const ENABLE_INLINE_TOGGLE_CLASS = "tp-enable-inline-toggle";
 const ENABLE_INLINE_TOGGLE_ACTIVE_CLASS = "tp-enable-inline-toggle-active";
 const ENABLE_INLINE_TOGGLE_MIXED_CLASS = "tp-enable-inline-toggle-mixed";
+const ENABLE_INLINE_TOGGLE_AGGREGATE_CLASS = "tp-enable-inline-toggle-aggregate";
 const ENABLE_FOLDER_ACTIVE_CLASS = "tp-enable-folder-active";
 const ENABLE_FOLDER_MIXED_CLASS = "tp-enable-folder-mixed";
 const ENABLE_SOURCE_BINDING_CLASS = "tp-enable-source-binding";
@@ -404,6 +406,10 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease,
         box-shadow 0.15s ease;
+}
+.tp-enable-inline-toggle-aggregate {
+    border-style: dashed;
+    background: transparent;
 }
 .tp-inline-drawer-toggle {
     position: absolute;
@@ -692,7 +698,8 @@ function ensureDescModuleStyle() {
 .tp-desc-inline-folder > .tp-fldv_b,
 .tp-desc-inline-folder > .tp-fldv_i,
 .tp-inline-service-folder > .tp-fldv_b,
-.tp-inline-service-folder > .tp-fldv_i {
+.tp-inline-service-folder > .tp-fldv_i,
+.tp-inline-service-folder > .tp-folder-header-tool {
     display: none !important;
 }
 .tp-desc-inline-folder > .tp-fldv_c,
@@ -714,11 +721,21 @@ function ensureDescModuleStyle() {
     padding-top: 1px;
     padding-bottom: 1px;
 }
+.tp-folder-navigation-compact .tp-lblv_v {
+    display: flex;
+    min-width: 0;
+    justify-content: flex-start;
+}
 .tp-folder-navigation-compact .tp-btnv_b {
+    width: auto;
+    max-width: 100%;
     min-height: 18px;
     height: 18px;
     padding: 0 6px;
+    overflow: hidden;
     font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     opacity: 0.82;
 }
 .tp-linked-folder {
@@ -839,6 +856,14 @@ function getFolderRootElement(folder: FolderApi) {
 
 function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
     if (!rootEl) return;
+    const titleEl = rootEl.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
+    if (rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)) {
+        if (titleEl) {
+            titleEl.style.paddingLeft = "";
+            titleEl.style.paddingRight = "";
+        }
+        return;
+    }
     const directButton = (className: string) => findDirectChildByClass<HTMLElement>(rootEl, className);
     const enableControl = directButton(ENABLE_INLINE_TOGGLE_CLASS);
     const drawerControl = directButton(INLINE_DRAWER_TOGGLE_CLASS);
@@ -861,7 +886,6 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
         right += width + 4;
     });
 
-    const titleEl = rootEl.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
     if (titleEl) {
         let left = 3;
         leftControls.forEach((control) => {
@@ -895,6 +919,7 @@ function placeInlineServiceFolder({
 
     serviceRootEl.classList.add(INLINE_SERVICE_FOLDER_CLASS);
     serviceRootEl.dataset.tpInlineServiceOrder = String(order);
+    layoutFolderHeaderTools(serviceRootEl);
 
     const serviceElements = Array.from(contentEl.children)
         .filter((child): child is HTMLElement => {
@@ -1328,12 +1353,15 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const visibleItems = collectActiveDebugLegendItems(bindings);
     const panelItems = collectActiveDebugLegendItems(bindings, true);
     const hasDebug = bindings.length > 0;
-    const hasVisibleLegend = hasDebug && visibleItems.length > 0;
-    const canOpenLegend = panelItems.length > 0;
+    const exposesHeaderTools = !node.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS);
+    const hasVisibleLegend = exposesHeaderTools && hasDebug && visibleItems.length > 0;
+    const canOpenLegend = exposesHeaderTools && panelItems.length > 0;
 
-    node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, hasDebug);
-    node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, ownEnabled);
-    toggleEl.style.display = hasDebug ? "" : "none";
+    node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, exposesHeaderTools && hasDebug);
+    node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, exposesHeaderTools && ownEnabled);
+    toggleEl.style.display = exposesHeaderTools && hasDebug ? "" : "none";
+    toggleEl.tabIndex = exposesHeaderTools && hasDebug ? 0 : -1;
+    toggleEl.setAttribute("aria-hidden", exposesHeaderTools && hasDebug ? "false" : "true");
     toggleEl.textContent = folderOwn?.title ?? "D";
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
@@ -1531,12 +1559,12 @@ function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
-    toggleEl.className = DEBUG_INLINE_TOGGLE_CLASS;
+    toggleEl.className = `${DEBUG_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     toggleEl.textContent = "D";
 
     const headerLegendEl = document.createElement("button");
     headerLegendEl.type = "button";
-    headerLegendEl.className = DEBUG_HEADER_LEGEND_CLASS;
+    headerLegendEl.className = `${DEBUG_HEADER_LEGEND_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     headerLegendEl.title = "Debug color legend";
     headerLegendEl.setAttribute("aria-label", "Debug color legend");
     headerLegendEl.setAttribute("aria-pressed", "false");
@@ -1587,7 +1615,9 @@ function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
 function activateDebugHierarchy(node: DebugHierarchyNode) {
     let current: DebugHierarchyNode | null = node;
     while (current) {
-        ensureDebugHierarchyControls(current);
+        if (!current.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)) {
+            ensureDebugHierarchyControls(current);
+        }
         current = current.parent;
     }
     syncDebugHierarchySubtree(node);
@@ -1722,7 +1752,7 @@ function addTweakpaneFolderHeaderAction({
     existing?.remove();
 
     const actionEl = document.createElement("span");
-    actionEl.classList.add(FOLDER_HEADER_ACTION_CLASS);
+    actionEl.classList.add(FOLDER_HEADER_ACTION_CLASS, FOLDER_HEADER_TOOL_CLASS);
     if (capability) actionEl.classList.add(FOLDER_CAPABILITY_ACTION_CLASS);
     actionEl.dataset.tpFolderActionId = actionId;
     actionEl.textContent = label;
@@ -1864,7 +1894,7 @@ export function addTweakpaneInlineFolderDrawer({
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
-    toggleEl.className = INLINE_DRAWER_TOGGLE_CLASS;
+    toggleEl.className = `${INLINE_DRAWER_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     toggleEl.textContent = label;
     toggleEl.setAttribute("aria-controls", panelRootEl.id);
 
@@ -1935,6 +1965,7 @@ export function addTweakpaneInlineFolderDrawer({
                 panelRootEl.classList.remove(INLINE_DRAWER_PANEL_CLASS);
                 panelRootEl.classList.remove(INLINE_SERVICE_FOLDER_CLASS);
                 delete panelRootEl.dataset.tpInlineServiceOrder;
+                layoutFolderHeaderTools(panelRootEl);
             }
             if (INLINE_DRAWER_CONTROLS.get(folder as any) === control) {
                 INLINE_DRAWER_CONTROLS.delete(folder as any);
@@ -2473,7 +2504,7 @@ function attachInlineDescriptionToggle({
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
-    toggleEl.className = DESC_INLINE_TOGGLE_CLASS;
+    toggleEl.className = `${DESC_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     toggleEl.textContent = title;
     toggleEl.title = "Description";
     toggleEl.setAttribute("aria-label", "Description");
@@ -2550,7 +2581,7 @@ export function addConfigResetButton({
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
-    toggleEl.className = RESET_INLINE_TOGGLE_CLASS;
+    toggleEl.className = `${RESET_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     toggleEl.textContent = title;
     toggleEl.title = tooltip;
     toggleEl.setAttribute("aria-label", tooltip);
@@ -2834,15 +2865,32 @@ function syncEnableHierarchyNode(node: EnableHierarchyNode) {
     const enabledCount = ownCount?.enabled
         ?? bindings.reduce((count, binding) => count + (readEnableBindingState(binding) !== "off" ? 1 : 0), 0);
     const totalCount = ownCount?.total ?? bindings.length;
-    const hasEnable = bindings.length > 0;
+    const hasOwnMaster = node.own.length > 0;
+    const hasEffectiveState = bindings.length > 0;
+    const isAggregate = !hasOwnMaster && bindings.length >= 2;
+    const exposesHeaderTools = !node.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS);
+    const hasVisibleToggle = exposesHeaderTools && (hasOwnMaster || isAggregate);
     const ownTooltip = node.own[0]?.tooltip;
 
-    node.rootEl.classList.toggle(ENABLE_INLINE_PARENT_CLASS, hasEnable);
-    node.rootEl.classList.toggle(ENABLE_FOLDER_ACTIVE_CLASS, state === "on");
-    node.rootEl.classList.toggle(ENABLE_FOLDER_MIXED_CLASS, state === "mixed");
-    toggleEl.style.display = hasEnable ? "" : "none";
+    // A single descendant master already has its canonical control. Its parent
+    // keeps passive state highlighting, but does not expose a duplicate action.
+    node.rootEl.classList.toggle(ENABLE_INLINE_PARENT_CLASS, hasVisibleToggle);
+    node.rootEl.classList.toggle(ENABLE_FOLDER_ACTIVE_CLASS, hasEffectiveState && state === "on");
+    node.rootEl.classList.toggle(ENABLE_FOLDER_MIXED_CLASS, hasEffectiveState && state === "mixed");
+    toggleEl.style.display = hasVisibleToggle ? "" : "none";
+    toggleEl.tabIndex = hasVisibleToggle ? 0 : -1;
+    toggleEl.setAttribute("aria-hidden", hasVisibleToggle ? "false" : "true");
     toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
     toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
+    toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_AGGREGATE_CLASS, isAggregate);
+    toggleEl.dataset.tpEnableRole = hasOwnMaster
+        ? "owner"
+        : isAggregate
+            ? "aggregate"
+            : hasEffectiveState
+                ? "passive"
+                : "none";
+    toggleEl.dataset.tpEnableEffectiveCount = String(bindings.length);
     toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
     const stateLabel = state === "mixed" ? "частично включено" : state === "on" ? "включено" : "выключено";
     toggleEl.title = `${ownTooltip ?? "Вложенные системы"} (${enabledCount}/${totalCount}, ${stateLabel})`;
@@ -2931,7 +2979,7 @@ function ensureEnableHierarchyControl(node: EnableHierarchyNode) {
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
-    toggleEl.className = ENABLE_INLINE_TOGGLE_CLASS;
+    toggleEl.className = `${ENABLE_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
     toggleEl.textContent = "⏻";
     const stopHeaderToggle = (event: Event) => {
         event.preventDefault();
@@ -2957,7 +3005,9 @@ function ensureEnableHierarchyControl(node: EnableHierarchyNode) {
 function activateEnableHierarchy(node: EnableHierarchyNode) {
     let current: EnableHierarchyNode | null = node;
     while (current) {
-        ensureEnableHierarchyControl(current);
+        if (!current.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)) {
+            ensureEnableHierarchyControl(current);
+        }
         current = current.parent;
     }
     syncEnableHierarchySubtree(node);
@@ -3046,7 +3096,7 @@ export function addConfigEnableBinding({
 
 type TweakpaneContractAuditEntry = {
     folder: string;
-    issue: "enable" | "enable-duplicate" | "reset" | "field-help";
+    issue: "enable" | "enable-duplicate" | "enable-single-aggregate" | "reset" | "field-help" | "service-header-tool";
     detail: string;
 };
 
@@ -3122,12 +3172,40 @@ export function auditTweakpanePaneContracts(pane: Pane) {
         const labels = directInputs.map(readTweakpaneLabel).filter(Boolean);
         const hasEditableInputs = directInputs.some((inputEl) => !inputEl.querySelector(".tp-mllv"));
         const enableLabels = labels.filter((label) => /(^|\s|\()enabled?(\)|\s|$)/i.test(label));
+        const headerEnable = findDirectChildByClass<HTMLButtonElement>(folderEl, ENABLE_INLINE_TOGGLE_CLASS);
+        const enableRole = headerEnable?.dataset.tpEnableRole;
+        const effectiveMasterCount = Number(headerEnable?.dataset.tpEnableEffectiveCount ?? "0");
+        const headerEnableVisible = headerEnable != null && headerEnable.style.display !== "none";
+        const visibleServiceHeaderTools = folderEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)
+            ? Array.from(folderEl.children).filter((child) => (
+                child instanceof HTMLElement
+                && child.classList.contains(FOLDER_HEADER_TOOL_CLASS)
+                && window.getComputedStyle(child).display !== "none"
+            ))
+            : [];
 
         if (enableLabels.length > 0) {
             entries.push({
                 folder: title,
                 issue: folderEl.classList.contains(ENABLE_INLINE_PARENT_CLASS) ? "enable-duplicate" : "enable",
                 detail: enableLabels.join(", "),
+            });
+        }
+        if (
+            headerEnableVisible
+            && (enableRole === "passive" || (enableRole === "aggregate" && effectiveMasterCount < 2))
+        ) {
+            entries.push({
+                folder: title,
+                issue: "enable-single-aggregate",
+                detail: `${effectiveMasterCount} effective master`,
+            });
+        }
+        if (visibleServiceHeaderTools.length > 0) {
+            entries.push({
+                folder: title,
+                issue: "service-header-tool",
+                detail: `${visibleServiceHeaderTools.length} visible header tool(s)`,
             });
         }
         if (hasEditableInputs && !folderEl.classList.contains(RESET_INLINE_PARENT_CLASS)) {

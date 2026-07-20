@@ -165,7 +165,18 @@ export class WorldMapLabApp extends BaseApp {
         // that exact object instead of maintaining a mirror copy.
         this._config.map = this._map.config;
         this.mainGroup.add(this._map);
-        this._worldVisualLab.setTreeSchematicHostAvailability(true);
+        this._morphMesh.setSurfaceObjectSchematicHostAvailability(
+            false,
+            "World Map generic schematic-point consumer is not connected",
+        );
+        this._grass.setGrassSchematicHostAvailability(
+            false,
+            "World Map generic schematic-point consumer is not connected",
+        );
+        this._worldVisualLab.setTreeSchematicHostAvailability(
+            false,
+            "World Map generic schematic-point consumer is not connected",
+        );
 
         this._applyConfig(false);
         options.Set(CONFIG_KEY, this._config);
@@ -182,6 +193,11 @@ export class WorldMapLabApp extends BaseApp {
         this._debugProviderDisposers.splice(0).forEach(dispose => dispose());
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = null;
+        this._morphMesh.setSurfaceObjectSchematicHostAvailability(false, "World Map host disposed");
+        this._grass.setGrassSchematicHostAvailability(
+            false,
+            "World Map host disposed",
+        );
         this._worldVisualLab.setTreeSchematicHostAvailability(false, "World Map host disposed");
         this._registry.clear();
         this._debugHost.dispose();

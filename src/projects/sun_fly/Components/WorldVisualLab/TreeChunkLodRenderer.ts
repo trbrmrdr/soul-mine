@@ -27,6 +27,7 @@ import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { TreeDensityField } from "./TreeDensityField";
 import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type { TreeAssetModel, TreeAssetTier } from "./TreeAssetRegistry";
+import type { TreeSchematicPointVisitor } from "./TreeChunkRepresentation";
 import {
     computeSurfaceRepresentationWeight,
     resolveSurfaceVerticalLod,
@@ -387,6 +388,26 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     /** Read-only обход retained records; consumers не мутируют record. */
     forEachRetainedRecord(visitor: (record: TreeGroundRecordSource) => void) {
         this._records.forEach(record => visitor(record));
+    }
+
+    /** Asset-free точки из уже принятых production records; GLTF не обходятся. */
+    forEachSchematicPoint(
+        visitor: TreeSchematicPointVisitor,
+        config: WorldVisualLabConfig["trees"],
+    ) {
+        this._records.forEach(record => {
+            const presence = record.retained
+                ? 1
+                : applyFadeCurve(record.fade, config.fade_curve);
+            record.entries.forEach(entry => visitor(
+                entry.fieldX,
+                entry.localHeight + entry.rootOffset,
+                entry.fieldZ,
+                record.band,
+                presence,
+                this._density.sample(entry.fieldX, entry.fieldZ, record.size, config),
+            ));
+        });
     }
 
     clearRecords(releasePool = false) {

@@ -64,6 +64,7 @@ import {
     WORLD_WIND_REGION_GRID_INFO,
     WORLD_WIND_REGION_INFO,
     WORLD_WIND_REGION_OPTIONS,
+    WORLD_WIND_REGION_PROFILE_OPTIONS,
     WORLD_WIND_REGION_RUNTIME_MONITORS,
     WORLD_WIND_REGION_RESIDENCY_INFO,
     WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS,
@@ -138,6 +139,8 @@ export const WORLD_WIND_GUI_TARGETS = {
     regionResidencyMid: "sunfly.wind.region_grid.residency.mid_window",
     regionResidencyFar: "sunfly.wind.region_grid.residency.far_window",
     regionResidencyPreload: "sunfly.wind.region_grid.residency.preload_window",
+    regionResidencyHysteresis: "sunfly.wind.region_grid.residency.hysteresis_cells",
+    regionResidencySweptPreload: "sunfly.wind.region_grid.residency.swept_preload_max_cells",
     regionDebug: "sunfly.wind.region_grid.debug",
     regionDebugEnabled: "sunfly.wind.visualization.chunk_debug_enabled",
     regionDebugSelected: "sunfly.wind.region_grid.debug.selected_region",
@@ -153,6 +156,7 @@ export const WORLD_WIND_GUI_TARGETS = {
     regionDebugDepthMode: "sunfly.wind.region_grid.debug.depth_mode",
     regionGround: "sunfly.wind.region_grid.regions.ground",
     regionGroundEnabled: "sunfly.wind.region_grid.regions.ground.enabled",
+    regionGroundProfile: "sunfly.wind.region_grid.regions.ground.profile",
     regionGroundCoverage: "sunfly.wind.region_grid.regions.ground.coverage",
     regionGroundCenterX: "sunfly.wind.region_grid.regions.ground.center_cell_x",
     regionGroundCenterZ: "sunfly.wind.region_grid.regions.ground.center_cell_z",
@@ -164,6 +168,7 @@ export const WORLD_WIND_GUI_TARGETS = {
     regionGroundPriority: "sunfly.wind.region_grid.regions.ground.priority",
     regionMid: "sunfly.wind.region_grid.regions.mid",
     regionMidEnabled: "sunfly.wind.region_grid.regions.mid.enabled",
+    regionMidProfile: "sunfly.wind.region_grid.regions.mid.profile",
     regionMidCoverage: "sunfly.wind.region_grid.regions.mid.coverage",
     regionMidCenterX: "sunfly.wind.region_grid.regions.mid.center_cell_x",
     regionMidCenterZ: "sunfly.wind.region_grid.regions.mid.center_cell_z",
@@ -175,6 +180,7 @@ export const WORLD_WIND_GUI_TARGETS = {
     regionMidPriority: "sunfly.wind.region_grid.regions.mid.priority",
     regionSky: "sunfly.wind.region_grid.regions.sky",
     regionSkyEnabled: "sunfly.wind.region_grid.regions.sky.enabled",
+    regionSkyProfile: "sunfly.wind.region_grid.regions.sky.profile",
     regionSkyCoverage: "sunfly.wind.region_grid.regions.sky.coverage",
     regionSkyCenterX: "sunfly.wind.region_grid.regions.sky.center_cell_x",
     regionSkyCenterZ: "sunfly.wind.region_grid.regions.sky.center_cell_z",
@@ -299,6 +305,7 @@ const CONSUMER_TARGETS: Record<WorldWindConsumerId, WorldWindQuickTargetId> = {
 type WorldWindRegionTargetSet = {
     folder: WorldWindQuickTargetId;
     enabled: WorldWindQuickTargetId;
+    profile: WorldWindQuickTargetId;
     coverage: WorldWindQuickTargetId;
     centerX: WorldWindQuickTargetId;
     centerZ: WorldWindQuickTargetId;
@@ -314,6 +321,7 @@ const REGION_TARGETS: Record<WorldWindRegionId, WorldWindRegionTargetSet> = {
     ground: {
         folder: WORLD_WIND_GUI_TARGETS.regionGround,
         enabled: WORLD_WIND_GUI_TARGETS.regionGroundEnabled,
+        profile: WORLD_WIND_GUI_TARGETS.regionGroundProfile,
         coverage: WORLD_WIND_GUI_TARGETS.regionGroundCoverage,
         centerX: WORLD_WIND_GUI_TARGETS.regionGroundCenterX,
         centerZ: WORLD_WIND_GUI_TARGETS.regionGroundCenterZ,
@@ -327,6 +335,7 @@ const REGION_TARGETS: Record<WorldWindRegionId, WorldWindRegionTargetSet> = {
     mid: {
         folder: WORLD_WIND_GUI_TARGETS.regionMid,
         enabled: WORLD_WIND_GUI_TARGETS.regionMidEnabled,
+        profile: WORLD_WIND_GUI_TARGETS.regionMidProfile,
         coverage: WORLD_WIND_GUI_TARGETS.regionMidCoverage,
         centerX: WORLD_WIND_GUI_TARGETS.regionMidCenterX,
         centerZ: WORLD_WIND_GUI_TARGETS.regionMidCenterZ,
@@ -340,6 +349,7 @@ const REGION_TARGETS: Record<WorldWindRegionId, WorldWindRegionTargetSet> = {
     sky: {
         folder: WORLD_WIND_GUI_TARGETS.regionSky,
         enabled: WORLD_WIND_GUI_TARGETS.regionSkyEnabled,
+        profile: WORLD_WIND_GUI_TARGETS.regionSkyProfile,
         coverage: WORLD_WIND_GUI_TARGETS.regionSkyCoverage,
         centerX: WORLD_WIND_GUI_TARGETS.regionSkyCenterX,
         centerZ: WORLD_WIND_GUI_TARGETS.regionSkyCenterZ,
@@ -913,13 +923,6 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         tooltip: "Reset Wind Particles",
         onReset: () => notifyReset({ scope: "visualization" }),
     });
-    const visualizationLayoutModeBinding = addBinding(
-        visualizationFolder,
-        config.visualization,
-        "layout_mode",
-        { options: WORLD_WIND_LAYOUT_MODE_OPTIONS },
-        "visualization.layout_mode",
-    );
     const visualizationAnchorBinding = addBinding(
         visualizationFolder,
         config.visualization,
@@ -1057,6 +1060,13 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const spatialFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleSpatial, expanded: false });
     decorateTweakpaneFolder(spatialFolder, WORLD_WIND_BRANCH_COLORS.particles);
     addConfigDescriptionList({ folder: spatialFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_SPATIAL_INFO] });
+    const visualizationLayoutModeBinding = addBinding(
+        spatialFolder,
+        config.visualization,
+        "layout_mode",
+        { options: WORLD_WIND_LAYOUT_MODE_OPTIONS },
+        "visualization.layout_mode",
+    );
     addConfigResetButton({
         folder: spatialFolder,
         target: config.visualization,
@@ -1080,6 +1090,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const visualizationMinHeightBinding = addBinding(spatialFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
     const visualizationMaxHeightBinding = addBinding(spatialFolder, config.visualization, "max_height", WORLD_WIND_CONTROL_LIMITS.visualization.max_height, "visualization.max_height");
     const visualizationEdgeFadeBinding = addBinding(spatialFolder, config.visualization, "edge_fade", WORLD_WIND_CONTROL_LIMITS.visualization.edge_fade, "visualization.edge_fade");
+    const legacySpatialBindings = [
+        visualizationHeightReferenceBinding,
+        visualizationWindowBinding,
+        visualizationVerticalCellsBinding,
+        visualizationMinHeightBinding,
+        visualizationMaxHeightBinding,
+        visualizationEdgeFadeBinding,
+    ];
 
     const appearanceBudgetFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleAppearanceBudget, expanded: false });
     decorateTweakpaneFolder(appearanceBudgetFolder, WORLD_WIND_BRANCH_COLORS.particles);
@@ -1159,6 +1177,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const regionBoundedBindings = {} as Record<WorldWindRegionId, BindingHandle[]>;
     const regionBindingTargets = {} as Record<WorldWindRegionId, {
         enabled: BindingHandle;
+        profile: BindingHandle;
         coverage: BindingHandle;
         centerX: BindingHandle;
         centerZ: BindingHandle;
@@ -1205,6 +1224,13 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             tooltip: `Reset ${REGION_TITLES[id]}`,
             onReset: () => notifyReset({ scope: "region", region: id }),
         });
+        const profile = addBinding(
+            regionFolder,
+            region as unknown as Record<string, any>,
+            "profile",
+            { options: WORLD_WIND_REGION_PROFILE_OPTIONS },
+            `region_grid.regions.${id}.profile`,
+        );
         const coverage = addBinding(
             regionFolder,
             region as unknown as Record<string, any>,
@@ -1281,6 +1307,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         regionBoundedBindings[id] = [centerX, centerZ, sizeX, sizeZ];
         regionBindingTargets[id] = {
             enabled,
+            profile,
             coverage,
             centerX,
             centerZ,
@@ -1337,6 +1364,25 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         "preload_window",
         WORLD_WIND_CONTROL_LIMITS.region_grid.residency.preload_window,
         "region_grid.residency.preload_window",
+    );
+    addLabeledSectionBlade({
+        folder: regionResidencyFolder,
+        title: "Boundary Transitions",
+        accent: WORLD_WIND_REGION_COLORS.preload,
+    });
+    const regionHysteresisBinding = addBinding(
+        regionResidencyFolder,
+        config.region_grid.residency,
+        "hysteresis_cells",
+        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.hysteresis_cells,
+        "region_grid.residency.hysteresis_cells",
+    );
+    const regionSweptPreloadBinding = addBinding(
+        regionResidencyFolder,
+        config.region_grid.residency,
+        "swept_preload_max_cells",
+        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.swept_preload_max_cells,
+        "region_grid.residency.swept_preload_max_cells",
     );
 
     const regionDebugFolder = regionGridFolder.addFolder({
@@ -1603,7 +1649,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     syncState = () => {
         const regionLayout = config.visualization.layout_mode === "world_regions_v1";
-        spatialFolder.hidden = regionLayout;
+        spatialFolder.hidden = false;
+        legacySpatialBindings.forEach((binding) => {
+            binding.hidden = regionLayout;
+            binding.disabled = regionLayout;
+            binding.element.title = regionLayout
+                ? "Migration-only Legacy Slab field. Select Legacy Slab explicitly to inspect or migrate it."
+                : "Legacy Slab migration field; it is not part of Region Grid.";
+        });
         regionGridFolder.hidden = !regionLayout;
         WORLD_WIND_REGION_IDS.forEach((id) => {
             const bounded = config.region_grid.regions[id].coverage === "bounded";
@@ -1706,7 +1759,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(
         WORLD_WIND_GUI_TARGETS.visualizationLayoutMode,
         visualizationLayoutModeBinding,
-        [...folderAncestors, visualizationFolder],
+        [...folderAncestors, visualizationFolder, spatialFolder],
     );
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMode, visualizationModeBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationPresentation, visualizationPresentationBinding, [...folderAncestors, visualizationFolder]);
@@ -1784,6 +1837,16 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         [...folderAncestors, regionGridFolder, regionResidencyFolder],
     );
     registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionResidencyHysteresis,
+        regionHysteresisBinding,
+        [...folderAncestors, regionGridFolder, regionResidencyFolder],
+    );
+    registerTarget(
+        WORLD_WIND_GUI_TARGETS.regionResidencySweptPreload,
+        regionSweptPreloadBinding,
+        [...folderAncestors, regionGridFolder, regionResidencyFolder],
+    );
+    registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebug,
         regionDebugFolder,
         [...folderAncestors, regionGridFolder, regionDebugFolder],
@@ -1850,6 +1913,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         const ancestors = [...folderAncestors, regionGridFolder, regionFolder];
         registerTarget(targets.folder, regionFolder, ancestors);
         registerTarget(targets.enabled, bindings.enabled, ancestors);
+        registerTarget(targets.profile, bindings.profile, ancestors);
         registerTarget(targets.coverage, bindings.coverage, ancestors);
         registerTarget(targets.centerX, bindings.centerX, ancestors);
         registerTarget(targets.centerZ, bindings.centerZ, ancestors);

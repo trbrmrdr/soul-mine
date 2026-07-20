@@ -18,10 +18,13 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, 
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
-import type { WorldField } from "../WorldField/WorldField";
 import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
 import { IslandGrassRenderer } from "./IslandGrassRenderer";
-import type { IslandField } from "../IslandField/IslandField";
+import {
+	resolveIslandSurfaceContext,
+	type IslandSurfaceContext,
+	type IslandSurfaceInput,
+} from "../IslandField/IslandFieldSurfaceContext";
 import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField, type GrassInteractionDebugSnapshot } from "./GrassInteractionField";
 import type { DebugGizmoOwnerProvider } from "../../../../base/debug/DebugGizmoHost";
@@ -97,22 +100,24 @@ import {
 	GRASS_WIND_RESPONSE_INFO,
 } from "./GrassGuiMeta";
 import {
-	registerSunFlyQuickControlTarget,
-	SUNFLY_QUICK_CONTROL_TARGETS,
-	type SunFlyQuickControlTargetId,
-} from "../QuickControls/SunFlyQuickControlNavigation";
+	GRASS_GUI_TARGETS,
+	type GrassGuiFolderHandle,
+	type GrassGuiTargetId,
+	type GrassGuiTargetRegistrar,
+} from "./GrassGuiNavigation";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
 	GRASS_STATIC_WORLD_CONTEXT,
 	resolveGrassWorldContext,
-	type GrassSurfaceWindSyncState,
+	type GrassWorldFieldPort,
 	type GrassWorldContext,
 	type GrassWorldInput,
 } from "./GrassWorldContext";
 import {
 	resolveGrassWindContext,
 	type GrassResolvedWindState,
+	type GrassSurfaceWindSyncState,
 	type GrassWindContext,
 	type GrassWindInput,
 } from "./GrassWindContext";
@@ -274,6 +279,8 @@ export default class Grass extends Group {
 	private _interactionActorGuiFolder: FolderApi | null = null;
 	private _interactionActorGuiAncestors: FolderApi[] = [];
 	private _guiAncestors: FolderApi[] = [];
+	private _guiTargetRegistrar: GrassGuiTargetRegistrar | null = null;
+	private _islandSurfaceGuiHandle: GrassGuiFolderHandle | null = null;
 
 	saveConfig() {
 		this._normalizeConfig();
@@ -467,6 +474,21 @@ export default class Grass extends Group {
 	readonly chunkRepresentationProvider = new GrassChunkRepresentationAdapter({
 		isEnabled: () => this.config.tree.enabled !== false,
 		isWorldAttached: () => this._lastWorldAttached === true,
+		isSchematicSourceAvailable: () => (
+			this._lastWorldAttached === true && this._cameraTileRenderer != null
+		),
+		getSchematicSourceUnavailableReason: () => this._lastWorldAttached === true
+			? "GrassDensityField is unavailable until Camera Tiles have published a frame"
+			: GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "Grass world port is not attached",
+		sampleSchematicDensity: (fieldX, fieldZ, chunkWorld) => (
+			this._cameraTileRenderer?.sampleDensityMapAtField(
+				fieldX,
+				fieldZ,
+				chunkWorld,
+				this.config.tree.camera_tiles.density_map,
+				this._densityMapPeriod,
+			) ?? 0
+		),
 		isExperimentalLayout: () => this.config.tree.camera_tiles.experimental_enabled === true,
 		isTileRendererActive: () => this._cameraTileRenderer != null,
 		getAcceptedInstanceCount: () => this._cameraTileMonitor.instances,
@@ -495,7 +517,7 @@ export default class Grass extends Group {
 	private readonly _islandWorldLayerAdapter = new GrassIslandWorldLayerAdapter();
 	private readonly _debugGizmoAdapter: GrassDebugGizmoAdapter;
 	private _pulsePropagationField: GrassPulsePropagationField;
-	private _pulseSpreadMaskWorldField: WorldField | null = null;
+	private _pulseSpreadMaskWorldField: GrassWorldFieldPort | null = null;
 	private _pulseSpreadMaskChunkWorld = 1;
 	private readonly _samplePulseSpreadMask = (fieldX: number, fieldZ: number) => {
 		if (!this._pulseSpreadMaskWorldField) return 0;
@@ -683,6 +705,18 @@ export default class Grass extends Group {
 			: null;
 	}
 
+	/** Точная локальная подпапка `Grass on Islands` внутри drawer `▦`. */
+	get islandSurfaceGuiHandle() {
+		return this._islandSurfaceGuiHandle;
+	}
+
+	/** Host сообщает, способен ли он потреблять asset-free schematic density. */
+	setGrassSchematicHostAvailability(available: boolean, unavailableReason = "") {
+		this.chunkRepresentationProvider.setSchematicHostAvailability(available, unavailableReason);
+		this._representationMonitorMask = -1;
+		this._syncRepresentationMonitor();
+	}
+
 	applyQuickLayoutPatch(patch: GrassQuickLayoutPatch, commit = true) {
 		if (!commit) return;
 		const tree = this.config.tree;
@@ -742,15 +776,15 @@ export default class Grass extends Group {
 	}
 
 	private _registerQuickControlTarget(
-		id: SunFlyQuickControlTargetId,
+		id: GrassGuiTargetId,
 		ancestors: FolderApi[],
 		target: any,
 	) {
-		this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
-			root: options.gui as unknown as FolderApi,
+		const dispose = this._guiTargetRegistrar?.(id, {
 			ancestors: [...this._guiAncestors, ...ancestors],
 			target,
-		}));
+		});
+		if (typeof dispose === "function") this._disposeQuickControlTargets.push(dispose);
 	}
 
 	private _applyHeavyRenderLayoutChange(
@@ -897,11 +931,11 @@ export default class Grass extends Group {
 		if (this._guiFolder) {
 			const rootAncestors = [this._guiFolder, folder];
 			const densityAncestors = [...rootAncestors, densityFolder];
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensity, densityAncestors, densityBindings[0]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, rootAncestors, groundMaskBinding);
+			this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassDensity, densityAncestors, densityBindings[0]);
+			this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
+			this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
+			this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
+			this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassGroundMask, rootAncestors, groundMaskBinding);
 		}
 		return folder;
 	}
@@ -1052,10 +1086,10 @@ export default class Grass extends Group {
 					title: "Representation (Отображение)",
 					info: GRASS_CHUNK_REPRESENTATION_INFO,
 					fields: [
-						{ id: "representation_mode", label: "mode · read-only", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_production", label: "production", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_simplified", label: "simplified", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_schematic", label: "schematic", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_mode", label: "mode · read-only (Режим)", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_production", label: "production (Травинки)", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_simplified", label: "simplified (N/M/F плотность)", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_schematic", label: "schematic (Плотность)", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
 					],
 				},
 					{
@@ -1170,11 +1204,19 @@ export default class Grass extends Group {
 		control.mount(folder, inlineOwnerDrawer
 			? { includeEnabled: false, includeHeaderTools: false }
 			: undefined);
-		if (registerLocalQuickTarget && !this._islandSurfaceQuickTargetRegistered && this._guiFolder) {
+		if (registerLocalQuickTarget && this._guiFolder) {
 			const target = control.getMountedFieldTarget("island_grass_enabled", folder);
-			if (target) {
+			const islandFolder = target?.ancestors[target.ancestors.length - 1] ?? null;
+			if (target && islandFolder) {
+				this._islandSurfaceGuiHandle = {
+					folder: islandFolder,
+					ancestors: [this._guiFolder, folder, ...target.ancestors.slice(0, -1)],
+					beforeReveal: () => this._chunkDrawer?.setExpanded(true),
+				};
+			}
+			if (target && !this._islandSurfaceQuickTargetRegistered) {
 				this._registerQuickControlTarget(
-					SUNFLY_QUICK_CONTROL_TARGETS.grassIslandSurfaceEnabled,
+					GRASS_GUI_TARGETS.grassIslandSurfaceEnabled,
 					[this._guiFolder, folder, ...target.ancestors],
 					target.binding,
 				);
@@ -1184,26 +1226,20 @@ export default class Grass extends Group {
 		return folder;
 	}
 
-	initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi, ancestors: FolderApi[] = []) {
+	initGUI(
+		parentFolder: FolderApi = options.gui as unknown as FolderApi,
+		ancestors: FolderApi[] = [],
+		registerGuiTarget: GrassGuiTargetRegistrar | null = null,
+	) {
 		if (this._guiFolder) return this._guiFolder;
+		this._guiTargetRegistrar = registerGuiTarget;
 		this._guiAncestors = [...ancestors];
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		this._islandSurfaceQuickTargetRegistered = false;
+		this._islandSurfaceGuiHandle = null;
 		var gui = this._guiFolder = Grass.guiFolder = parentFolder.addFolder({
 			title: GRASS_GUI.folder,
 			expanded: false
-		});
-		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
-		addConfigResetButton({
-			folder: gui,
-			target: this.config.tree as unknown as Record<string, any>,
-			getDefaults: () => createGrassConfigDefaults().tree as unknown as Record<string, any>,
-			tooltip: "Reset all Grass settings",
-			onReset: () => {
-				this._pulsePropagationField.reset();
-				this.changeSizeWeed();
-				this.applyChunkGuiConfig();
-			},
 		});
 		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
 		addConfigEnableToggle({
@@ -1213,7 +1249,7 @@ export default class Grass extends Group {
 			tooltip: "Включает или освобождает всю runtime-систему травы",
 			sourceBinding: grassEnabledBinding,
 		});
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnabled, [gui], grassEnabledBinding);
 		// Chunk capability живёт в header владельца строгим порядком [⏻][▦]:
 		// `▦` раскрывает верхнюю inline-панель и сам никуда не переходит.
 		this._chunkDrawer?.dispose();
@@ -1230,6 +1266,7 @@ export default class Grass extends Group {
 				GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "",
 			);
 		}
+		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 		// Header tools chunk-панели подняты в корень Grass, потому что header
 		// самой inline-панели скрыт framework-ом.
 		const grassChunkDefinition = this.getChunkLayerControl().definition;
@@ -1243,6 +1280,17 @@ export default class Grass extends Group {
 			onChange: (enabled) => {
 				grassChunkDefinition.debug.onChange(enabled);
 				this.getChunkLayerControl().refresh();
+			},
+		});
+		addConfigResetButton({
+			folder: gui,
+			target: this.config.tree as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree as unknown as Record<string, any>,
+			tooltip: "Reset all Grass settings",
+			onReset: () => {
+				this._pulsePropagationField.reset();
+				this.changeSizeWeed();
+				this.applyChunkGuiConfig();
 			},
 		});
 		const distributionFolder = gui.addFolder({
@@ -1380,11 +1428,11 @@ export default class Grass extends Group {
 		syncBladeRenderMode();
 		const bladeGeometryAncestors = [gui, bladeRenderFolder];
 		const bladeStyleAncestors = [gui, bladeRenderFolder, baseStyleFolder];
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth, bladeGeometryAncestors, bladeWidthInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight, bladeGeometryAncestors, bladeHeightInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeStyleAncestors, baseStyleInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor, bladeStyleAncestors, bottomColorInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeStyleAncestors, topColorInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassBladeWidth, bladeGeometryAncestors, bladeWidthInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassBladeHeight, bladeGeometryAncestors, bladeHeightInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassFill, bladeStyleAncestors, baseStyleInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassBottomColor, bladeStyleAncestors, bottomColorInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassTopColor, bladeStyleAncestors, topColorInput);
 
 		const renderModesFolder = gui.addFolder({
 			title: "Color Effects",
@@ -1392,10 +1440,10 @@ export default class Grass extends Group {
 		});
 		addConfigDescriptionList({ folder: renderModesFolder, expanded: false, items: GRASS_RENDER_MODES_INFO });
 		const outlineAncestors = bladeStyleAncestors;
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, baseStyleInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineGlowColor, outlineAncestors, outlineGlowInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassOutlineEnabled, outlineAncestors, baseStyleInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassOutlineGlowColor, outlineAncestors, outlineGlowInput);
 
 		const animationFolder = renderModesFolder.addFolder({
 			title: "Ambient Pulse (Legacy)",
@@ -1441,7 +1489,7 @@ export default class Grass extends Group {
 			this.saveConfig();
 		});
 		addConfigDescriptionList({ folder: animationFolder, expanded: false, items: GRASS_ANIMATION_INFO });
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPulseEnabled, [gui, renderModesFolder, animationFolder], pulseEnabledInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassPulseEnabled, [gui, renderModesFolder, animationFolder], pulseEnabledInput);
 
 		const windGlowFolder = renderModesFolder.addFolder({
 			title: "Wind Glow",
@@ -1488,7 +1536,7 @@ export default class Grass extends Group {
 			this.saveConfig();
 		});
 		addConfigDescriptionList({ folder: windGlowFolder, expanded: false, items: GRASS_WIND_GLOW_INFO });
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled, [gui, renderModesFolder, windGlowFolder], windGlowEnabledInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindGlowEnabled, [gui, renderModesFolder, windGlowFolder], windGlowEnabledInput);
 
 		const interactionFolder = gui.addFolder({
 			title: "Interaction",
@@ -1920,14 +1968,14 @@ export default class Grass extends Group {
 			targetAncestors: [interactionFolder],
 			tooltip: "Открыть Interaction / Space — источник окна карты (ch_size, лимит 31 чанк)",
 		});
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled, [gui, renderModesFolder, interactionPulseFolder], interactionPulseEnabledInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseDebugMap, [gui, renderModesFolder, interactionPulseFolder], interactionPulseFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseMix, [gui, renderModesFolder, interactionPulseFolder], interactionPulseMixInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceEnabled, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceDebugMap, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceRadius, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandRadiusInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceSpeed, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandSpeedInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceMix, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandMixInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassPressurePulseEnabled, [gui, renderModesFolder, interactionPulseFolder], interactionPulseEnabledInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassPressurePulseDebugMap, [gui, renderModesFolder, interactionPulseFolder], interactionPulseFolder);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassPressurePulseMix, [gui, renderModesFolder, interactionPulseFolder], interactionPulseMixInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassIslandInfluenceEnabled, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassIslandInfluenceDebugMap, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandFolder);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassIslandInfluenceRadius, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandRadiusInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassIslandInfluenceSpeed, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandSpeedInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassIslandInfluenceMix, [gui, renderModesFolder, interactionPulseIslandFolder], interactionPulseIslandMixInput);
 		const interactionPulseIslandDiagnostics = addConfigSectionBlade({
 			folder: interactionPulseIslandFolder,
 			title: "Diagnostics",
@@ -2076,15 +2124,15 @@ export default class Grass extends Group {
 		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { label: 'phase', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
 		const windAncestors = [gui, windFolder];
 		const windResponseAncestors = [gui, windFolder, windResponseFolder];
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindRoot, windAncestors, windFolder);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalDirection, windAncestors, windDirectionInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, windResponseAncestors, windBendInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindVariation, windResponseAncestors, windVariationInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindWaveScale, windResponseAncestors, windWaveInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindSmoothingTime, windResponseAncestors, windSmoothingInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindRoot, windAncestors, windFolder);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLocalDirection, windAncestors, windDirectionInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindBendGain, windResponseAncestors, windBendInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindVariation, windResponseAncestors, windVariationInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindWaveScale, windResponseAncestors, windWaveInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindSmoothingTime, windResponseAncestors, windSmoothingInput);
 
 		return gui;
 	}
@@ -2670,7 +2718,7 @@ export default class Grass extends Group {
 	}
 
 	private _sampleEffectiveGrassDensityAtField(
-		worldField: WorldField,
+		worldField: GrassWorldFieldPort,
 		fieldX: number,
 		fieldZ: number,
 		chunkWorld: number,
@@ -2684,7 +2732,7 @@ export default class Grass extends Group {
 		return groundMode === "replace" ? groundDensity : ownDensity * groundDensity;
 	}
 
-	private _getPulseSpreadMaskKey(worldField: WorldField, chunkWorld: number) {
+	private _getPulseSpreadMaskKey(worldField: GrassWorldFieldPort, chunkWorld: number) {
 		const tiles = this.config.tree.camera_tiles;
 		const density = tiles.density_map;
 		const densityEnabled = this.isDensityMapEnabled();
@@ -2718,10 +2766,11 @@ export default class Grass extends Group {
 		heroInteraction: GrassInteractionState | null,
 		camera: Camera | null = null,
 		windInput: GrassWindInput = null,
-		islandField: IslandField | null = null,
+		islandInput: IslandSurfaceInput = null,
 	) {
 		const world = resolveGrassWorldContext(worldInput);
 		const wind = resolveGrassWindContext(windInput);
+		const islandField = resolveIslandSurfaceContext(islandInput);
 		this._syncWorldAvailability(world);
 		this._normalizeConfig();
 		this._syncLodTransitionCurveTexture();
@@ -2751,8 +2800,8 @@ export default class Grass extends Group {
 				zoneBudget,
 			};
 		}
-		// Tile renderer читает concrete WorldField (density/ground mask). Без
-		// порта мира честный fallback — legacy-окно над пустой плоскостью.
+		// Tile renderer читает structural carrier world-port. Без него честный
+		// fallback — legacy-окно над пустой плоскостью.
 		const tileRendererActive = (zoneBudget.experimental || zoneBudget.cameraTiles)
 			&& world.worldField != null;
 
@@ -3057,8 +3106,8 @@ export default class Grass extends Group {
 	}
 
 	private _syncWorldLayerAdapters(
-		worldField: WorldField,
-		islandField: IslandField | null,
+		worldField: GrassWorldFieldPort,
+		islandField: IslandSurfaceContext,
 		zoneBudget: GrassZoneBudget,
 		enabled: boolean,
 		tileRendererActive: boolean,
@@ -3101,9 +3150,9 @@ export default class Grass extends Group {
 		material.uniforms.uAmbientPulseTime.value = this._ambientPulseTime;
 
 		const wind = this.config.tree.wind;
-		// Legacy Surface Wind sync приходит через порт мира, а не прямым чтением
-		// MorphMesh Environment.
-		const syncEnvironmentWind = world.getSurfaceWindSync(this._surfaceWindSyncState);
+		// Legacy Surface Wind sync приходит через wind-port, а не через world-port
+		// и не прямым чтением MorphMesh Environment.
+		const syncEnvironmentWind = windContext.getSurfaceWindSync(this._surfaceWindSyncState);
 		const localWindDirection = syncEnvironmentWind
 			? this._surfaceWindSyncState.directionDeg
 			: wind.local_direction_deg;
@@ -3212,7 +3261,7 @@ export default class Grass extends Group {
 	}
 
 	private _updateIslandGrass(
-		islandField: IslandField | null,
+		islandField: IslandSurfaceContext,
 		camera: Camera | null,
 		zoneBudget: GrassZoneBudget,
 		heroInteraction: GrassInteractionState | null,
@@ -3433,6 +3482,8 @@ export default class Grass extends Group {
 			this._islandSurfaceApplyTimer = null;
 		}
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+		this._guiTargetRegistrar = null;
+		this._islandSurfaceGuiHandle = null;
 		this._interactionActorGuiFolder = null;
 		this._interactionActorGuiAncestors = [];
 		this._chunkDrawer?.dispose();

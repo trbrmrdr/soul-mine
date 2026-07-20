@@ -86,6 +86,9 @@ export type GrassChunkRepresentationSnapshot = {
 export type GrassChunkRepresentationSource = {
     isEnabled(): boolean;
     isWorldAttached(): boolean;
+    isSchematicSourceAvailable(): boolean;
+    getSchematicSourceUnavailableReason(): string;
+    sampleSchematicDensity(fieldX: number, fieldZ: number, chunkWorld: number): number;
     isExperimentalLayout(): boolean;
     isTileRendererActive(): boolean;
     getAcceptedInstanceCount(): number;
@@ -101,6 +104,11 @@ const REASON_NO_WORLD = "Grass world port is not attached";
 const REASON_NO_INSTANCES = "No blade instances are allocated yet";
 const REASON_NO_NMF = "N / M / F layout is disabled (Center / Outer)";
 const REASON_NO_SCHEMATIC_HOST = "Schematic representation host is not attached";
+
+const clamp01 = (value: number) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 0;
+};
 
 /**
  * Маленький read-only adapter для Chunk drawer/карты по эталону
@@ -161,6 +169,10 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         const snapshot = this._snapshot as any;
         const enabled = source.isEnabled();
         const worldAttached = source.isWorldAttached();
+        const schematicSourceAvailable = source.isSchematicSourceAvailable();
+        const schematicSourceUnavailableReason = schematicSourceAvailable
+            ? ""
+            : source.getSchematicSourceUnavailableReason().trim() || REASON_NO_WORLD;
         const experimental = source.isExperimentalLayout();
         const accepted = Math.max(0, Math.floor(Number(source.getAcceptedInstanceCount()) || 0));
         const submitted = Math.max(0, Math.min(
@@ -198,8 +210,8 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
                 : REASON_NO_NMF;
         snapshot.simplifiedActive = snapshot.simplifiedAvailable && (mid < near || far < mid);
 
-        snapshot.schematicSourceAvailable = worldAttached;
-        snapshot.schematicSourceUnavailableReason = worldAttached ? "" : REASON_NO_WORLD;
+        snapshot.schematicSourceAvailable = schematicSourceAvailable;
+        snapshot.schematicSourceUnavailableReason = schematicSourceUnavailableReason;
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable
@@ -220,6 +232,13 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
 
     getGrassChunkRepresentationSnapshot() {
         return this.refresh();
+    }
+
+    /** Плотность schematic-плоскости из того же production GrassDensityField. */
+    sampleSchematicDensity(fieldX: number, fieldZ: number, chunkWorld: number) {
+        const snapshot = this.refresh();
+        if (!snapshot.schematicSourceAvailable) return 0;
+        return clamp01(this._source.sampleSchematicDensity(fieldX, fieldZ, chunkWorld));
     }
 
     /** Generic-контракт `WorldField/ChunkRepresentation` для drawer и карты. */

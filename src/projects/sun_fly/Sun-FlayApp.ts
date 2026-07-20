@@ -20,10 +20,13 @@ import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { createMorphMeshHeroWorldContext } from './Components/MorphMesh/MorphMeshHeroWorldAdapter';
 import { createMorphMeshParticleWorldContext } from './Components/MorphMesh/MorphMeshParticleWorldAdapter';
 import { createMorphMeshGrassWorldContext } from './Components/MorphMesh/MorphMeshGrassWorldAdapter';
+import { createMorphMeshGrassSurfaceWindSource } from './Components/MorphMesh/MorphMeshGrassWindAdapter';
 import { createMorphMeshTreesWorldContext } from './Components/MorphMesh/MorphMeshTreesWorldAdapter';
 import { createWorldWindGrassContext } from './Components/WorldWind/WorldWindGrassAdapter';
+import { createWorldWindTreesContext } from './Components/WorldWind/WorldWindTreesAdapter';
 import type { GrassWorldContext } from './Components/Grass/GrassWorldContext';
 import type { GrassWindContext } from './Components/Grass/GrassWindContext';
+import type { TreesWindContext } from './Components/WorldVisualLab/TreesWindContext';
 import type { HeroWorldMotionContext } from './Components/Hero/HeroWorldContext';
 import { SkyBox } from './Components/SkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
@@ -100,6 +103,8 @@ import {
 
 const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
 const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
+const OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON =
+	"World Map generic schematic-point consumer is not connected";
 
 export default class SunFlyApp extends BaseApp {
 	private readonly _heroCameraDevelopmentObserver = new DevelopmentCameraController();
@@ -147,6 +152,7 @@ export default class SunFlyApp extends BaseApp {
 	private _releaseHudDebugMapObstacle: (() => void) | null = null;
 	private readonly _quickControlTargetDisposers: Array<() => void> = [];
 	private _disposeChunkControlPanel: (() => void) | null = null;
+	private readonly _islandNavigationDisposers: Array<() => void> = [];
 	private _worldMap: WorldMapRuntime | null = null;
 	private _worldMapEditorWasActive = false;
 	private _worldMapPreviousHeroCameraEnabled = false;
@@ -208,7 +214,11 @@ export default class SunFlyApp extends BaseApp {
 			legacyWind,
 		);
 		this.morph_mesh.setWorldWind(this.worldWind);
-		this._grassWindContext = createWorldWindGrassContext(this.worldWind);
+		this._grassWindContext = createWorldWindGrassContext(
+			this.worldWind,
+			createMorphMeshGrassSurfaceWindSource(this.morph_mesh),
+		);
+		this._treesWindContext = createWorldWindTreesContext(this.worldWind);
 		return [
 			this.islandField,
 			this.morph_mesh,
@@ -234,6 +244,7 @@ export default class SunFlyApp extends BaseApp {
 	private _heroWorldContext: HeroWorldMotionContext | null;
 	private _grassWorldContext: GrassWorldContext | null;
 	private _grassWindContext: GrassWindContext | null;
+	private _treesWindContext: TreesWindContext | null;
 	islandField: IslandField | null;
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
@@ -385,7 +396,18 @@ export default class SunFlyApp extends BaseApp {
 			this._worldMap.visible = false;
 			this.mainGroup.add(this._worldMap);
 			this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(true);
-			this.worldVisualLab?.setTreeSchematicHostAvailability(true);
+			this.morph_mesh?.setSurfaceObjectSchematicHostAvailability(
+				false,
+				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
+			);
+			this.worldVisualLab?.setTreeSchematicHostAvailability(
+				false,
+				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
+			);
+			this.grass?.setGrassSchematicHostAvailability(
+				false,
+				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
+			);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -1085,13 +1107,22 @@ export default class SunFlyApp extends BaseApp {
 		this._windDebugMapDispose = null;
 		this._windDebugSourceDisposers.splice(0).forEach(dispose => dispose());
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+		this._islandNavigationDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
 		this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(
 			false,
 			"World Map host disposed",
 		);
+		this.morph_mesh?.setSurfaceObjectSchematicHostAvailability(
+			false,
+			"World Map host disposed",
+		);
 		this.worldVisualLab?.setTreeSchematicHostAvailability(
+			false,
+			"World Map host disposed",
+		);
+		this.grass?.setGrassSchematicHostAvailability(
 			false,
 			"World Map host disposed",
 		);
@@ -1112,6 +1143,7 @@ export default class SunFlyApp extends BaseApp {
 		this._heroWorldContext = null;
 		this._grassWorldContext = null;
 		this._grassWindContext = null;
+		this._treesWindContext = null;
 			this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
 		this.debugGizmoHost?.dispose();
@@ -1281,6 +1313,10 @@ export default class SunFlyApp extends BaseApp {
 		const grassFolder = this.grass?.initGUI(
 			surfaceContentFolder,
 			[visualWorldFolder, surfaceContentFolder],
+			(id, registration) => registerSunFlyQuickControlTarget(id, {
+				root: options.gui as unknown as FolderApi,
+				...registration,
+			}),
 		) ?? null;
 		const heroSurfaceContactGui = this.hero?.getSurfaceContactGuiHandle() ?? null;
 		const grassActorContactGui = this.grass?.getInteractionActorGuiHandle() ?? null;
@@ -1386,27 +1422,34 @@ export default class SunFlyApp extends BaseApp {
 		const grassInlineChunkFolder = this.grass?.localChunkLayoutGuiFolder ?? null;
 		const islandInlineChunkFolder = this.islandField?.localIslandLayoutGuiFolder ?? null;
 		const treesInlineChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? null;
-		// Ссылочные проекции острова: где настраиваются трава и деревья на
-		// островах. Компоненты друг о друге не знают — связи строит App.
-		// TODO: нацелить на точные island-подпапки Grass/Trees, когда владельцы
-		// опубликуют их публичные handles.
-		if (islandFolder && grassFolder) {
-			addTweakpaneFolderNavigationButton({
+		// Ссылочные проекции острова строит App по публичным точным handles.
+		this._islandNavigationDisposers.splice(0).forEach((dispose) => dispose());
+		const grassIslandGui = this.grass?.islandSurfaceGuiHandle ?? null;
+		if (islandFolder && grassIslandGui) {
+			const button = addTweakpaneFolderNavigationButton({
 				folder: islandFolder,
-				target: grassFolder,
-				targetAncestors: [visualWorldFolder, surfaceContentFolder],
+				target: grassIslandGui.folder,
+				targetAncestors: [
+					visualWorldFolder,
+					surfaceContentFolder,
+					...grassIslandGui.ancestors,
+				],
+				beforeReveal: grassIslandGui.beforeReveal,
 				title: "↗ Grass · трава на островах",
 				compact: true,
 			});
+			if (button) this._islandNavigationDisposers.push(() => button.dispose());
 		}
-		if (islandFolder && treesFolder) {
-			addTweakpaneFolderNavigationButton({
+		const treeIslandGui = this.worldVisualLab?.treeGuiTargets?.islandSurface ?? null;
+		if (islandFolder && treeIslandGui) {
+			const button = addTweakpaneFolderNavigationButton({
 				folder: islandFolder,
-				target: treesFolder,
-				targetAncestors: [visualWorldFolder, surfaceContentFolder],
+				target: treeIslandGui.target,
+				targetAncestors: [...treeIslandGui.ancestors],
 				title: "↗ Trees · деревья на островах",
 				compact: true,
 			});
+			if (button) this._islandNavigationDisposers.push(() => button.dispose());
 		}
 
 		this._disposeChunkControlPanel?.();
@@ -1905,6 +1948,11 @@ export default class SunFlyApp extends BaseApp {
 		super.saveCamera()
 	}
 
+	// TODO(camera-coordinator): временное external-owner исключение (фаза 3).
+	// SunFly — единственное приложение с собственным DevelopmentCameraController
+	// (_heroCameraDevelopmentObserver) вопреки правилу единственной Base
+	// Development Camera; снять после паритета CameraCoordinator
+	// (карта → герой/QuickControls → XR). См. src/base/camera/CAMERA_RUNTIME_RULES.ru.md.
 	protected override usesExternalDevelopmentCameraControl() { return true; }
 
 	protected override beforeMainSceneRender(camera: THREE.Camera) {
@@ -2098,7 +2146,7 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 			optimizationCamera,
-			this.worldWind,
+			this._treesWindContext,
 			this.islandField,
 		);
 

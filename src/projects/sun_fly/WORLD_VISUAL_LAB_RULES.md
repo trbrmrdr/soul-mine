@@ -69,6 +69,12 @@
 - Близость к герою и быстрая ионизация должны быть разными сигналами. Proximity только светлит/слегка увеличивает, speed-ionization разбрасывает/поднимает/нагревает цвет.
 - Размеры particle-layer должны иметь отдельные множители для base size, proximity size и ionized size.
 - Production surface trees используют `TreeChunkLodRenderer` и реальные `WorldField.activeChunks`; отдельная tree chunk-сетка запрещена.
+- Сам Trees-owner не импортирует concrete `WorldField`/`MorphMesh`/`WorldWind`:
+  поверхность приходит через `TreesWorldContext` с neutral plane, ветер — через
+  отдельный `TreesWindContext` со static-заглушкой. Concrete owners знает только
+  composition bridge.
+- Опциональные island records приходят через `IslandFieldSurfaceContext`; no-record
+  stub оставляет ground Trees и asset registry рабочими без concrete IslandField.
 - Canonical identity дерева строится из `(chunkX, chunkZ, slot, seed)`. Полёт не входит в layout key и не пересоздаёт retained records.
 - Tree `count` является единым steady-state бюджетом retained identities. Во время edge fade допускается краткий ограниченный overlap outgoing/incoming records; отдельные Near/Mid/Far counts в config и Quick Control не добавляются.
 - Tree зоны называются Near/Mid/Far/Preload. Радиусы считаются в клетках на одну сторону: `1/2/3 + preload 1` означают окна `3×3 / 5×5 / 7×7 / 9×9`. Provider может дать отдельные Near/Mid/Far GLTF; legacy source использует одну GLTF как совместимый fallback. Preload полностью невидим и готовит только retained identities/asset readiness; скрытые GLTF clones там не создаются. Старый объёмный cone proxy разрешён только как выключенный по умолчанию diagnostic toggle.
@@ -88,6 +94,12 @@
 - Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
 - Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
 - `lod_debug` показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points только в 3D. `lod_map_debug` независимо показывает те же retained records на общей DebugMapDock-карте. Яркость означает текущий fade, серый candidate — waiting asset. 3D-флаг принадлежит `Chunks / Trees`, 2D-флаг — owner GUI Trees и `Quick Control / DBG / Trees`; включение одного не меняет другой.
+- Tree snapshots сохраняют visual fade в `presenceLinear`, но retained record
+  публикуют в Map как логическое присутствие `phase=resident`, `presenceRender=1`.
+- `TreeChunkRepresentationAdapter` структурно удовлетворяет generic contract:
+  Production — три GLTF-tier, Simplified — существующий Legacy Far Proxy,
+  Schematic — asset-free iterator retained entries с `TreeDensityField.sample`.
+  Неподключённый schematic host публикуется disabled с точной причиной.
 - Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry` и показывает Ground mask, Count, Scale и один opt-in `Trees on Islands`. Island density/cap, LOD/fade и spatial debug остаются в canonical Trees/Chunks GUI; runtime-статистика в Quick Panel не дублируется.
 
 ## Trees on IslandField

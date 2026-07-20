@@ -8,6 +8,9 @@ export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_COUNT = 2 as const;
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_INDEX = 1 as const;
 
+const MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON =
+    "Surface Objects schematic representation host is not attached";
+
 export type MorphMeshScatterSchematicPointKind = "rock" | "scrub" | "cover" | "record";
 export type MorphMeshScatterSchematicBand = "near" | "mid" | "preload";
 export type MorphMeshScatterSchematicPointVisitor = (
@@ -66,6 +69,10 @@ export type MorphMeshScatterChunkRepresentationSnapshot = ChunkRepresentationSna
     readonly retainedPointCount: number;
     readonly densitySamplerAvailable: boolean;
     readonly schematicSource: "retained_records" | "density_sampler" | "none";
+    readonly schematicSourceAvailable: boolean;
+    readonly schematicSourceUnavailableReason: string;
+    readonly schematicHostAvailable: boolean;
+    readonly schematicHostUnavailableReason: string;
     readonly stages: typeof MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_STAGES;
 };
 
@@ -89,6 +96,9 @@ export type MorphMeshScatterChunkRepresentationSource = {
 
 /** Адаптер представления только для чтения: snapshot и вложенные значения стабильны. */
 export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresentationProvider {
+    private _schematicHostAvailable = false;
+    private _schematicHostUnavailableReason = MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON;
+
     private readonly _snapshot: MorphMeshScatterChunkRepresentationSnapshot = {
         schemaVersion: MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION,
         ownerId: "morph_mesh",
@@ -121,10 +131,23 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         retainedPointCount: 0,
         densitySamplerAvailable: false,
         schematicSource: "none",
+        schematicSourceAvailable: false,
+        schematicSourceUnavailableReason: "Morph scatter runtime has not updated yet",
+        schematicHostAvailable: false,
+        schematicHostUnavailableReason: MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON,
         stages: MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_STAGES,
     };
 
     constructor(private readonly _source: MorphMeshScatterChunkRepresentationSource) {}
+
+    /** Composition root сообщает только наличие schematic host, не меняя owner config. */
+    setSchematicHostAvailability(available: boolean, unavailableReason = "") {
+        this._schematicHostAvailable = available === true;
+        this._schematicHostUnavailableReason = this._schematicHostAvailable
+            ? ""
+            : unavailableReason.trim() || MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON;
+        this.refresh();
+    }
 
     refresh() {
         const source = this._source;
@@ -166,14 +189,23 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
             : densitySamplerAvailable
                 ? "density_sampler"
                 : "none";
-        snapshot.schematicAvailable = snapshot.schematicSource !== "none";
-        snapshot.schematicUnavailableReason = snapshot.schematicAvailable
+        snapshot.schematicSourceAvailable = snapshot.schematicSource !== "none";
+        snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
             ? ""
             : !worldDataAvailable
                 ? source.getWorldDataUnavailableReason()
                 : !source.hasActiveChunks()
                     ? "WorldField has no active scatter chunks"
                     : "No Surface Object population is enabled";
+        snapshot.schematicHostAvailable = this._schematicHostAvailable;
+        snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
+        snapshot.schematicAvailable = snapshot.schematicSourceAvailable
+            && this._schematicHostAvailable;
+        snapshot.schematicUnavailableReason = snapshot.schematicAvailable
+            ? ""
+            : snapshot.schematicSourceAvailable
+                ? this._schematicHostUnavailableReason
+                : snapshot.schematicSourceUnavailableReason;
         snapshot.effectiveAvailable = snapshot.productionAvailable;
         snapshot.effectiveUnavailableReason = snapshot.productionUnavailableReason;
         snapshot.topologyRevision = source.getTopologyRevision();

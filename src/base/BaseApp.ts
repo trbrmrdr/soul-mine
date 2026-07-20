@@ -226,6 +226,7 @@ export class BaseApp {
     private _resizeObserver: ResizeObserver | null = null
     private _resizeFrame = 0
     private readonly _developmentCamera = new DevelopmentCameraController()
+    private readonly _developmentCameraOwnerMonitor = { owner: "gameplay" }
     private _handTracking: HandTrackingController | null = null
     private readonly _developmentCameraUp = new Vector3(0, 1, 0)
     private readonly _developmentCameraInitialPosition = new Vector3()
@@ -924,20 +925,15 @@ export class BaseApp {
         if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
-        const resetCameraButton = this.baseGroup.addButton({ title: 'Reset camera' }).on('click', () => {
-            if (this.isDevelopmentCameraActive() && this.resetDevelopmentCameraToActor()) return;
+        const resetCameraButton = this.baseGroup.addButton({ title: 'Reset 00' }).on('click', () => {
             this.targetCamera.zoom = 1;
             this.targetCamera.setRotationFromEuler(new Euler());
-
-            if (this.targetCamera instanceof OrthographicCamera/*  === "OrthographicCamera" */) {
-                this.targetCamera.position.copy(new Vector3(0, 0, 10));
-            } else {
-                this.targetCamera.position.copy(new Vector3(0, 0, 10));
-            }
-            // this.initCamera();
-            // this.updateCamera();
+            this.targetCamera.position.copy(new Vector3(0, 0, 10));
+            // Orbit-target тоже в ноль, иначе на следующем кадре controls
+            // вернут камеру взглядом на прежний target.
+            this.keyboard?.initPos(new Vector3(0, 0, 10), new Vector3(0, 0, 0), 1);
         })
-        resetCameraButton.element.title = "Вернуть активную камеру в исходный ракурс";
+        resetCameraButton.element.title = "Камера в проектный ноль: позиция (0,0,10), взгляд на (0,0,0). Кадрирование актора — Development Camera → Reset to actor";
 
 
         const baseCameraProjection = this.baseGroup.addInput(this.options.base, 'hasOrthographicCamera', {
@@ -967,16 +963,18 @@ export class BaseApp {
             ],
         });
 
-        const baseCameraFolder = this.baseGroup.addFolder({
-            title: "Camera",
-            expanded: false,
-        });
-        this.initHandTrackingGUI(baseCameraFolder);
+        // Hand Tracking — input-фича, а не камера: отдельная папка, чтобы слот
+        // Base → Camera остался за камерой разработки (CAMERA_RUNTIME_RULES.ru.md).
+        this.initHandTrackingGUI(this.baseGroup);
 
         if (!this.usesExternalDevelopmentCameraControl()) {
             const developmentCamera = this.baseGroup.addFolder({
                 title: "Development Camera",
                 expanded: false,
+            });
+            developmentCamera.addMonitor(this._developmentCameraOwnerMonitor, "owner", {
+                label: "owner",
+                interval: 300,
             });
             const developmentConfig = this.getDevelopmentCameraConfig();
             const saveDevelopmentCamera = () => {
@@ -1030,7 +1028,7 @@ export class BaseApp {
                     followActor: true,
                     captureInput: true,
                     speed: 10,
-                    boost: 1,
+                    boost: 6,
                     focusOnEnable: false,
                     verticalAxis: "world",
                 }),
@@ -2278,11 +2276,13 @@ export class BaseApp {
             this.resetDevelopmentCameraToActor();
         }
         if (!config.enabled) this.keyboard.controlEnabled = false;
+        this._developmentCameraOwnerMonitor.owner = config.enabled
+            ? (config.captureInput ? "development · input" : "development · view")
+            : "gameplay";
     }
 
-    private updateDevelopmentCamera() {
+    private updateDevelopmentCameraFollow() {
         if (this.usesExternalDevelopmentCameraControl()) return;
-        this.syncDevelopmentCameraMode();
         const config = this.getDevelopmentCameraConfig();
         if (!config.enabled) return;
         this._developmentCamera.updateFollow(
@@ -2366,7 +2366,7 @@ export class BaseApp {
         this.options.setDebugMode(this.options.gui?.expanded ?? !this.options.hasDebug);
 
         this.secondView?.render();
-        this.updateDevelopmentCamera();
+        this.syncDevelopmentCameraMode();
         const developmentConfig = this.getDevelopmentCameraConfig();
         let verticalUp: Vector3 | null = null;
         if (this.isDevelopmentCameraActive()) {
@@ -2382,11 +2382,16 @@ export class BaseApp {
         this.keyboard?.update(this.camera, this.delta, verticalUp, developmentConfig.boost);
         this.syncWorldAxes();
 
-        this.saveCamera();
         // Orbit/keyboard controls могли изменить transform без явного matrix update.
         // Camera-dependent helpers должны читать тот же базис, который увидит renderer.
         this.camera.updateMatrixWorld(true);
         this.beforeMainSceneRender(this.camera);
+        // Follow — после beforeMainSceneRender, где проект двигает актора: дельта
+        // берётся со свежего anchor, камера не отстаёт от персонажа на кадр
+        // (контракт «follow actor», TWEAKPANE_INFO_RULES §6.4.1).
+        this.updateDevelopmentCameraFollow();
+        this.saveCamera();
+        this.camera.updateMatrixWorld(true);
         if (this.composer) {
             this.composer.render()
         } else {

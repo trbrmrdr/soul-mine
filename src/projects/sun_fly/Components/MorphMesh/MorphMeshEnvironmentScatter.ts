@@ -240,6 +240,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
+        const traceDataEnabled = traceEnabled || config.map_debug_enabled === true;
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
@@ -282,12 +283,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         }
 
         const desired = this._collectDesiredChunks(worldField, environment);
-        this._syncTraceChunks(desired);
-        this._syncPlannedChunkTrace(worldField, environment);
-        const desiredKey = Array.from(desired.entries())
-            .map(([id, entry]) => `${id}:${entry.band}`)
-            .sort()
-            .join("|");
+        if (traceDataEnabled) this._syncTraceChunks(desired);
+        else if (this._traceChunks.length > 0) this._traceChunks = [];
+        if (traceEnabled) {
+            this._syncPlannedChunkTrace(worldField, environment);
+        } else {
+            this._chunkTrace.hide();
+        }
         this._syncChunkRecords(desired, worldField, environment);
         const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
         this._lastElapsed = elapsed;
@@ -295,14 +297,23 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._updateWind(elapsed, dt, environment, worldWind);
         this._syncRuntime();
         this.chunkRepresentationProvider.refresh();
-        const debugFadeKey = config.debug_enabled
-            ? Array.from(this._records.values()).map(record => `${record.id}:${Math.round(record.fade * 10)}`).join("|")
-            : "";
-        const debugGeometryKey = config.debug_enabled ? `${desiredKey}|${debugFadeKey}` : "off";
-        if (debugGeometryKey !== this._debugGeometryKey) {
-            this._desiredKey = desiredKey;
-            this._debugGeometryKey = debugGeometryKey;
-            this._syncDebugGeometry(environment);
+        if (traceEnabled) {
+            const desiredKey = Array.from(desired.entries())
+                .map(([id, entry]) => `${id}:${entry.band}`)
+                .sort()
+                .join("|");
+            const debugFadeKey = Array.from(this._records.values())
+                .map(record => `${record.id}:${Math.round(record.fade * 10)}`)
+                .join("|");
+            const debugGeometryKey = `${desiredKey}|${debugFadeKey}`;
+            if (debugGeometryKey !== this._debugGeometryKey) {
+                this._desiredKey = desiredKey;
+                this._debugGeometryKey = debugGeometryKey;
+                this._syncDebugGeometry(environment);
+            }
+        } else {
+            this._desiredKey = "";
+            if (this._debugGeometryKey !== "off") this._resetDebugGeometry();
         }
     }
 
@@ -1093,13 +1104,14 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             state.halfY = verticalHalf;
             state.halfZ = record.size * 0.5;
             state.tier = record.band;
-            state.phase = resolveMorphScatterPresencePhase(
-                record.fade,
-                record.targetFade,
-                record.retained,
-            );
+            state.phase = record.retained
+                ? "resident"
+                : record.fade > 0.001
+                    ? "retiring"
+                    : "hidden";
             state.presenceLinear = record.fade;
-            state.presenceRender = record.fade;
+            // Карта показывает retained record логически, не повторяя production fade.
+            state.presenceRender = record.retained ? 1 : record.fade;
             state.lodProgress = 1;
             state.prepared = true;
             state.frustumVisible = submitted;

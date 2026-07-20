@@ -14,6 +14,8 @@ import {
     createWorldMapConfig,
     type WorldMapConfig,
 } from "./WorldMapConfig";
+import { options } from "../../options";
+import type { DevelopmentCameraConfig } from "../../../../base/camera/DevelopmentCameraController";
 import {
     createWorldMapRuntimeLegend,
     WORLD_MAP_ACCENT,
@@ -199,6 +201,31 @@ export function buildWorldMapGui({
         label: "input owner",
         options: { Inspect: "inspect", Hero: "hero", None: "none" },
     });
+
+    // Travel-контролы Development Camera для больших карт. Временно живут здесь:
+    // канонический дом — Base → Development Camera, но в SunFly она скрыта
+    // external-owner контрактом (Sun-FlayApp.usesExternalDevelopmentCameraControl).
+    // Убрать при переезде SunFly на общий CameraCoordinator (фаза 3a).
+    // options.base типизирован SunFly-литералом без developmentCamera;
+    // поле гарантирует нормализация BaseOptions.
+    const developmentCameraTravel = (options.base as Record<string, any>)
+        .developmentCamera as DevelopmentCameraConfig;
+    const saveDevelopmentCameraTravel = () => {
+        options.base.speed = developmentCameraTravel.speed;
+        options.saveBase();
+    };
+    (folder as any).addInput(developmentCameraTravel, "speed", {
+        label: "view speed",
+        min: 0.01,
+        max: 5000,
+        step: 0.01,
+    }).on("change", saveDevelopmentCameraTravel);
+    (folder as any).addInput(developmentCameraTravel, "boost", {
+        label: "shift boost",
+        min: 1,
+        max: 20,
+        step: 0.1,
+    }).on("change", saveDevelopmentCameraTravel);
 
     addConfigSectionBlade({
         folder,

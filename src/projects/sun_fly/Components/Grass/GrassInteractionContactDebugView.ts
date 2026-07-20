@@ -11,7 +11,7 @@ import {
     Vector3,
 } from "three";
 import type { GrassInteractionState } from "../Hero/Hero";
-import type { WorldField } from "../WorldField/WorldField";
+import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import { GRASS_INTERACTION_CONTACT_DEBUG_COLORS } from "./GrassGuiMeta";
 import type { GrassTrailConfig } from "./GrassTrailConfig";
 
@@ -162,7 +162,7 @@ export class GrassInteractionContactDebugView {
     }
 
     update(
-        worldField: WorldField,
+        worldField: GrassWorldFieldPort,
         state: GrassInteractionState | null,
         config: GrassTrailConfig,
         debug: ContactDebugState,

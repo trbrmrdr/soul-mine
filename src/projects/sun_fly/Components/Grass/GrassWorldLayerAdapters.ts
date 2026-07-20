@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
-import type { IslandField } from "../IslandField/IslandField";
-import type { WorldField } from "../WorldField/WorldField";
+import type { IslandSurfaceContext } from "../IslandField/IslandFieldSurfaceContext";
 import {
     WORLD_LAYER_SNAPSHOT_SCHEMA_VERSION,
     type WorldLayerRecordVisitor,
@@ -10,6 +9,7 @@ import {
 } from "../WorldField/WorldLayerSnapshot";
 import type { GrassCameraTileRenderer } from "./GrassCameraTileRenderer";
 import type { IslandGrassRenderer } from "./IslandGrassRenderer";
+import type { GrassWorldFieldPort } from "./GrassWorldContext";
 
 type MutableSnapshot = {
     -readonly [Key in keyof WorldLayerSnapshot]: WorldLayerSnapshot[Key];
@@ -41,7 +41,7 @@ const setVec3 = (target: { x: number; y: number; z: number }, x: number, y: numb
 export type GrassGroundLayerSync = {
     enabled: boolean;
     available: boolean;
-    worldField: WorldField;
+    worldField: GrassWorldFieldPort;
     renderer: GrassCameraTileRenderer | null;
     chunkWorld: number;
     windowTiles: number;
@@ -166,8 +166,8 @@ export class GrassGroundWorldLayerAdapter implements WorldLayerSnapshotProvider 
 
 export type GrassIslandLayerSync = {
     enabled: boolean;
-    worldField: WorldField;
-    islandField: IslandField | null;
+    worldField: GrassWorldFieldPort;
+    islandField: IslandSurfaceContext | null;
     renderer: IslandGrassRenderer | null;
     maxInstances: number;
 };

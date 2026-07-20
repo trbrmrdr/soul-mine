@@ -13,7 +13,7 @@ import type {
 } from "../../../../base/debug/DebugGizmoContracts";
 import type { DebugGizmoOwnerProvider } from "../../../../base/debug/DebugGizmoHost";
 import type { GrassInteractionState } from "../Hero/Hero";
-import type { WorldField } from "../WorldField/WorldField";
+import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import type { GrassConfigRoot } from "./GrassConfig";
 import { GRASS_INTERACTION_CONTACT_DEBUG_COLORS } from "./GrassGuiMeta";
 
@@ -647,7 +647,7 @@ type MutableEntry<T> = { key: string; visible: boolean; datum: T };
 export class GrassDebugGizmoAdapter {
     readonly provider: DebugGizmoOwnerProvider;
 
-    private _worldField: WorldField | null = null;
+    private _worldField: GrassWorldFieldPort | null = null;
     private _interaction: GrassInteractionState | null = null;
     private _debug: InteractionDebugState | null = null;
     private readonly _config: GrassConfigRoot;
@@ -722,7 +722,7 @@ export class GrassDebugGizmoAdapter {
         };
     }
 
-    sync(worldField: WorldField | null, interaction: GrassInteractionState | null, debug: InteractionDebugState) {
+    sync(worldField: GrassWorldFieldPort | null, interaction: GrassInteractionState | null, debug: InteractionDebugState) {
         this._worldField = worldField;
         this._interaction = interaction;
         this._debug = debug;

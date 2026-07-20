@@ -57,8 +57,6 @@ import type {
 import type { ChunkLayerId } from "../WorldField/ChunkLayerControl";
 import { formatChunkWindow } from "../WorldField/ChunkWindowGui";
 import type {
-    WorldWindHeightReference,
-    WorldWindLayoutMode,
     WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleRenderStyle,
@@ -700,14 +698,14 @@ export class SunFlyQuickControls {
                 );
             });
             this._addCollapsibleSection("wind-region-grid", "Region Grid (Объёмные регионы)", () => {
-                this._addSegments<WorldWindLayoutMode>(
-                    "Layout (Раскладка)",
-                    state.wind.visualLayoutMode,
-                    [["world_regions_v1", "Regions"], ["legacy_slab", "Legacy"]],
-                    (value) => this._registry.setWindConfig({ visualizationLayoutMode: value }),
-                    SUNFLY_QUICK_CONTROL_TARGETS.windVisualLayoutMode,
-                );
-                if (state.wind.visualLayoutMode !== "world_regions_v1") return;
+                if (state.wind.visualLayoutMode !== "world_regions_v1") {
+                    this._addRuntimeValue(
+                        "Layout status (Статус)",
+                        "Legacy Slab · Migration",
+                        "Legacy layout в Quick доступен только для чтения; миграция выполняется в canonical World Wind settings.",
+                    );
+                    return;
+                }
 
                 this._addSegments<WorldWindRegionId>(
                     "Selected (Выбранный регион)",
@@ -812,13 +810,6 @@ export class SunFlyQuickControls {
                 this._addRange("Particles / chunk (Частиц на чанк)", state.wind.visualParticlesPerChunk, 1, 512, 1,
                     (value) => this._registry.setWindConfig({ visualizationParticlesPerChunk: value }), undefined,
                     (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualParticlesPerChunk);
-                if (state.wind.visualLayoutMode === "legacy_slab") {
-                    const yCells = WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells;
-                    this._addRange("Y cells (Ячейки по высоте)", state.wind.visualVerticalCells, yCells.min, yCells.max, yCells.step,
-                        (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }),
-                        (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }, false),
-                        (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells);
-                }
                 this._addSegments<WorldWindParticleSizeSpace>(
                     "Size space (Пространство размера)",
                     state.wind.visualSizeSpace,
@@ -899,39 +890,12 @@ export class SunFlyQuickControls {
                     (value) => this._registry.setWindConfig({ visualizationOpacity: value }, false),
                     (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.windVisualOpacity);
                 this._addSegments<WorldWindParticleAnchor>(
-                    "XZ Anchor (Якорь XZ)",
+                    "Focus Anchor (Якорь фокуса)",
                     state.wind.visualAnchor,
                     [["hero", "Hero"], ["camera", "Camera"]],
                     (value) => this._registry.setWindConfig({ visualizationAnchor: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.windVisualAnchor,
                 );
-                if (state.wind.visualLayoutMode === "legacy_slab") {
-                    this._addSegments<WorldWindHeightReference>(
-                        "Height reference (Отсчёт Y)",
-                        state.wind.visualHeightReference,
-                        [["world_field", "World Y=0"], ["anchor_legacy", "Anchor Legacy"]],
-                        (value) => this._registry.setWindConfig({ visualizationHeightReference: value }),
-                        SUNFLY_QUICK_CONTROL_TARGETS.windVisualHeightReference,
-                    );
-                    this._addRange("Active window (Активное окно)", state.wind.visualWindow, 1, 31, 2,
-                        (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }),
-                        (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }, false),
-                        (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualWindow);
-                    this._addRange("Min height (Нижняя высота)", state.wind.visualHeight.min, -300, 300, 0.1,
-                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }),
-                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }, false),
-                        (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMinHeight);
-                    this._addRange("Max height (Верхняя высота)", state.wind.visualHeight.max, -300, 300, 0.1,
-                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }),
-                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }, false),
-                        (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMaxHeight);
-                }
-                if (state.wind.visualLayoutMode === "legacy_slab") {
-                    this._addRange("Edge fade (Затухание края)", state.wind.visualEdgeFade, 0.01, 0.49, 0.01,
-                        (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }),
-                        (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }, false),
-                        (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualEdgeFade);
-                }
                 this._addColor("Low wind (Слабый ветер)", state.wind.visualColorLow,
                     (value) => this._registry.setWindConfig({ visualizationColorLow: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.windVisualColorLow,
@@ -1251,7 +1215,7 @@ export class SunFlyQuickControls {
             const bandOrder: readonly string[] = this._activeChunkLayer === "wind"
                 ? state.wind.visualLayoutMode === "world_regions_v1"
                     ? ["near", "mid", "far"]
-                    : ["active"]
+                    : []
                 : ["near", "mid", "far"];
             const visibleBands = bandOrder
                 .filter((band) => typeof layer.windows[band] === "number");
@@ -1284,16 +1248,18 @@ export class SunFlyQuickControls {
             }
 
             const windLegacyFieldIds = [
+                "layout_mode",
                 "vertical_cells",
                 "height_reference",
                 "min_height",
                 "max_height",
+                "edge_fade",
             ];
             const windRegionFieldIds = ["selected_region", "show_all_regions"];
             const quickFields = this._activeChunkLayer === "wind"
-                ? layer.quickFields.filter((field) => state.wind.visualLayoutMode === "world_regions_v1"
-                    ? !windLegacyFieldIds.includes(field.id)
-                    : !windRegionFieldIds.includes(field.id))
+                ? layer.quickFields.filter((field) => !windLegacyFieldIds.includes(field.id)
+                    && (state.wind.visualLayoutMode === "world_regions_v1"
+                        || !windRegionFieldIds.includes(field.id)))
                 : layer.quickFields;
             if (quickFields.length > 0) {
                 this._addSectionLabel("Layer Controls (Параметры слоя)");

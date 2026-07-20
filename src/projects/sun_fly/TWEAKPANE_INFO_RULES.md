@@ -417,9 +417,15 @@ Runtime-система с основным `enable/enabled` регистриру
 
 Иерархия Enable:
 - Folder с собственным master-контрактом показывает именно его состояние; optional children не делают master постоянно `mixed`;
-- организационная Folder без master агрегирует ближайшие дочерние master-контракты;
+- в header одной Folder допускается не более одной кнопки `⏻`;
+- effective master — ближайший master по каждой ветви; обход этой ветви прекращается на первой Folder с собственным master;
+- организационная Folder без master и без effective masters не показывает кнопку и не получает enable-подсветку;
+- организационная Folder с одним effective master не показывает дублирующий `⏻`, но пассивно отражает его `on/mixed` цветом header;
+- организационная Folder без master показывает управляющий агрегат только при двух и более effective masters;
+- собственный master изменяет только runtime-gate владельца и не переписывает optional child-флаги: их выбранная конфигурация сохраняется при выключении владельца;
 - родительский `off` запоминает реально включённых детей и выключает их;
 - повторное включение восстанавливает только запомнённый набор;
+- собственный master визуально использует обычную кнопку, агрегат — контурную; `mixed` остаётся янтарным, а tooltip агрегата сообщает число включённых masters;
 - расчёт событийный, per-frame polling Folder/config запрещён.
 
 Стандартный вызов:
@@ -657,17 +663,29 @@ builder-методом. Chunk-aware owner использует один `ChunkLa
   затем `Description`, затем обычные inputs. Header вложенной service Folder скрыт,
   а нижняя граница и отступ рисуются framework-стилем самой панели: добавлять
   separator blade или служебный control в builder ради границы запрещено;
+- service Folder строго беззаголовочная: иерархические `⏻`/`D` не создают на ней
+  агрегаты, а `ⓘ`, легенда, `↺`, вторая `▦` и header-ссылки не показываются. Это
+  относится только к service-root; реальные дочерние Folder сохраняют собственные
+  инструменты. CSS является страховкой, а hierarchy/runtime не должны создавать
+  бесполезные интерактивные controls для скрытого header;
 - локальная панель вызывает тот же публичный builder владельца, например
   `addChunkLayoutGui(folder)`. Если root уже содержит Enable/Info/D/Reset, builder
   может не дублировать только эти header tools; секции, limits и callbacks остаются
   теми же;
 - внутри локальной панели компактная строка
-  `↗ Chunks · <owner>` создаётся через
+  `↗ Чанк · <owner>` создаётся через
   `addTweakpaneFolderNavigationButton({ ..., placement: "first" })` и остаётся
   первым обычным control после верхней service-area. Только эта внутренняя команда
   выбирает точный tab/layout, раскрывает родителей, прокручивает и подсвечивает target;
+- короткая подпись владельца берётся из общего chunk coordinator (`Morph`, `Grass`,
+  `Objects`, `Trees`, `Wind`, `Islands`, `Field`). Индивидуальные фразы вида
+  `Открыть в Chunks → ...`, собственные размеры и локальный CSS запрещены;
 - центральная проекция строится тем же builder-ом. Её `↗` возвращает к корневой
   Folder владельца и не раскрывает локальный drawer автоматически;
+- полная центральная проекция поднимает `definition.enabled` в собственный header
+  `⏻` через `sourceBinding`: это второй UI-target того же owner-state, а не новый
+  config или runtime. Поэтому optional section masters не подменяют смысл кнопки
+  корня проекции и не делают её `mixed`;
 - coordinator создаёт tab/Folder и навигацию, но не повторяет labels, ranges,
   callbacks или `addInput(...)`;
 - config object и вложенные объекты не заменяются после создания bindings:
@@ -706,7 +724,7 @@ addTweakpaneFolderNavigationButton({
     target: centralLayout,
     targetAncestors: [chunksRoot],
     beforeReveal: () => { morphPage.selected = true; },
-    title: "↗ Chunks · MorphMesh",
+    title: "↗ Чанк · Morph",
     placement: "first",
     compact: true,
 });

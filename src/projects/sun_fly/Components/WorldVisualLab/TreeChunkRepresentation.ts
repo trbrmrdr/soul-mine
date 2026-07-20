@@ -8,6 +8,16 @@ export const TREE_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const;
 export const TREE_MAX_SUPPORTED_LOD_COUNT = 3 as const;
 export const TREE_MAX_SUPPORTED_LOD_INDEX = 2 as const;
 
+export type TreeSchematicBand = "near" | "mid" | "far" | "preload";
+export type TreeSchematicPointVisitor = (
+    fieldX: number,
+    fieldY: number,
+    fieldZ: number,
+    band: TreeSchematicBand,
+    presence: number,
+    density: number,
+) => void;
+
 const TREE_LAYER_DISABLED_REASON = "Tree layer is disabled";
 const TREE_CHUNK_LOD_DISABLED_REASON = "TreeChunkLodRenderer is disabled";
 const TREE_BUDGET_EMPTY_REASON = "Tree budget is zero";
@@ -44,7 +54,7 @@ export const TREE_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentationStage
     {
         id: "schematic",
         title: "Retained record points / boxes",
-        evidence: "Tree ground records admitted by TreeDensityField and projected without TreeAssetRegistry, GLTF, textures or animation mixers",
+        evidence: "TreeChunkLodRenderer.forEachSchematicPoint walks retained entries and samples TreeDensityField without TreeAssetRegistry, GLTF, textures or animation mixers",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -96,6 +106,7 @@ export type TreeChunkRepresentationSource = {
     getVisibleLegacyProxyInstanceCount(): number;
     getVerticalDetailWeight(): number;
     getTopologyRevision(): string | number;
+    forEachSchematicPoint(visit: TreeSchematicPointVisitor): void;
 };
 
 type MutableSnapshot = {
@@ -292,6 +303,10 @@ export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvid
 
     getChunkRepresentationSnapshot(): Readonly<ChunkRepresentationSnapshot> {
         return this.refresh();
+    }
+
+    forEachSchematicPoint(visit: TreeSchematicPointVisitor) {
+        this._source.forEachSchematicPoint(visit);
     }
 }
 

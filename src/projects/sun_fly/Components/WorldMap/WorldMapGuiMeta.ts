@@ -40,6 +40,8 @@ export const WORLD_MAP_EDITOR_INFO: ConfigDescriptionItem[] = [
     { name: "view", label: "View", desc: "Schematic, Mixed или Production composition; применяется интеграционным слоем SunFly.", showInInfo: false },
     { name: "view_camera", label: "View camera", desc: "Development Camera инспектирует карту; Hero Camera принимает игровой ракурс.", showInInfo: false },
     { name: "input_owner", label: "Input owner", desc: "Единственный получатель input. Hero camera + Inspect нормализуется в None.", showInInfo: false },
+    { name: "speed", label: "View speed", desc: "Скорость свободной Development Camera (units/сек) для перелётов по большой карте. Временный контрол: канонический дом — Base → Development Camera, в SunFly она скрыта external-owner контрактом.", showInInfo: false },
+    { name: "boost", label: "Shift boost", desc: "Множитель скорости камеры при зажатом Shift. Работает в Map editor, потому что input отдан Inspect; вне карты Shift перехватывает Hero. Временный контрол до общего CameraCoordinator.", showInInfo: false },
 ];
 
 export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [

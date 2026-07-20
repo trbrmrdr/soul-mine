@@ -213,6 +213,13 @@ Surface Objects не является отдельным owner-ом: его
   topology state и не обнуляется при освобождении production assets, поэтому
   asset-free schematic не наследует lifecycle geometry/textures.
 
+Retained scatter record публикует production fade в `presenceLinear`, но для карты
+остаётся `phase=resident`, `presenceRender=1`; proxy не исчезает из-за промежуточного
+scale-fade. Source и host availability schematic-стадии разделены. Текущий
+`WorldMapRuntime` generic point-provider пока не потребляет, поэтому host остаётся
+disabled с причиной; Map показывает snapshot record-boxes, а отдельная Records Map —
+реальные scatter points. Это consumer-gap карты, а не основание для второго ownerId.
+
 Закрытый debug не вызывает schematic iterator и не пересобирает пустую debug
 geometry. Distribution, Ground Height Mask, seed, spawn и fade остаются одним
 production path `MorphMeshEnvironmentScatter`.

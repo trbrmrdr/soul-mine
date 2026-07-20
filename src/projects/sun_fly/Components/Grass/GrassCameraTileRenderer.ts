@@ -17,7 +17,6 @@ import {
     Vector3,
 } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
-import type { WorldField } from "../WorldField/WorldField";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
 import {
     advanceChunkPresence,
@@ -36,6 +35,7 @@ import type {
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
 import { evalCurve, type Curve4 } from "../../../../base/tweakpane/MotionCurve";
 import { GrassDensityField } from "./GrassDensityField";
+import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import type { GrassDensityMapLike } from "./GrassDensityMap";
 import type { GrassStreamFadeMode } from "./GrassConfig";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
@@ -123,7 +123,7 @@ export type GrassCameraTileUpdateInput = {
     organicRootsEnabled: boolean;
     densityMap: GrassDensityMapLike;
     groundMaskMode: "off" | "replace" | "multiply";
-    worldField: WorldField;
+    worldField: GrassWorldFieldPort;
     densityPeriod: number;
     fieldCenterX: number;
     fieldCenterZ: number;
@@ -289,7 +289,7 @@ export class GrassCameraTileRenderer extends Group {
     private _retireSequence = 0;
     private _forcedReleaseRecords = 0;
     private _transitionRecordCap = 1;
-    private _lastWorldField: WorldField | null = null;
+    private _lastWorldField: GrassWorldFieldPort | null = null;
     private _lastAmplitude = 0;
     private _lastBladeHeight = 0;
     private readonly _recordCenter = new Vector3();
@@ -551,9 +551,15 @@ export class GrassCameraTileRenderer extends Group {
             record.halfY = halfY;
             record.halfZ = halfXZ;
             record.tier = entry.band;
-            record.phase = getChunkPresencePhase(entry.presence);
+            record.phase = entry.retained
+                ? "resident"
+                : entry.fade > 0.001
+                    ? "retiring"
+                    : "hidden";
             record.presenceLinear = entry.presence.linearPresence;
-            record.presenceRender = entry.fade;
+            // Карта показывает логическое присутствие retained-записи; shader
+            // fade остаётся только production-деталью Grass renderer-а.
+            record.presenceRender = entry.retained ? 1 : entry.fade;
             record.lodProgress = 1;
             record.prepared = true;
             record.frustumVisible = entry.frustumVisible;

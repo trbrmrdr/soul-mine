@@ -113,9 +113,10 @@ Renderer держит один фиксированный instanced pool для 
 presentation-режимов:
 
 - `Tracers` — прежние moving Points/Triangles/Streaks с lifetime;
-- `Density` — одинаковые мягкие точки, стабильные только внутри текущей single-slab
-  topology; `density01` меняет только видимое количество через плавный deterministic
-  occupancy, а не размер или opacity точки;
+- `Density` — одинаковые мягкие точки: в Region Grid identity стабильна по
+  `(regionId, cellX, cellY, cellZ, slot)`, а в migration `Legacy Slab` — только внутри
+  текущей slab topology; `density01` меняет только видимое количество через плавный
+  deterministic occupancy, а не размер или opacity точки;
 - `Hybrid` — тот же статичный объём плюс редкие direction streaks в сильных плотных
   областях. Это orientation marker, а не исторический trail или pressure simulation.
 
@@ -147,11 +148,10 @@ instance index, logical WorldField cell, Y-layer, lifetime/cycle либо occupa
 - `High` — cap `8192` и настроенное число octaves;
 - `Custom` — ручной `count` от `16` до `16384`.
 
-`count`, presentation, render style/форма, quality, `window_chunks`, `vertical_cells` и
-`particles_per_chunk` являются
-topology/layout параметрами: перестройка geometry/pool выполняется только на commit.
-Active Window и Y Cells при live drag сразу обновляют дешёвые layout/uniform preview,
-но capacity pool фиксируется только финальным commit. Size, opacity, lifetime, motion,
+`count`, presentation, render style/форма, quality, Region Grid residency windows и
+`particles_per_chunk` являются topology/layout параметрами: перестройка
+geometry/pool выполняется только на commit. `window_chunks` и `vertical_cells`
+остаются topology-полями только `Legacy Slab · Migration`. Size, opacity, lifetime, motion,
 indicator share/threshold, orb light/rim/emission, layer color mix и field response
 обновляют uniforms без пересоздания geometry.
 
@@ -160,17 +160,16 @@ indicator share/threshold, orb light/rim/emission, layer color mix и field resp
 Tracers-вид. Миграция pre-v6 saves без `size_space` использует `screen`, поэтому старые
 значения в пикселях не превращаются в огромные world-space billboards.
 
-Окно ограничено нечётным `window_chunks` вокруг `Hero` или `Camera` и делится на
-логические клетки базового `WorldField`; anchor выбирает только XZ-фокус. В новом
+В `Legacy Slab · Migration` окно ограничено нечётным `window_chunks` вокруг `Hero` или
+`Camera` и делится на логические клетки; anchor выбирает только XZ-фокус. В
 `height_reference = world_field` диапазон min/max задан относительно `WorldField Y=0`
 и не движется за Hero/Camera. `anchor_legacy` оставлен как явный режим сравнения.
 Y-диапазон делится на ячейки, стабильные только внутри текущей topology: сейчас
 `verticalCellSize = (max_height - min_height) / vertical_cells`. Изменение min/max или
-числа слоёв поэтому меняет физическую высоту и Y identity всей раскладки. Это не
-production chunk-storage и не каноническая мировая XYZ-сетка. Переход на фиксированную
-высоту глобального куба, независимые XZ/Y Near/Mid/Far и owner residency выполняется
-только по проектируемому контракту [CHUNK_SYSTEM.md](../../CHUNK_SYSTEM.md), поэтапно и с legacy
-миграцией сохранений.
+числа слоёв поэтому меняет физическую высоту и Y identity всей legacy-раскладки. Это не
+production chunk-storage и не каноническая мировая XYZ-сетка. `world_regions_v1` уже читает
+фиксированный куб и независимые XYZ Near/Mid/Far/Preload по контракту
+[CHUNK_SYSTEM.md](../../CHUNK_SYSTEM.md).
 При переходе границы совпадающая
 часть окна сохраняет те же cell/slot seeds, уходящая строка заранее затухает, а новая
 мягко входит из нулевого alpha/scale через `edge_fade`. Это chunk-aware визуализация
@@ -179,21 +178,18 @@ production chunk-storage и не каноническая мировая XYZ-с�
 но не обрезается текущим data-window `WorldField.ch_size`: за пределами height texture
 частицы продолжают читать procedural wind, а surface response просто отсутствует.
 
-## Проектируемый Wind Region Grid
+## Wind Region Grid
 
-Этот раздел является целевым контрактом и не выдаётся за реализованный runtime.
-Текущие `Surface / Air / Cloud` — только смешиваемые высотные веса одного поля; они не
-создают три независимо размещённых chunk volumes. Чтобы одновременно видеть и затем
-использовать Ground/Mid/Sky в разных местах мира, вводится отдельный region registry.
+Этот раздел описывает канонический контракт и текущий runtime `world_regions_v1`.
+`Surface / Air / Cloud` остаются смешиваемыми физическими высотными весами одного поля;
+они не создают три production chunk volumes. Region registry независимо размещает
+Ground/Mid/Sky records и назначает им profiles, но не меняет `global_analytic` physics.
 
-Текущий `world_regions_v1` реализует grid, registry, fixed-Y trace, Far particle
-residency, отдельные residency-cell points, focus cell и legacy fallback. `Preload`
-в этой версии является только planned/debug границей. Overlap particle candidates
-выбирают одного владельца по `priority` и stable `regionId`; canonical physics sampler
-ещё не переключается между профилями.
-При достаточном pool cap каждый candidate-cell сохраняет постоянное число slot-ов.
-Если даже один slot на весь максимальный Far-охват не помещается, runtime явно
-показывает `sparse_pool`; это диагностический fallback, а не обещание plane-stability.
+GPU adapter хранит Preload-residency в одном packed pool, а Far использует как видимую
+границу. Identity всегда выводится из `(regionId, cellX, cellY, cellZ, slot)`.
+Bounded swept Preload покрывает быстрые переходы, Schmitt hysteresis удерживает focus около
+границы, а teleport делает bounded reset. `sparse_pool` использует глобально выровненную
+XYZ-подрешётку и поэтому не перенумеровывает retained cells при сдвиге окна.
 
 - `WorldVolumeGrid` читает один `base_cell_size` из `WorldField.chunkSize`; высота
   клетки равна тому же значению. Ни `Y Cells`, ни высота региона не меняют размер куба.
@@ -204,7 +200,8 @@ residency, отдельные residency-cell points, focus cell и legacy fallba
   сдвигается: меняется только global focus cell и пересечение с residency windows.
 - Registry metadata существует независимо от camera и particle debug. Camera может
   запросить visual residency, но не имеет права включать/выключать canonical wind у
-  Hero. Gameplay sample зависит от world position и region weights, а не от LOD.
+  Hero. Gameplay sample остаётся `global_analytic` и зависит от world position, а не
+  от visual residency/LOD; region weights — контракт будущего explicit physics opt-in.
 - Near/Mid/Far/Preload — отдельные полные XYZ-окна вокруг Hero/Camera interest. Они
   управляют готовностью и качеством visual/cache representation. Для первой версии
   достаточно целых кубических окон; отдельные XZ/Y extents разрешены только в Advanced
@@ -222,9 +219,8 @@ residency, отдельные residency-cell points, focus cell и legacy fallba
   постоянный `Points` buffer для samples математических residency shells. Он одновременно
   показывает fixed bounds всех регионов, global origin, focus cell и непересекающиеся
   Near/Mid/Far/Preload shells. `Selected Region` только подчёркивает выбранный record.
-  Это eligibility/debug evidence: Preload остаётся planned и не выдаётся за реально
-  выделенный particle record.
-  Trace `Color by Region / Profile Domain / Residency` и Sample
+  Trace показывает фактические resident/prepared Preload ranges, а не planned-only shell.
+  Trace `Color by Region / Profile / Residency` и Sample
   `Appearance / Region / Physical Domain / Residency / Strength / Density` имеют
   независимые легенды и палитры.
   `Ground/Hero/Cloud/Custom slice` остаётся настройкой 2D map/Scene Vectors и не
@@ -239,16 +235,17 @@ residency, отдельные residency-cell points, focus cell и legacy fallba
   resident / visible / pool monitors и `D` all-region trace;
 - Quick `CHK/WND` — master, selected region, `Show All Regions`, compact residency и
   точные ссылки; topology-поля не копируются;
-- `Legacy Slab` — старые `height_reference`, `min_height`, `max_height`,
-  `vertical_cells`. Группа доступна только при legacy layout и не показывается в Quick.
+- `Legacy Slab · Migration` — selector миграции и старые `height_reference`,
+  `min_height`, `max_height`, `vertical_cells`. Legacy-поля скрыты/заблокированы в
+  Region Grid и не показываются в Quick.
 
-Миграция сохраняет текущий renderer как `layout_mode = legacy_slab`; новый Reset может
-выбрать `region_grid`, а старые save без `regions` остаются визуально прежними. Если в
+Миграция сохраняет прежний renderer как `layout_mode = legacy_slab`; fresh Reset
+выбирает `world_regions_v1`, а старые save без `regions` остаются визуально прежними. Если в
 сохранённой visualization ещё нет `sample_color_by`, normalize выбирает `Appearance` и
 сохраняет прежние `color_low / color_high`; fresh defaults используют `Region`. Сначала
-Region Grid работает как выключаемая particle/debug проекция текущего аналитического
-поля. Только после визуального сравнения отдельный opt-in включает region profiles в
-canonical resolver; отсутствие resident visual cells никогда не обнуляет physics.
+Region Grid работает как particle/debug проекция текущего аналитического поля. Region profiles
+сейчас являются placement/debug metadata; их подключение к canonical physics resolver требует
+отдельного opt-in. Отсутствие resident visual cells никогда не обнуляет physics.
 
 В `Tracers` каждая частица получает `lifetime_min..max`, распределённую фазу
 `spawn_spread` и реально перемещается по sampled flow на `motion_scale`. В Density и
@@ -256,18 +253,12 @@ Hybrid lifecycle сохраняется в config, но не действует:
 world-space Y-cells, а движущаяся density проявляет/гасит их. `indicator_share` — только
 максимальная доля кандидатов; фактическое число решает GPU hash без readback.
 
-`Chunks / Wind` и Quick `CHK / Wind` сейчас являются проекциями legacy config через
-общий `ChunkLayerControl`. Их `D` рисует одну planned single-slab сетку
-`Active Window × Y Cells` одним `LineSegments` draw call и не увеличивает particle
-pool. Горизонтальные slabs и вертикальные рёбра trace окрашиваются общей палитрой
-Surface/Air/Cloud; частицы
-классифицируются точнее по фактической height texture и cloud slab. Default-модель
-использует высотное окно `-0.2..24`, чтобы после Reset одновременно
-показать поверхность, свободный воздух и стандартный CloudField slab. Локальная
-Chunks-проекция также показывает presentation, XZ anchor, Height Reference, min/max и
-Hybrid indicator limits,
-а Quick WND использует точные canonical target links. Grid topology кешируется; World
-Scroll и anchor двигают transform без кадровой пересборки vertex buffers.
+`Chunks / Wind` публикует Region Grid через общий `ChunkLayerControl`: XYZ
+Near/Mid/Far/Preload, planned/resident/visible counts, packed pool, transition delta и три раздельных
+cull counter. `D` рисует все fixed regions и residency shells кешированными buffers.
+Quick `CHK / Wind` даёт только компактную Region Grid-проекцию; legacy Active Window, Y Cells,
+Height Reference, min/max и layout selector туда не выносятся. Legacy trace доступен только
+через canonical migration-группу.
 
 Depth-proxy повторяет тот же alpha-discard и записывает scene depth только для реально
 видимого ядра. В Lit Orbs он компилируется без lighting-математики и не пишет
@@ -284,7 +275,7 @@ World Wind не нужен.
 - Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`, `scene_depth_mode`,
   `scene_scope`, `scene_window_chunks` и диапазон высоты. `scene_scope = slice`
   сохраняет локальное legacy sample-окно; `all_regions` читает cell centers всех
-  включённых fixed regions; `resident_cells` читает их Far-resident intersections.
+  включённых fixed regions; `resident_cells` читает их фактические Preload-resident intersections.
   2D-карты используют отдельный `map_grid_xz`; увеличение вертикальных слоёв сцены не
   увеличивает цену карты. Hero, Cloud и Custom samples задают Y только для Slice;
   Ground сохраняет terrain-relative Y. Scene Vectors являются sample view, а не

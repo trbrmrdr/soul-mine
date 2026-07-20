@@ -1,11 +1,14 @@
 import {
     AdditiveBlending,
+    Box3,
     BufferAttribute,
     Camera,
     Color,
+    Frustum,
     Group,
     InstancedBufferAttribute,
     InstancedBufferGeometry,
+    Matrix4,
     Mesh,
     NoBlending,
     ShaderMaterial,
@@ -30,10 +33,7 @@ import {
     WORLD_WIND_REGION_COLORS,
 } from "./WorldWindGuiMeta";
 import type { WorldWindSystem } from "./WorldWindSystem";
-import {
-    selectWorldWindRegionDistributionStride,
-    WorldWindRegionSetLayout,
-} from "./WorldWindRegionLayout";
+import { WorldWindRegionSetLayout } from "./WorldWindRegionLayout";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 
 const QUAD_POSITIONS = new Float32Array([
@@ -61,6 +61,42 @@ const TRIANGLE_UVS = new Float32Array([
     0, 0,
     1, 0,
 ]);
+
+const REGION_COUNT = 3;
+const REGION_HASH_PERIOD = 4093;
+
+const positiveModulo = (value: number, period: number) => {
+    const remainder = value % period;
+    return remainder < 0 ? remainder + period : remainder;
+};
+
+const finiteCount = (value: unknown, fallback = 0) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, Math.floor(numeric)) : fallback;
+};
+
+const finiteMetric = (value: unknown, fallback = 0) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : fallback;
+};
+
+type WorldWindRegionLayoutRuntimeContract = {
+    readonly residencyFocusCell?: Vector3;
+    readonly focusPosition?: Vector3;
+    readonly focusCellPosition?: Vector3;
+    readonly residentCellCount?: number;
+    readonly preloadCellCount?: number;
+    readonly visibleCellCount?: number;
+    readonly sweptPreloadMaxCells?: number;
+    readonly maximumSweptPreloadCellCount?: number;
+    readonly retainedCellCount?: number;
+    readonly incomingCellCount?: number;
+    readonly outgoingCellCount?: number;
+    readonly planeDeltaStable?: boolean;
+    readonly sweptPreload?: boolean;
+    readonly hysteresisCells?: number;
+    readonly teleportReset?: boolean;
+};
 
 const VERTEX_SHADER = `
     precision highp float;
@@ -95,15 +131,18 @@ const VERTEX_SHADER = `
     uniform vec3 uVolumeCenterWorld;
     uniform vec3 uVolumeCellSize;
     uniform float uRegionMode;
-    uniform float uRegionCount;
     uniform float uRegionTotalCells;
-    uniform float uRegionDistributionStride;
-    uniform vec3 uRegionMinCells[3];
-    uniform vec3 uRegionSizeCells[3];
-    uniform float uRegionCellCounts[3];
-    uniform float uRegionEdgeFadeCells[3];
-    uniform float uRegionPriorities[3];
-    uniform vec3 uRegionFocusCell;
+    uniform vec3 uRegionSampleMinRelative[3];
+    uniform vec3 uRegionSampleSize[3];
+    uniform float uRegionSampleStep;
+    uniform vec3 uRegionBoundsMinRelative[3];
+    uniform vec3 uRegionBoundsSize[3];
+    // x=число samples, y=edge fade, z=priority,
+    // w=coverage(world_stratum=1) + frustumVisible*2.
+    uniform vec4 uRegionMeta[3];
+    uniform vec3 uRegionFocusModulo;
+    // xyz=continuous focus offset from Schmitt-latched cell, w=hysteresis cells.
+    uniform vec4 uRegionFocusOffset;
     uniform vec4 uResidencyWindows;
     uniform vec3 uGridReferenceWorld;
     uniform float uDensityVisibility;
@@ -531,15 +570,10 @@ const VERTEX_SHADER = `
             regionMode
         );
         float particleIndex = floor(aWindIndex + 0.5);
-        // 37 взаимно просто с квадратами всех допустимых нечётных окон 1..31
-        // и с поддерживаемыми нечётными Y-разбиениями static-volume.
-        // Поэтому даже небольшой pool равномерно рассеивается по всему окну,
-        // а не заполняет только первые строки сетки.
-        float distributionStride = mix(
-            37.0,
-            max(1.0, floor(uRegionDistributionStride + 0.5)),
-            regionMode
-        );
+        // Legacy Slab сохраняет прежнюю перестановку. Region Grid пакуется
+        // напрямую: identity клетки выводится из выровненной по глобальной
+        // решётке координаты и не зависит от перестановки вокруг focus.
+        float distributionStride = mix(37.0, 1.0, regionMode);
         float distributionIndex = mod(
             particleIndex * distributionStride,
             distributionCellCount
@@ -568,52 +602,69 @@ const VERTEX_SHADER = `
         // Region records are compact bounds, not particle records. The loop is
         // constant-sized for WebGL1 and maps an instance to exactly one active
         // cell in the shared Ground/Mid/Sky pool.
-        vec3 regionMinCell = vec3(0.0);
-        vec3 regionSizeCells = vec3(1.0);
+        vec3 regionSampleMinRelative = vec3(0.0);
+        vec3 regionSampleSize = vec3(1.0);
+        vec3 regionSampleStep = vec3(1.0);
+        vec3 regionBoundsMinRelative = vec3(0.0);
+        vec3 regionBoundsSize = vec3(1.0);
+        float regionCoverage = 0.0;
         float regionEdgeFadeCells = 0.0;
+        float regionFrustumVisible = 1.0;
         float regionCursor = distributionIndex;
         float regionLocalIndex = 0.0;
         float regionSelected = 0.0;
         float regionOrdinal = 0.0;
         float regionPriority = -1000000.0;
         for (int regionIndex = 0; regionIndex < 3; regionIndex++) {
-            float regionCellCount = max(0.0, uRegionCellCounts[regionIndex]);
+            vec4 regionMeta = uRegionMeta[regionIndex];
+            float regionCellCount = max(0.0, regionMeta.x);
             if (regionSelected < 0.5 && regionCellCount > 0.5 && regionCursor < regionCellCount) {
-                regionMinCell = uRegionMinCells[regionIndex];
-                regionSizeCells = max(vec3(1.0), uRegionSizeCells[regionIndex]);
-                regionEdgeFadeCells = max(0.0, uRegionEdgeFadeCells[regionIndex]);
+                regionSampleMinRelative = uRegionSampleMinRelative[regionIndex];
+                regionSampleSize = max(vec3(1.0), uRegionSampleSize[regionIndex]);
+                regionSampleStep = vec3(max(1.0, uRegionSampleStep));
+                regionBoundsMinRelative = uRegionBoundsMinRelative[regionIndex];
+                regionBoundsSize = max(vec3(1.0), uRegionBoundsSize[regionIndex]);
+                regionCoverage = step(0.5, mod(regionMeta.w, 2.0));
+                regionEdgeFadeCells = max(0.0, regionMeta.y);
+                regionFrustumVisible = step(1.5, regionMeta.w);
                 regionLocalIndex = regionCursor;
                 regionOrdinal = float(regionIndex);
-                regionPriority = uRegionPriorities[regionIndex];
+                regionPriority = regionMeta.z;
                 regionSelected = 1.0;
             }
             regionCursor -= regionCellCount;
         }
-        float regionLocalX = mod(regionLocalIndex, regionSizeCells.x);
-        float regionPlaneIndex = floor(regionLocalIndex / regionSizeCells.x);
-        float regionLocalZ = mod(regionPlaneIndex, regionSizeCells.z);
-        float regionLocalY = floor(regionPlaneIndex / regionSizeCells.z);
-        vec3 regionLogicalCell3 = regionMinCell + vec3(
+        float regionLocalX = mod(regionLocalIndex, regionSampleSize.x);
+        float regionPlaneIndex = floor(regionLocalIndex / regionSampleSize.x);
+        float regionLocalZ = mod(regionPlaneIndex, regionSampleSize.z);
+        float regionLocalY = floor(regionPlaneIndex / regionSampleSize.z);
+        vec3 regionLogicalCellRelative = regionSampleMinRelative + vec3(
             regionLocalX,
             regionLocalY,
             regionLocalZ
-        );
+        ) * regionSampleStep;
         // Overlapping compact boxes deliberately share one pool. Resolve their
         // owner by explicit priority and then stable region id, never draw order.
         float regionWinnerOrdinal = regionOrdinal;
         float regionWinnerPriority = regionPriority;
         for (int candidateIndex = 0; candidateIndex < 3; candidateIndex++) {
-            vec3 candidateMin = uRegionMinCells[candidateIndex];
-            vec3 candidateSize = max(vec3(1.0), uRegionSizeCells[candidateIndex]);
-            vec3 candidateLocal = regionLogicalCell3 - candidateMin;
-            float candidateInside = step(0.0, candidateLocal.x)
-                * step(0.0, candidateLocal.y)
+            vec4 candidateMeta = uRegionMeta[candidateIndex];
+            vec3 candidateMin = uRegionBoundsMinRelative[candidateIndex];
+            vec3 candidateSize = max(vec3(1.0), uRegionBoundsSize[candidateIndex]);
+            vec3 candidateLocal = regionLogicalCellRelative - candidateMin;
+            float candidateInsideXZ = step(0.0, candidateLocal.x)
                 * step(0.0, candidateLocal.z)
                 * (1.0 - step(candidateSize.x, candidateLocal.x))
-                * (1.0 - step(candidateSize.y, candidateLocal.y))
-                * (1.0 - step(candidateSize.z, candidateLocal.z))
-                * step(0.5, uRegionCellCounts[candidateIndex]);
-            float candidatePriority = uRegionPriorities[candidateIndex];
+                * (1.0 - step(candidateSize.z, candidateLocal.z));
+            float candidateInsideY = step(0.0, candidateLocal.y)
+                * (1.0 - step(candidateSize.y, candidateLocal.y));
+            float candidateInside = mix(
+                candidateInsideXZ * candidateInsideY,
+                candidateInsideY,
+                step(0.5, mod(candidateMeta.w, 2.0))
+            )
+                * step(0.5, candidateMeta.x);
+            float candidatePriority = candidateMeta.z;
             float candidateOrdinal = float(candidateIndex);
             if (candidateInside > 0.5 && (
                 candidatePriority > regionWinnerPriority + 0.0001
@@ -632,35 +683,63 @@ const VERTEX_SHADER = `
         );
         vec2 logicalCell = mix(
             legacyLogicalCell,
-            regionLogicalCell3.xz,
+            regionLogicalCellRelative.xz,
             regionMode
         );
         float logicalYCell = mix(
             legacyLogicalYCell,
-            regionLogicalCell3.y,
+            regionLogicalCellRelative.y,
             regionMode
         );
 
-        // Hash is derived from the actual logical cell and the stable slot. The
-        // same overlapping cell therefore keeps the same population when the
-        // hero/camera crosses a chunk boundary; only the faded outer row recycles.
-        float tracerBaseSeed = particleHash(vec3(logicalCell, slotIndex + 0.173));
+        // После долгого WORLD_SCROLL координаты клетки остаются в малом точном
+        // float-диапазоне. CPU передаёт focus по модулю фиксированного простого
+        // периода; focus-relative клетка восстанавливает ту же стабильную
+        // глобальную identity без потери точности на вычитании больших чисел.
+        vec3 regionLogicalCellModulo = vec3(
+            positiveMod(
+                uRegionFocusModulo.x + regionLogicalCellRelative.x,
+                ${REGION_HASH_PERIOD.toFixed(1)}
+            ),
+            positiveMod(
+                uRegionFocusModulo.y + regionLogicalCellRelative.y,
+                ${REGION_HASH_PERIOD.toFixed(1)}
+            ),
+            positiveMod(
+                uRegionFocusModulo.z + regionLogicalCellRelative.z,
+                ${REGION_HASH_PERIOD.toFixed(1)}
+            )
+        );
+        float legacyTracerBaseSeed = particleHash(vec3(
+            logicalCell,
+            slotIndex + 0.173
+        ));
+        float regionCellSeed = particleHash(vec3(
+            regionLogicalCellModulo.x + regionOrdinal * 307.0,
+            regionLogicalCellModulo.y + regionOrdinal * 613.0,
+            regionLogicalCellModulo.z + regionOrdinal * 919.0
+        ));
+        float regionBaseSeed = particleHash(vec3(
+            regionCellSeed,
+            slotIndex + 0.173,
+            regionOrdinal + 47.19
+        ));
+        float tracerBaseSeed = mix(
+            legacyTracerBaseSeed,
+            regionBaseSeed,
+            regionMode
+        );
         float heightSpan = max(0.001, uHeightRange.y - uHeightRange.x);
         float centerYCell = uVolumeCenterCell.y;
-        float staticCellSeed = particleHash(vec3(
+        float legacyStaticCellSeed = particleHash(vec3(
             logicalCell.x,
             logicalYCell,
             logicalCell.y
         ));
         float staticBaseSeed = particleHash(vec3(
-            staticCellSeed,
+            legacyStaticCellSeed,
             slotIndex + 0.173,
             47.19
-        ));
-        float regionBaseSeed = particleHash(vec3(
-            staticCellSeed,
-            slotIndex + 0.173,
-            regionOrdinal + 47.19
         ));
         staticBaseSeed = mix(staticBaseSeed, regionBaseSeed, regionMode);
         float baseSeed = mix(tracerBaseSeed, staticBaseSeed, staticVolume);
@@ -680,9 +759,16 @@ const VERTEX_SHADER = `
             float cycleIndex = floor(cycleClock / lifetime);
             lifeAge = positiveMod(cycleClock, lifetime);
             life01 = saturateValue(lifeAge / lifetime);
+            vec3 cycleCell = mix(
+                vec3(logicalCell.x, logicalYCell, logicalCell.y),
+                regionLogicalCellModulo,
+                regionMode
+            );
             positionSeed = particleHash(vec3(
-                logicalCell + vec2(cycleIndex * 0.013, -cycleIndex * 0.017),
-                slotIndex + cycleIndex * 7.31 + regionOrdinal * 101.0 * regionMode
+                cycleCell.x + cycleIndex * 0.013,
+                cycleCell.z - cycleIndex * 0.017,
+                cycleCell.y + slotIndex + cycleIndex * 7.31
+                    + regionOrdinal * 101.0 * regionMode
             ));
         }
         float spawnX = particleHash(positionSeed + 11.13);
@@ -704,9 +790,9 @@ const VERTEX_SHADER = `
         // Rebase around the current focus cell. This avoids cancelling huge
         // opposite WORLD_SCROLL/cell-zero values in GPU float32 after long runs.
         vec3 regionLayoutSpawnWorld = uGridReferenceWorld + vec3(
-            (logicalCell.x - uRegionFocusCell.x + spawnX - 0.5) * chunkSize,
-            (logicalYCell - uRegionFocusCell.y + spawnY - 0.5) * chunkSize,
-            (logicalCell.y - uRegionFocusCell.z + spawnZ - 0.5) * chunkSize
+            (regionLogicalCellRelative.x + spawnX - 0.5) * chunkSize,
+            (regionLogicalCellRelative.y + spawnY - 0.5) * chunkSize,
+            (regionLogicalCellRelative.z + spawnZ - 0.5) * chunkSize
         );
         vec3 layoutSpawnWorld = mix(
             legacyLayoutSpawnWorld,
@@ -876,46 +962,81 @@ const VERTEX_SHADER = `
             cellEntryFade,
             staticVolume
         );
-        vec3 regionCellCoordinate = vec3(
-            logicalCell.x,
-            logicalYCell,
-            logicalCell.y
-        ) - regionMinCell + vec3(spawnX, spawnY, spawnZ);
+        vec3 regionCellCoordinate = regionLogicalCellRelative
+            - regionBoundsMinRelative
+            + vec3(spawnX, spawnY, spawnZ);
         vec3 regionEdgeDistance = min(
             regionCellCoordinate,
-            regionSizeCells - regionCellCoordinate
+            regionBoundsSize - regionCellCoordinate
         );
-        float regionNearestEdge = min(
+        float boundedRegionNearestEdge = min(
             regionEdgeDistance.x,
             min(regionEdgeDistance.y, regionEdgeDistance.z)
+        );
+        // У world stratum фиксированы границы Y, а XZ следует residency demand.
+        // Поэтому физический boundary fade действует только по Y; горизонтальной
+        // видимостью управляет отдельный Far residency fade ниже.
+        float regionNearestEdge = mix(
+            boundedRegionNearestEdge,
+            regionEdgeDistance.y,
+            step(0.5, regionCoverage)
         );
         float regionBoundaryFade = regionEdgeFadeCells > 0.0001
             ? smoothstep(0.0, regionEdgeFadeCells, regionNearestEdge)
             : 1.0;
         vec3 regionCellDistance = abs(
-            vec3(logicalCell.x, logicalYCell, logicalCell.y) - uRegionFocusCell
+            regionLogicalCellRelative - uRegionFocusOffset.xyz
         );
         float regionChebyshevDistance = max(
             regionCellDistance.x,
             max(regionCellDistance.y, regionCellDistance.z)
         );
+        vec3 latchedRegionCellDistance = abs(regionLogicalCellRelative);
+        float latchedRegionChebyshevDistance = max(
+            latchedRegionCellDistance.x,
+            max(latchedRegionCellDistance.y, latchedRegionCellDistance.z)
+        );
         float nearRadius = max(0.0, (uResidencyWindows.x - 1.0) * 0.5);
         float midRadius = max(nearRadius, (uResidencyWindows.y - 1.0) * 0.5);
         float farRadius = max(midRadius, (uResidencyWindows.z - 1.0) * 0.5);
-        float regionTierShare = regionChebyshevDistance <= nearRadius
-            ? 1.0
-            : regionChebyshevDistance <= midRadius
-                ? 0.68
-                : regionChebyshevDistance <= farRadius
-                    ? 0.38
-                    : 0.0;
+        float hysteresisCells = clamp(uRegionFocusOffset.w, 0.0, 0.49);
+        float residencyFadeCells = max(0.5, hysteresisCells);
+        float nearBlend = 1.0 - smoothstep(
+            nearRadius - residencyFadeCells,
+            nearRadius + residencyFadeCells,
+            regionChebyshevDistance
+        );
+        float midBlend = 1.0 - smoothstep(
+            midRadius - residencyFadeCells,
+            midRadius + residencyFadeCells,
+            regionChebyshevDistance
+        );
+        // На Schmitt transition incoming cell меняет Preload -> Far при той же
+        // continuous distance. Fade заканчивается ровно в этой точке, поэтому
+        // prepared Preload никогда не становится видимым, а новая Far plane
+        // входит с нулевой alpha без pop.
+        float farBoundary = farRadius + 0.5 - hysteresisCells;
+        float farVisibility = 1.0 - smoothstep(
+            farBoundary - residencyFadeCells,
+            farBoundary,
+            regionChebyshevDistance
+        );
+        float latchedFarEligible = 1.0 - step(
+            farRadius + 0.5,
+            latchedRegionChebyshevDistance
+        );
+        float regionTierShare = mix(0.38, 0.68, midBlend);
+        regionTierShare = mix(regionTierShare, 1.0, nearBlend);
         float regionTierKeep = step(
             particleHash(baseSeed + 631.7),
             regionTierShare
         );
         float regionWindowFade = regionBoundaryFade
             * regionTierKeep
-            * regionWinnerKeep;
+            * regionWinnerKeep
+            * regionFrustumVisible
+            * farVisibility
+            * latchedFarEligible;
         float windowFade = mix(legacyWindowFade, regionWindowFade, regionMode);
         float lifeFade = 1.0;
         if (tracerPresentation > 0.5) {
@@ -930,7 +1051,11 @@ const VERTEX_SHADER = `
             sizeRandom
         );
         float particleScale = mix(randomizedScale, 1.0, staticVolume);
-        particleScale *= mix(1.0, sqrt(smoothValue(cellEntryFade)), staticVolume);
+        particleScale *= mix(
+            1.0,
+            sqrt(smoothValue(cellEntryFade)),
+            staticVolume * (1.0 - regionMode)
+        );
         particleScale *= mix(1.0, sqrt(smoothValue(regionBoundaryFade)), regionMode);
 
         vec4 clipCenter = projectionMatrix * viewMatrix * vec4(worldCenter, 1.0);
@@ -1055,7 +1180,7 @@ const VERTEX_SHADER = `
             // Residency существует только в Region Grid. Для legacy slab сохраняем
             // художественный цвет и не изображаем несуществующий Near/Mid/Far tier.
             vec3 semanticColor = residencyDebugColor(
-                regionChebyshevDistance,
+                latchedRegionChebyshevDistance,
                 nearRadius,
                 midRadius,
                 farRadius
@@ -1274,19 +1399,25 @@ export class WorldWindParticleRenderer extends Group {
             uVolumeCenterWorld: { value: new Vector3() },
             uVolumeCellSize: { value: new Vector3(1, 1, 1) },
             uRegionMode: { value: 0 },
-            uRegionCount: { value: 0 },
             uRegionTotalCells: { value: 1 },
-            uRegionDistributionStride: { value: 1 },
-            uRegionMinCells: {
+            uRegionSampleMinRelative: {
                 value: [new Vector3(), new Vector3(), new Vector3()],
             },
-            uRegionSizeCells: {
+            uRegionSampleSize: {
                 value: [new Vector3(1, 1, 1), new Vector3(1, 1, 1), new Vector3(1, 1, 1)],
             },
-            uRegionCellCounts: { value: [0, 0, 0] },
-            uRegionEdgeFadeCells: { value: [0, 0, 0] },
-            uRegionPriorities: { value: [0, 0, 0] },
-            uRegionFocusCell: { value: new Vector3() },
+            uRegionSampleStep: { value: 1 },
+            uRegionBoundsMinRelative: {
+                value: [new Vector3(), new Vector3(), new Vector3()],
+            },
+            uRegionBoundsSize: {
+                value: [new Vector3(1, 1, 1), new Vector3(1, 1, 1), new Vector3(1, 1, 1)],
+            },
+            uRegionMeta: {
+                value: [new Vector4(), new Vector4(), new Vector4()],
+            },
+            uRegionFocusModulo: { value: new Vector3() },
+            uRegionFocusOffset: { value: new Vector4(0, 0, 0, 0.5) },
             uResidencyWindows: { value: new Vector4(1, 3, 5, 7) },
             uGridReferenceWorld: { value: new Vector3() },
             uDensityVisibility: { value: 1 },
@@ -1397,6 +1528,15 @@ export class WorldWindParticleRenderer extends Group {
     private readonly _surfaceCenterWorld = new Vector3();
     private readonly _selectedAnchorWorld = new Vector3();
     private readonly _gridReferenceWorld = new Vector3();
+    private readonly _continuousFocusCell = new Vector3();
+    private readonly _focusLayoutXZ = new Vector2();
+    private readonly _viewProjection = new Matrix4();
+    private readonly _frustum = new Frustum();
+    private readonly _frustumBox = new Box3();
+    private readonly _previousResidentMin = [new Vector3(), new Vector3(), new Vector3()];
+    private readonly _previousResidentMax = [new Vector3(), new Vector3(), new Vector3()];
+    private readonly _previousResidentCounts = [0, 0, 0];
+    private _hasPreviousResidentRanges = false;
     private readonly _depthMaterial: ShaderMaterial;
     private _mesh: Mesh<InstancedBufferGeometry, ShaderMaterial> | null = null;
     private _depthMesh: Mesh<InstancedBufferGeometry, ShaderMaterial> | null = null;
@@ -1419,10 +1559,18 @@ export class WorldWindParticleRenderer extends Group {
         active_regions: 0,
         planned_region_cells: 0,
         active_region_cells: 0,
+        resident_region_cells: 0,
+        preload_region_cells: 0,
+        visible_region_cells: 0,
+        sampled_resident_cells: 0,
+        packed_resident_ranges: 0,
         cell_size: 0,
         focus_cell_x: 0,
         focus_cell_y: 0,
         focus_cell_z: 0,
+        residency_focus_cell_x: 0,
+        residency_focus_cell_y: 0,
+        residency_focus_cell_z: 0,
         ground_min_y: 0,
         ground_max_y: 0,
         mid_min_y: 0,
@@ -1436,7 +1584,29 @@ export class WorldWindParticleRenderer extends Group {
         particles_per_volume_cell: 0,
         stable_particles_per_cell: 0,
         sparse_pool: false,
+        sparse_step_x: 1,
+        sparse_step_y: 1,
+        sparse_step_z: 1,
         distribution_stride: 1,
+        retained_region_cells: 0,
+        incoming_region_cells: 0,
+        outgoing_region_cells: 0,
+        plane_delta_stable: true,
+        swept_preload: false,
+        hysteresis_cells: 0,
+        teleport_reset: false,
+        residency_culled_cells: 0,
+        frustum_culled_cells: 0,
+        altitude_policy_culled_cells: 0,
+        surface_full_delta_y: 0,
+        surface_fade_delta_y: 0,
+        cloud_core_bottom_y: 0,
+        cloud_core_top_y: 0,
+        cloud_fade_bottom_y: 0,
+        cloud_fade_top_y: 0,
+        ground_profile: "ground",
+        mid_profile: "mid",
+        sky_profile: "sky",
         quality_cap: 0,
         pool_capacity: 0,
         window_chunks: 0,
@@ -1492,24 +1662,110 @@ export class WorldWindParticleRenderer extends Group {
                 config.region_grid.residency,
             );
         }
+        const regionLayoutRuntime: WorldWindRegionLayoutRuntimeContract = this.regionLayout;
+        const residencyFocusCell = regionLayoutRuntime.residencyFocusCell
+            ?? this.regionLayout.focusCell;
+        const layoutFocusPosition = regionLayoutRuntime.focusPosition
+            ?? regionLayoutRuntime.focusCellPosition;
+        if (useRegionLayout && worldField) {
+            if (layoutFocusPosition) {
+                this._continuousFocusCell.copy(layoutFocusPosition);
+            } else {
+                worldField.worldToLayoutFieldXZ(
+                    this._selectedAnchorWorld.x,
+                    this._selectedAnchorWorld.z,
+                    this._focusLayoutXZ,
+                );
+                const cellSize = Math.max(0.01, this.regionLayout.cellSize);
+                this._continuousFocusCell.set(
+                    this._focusLayoutXZ.x / cellSize,
+                    (this._selectedAnchorWorld.y - worldField.origin.y) / cellSize,
+                    this._focusLayoutXZ.y / cellSize,
+                );
+            }
+        } else {
+            this._continuousFocusCell.set(0, 0, 0);
+        }
+        const residentCellCount = useRegionLayout
+            ? finiteCount(
+                regionLayoutRuntime.residentCellCount,
+                this.regionLayout.activeCellCount,
+            )
+            : 0;
+        const visibleCellCount = useRegionLayout
+            ? finiteCount(
+                regionLayoutRuntime.visibleCellCount,
+                this.regionLayout.farCellCount,
+            )
+            : 0;
+        const preloadCellCount = useRegionLayout
+            ? finiteCount(
+                regionLayoutRuntime.preloadCellCount,
+                Math.max(0, residentCellCount - visibleCellCount),
+            )
+            : 0;
         this.runtime.layout_mode = useRegionLayout ? "world_regions_v1" : "legacy_slab";
         this.runtime.planned_regions = useRegionLayout
             ? this.regionLayout.regionCount
             : 0;
         this.runtime.active_regions = useRegionLayout
-            ? this._countFarRegions()
+            ? this._countResidentRegions()
             : 0;
         this.runtime.planned_region_cells = useRegionLayout
             ? this.regionLayout.plannedCellCount
             : 0;
         this.runtime.active_region_cells = useRegionLayout
-            ? this.regionLayout.farCellCount
+            ? residentCellCount
             : 0;
+        this.runtime.resident_region_cells = residentCellCount;
+        this.runtime.preload_region_cells = preloadCellCount;
+        this.runtime.visible_region_cells = visibleCellCount;
         this.runtime.cell_size = useRegionLayout ? this.regionLayout.cellSize : 0;
         this.runtime.focus_cell_x = useRegionLayout ? this.regionLayout.focusCell.x : 0;
         this.runtime.focus_cell_y = useRegionLayout ? this.regionLayout.focusCell.y : 0;
         this.runtime.focus_cell_z = useRegionLayout ? this.regionLayout.focusCell.z : 0;
+        this.runtime.residency_focus_cell_x = useRegionLayout ? residencyFocusCell.x : 0;
+        this.runtime.residency_focus_cell_y = useRegionLayout ? residencyFocusCell.y : 0;
+        this.runtime.residency_focus_cell_z = useRegionLayout ? residencyFocusCell.z : 0;
+        this.runtime.residency_culled_cells = useRegionLayout
+            ? Math.max(0, this.regionLayout.plannedCellCount - residentCellCount)
+            : 0;
+        this.runtime.hysteresis_cells = useRegionLayout
+            ? finiteMetric(
+                regionLayoutRuntime.hysteresisCells,
+                config.region_grid.residency.hysteresis_cells,
+            )
+            : 0;
+        this.runtime.swept_preload = useRegionLayout
+            && regionLayoutRuntime.sweptPreload === true;
+        this.runtime.teleport_reset = useRegionLayout
+            && regionLayoutRuntime.teleportReset === true;
+        this._syncRegionTransitionRuntime(useRegionLayout, regionLayoutRuntime);
         this._syncRegionRuntimeBounds(useRegionLayout);
+        const verticalProfiles = config.vertical_profiles;
+        const resolvedCloudCenterY = Number.isFinite(cloudCenterWorldY)
+            ? cloudCenterWorldY
+            : 0;
+        const resolvedCloudHalfHeight = Number.isFinite(cloudHalfHeight)
+            ? Math.max(0, cloudHalfHeight)
+            : 0;
+        this.runtime.surface_full_delta_y = verticalProfiles.surface_full_height;
+        this.runtime.surface_fade_delta_y = verticalProfiles.surface_fade_height;
+        this.runtime.cloud_core_bottom_y = resolvedCloudCenterY - resolvedCloudHalfHeight;
+        this.runtime.cloud_core_top_y = resolvedCloudCenterY + resolvedCloudHalfHeight;
+        this.runtime.cloud_fade_bottom_y = this.runtime.cloud_core_bottom_y
+            - verticalProfiles.cloud_fade_height;
+        this.runtime.cloud_fade_top_y = this.runtime.cloud_core_top_y
+            + verticalProfiles.cloud_fade_height;
+        this.runtime.ground_profile = useRegionLayout
+            ? this.regionLayout.regions[0].profile
+            : config.region_grid.regions.ground.profile;
+        this.runtime.mid_profile = useRegionLayout
+            ? this.regionLayout.regions[1].profile
+            : config.region_grid.regions.mid.profile;
+        this.runtime.sky_profile = useRegionLayout
+            ? this.regionLayout.regions[2].profile
+            : config.region_grid.regions.sky.profile;
         const hasWorldConsumer = consumer.mode === "world"
             || (consumer.mode === "blend" && consumer.mix > 0.0001);
         const enabled = config.enabled
@@ -1529,7 +1785,14 @@ export class WorldWindParticleRenderer extends Group {
             this.runtime.particles_per_volume_cell = 0;
             this.runtime.stable_particles_per_cell = 0;
             this.runtime.sparse_pool = false;
+            this.runtime.sampled_resident_cells = 0;
+            this.runtime.packed_resident_ranges = 0;
+            this.runtime.sparse_step_x = 1;
+            this.runtime.sparse_step_y = 1;
+            this.runtime.sparse_step_z = 1;
             this.runtime.distribution_stride = 1;
+            this.runtime.frustum_culled_cells = 0;
+            this.runtime.altitude_policy_culled_cells = 0;
             this.runtime.window_chunks = 0;
             this.runtime.vertical_layers = 0;
             this.runtime.draw_calls = 0;
@@ -1548,7 +1811,10 @@ export class WorldWindParticleRenderer extends Group {
 
         const runtime = this._worldWind.runtime;
         const uniforms = this._material.uniforms;
-        const heightSpan = Math.max(0.001, visualization.max_height - visualization.min_height);
+        const legacyHeightSpan = Math.max(
+            0.001,
+            visualization.max_height - visualization.min_height,
+        );
         const chunkSize = worldField
             ? Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1)
             : 1;
@@ -1556,18 +1822,25 @@ export class WorldWindParticleRenderer extends Group {
         // окном загруженных surface-data чанков WorldField.
         // Window dimensions are cheap uniforms/layout and preview live. Pool
         // capacity and geometry remain latched until the final UI commit.
-        const activeWindowChunks = normalizeOddWindow(visualization.window_chunks, 31);
-        const activeVerticalCells = normalizeOddWindow(visualization.vertical_cells, 15);
+        const activeWindowChunks = useRegionLayout
+            ? 1
+            : normalizeOddWindow(visualization.window_chunks, 31);
+        const activeVerticalCells = useRegionLayout
+            ? 1
+            : normalizeOddWindow(visualization.vertical_cells, 15);
         const windowWorld = chunkSize * activeWindowChunks;
         const legacyActiveCells = activeWindowChunks * activeWindowChunks;
         const activeCells = useRegionLayout
-            ? this.regionLayout.farCellCount
+            ? residentCellCount
             : legacyActiveCells;
-        const maxRegionFarCells = useRegionLayout
-            ? this._estimateMaximumRegionFarCells()
+        const maxRegionResidentCells = useRegionLayout
+            ? finiteCount(
+                regionLayoutRuntime.maximumSweptPreloadCellCount,
+                this._estimateMaximumRegionPreloadCells(),
+            )
             : 0;
-        const fullCoverageRegionSlots = useRegionLayout && maxRegionFarCells > 0
-            ? Math.floor(this._committedCount / maxRegionFarCells)
+        const fullCoverageRegionSlots = useRegionLayout && maxRegionResidentCells > 0
+            ? Math.floor(this._committedCount / maxRegionResidentCells)
             : this._committedParticlesPerChunk;
         const stableParticlesPerCell = useRegionLayout
             ? Math.max(1, Math.min(
@@ -1576,19 +1849,36 @@ export class WorldWindParticleRenderer extends Group {
             ))
             : this._committedParticlesPerChunk;
         const sparseRegionPool = useRegionLayout
-            && maxRegionFarCells > this._committedCount;
-        const activeParticles = Math.min(
-            this._committedCount,
-            activeCells * stableParticlesPerCell,
+            && maxRegionResidentCells > this._committedCount;
+        const sampledCellBudget = Math.max(
+            1,
+            Math.floor(this._committedCount / stableParticlesPerCell),
         );
+        const sparseStep = sparseRegionPool
+            ? this._selectStableSparseStep(sampledCellBudget)
+            : 1;
+        const sampledResidentCells = useRegionLayout
+            ? this._countSampledResidentCells(sparseStep)
+            : activeCells;
+        const activeParticles = useRegionLayout
+            ? Math.min(
+                this._committedCount,
+                sampledResidentCells * stableParticlesPerCell,
+            )
+            : Math.min(
+                this._committedCount,
+                activeCells * stableParticlesPerCell,
+            );
         const consumerWeight = consumer.mode === "blend" ? consumer.mix : 1;
-        this.volumeLayout.update(worldField, this._selectedAnchorWorld, {
-            windowChunks: activeWindowChunks,
-            verticalCells: activeVerticalCells,
-            minHeight: visualization.min_height,
-            maxHeight: visualization.max_height,
-            heightReference: visualization.height_reference,
-        });
+        if (!useRegionLayout) {
+            this.volumeLayout.update(worldField, this._selectedAnchorWorld, {
+                windowChunks: activeWindowChunks,
+                verticalCells: activeVerticalCells,
+                minHeight: visualization.min_height,
+                maxHeight: visualization.max_height,
+                heightReference: visualization.height_reference,
+            });
+        }
         this._mesh.geometry.instanceCount = activeParticles;
         const activeVolumeCells = useRegionLayout
             ? activeCells
@@ -1607,14 +1897,22 @@ export class WorldWindParticleRenderer extends Group {
         this.runtime.stable_particles_per_cell = useRegionLayout
             ? stableParticlesPerCell
             : this._committedParticlesPerChunk;
-        this.runtime.sparse_pool = sparseRegionPool;
-        this.runtime.window_chunks = activeWindowChunks;
+        this.runtime.sparse_pool = useRegionLayout && sparseStep > 1;
+        this.runtime.sampled_resident_cells = useRegionLayout
+            ? sampledResidentCells
+            : 0;
+        this.runtime.sparse_step_x = useRegionLayout ? sparseStep : 1;
+        this.runtime.sparse_step_y = useRegionLayout ? sparseStep : 1;
+        this.runtime.sparse_step_z = useRegionLayout ? sparseStep : 1;
+        this.runtime.distribution_stride = useRegionLayout ? 1 : 37;
+        this.runtime.window_chunks = useRegionLayout
+            ? this.regionLayout.residency.preload
+            : activeWindowChunks;
         this.runtime.vertical_layers = useRegionLayout
             ? this._countActiveRegionLayers()
             : this._committedPresentation === "tracers"
                 ? 1
                 : activeVerticalCells;
-        this.runtime.draw_calls = this._depthMesh ? 2 : 1;
 
         uniforms.uElapsed.value = runtime.elapsedSeconds;
         uniforms.uAnchorWorld.value.copy(this._selectedAnchorWorld);
@@ -1622,17 +1920,37 @@ export class WorldWindParticleRenderer extends Group {
         uniforms.uChunkSize.value = chunkSize;
         uniforms.uWindowChunks.value = activeWindowChunks;
         uniforms.uVerticalCells.value = activeVerticalCells;
-        uniforms.uHeightReference.value = visualization.height_reference === "world_field" ? 1 : 0;
-        uniforms.uVolumeCenterCell.value.copy(this.volumeLayout.centerCell);
-        uniforms.uVolumeAnchorCell.value.copy(this.volumeLayout.anchorCell);
-        uniforms.uVolumeCenterWorld.value.copy(this.volumeLayout.centerWorld);
-        uniforms.uVolumeCellSize.value.set(
-            this.volumeLayout.chunkSize,
-            this.volumeLayout.verticalCellSize,
-            this.volumeLayout.chunkSize,
-        );
+        uniforms.uHeightReference.value = !useRegionLayout
+            && visualization.height_reference === "world_field"
+            ? 1
+            : 0;
+        if (useRegionLayout) {
+            uniforms.uVolumeCenterCell.value.set(0, 0, 0);
+            uniforms.uVolumeAnchorCell.value.set(0, 0, 0);
+            uniforms.uVolumeCenterWorld.value.set(0, 0, 0);
+            uniforms.uVolumeCellSize.value.setScalar(chunkSize);
+        } else {
+            uniforms.uVolumeCenterCell.value.copy(this.volumeLayout.centerCell);
+            uniforms.uVolumeAnchorCell.value.copy(this.volumeLayout.anchorCell);
+            uniforms.uVolumeCenterWorld.value.copy(this.volumeLayout.centerWorld);
+            uniforms.uVolumeCellSize.value.set(
+                this.volumeLayout.chunkSize,
+                this.volumeLayout.verticalCellSize,
+                this.volumeLayout.chunkSize,
+            );
+        }
         uniforms.uRegionMode.value = useRegionLayout ? 1 : 0;
-        uniforms.uRegionFocusCell.value.copy(this.regionLayout.focusCell);
+        uniforms.uRegionFocusModulo.value.set(
+            positiveModulo(residencyFocusCell.x, REGION_HASH_PERIOD),
+            positiveModulo(residencyFocusCell.y, REGION_HASH_PERIOD),
+            positiveModulo(residencyFocusCell.z, REGION_HASH_PERIOD),
+        );
+        uniforms.uRegionFocusOffset.value.set(
+            this._continuousFocusCell.x - residencyFocusCell.x,
+            this._continuousFocusCell.y - residencyFocusCell.y,
+            this._continuousFocusCell.z - residencyFocusCell.z,
+            this.runtime.hysteresis_cells,
+        );
         uniforms.uResidencyWindows.value.set(
             this.regionLayout.residency.near,
             this.regionLayout.residency.mid,
@@ -1641,41 +1959,197 @@ export class WorldWindParticleRenderer extends Group {
         );
         if (useRegionLayout) {
             this.regionLayout.grid.cellXYZToWorld(
-                this.regionLayout.focusCell.x,
-                this.regionLayout.focusCell.y,
-                this.regionLayout.focusCell.z,
+                residencyFocusCell.x,
+                residencyFocusCell.y,
+                residencyFocusCell.z,
                 this._gridReferenceWorld,
             );
         } else {
             this._gridReferenceWorld.set(0, 0, 0);
         }
         uniforms.uGridReferenceWorld.value.copy(this._gridReferenceWorld);
-        let activeRegionCount = 0;
+        if (useRegionLayout) {
+            uniforms.uVolumeCenterWorld.value.copy(this._gridReferenceWorld);
+        }
+        if (useRegionLayout && camera) {
+            this._viewProjection.multiplyMatrices(
+                camera.projectionMatrix,
+                camera.matrixWorldInverse,
+            );
+            this._frustum.setFromProjectionMatrix(this._viewProjection);
+        }
+        // Region AABB можно отсекать только с верхней границей фактического
+        // shader displacement. runtime.referenceSpeed сам по себе не включает
+        // profile/consumer multipliers и потому не является conservative bound.
+        const maxProfileSpeed = verticalProfiles.enabled
+            ? Math.max(
+                verticalProfiles.surface.speed_multiplier,
+                verticalProfiles.air.speed_multiplier,
+                verticalProfiles.cloud.speed_multiplier,
+            )
+            : 1;
+        const maxProfileVariation = verticalProfiles.enabled
+            ? Math.max(
+                verticalProfiles.surface.variation_multiplier,
+                verticalProfiles.air.variation_multiplier,
+                verticalProfiles.cloud.variation_multiplier,
+            )
+            : 1;
+        const maxProfileVertical = verticalProfiles.enabled
+            ? Math.max(
+                verticalProfiles.surface.vertical_multiplier,
+                verticalProfiles.air.vertical_multiplier,
+                verticalProfiles.cloud.vertical_multiplier,
+            )
+            : 1;
+        const profiledBaseBound = runtime.baseSpeed
+            * maxProfileSpeed
+            * Math.max(1, maxProfileVertical);
+        const gustFlowBound = config.gust.enabled
+            ? profiledBaseBound * config.gust.strength * maxProfileVariation
+            : 0;
+        const noiseHorizontalBound = config.noise.enabled
+            ? runtime.baseSpeed
+                * maxProfileSpeed
+                * config.noise.strength
+                * maxProfileVariation
+                * 1.35
+            : 0;
+        const noiseVerticalBound = config.noise.enabled
+            ? profiledBaseBound
+                * config.noise.vertical_strength
+                * maxProfileVariation
+                * maxProfileVertical
+            : 0;
+        const noiseFlowBound = noiseHorizontalBound + noiseVerticalBound;
+        const rawFlowBound = profiledBaseBound + gustFlowBound + noiseFlowBound;
+        // densityMultiplier находится в [0, 1], поэтому |densityDelta| <= |rawFlow|.
+        const densityFlowBound = config.density.enabled
+            ? rawFlowBound * consumer.density_response
+            : 0;
+        const consumerAxisBound = consumer.response
+            * Math.max(1, consumer.vertical_response)
+            * consumerWeight;
+        const particleFlowBound = (
+            profiledBaseBound
+            + gustFlowBound * consumer.gust_response
+            + noiseFlowBound * consumer.noise_response
+            + densityFlowBound
+        ) * consumerAxisBound;
+        const travelPadding = particleFlowBound
+            * Math.max(0, visualization.lifetime_max)
+            * Math.max(0, visualization.motion_scale);
+        // Covers world-space point/triangle width and the maximum shader streak
+        // half-length (including strength/random variation). Screen-space shapes
+        // have no finite camera-independent world extent, so their region test is
+        // conservatively treated as visible.
+        const geometryPadding = visualization.world_size * 4
+            + visualization.streak_length * 2;
+        const frustumPadding = chunkSize
+            + travelPadding
+            + geometryPadding
+            + verticalProfiles.surface_fade_height;
+        const canUseConservativeRegionFrustum = visualization.size_space === "world";
         let activeRegionCellCount = 0;
-        for (let regionIndex = 0; regionIndex < 3; regionIndex += 1) {
+        let packedResidentRanges = 0;
+        let frustumCulledCells = 0;
+        uniforms.uRegionSampleStep.value = sparseStep;
+        for (let regionIndex = 0; regionIndex < REGION_COUNT; regionIndex += 1) {
             const region = this.regionLayout.regions[regionIndex];
-            const range = useRegionLayout ? region.far : null;
-            const count = range?.cellCount ?? 0;
-            if (range) {
-                uniforms.uRegionMinCells.value[regionIndex].copy(range.minCell);
-                uniforms.uRegionSizeCells.value[regionIndex].copy(range.sizeCells);
+            const range = useRegionLayout ? region.active : null;
+            const rawCount = range?.cellCount ?? 0;
+            const sampleMin: Vector3 = uniforms
+                .uRegionSampleMinRelative.value[regionIndex];
+            const sampleSize: Vector3 = uniforms
+                .uRegionSampleSize.value[regionIndex];
+            let count = 0;
+            if (range && rawCount > 0) {
+                const firstX = range.minCell.x
+                    + positiveModulo(-range.minCell.x, sparseStep);
+                const firstY = range.minCell.y
+                    + positiveModulo(-range.minCell.y, sparseStep);
+                const firstZ = range.minCell.z
+                    + positiveModulo(-range.minCell.z, sparseStep);
+                const countX = firstX <= range.maxCell.x
+                    ? Math.floor((range.maxCell.x - firstX) / sparseStep) + 1
+                    : 0;
+                const countY = firstY <= range.maxCell.y
+                    ? Math.floor((range.maxCell.y - firstY) / sparseStep) + 1
+                    : 0;
+                const countZ = firstZ <= range.maxCell.z
+                    ? Math.floor((range.maxCell.z - firstZ) / sparseStep) + 1
+                    : 0;
+                count = countX * countY * countZ;
+                sampleMin.set(
+                    firstX - residencyFocusCell.x,
+                    firstY - residencyFocusCell.y,
+                    firstZ - residencyFocusCell.z,
+                );
+                sampleSize.set(countX, countY, countZ);
             } else {
-                uniforms.uRegionMinCells.value[regionIndex].set(0, 0, 0);
-                uniforms.uRegionSizeCells.value[regionIndex].set(1, 1, 1);
+                sampleMin.set(0, 0, 0);
+                sampleSize.set(1, 1, 1);
             }
-            uniforms.uRegionCellCounts.value[regionIndex] = count;
-            uniforms.uRegionEdgeFadeCells.value[regionIndex] = region.edgeFadeCells;
-            uniforms.uRegionPriorities.value[regionIndex] = region.priority;
-            if (count > 0) activeRegionCount += 1;
+            const boundsMin: Vector3 = uniforms
+                .uRegionBoundsMinRelative.value[regionIndex];
+            const boundsSize: Vector3 = uniforms
+                .uRegionBoundsSize.value[regionIndex];
+            let coverageFlag = 0;
+            if (region.coverage === "world_stratum") {
+                boundsMin.set(0, region.baseCellY - residencyFocusCell.y, 0);
+                boundsSize.set(1, region.heightCells, 1);
+                coverageFlag = 1;
+            } else if (region.planned.cellCount > 0) {
+                boundsMin.set(
+                    region.planned.minCell.x - residencyFocusCell.x,
+                    region.planned.minCell.y - residencyFocusCell.y,
+                    region.planned.minCell.z - residencyFocusCell.z,
+                );
+                boundsSize.copy(region.planned.sizeCells);
+            } else {
+                boundsMin.set(0, 0, 0);
+                boundsSize.set(1, 1, 1);
+            }
+            const farRange = useRegionLayout ? region.far : null;
+            let frustumVisible = farRange != null && farRange.cellCount > 0;
+            if (frustumVisible && camera && canUseConservativeRegionFrustum) {
+                this._frustumBox.min.copy(farRange.minWorld).addScalar(-frustumPadding);
+                this._frustumBox.max.copy(farRange.maxWorld).addScalar(frustumPadding);
+                frustumVisible = this._frustum.intersectsBox(this._frustumBox);
+            }
+            (uniforms.uRegionMeta.value[regionIndex] as Vector4).set(
+                count,
+                region.edgeFadeCells,
+                region.priority,
+                coverageFlag + (frustumVisible ? 2 : 0),
+            );
+            if (farRange && farRange.cellCount > 0 && !frustumVisible) {
+                frustumCulledCells += farRange.cellCount;
+            }
+            if (count > 0) packedResidentRanges += 1;
             activeRegionCellCount += count;
         }
-        uniforms.uRegionCount.value = activeRegionCount;
         uniforms.uRegionTotalCells.value = Math.max(1, activeRegionCellCount);
-        uniforms.uRegionDistributionStride.value = selectWorldWindRegionDistributionStride(
-            activeRegionCellCount,
+        this.runtime.packed_resident_ranges = useRegionLayout
+            ? packedResidentRanges
+            : 0;
+        this.runtime.frustum_culled_cells = useRegionLayout
+            ? frustumCulledCells
+            : 0;
+        this.runtime.altitude_policy_culled_cells = 0;
+        const visibleSubmittedCells = useRegionLayout
+            ? Math.max(0, visibleCellCount - frustumCulledCells)
+            : activeCells;
+        const hasVisibleDraw = activeParticles > 0 && visibleSubmittedCells > 0;
+        this._mesh.visible = hasVisibleDraw;
+        if (this._depthMesh) this._depthMesh.visible = hasVisibleDraw;
+        this.runtime.draw_calls = hasVisibleDraw
+            ? this._depthMesh ? 2 : 1
+            : 0;
+        uniforms.uHeightRange.value.set(
+            useRegionLayout ? 0 : visualization.min_height,
+            useRegionLayout ? chunkSize : visualization.max_height,
         );
-        this.runtime.distribution_stride = uniforms.uRegionDistributionStride.value;
-        uniforms.uHeightRange.value.set(visualization.min_height, visualization.max_height);
         uniforms.uSizePx.value = visualization.size;
         uniforms.uWorldSize.value = visualization.world_size;
         uniforms.uSizeSpace.value = visualization.size_space === "world" ? 1 : 0;
@@ -1750,17 +2224,12 @@ export class WorldWindParticleRenderer extends Group {
         uniforms.uDensityExternalSurfaceFadeHeight.value = config.density.external_surface_fade_height;
         uniforms.uDensityPhase.value = runtime.densityPhase;
 
-        const verticalProfiles = config.vertical_profiles;
         uniforms.uVerticalProfilesEnabled.value = verticalProfiles.enabled ? 1 : 0;
         uniforms.uProfileSurfaceFullHeight.value = verticalProfiles.surface_full_height;
         uniforms.uProfileSurfaceFadeHeight.value = verticalProfiles.surface_fade_height;
         uniforms.uProfileCloudFadeHeight.value = verticalProfiles.cloud_fade_height;
-        uniforms.uCloudCenterWorldY.value = Number.isFinite(cloudCenterWorldY)
-            ? cloudCenterWorldY
-            : 0;
-        uniforms.uCloudHalfHeight.value = Number.isFinite(cloudHalfHeight)
-            ? Math.max(0, cloudHalfHeight)
-            : 0;
+        uniforms.uCloudCenterWorldY.value = resolvedCloudCenterY;
+        uniforms.uCloudHalfHeight.value = resolvedCloudHalfHeight;
         uniforms.uProfileSurface.value.set(
             verticalProfiles.surface.speed_multiplier,
             verticalProfiles.surface.direction_offset_deg,
@@ -1794,7 +2263,10 @@ export class WorldWindParticleRenderer extends Group {
             : visualization.size * 0.01;
         uniforms.uSurfaceBand.value = Math.max(
             0.05,
-            Math.min(heightSpan * 0.25, Math.max(0.2, particleWorldSize * 2)),
+            Math.min(
+                (useRegionLayout ? chunkSize : legacyHeightSpan) * 0.25,
+                Math.max(0.2, particleWorldSize * 2),
+            ),
         );
 
         if (worldField) {
@@ -1815,43 +2287,189 @@ export class WorldWindParticleRenderer extends Group {
         }
     }
 
-    private _countFarRegions() {
+    private _countResidentRegions() {
         let count = 0;
         for (const region of this.regionLayout.regions) {
-            if (region.far.cellCount > 0) count += 1;
+            if (region.active.cellCount > 0) count += 1;
         }
         return count;
     }
 
     /**
-     * Focus-independent upper bound used to keep slot population stable while
-     * the Far window moves between vertical regions. It intentionally counts
-     * overlaps twice because each region remains a candidate before priority
-     * ownership is resolved in the shader.
+     * Focus-independent верхняя граница сохраняет число slots при движении swept
+     * Preload между регионами. Overlap намеренно считается повторно: до выбора
+     * владельца по priority каждый регион остаётся отдельным packed-кандидатом.
      */
-    private _estimateMaximumRegionFarCells() {
-        const farWindow = Math.max(1, this.regionLayout.residency.far);
+    private _estimateMaximumRegionPreloadCells() {
+        return this._estimateMaximumSampledRegionPreloadCells(1);
+    }
+
+    private _estimateMaximumSampledRegionPreloadCells(step: number) {
+        const normalizedStep = Math.max(1, Math.floor(step));
+        const sweptCells = finiteCount(
+            this.regionLayout.sweptPreloadMaxCells,
+            this._worldWind.config.region_grid.residency.swept_preload_max_cells,
+        );
+        const preloadWindow = Math.max(
+            1,
+            this.regionLayout.residency.preload + sweptCells,
+        );
         let count = 0;
         for (const region of this.regionLayout.regions) {
             if (!region.configured || !region.enabled) continue;
             const sizeX = region.coverage === "world_stratum"
-                ? farWindow
-                : Math.min(region.sizeCellsX, farWindow);
+                ? preloadWindow
+                : Math.min(region.sizeCellsX, preloadWindow);
             const sizeZ = region.coverage === "world_stratum"
-                ? farWindow
-                : Math.min(region.sizeCellsZ, farWindow);
-            const sizeY = Math.min(region.heightCells, farWindow);
-            count += sizeX * sizeY * sizeZ;
+                ? preloadWindow
+                : Math.min(region.sizeCellsZ, preloadWindow);
+            const sizeY = Math.min(region.heightCells, preloadWindow);
+            count += Math.ceil(sizeX / normalizedStep)
+                * Math.ceil(sizeY / normalizedStep)
+                * Math.ceil(sizeZ / normalizedStep);
         }
         return Math.max(1, count);
+    }
+
+    /**
+     * Одна глобальная XYZ-решётка используется всеми ranges. Step выбирается
+     * только из не зависящих от focus максимальных swept-габаритов регионов,
+     * поэтому остановка, реверс и переход границы не меняют sparse lattice.
+     */
+    private _selectStableSparseStep(cellBudget: number) {
+        const normalizedBudget = Math.max(1, Math.floor(cellBudget));
+        const maximumStep = Math.max(
+            1,
+            this.regionLayout.residency.preload
+                + finiteCount(this.regionLayout.sweptPreloadMaxCells),
+        ) + 1;
+        let step = 1;
+        while (step < maximumStep
+            && this._estimateMaximumSampledRegionPreloadCells(step) > normalizedBudget) {
+            step += 1;
+        }
+        return step;
+    }
+
+    private _countSampledResidentCells(step: number) {
+        const normalizedStep = Math.max(1, Math.floor(step));
+        let count = 0;
+        for (const region of this.regionLayout.regions) {
+            const range = region.active;
+            if (range.cellCount <= 0) continue;
+            count += this._countSampledAxis(
+                range.minCell.x,
+                range.maxCell.x,
+                normalizedStep,
+            ) * this._countSampledAxis(
+                range.minCell.y,
+                range.maxCell.y,
+                normalizedStep,
+            ) * this._countSampledAxis(
+                range.minCell.z,
+                range.maxCell.z,
+                normalizedStep,
+            );
+        }
+        return count;
+    }
+
+    private _countSampledAxis(minCell: number, maxCell: number, step: number) {
+        if (maxCell < minCell) return 0;
+        const first = minCell + positiveModulo(-minCell, step);
+        return first <= maxCell
+            ? Math.floor((maxCell - first) / step) + 1
+            : 0;
     }
 
     private _countActiveRegionLayers() {
         let count = 0;
         for (const region of this.regionLayout.regions) {
-            if (region.far.cellCount > 0) count += region.far.sizeCells.y;
+            if (region.active.cellCount > 0) count += region.active.sizeCells.y;
         }
         return count;
+    }
+
+    private _syncRegionTransitionRuntime(
+        enabled: boolean,
+        layoutRuntime: WorldWindRegionLayoutRuntimeContract,
+    ) {
+        if (!enabled) {
+            this.runtime.retained_region_cells = 0;
+            this.runtime.incoming_region_cells = 0;
+            this.runtime.outgoing_region_cells = 0;
+            this.runtime.plane_delta_stable = true;
+            this._hasPreviousResidentRanges = false;
+            return;
+        }
+
+        let retained = 0;
+        let incoming = 0;
+        let outgoing = 0;
+        for (let regionIndex = 0; regionIndex < REGION_COUNT; regionIndex += 1) {
+            const range = this.regionLayout.regions[regionIndex].active;
+            const currentCount = range.cellCount;
+            let overlap = 0;
+            if (this._hasPreviousResidentRanges
+                && currentCount > 0
+                && this._previousResidentCounts[regionIndex] > 0) {
+                const previousMin = this._previousResidentMin[regionIndex];
+                const previousMax = this._previousResidentMax[regionIndex];
+                const overlapX = Math.max(
+                    0,
+                    Math.min(previousMax.x, range.maxCell.x)
+                        - Math.max(previousMin.x, range.minCell.x)
+                        + 1,
+                );
+                const overlapY = Math.max(
+                    0,
+                    Math.min(previousMax.y, range.maxCell.y)
+                        - Math.max(previousMin.y, range.minCell.y)
+                        + 1,
+                );
+                const overlapZ = Math.max(
+                    0,
+                    Math.min(previousMax.z, range.maxCell.z)
+                        - Math.max(previousMin.z, range.minCell.z)
+                        + 1,
+                );
+                overlap = overlapX * overlapY * overlapZ;
+            }
+            retained += overlap;
+            incoming += Math.max(0, currentCount - overlap);
+            outgoing += Math.max(
+                0,
+                this._previousResidentCounts[regionIndex] - overlap,
+            );
+            if (currentCount > 0) {
+                this._previousResidentMin[regionIndex].copy(range.minCell);
+                this._previousResidentMax[regionIndex].copy(range.maxCell);
+            } else {
+                this._previousResidentMin[regionIndex].set(0, 0, 0);
+                this._previousResidentMax[regionIndex].set(-1, -1, -1);
+            }
+            this._previousResidentCounts[regionIndex] = currentCount;
+        }
+        if (!this._hasPreviousResidentRanges) {
+            retained = 0;
+            outgoing = 0;
+        }
+        this._hasPreviousResidentRanges = true;
+        this.runtime.retained_region_cells = finiteCount(
+            layoutRuntime.retainedCellCount,
+            retained,
+        );
+        this.runtime.incoming_region_cells = finiteCount(
+            layoutRuntime.incomingCellCount,
+            incoming,
+        );
+        this.runtime.outgoing_region_cells = finiteCount(
+            layoutRuntime.outgoingCellCount,
+            outgoing,
+        );
+        this.runtime.plane_delta_stable = typeof layoutRuntime.planeDeltaStable === "boolean"
+            ? layoutRuntime.planeDeltaStable
+            : true;
     }
 
     private _syncRegionRuntimeBounds(enabled: boolean) {
@@ -1887,7 +2505,22 @@ export class WorldWindParticleRenderer extends Group {
         this.runtime.particles_per_volume_cell = 0;
         this.runtime.stable_particles_per_cell = 0;
         this.runtime.sparse_pool = false;
+        this.runtime.sampled_resident_cells = 0;
+        this.runtime.packed_resident_ranges = 0;
+        this.runtime.sparse_step_x = 1;
+        this.runtime.sparse_step_y = 1;
+        this.runtime.sparse_step_z = 1;
         this.runtime.distribution_stride = 1;
+        this.runtime.retained_region_cells = 0;
+        this.runtime.incoming_region_cells = 0;
+        this.runtime.outgoing_region_cells = 0;
+        this.runtime.plane_delta_stable = true;
+        this.runtime.swept_preload = false;
+        this.runtime.hysteresis_cells = 0;
+        this.runtime.teleport_reset = false;
+        this.runtime.residency_culled_cells = 0;
+        this.runtime.frustum_culled_cells = 0;
+        this.runtime.altitude_policy_culled_cells = 0;
         this.runtime.window_chunks = 0;
         this.runtime.vertical_layers = 0;
         this.runtime.draw_calls = 0;
@@ -1895,10 +2528,17 @@ export class WorldWindParticleRenderer extends Group {
         this.runtime.active_regions = 0;
         this.runtime.planned_region_cells = 0;
         this.runtime.active_region_cells = 0;
+        this.runtime.resident_region_cells = 0;
+        this.runtime.preload_region_cells = 0;
+        this.runtime.visible_region_cells = 0;
         this.runtime.cell_size = 0;
         this.runtime.focus_cell_x = 0;
         this.runtime.focus_cell_y = 0;
         this.runtime.focus_cell_z = 0;
+        this.runtime.residency_focus_cell_x = 0;
+        this.runtime.residency_focus_cell_y = 0;
+        this.runtime.residency_focus_cell_z = 0;
+        this._hasPreviousResidentRanges = false;
         this._syncRegionRuntimeBounds(false);
         this.visible = false;
     }

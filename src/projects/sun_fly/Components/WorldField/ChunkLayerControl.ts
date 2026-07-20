@@ -193,7 +193,23 @@ export class ChunkLayerControl {
 
         addLabeledSectionBlade({ folder, title: "Layer Status (Статус слоя)", accent: definition.accent });
         if (options.includeEnabled !== false) {
-            this._addField(folder, definition.enabled, folder, []);
+            const enabledBinding = this._addField(folder, definition.enabled, folder, []);
+            const enabledDescription = definition.info.find((item) => (
+                item.name === definition.enabled.id || item.name === definition.enabled.key
+            ))?.desc;
+            addConfigEnableBinding({
+                folder,
+                model: definition.enabled.model,
+                key: definition.enabled.key,
+                tooltip: enabledDescription
+                    ? `${definition.enabled.label}: ${enabledDescription}`
+                    : `Включает production runtime ${definition.title}`,
+                sourceBinding: enabledBinding,
+                onChange: () => {
+                    definition.enabled.onChange({ last: true });
+                    this.refresh();
+                },
+            });
         }
         folder.addMonitor({ source: definition.distributionSource }, "source", {
             label: "Connected Data · read-only (Источник)",

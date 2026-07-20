@@ -13,7 +13,10 @@ import {
 } from "three";
 
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
-import type { IslandField, IslandFieldRecordView } from "../IslandField/IslandField";
+import type {
+    IslandSurfaceContext,
+    IslandSurfaceRecordView,
+} from "../IslandField/IslandFieldSurfaceContext";
 import {
     getIslandFieldBoundaryRadiusAtAngle,
     getIslandFieldHorizontalExtent,
@@ -69,7 +72,7 @@ export type IslandGrassRendererParams = {
 };
 
 export type IslandGrassUpdateInput = {
-    islandField: IslandField | null;
+    islandField: IslandSurfaceContext | null;
     camera: Camera | null;
     config: GrassIslandSurfaceConfig;
     nearPerChunk: number;
@@ -244,7 +247,7 @@ export class IslandGrassRenderer extends Group {
         bottom: 0,
         sideDistance: 0,
     };
-    private _lastIslandField: IslandField | null = null;
+    private _lastIslandField: IslandSurfaceContext | null = null;
     private _lastCellSize = 1;
     private readonly _recordSnapshot: WorldLayerRecordSnapshot = {
         key: "",
@@ -335,12 +338,12 @@ export class IslandGrassRenderer extends Group {
         this._syncBladeGeometries(input.bladeW, input.bladeH);
 
         const records: Array<{
-            record: IslandFieldRecordView;
+            record: IslandSurfaceRecordView;
             band: IslandGrassBand;
             requested: number;
             layoutKey: string;
         }> = [];
-        const recordsByKey = new Map<string, IslandFieldRecordView>();
+        const recordsByKey = new Map<string, IslandSurfaceRecordView>();
         islandField.forEachRecord((record) => {
             recordsByKey.set(record.key, record);
             const band = tierToBand(record.tier);
@@ -506,12 +509,13 @@ export class IslandGrassRenderer extends Group {
         islandField.forEachRecord((record) => {
             const entry = this._entries.get(record.key);
             if (!entry) return;
-            const renderScale = Math.max(0, record.renderScale || 0);
-            const horizontal = getIslandFieldHorizontalExtent(record.shape, cellSize) * renderScale;
-            const top = record.shape.topReliefCells * cellSize * renderScale;
+            // World Map получает полный логический footprint записи. Visual
+            // renderScale/fade не должен схлопывать retained proxy до нуля.
+            const horizontal = getIslandFieldHorizontalExtent(record.shape, cellSize);
+            const top = record.shape.topReliefCells * cellSize;
             const bottom = (
                 record.shape.edgeDepthCells + record.shape.coreDepthCells
-            ) * cellSize * renderScale;
+            ) * cellSize;
             const presence = Math.max(0, Math.min(1, record.renderFade));
             snapshot.key = record.key;
             snapshot.topologyRevision = islandField.metrics.residencyRevision;
@@ -525,11 +529,13 @@ export class IslandGrassRenderer extends Group {
             snapshot.halfY = Math.max(0.01, (top + bottom) * 0.5);
             snapshot.halfZ = horizontal;
             snapshot.tier = record.tier as WorldLayerTier;
-            snapshot.phase = !record.retained
-                ? presence > 0.000001 ? "retiring" : "hidden"
-                : presence < 0.999999 ? "entering" : "resident";
+            snapshot.phase = record.retained
+                ? "resident"
+                : presence > 0.000001
+                    ? "retiring"
+                    : "hidden";
             snapshot.presenceLinear = presence;
-            snapshot.presenceRender = presence;
+            snapshot.presenceRender = record.retained ? 1 : presence;
             snapshot.lodProgress = Math.max(0, Math.min(1, record.lodProgress));
             snapshot.prepared = record.hasMesh;
             snapshot.frustumVisible = record.frustumVisible;
@@ -541,7 +547,7 @@ export class IslandGrassRenderer extends Group {
     }
 
     private _makeLayoutKey(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         band: IslandGrassBand,
         cellSize: number,
         edgeInset: number,
@@ -572,7 +578,7 @@ export class IslandGrassRenderer extends Group {
     }
 
     private _createEntry(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         band: IslandGrassBand,
         count: number,
         cellSize: number,
@@ -638,7 +644,7 @@ export class IslandGrassRenderer extends Group {
     }
 
     private _createGeometry(
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         band: IslandGrassBand,
         count: number,
         cellSize: number,
@@ -735,7 +741,7 @@ export class IslandGrassRenderer extends Group {
 
     private _syncEntryInteraction(
         mesh: Mesh,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         cellSize: number,
         input: IslandGrassUpdateInput,
     ) {
@@ -805,7 +811,7 @@ export class IslandGrassRenderer extends Group {
 
     private _syncEntryForRecord(
         entry: IslandGrassEntry,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         cellSize: number,
         input: IslandGrassUpdateInput,
     ) {
@@ -852,7 +858,7 @@ export class IslandGrassRenderer extends Group {
      */
     private _collapseRetiringLod(
         entry: IslandGrassEntry,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
     ) {
         if (!entry.outgoingMesh) {
             entry.mesh.userData.islandGrassRetiringLodRole ??= 0;
@@ -942,7 +948,7 @@ export class IslandGrassRenderer extends Group {
 
     private _syncRetiringEntryForRecord(
         entry: IslandGrassEntry,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         cellSize: number,
         input: IslandGrassUpdateInput,
     ) {
@@ -963,7 +969,7 @@ export class IslandGrassRenderer extends Group {
         this._syncEntryInteraction(entry.mesh, record, cellSize, input);
     }
 
-    private _isOccludedFromBelow(record: IslandFieldRecordView, cellSize: number) {
+    private _isOccludedFromBelow(record: IslandSurfaceRecordView, cellSize: number) {
         const worldX = this._rootWorld.x + record.localX;
         const worldY = this._rootWorld.y + record.localY;
         const worldZ = this._rootWorld.z + record.localZ;
@@ -1007,7 +1013,7 @@ export class IslandGrassRenderer extends Group {
 
     private _syncEntryMesh(
         mesh: Mesh,
-        record: IslandFieldRecordView,
+        record: IslandSurfaceRecordView,
         fade: number,
         visible: boolean,
         lodRole = 0,

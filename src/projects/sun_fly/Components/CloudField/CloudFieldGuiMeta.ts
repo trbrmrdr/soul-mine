@@ -27,6 +27,32 @@ export const CLOUD_FIELD_BOUNDS_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     },
 ];
 
+export const CLOUD_FIELD_INTERVALS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Cloud Intervals",
+        desc: "CloudField — fullscreen_field: вместо чанковых окон два независимых demand-интервала Upper и Island с padded AABB по активной камере.",
+        bullets: [
+            "Включение интервала мгновенное, выключение отложено на 150 ms (edge transition).",
+            "Мониторы показывают живой screen-runtime pass; ложных Near/Mid/Far зон у облаков нет.",
+        ],
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Representation (Стадии вида)",
+        desc: "Read-only декларация представлений CloudField для drawer и карты мира; runtime она не переключает.",
+        bullets: [
+            "production — fullscreen raymarch интервалов Upper/Island.",
+            "simplified — тот же pass на пониженных screen_scale/steps (качество, не LOD).",
+            "schematic — объёмы vertical bounds без GPU state field; хост отображения подключает карта.",
+            "maximumSupportedLodCount = 1: LOD-ступеней у облаков нет, force/preview не является capability.",
+        ],
+        fieldHelp: false,
+    },
+];
+
 export const CLOUD_FIELD_GUI = {
     folder: "☁ CloudField",
     accent: "#ad8cff",

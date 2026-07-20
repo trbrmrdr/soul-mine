@@ -539,6 +539,13 @@ export class MorphMesh extends THREE.Group {
             .getMorphMeshScatterChunkRepresentationSnapshot();
     }
 
+    setSurfaceObjectSchematicHostAvailability(available: boolean, unavailableReason = "") {
+        this.surfaceObjectChunkRepresentationProvider.setSchematicHostAvailability(
+            available,
+            unavailableReason,
+        );
+    }
+
     getScatterDebugChunks() {
         return this._environmentScatter.getDebugChunks();
     }
@@ -2977,6 +2984,41 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const scatterAncestors = context.surfaceContentFolder
             ? [...(context.surfaceContentAncestors ?? rootAncestors), scatterFolder]
             : [folderWaver, environmentFolder, scatterFolder];
+        const scatterEnabledBinding = scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigEnableToggle({
+            folder: scatterFolder,
+            getEnabled: () => scatter.enabled === true,
+            setEnabled: (enabled) => {
+                scatter.enabled = enabled;
+                this._applyEnvironmentConfig();
+            },
+            tooltip: "Создаёт или освобождает камни, кусты и покров на поверхности",
+            sourceBinding: scatterEnabledBinding,
+        });
+        this._surfaceObjectChunkDrawer?.dispose();
+        this._surfaceObjectChunkDrawer = addTweakpaneInlineFolderDrawer({
+            folder: scatterFolder,
+            panelTitle: "Surface Objects Chunks",
+            label: "▦",
+            tooltip: "Показать настройки чанков Surface Objects",
+            available: this._surfaceObjectChunkHostAvailable,
+            unavailableReason: this._surfaceObjectChunkHostUnavailableReason,
+            buildPanel: (panel) => this.addSurfaceObjectChunkLayoutGui(panel, true, true),
+        });
+        addConfigDescriptionList({ folder: scatterFolder, expanded: false, items: MORPH_ENV_SCATTER_INFO });
+        const scatterChunkDefinition = this.getSurfaceObjectChunkLayerControl().definition;
+        addConfigDebugToggle({
+            folder: scatterFolder,
+            model: scatterChunkDefinition.debug.model,
+            key: scatterChunkDefinition.debug.key,
+            title: "D",
+            tooltip: scatterChunkDefinition.debug.tooltip,
+            legend: scatterChunkDefinition.debug.legend,
+            onChange: (enabled) => {
+                scatterChunkDefinition.debug.onChange(enabled);
+                this.getSurfaceObjectChunkLayerControl().refresh();
+            },
+        });
         addConfigResetButton({
             folder: scatterFolder,
             target: scatter as unknown as Record<string, any>,
@@ -3009,41 +3051,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
-        const scatterEnabledBinding = scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
-        addConfigEnableToggle({
-            folder: scatterFolder,
-            getEnabled: () => scatter.enabled === true,
-            setEnabled: (enabled) => {
-                scatter.enabled = enabled;
-                this._applyEnvironmentConfig();
-            },
-            tooltip: "Создаёт или освобождает камни, кусты и покров на поверхности",
-            sourceBinding: scatterEnabledBinding,
-        });
-        this._surfaceObjectChunkDrawer?.dispose();
-        this._surfaceObjectChunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder: scatterFolder,
-            panelTitle: "Surface Objects Chunks",
-            label: "▦",
-            tooltip: "Показать настройки чанков Surface Objects",
-            available: this._surfaceObjectChunkHostAvailable,
-            unavailableReason: this._surfaceObjectChunkHostUnavailableReason,
-            buildPanel: (panel) => this.addSurfaceObjectChunkLayoutGui(panel, true, true),
-        });
-        const scatterChunkDefinition = this.getSurfaceObjectChunkLayerControl().definition;
-        addConfigDebugToggle({
-            folder: scatterFolder,
-            model: scatterChunkDefinition.debug.model,
-            key: scatterChunkDefinition.debug.key,
-            title: "D",
-            tooltip: scatterChunkDefinition.debug.tooltip,
-            legend: scatterChunkDefinition.debug.legend,
-            onChange: (enabled) => {
-                scatterChunkDefinition.debug.onChange(enabled);
-                this.getSurfaceObjectChunkLayerControl().refresh();
-            },
-        });
-        addConfigDescriptionList({ folder: scatterFolder, expanded: false, items: MORPH_ENV_SCATTER_INFO });
         const scatterMapDebugBinding = scatterFolder.addInput(scatter, "map_debug_enabled", {
             label: "Records Map (Карта records)",
         }).on("change", () => this._applyEnvironmentConfig());

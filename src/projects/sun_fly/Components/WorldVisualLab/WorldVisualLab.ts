@@ -46,7 +46,11 @@ import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";
 import { CreatureProfile } from "../Creatures/CreatureProfile";
 import { CreatureProfiles } from "../Creatures/CreatureProfiles";
-import type { IslandField } from "../IslandField/IslandField";
+import {
+    resolveIslandSurfaceContext,
+    type IslandSurfaceContext,
+    type IslandSurfaceInput,
+} from "../IslandField/IslandFieldSurfaceContext";
 import TreeObject from "../Three/Three";
 import {
     createWorldVisualLabConfig,
@@ -100,7 +104,6 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
-import type { WorldWind } from "../WorldWind/WorldWind";
 import { TreeWorldLayerAdapter } from "./TreeWorldLayerAdapter";
 import {
     TREES_STATIC_WORLD_CONTEXT,
@@ -109,6 +112,11 @@ import {
     type TreesWorldContext,
     type TreesWorldInput,
 } from "./TreesWorldContext";
+import {
+    resolveTreesWindContext,
+    type TreesWindContext,
+    type TreesWindInput,
+} from "./TreesWindContext";
 import { TreeChunkRepresentationAdapter } from "./TreeChunkRepresentation";
 
 const CONFIG_KEY = "world_visual_lab_config";
@@ -158,6 +166,11 @@ export type WorldVisualLabTreeGuiTarget = {
     readonly target: { readonly element: HTMLElement };
 };
 
+export type WorldVisualLabTreeFolderGuiTarget = {
+    readonly ancestors: readonly FolderApi[];
+    readonly target: FolderApi;
+};
+
 export type WorldVisualLabTreeGuiTargets = Readonly<{
     enabled: WorldVisualLabTreeGuiTarget;
     count: WorldVisualLabTreeGuiTarget;
@@ -165,7 +178,7 @@ export type WorldVisualLabTreeGuiTargets = Readonly<{
     density: WorldVisualLabTreeGuiTarget;
     lod: WorldVisualLabTreeGuiTarget;
     groundMask: WorldVisualLabTreeGuiTarget;
-    islandSurface: WorldVisualLabTreeGuiTarget;
+    islandSurface: WorldVisualLabTreeFolderGuiTarget;
 }>;
 
 export class WorldVisualLab extends Group {
@@ -200,6 +213,10 @@ export class WorldVisualLab extends Group {
         getVisibleLegacyProxyInstanceCount: () => this._treeChunkLod.runtime.proxies,
         getVerticalDetailWeight: () => this._treeChunkLod.runtime.vertical_detail,
         getTopologyRevision: () => this._treeChunkLod.getTopologyRevision(),
+        forEachSchematicPoint: (visit) => this._treeChunkLod.forEachSchematicPoint(
+            visit,
+            this.config.trees,
+        ),
     });
     private readonly _treeAssets = new TreeAssetRegistry();
     private readonly _treeCalibrationLab: TreeCalibrationLab;
@@ -231,6 +248,7 @@ export class WorldVisualLab extends Group {
     private readonly _treeLayerFocus = new Vector3();
     private readonly _treeIslandOrigin = new Vector3();
     private readonly _treeIslandOffset = new Vector3();
+    private readonly _treeWindVelocity = new Vector3();
     private readonly _worldAnchor = new Vector3();
     private readonly _treeWindowState: TreesChunkWindowState = {
         chunkSize: 5,
@@ -867,6 +885,7 @@ export class WorldVisualLab extends Group {
             unavailableReason: "Центральная страница Chunks → Trees не подключена",
             buildPanel: (panel) => this.addTreeChunkLayoutGui(panel, true, true),
         });
+        addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
         const treeChunkDefinition = this.getTreeChunkLayerControl().definition;
         addConfigDebugToggle({
             folder: treeFolder,
@@ -880,7 +899,6 @@ export class WorldVisualLab extends Group {
                 this.getTreeChunkLayerControl().refresh();
             },
         });
-        addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
         addConfigResetButton({
             folder: treeFolder,
             target: this.config.trees as unknown as Record<string, any>,
@@ -1251,12 +1269,14 @@ export class WorldVisualLab extends Group {
         heroPos: Vector3 | null = null,
         heroVelocity: Vector3 | null = null,
         camera: Camera | null = null,
-        worldWind: WorldWind | null = null,
-        islandField: IslandField | null = null,
+        windInput: TreesWindInput = null,
+        islandInput: IslandSurfaceInput = null,
     ) {
+        const wind = resolveTreesWindContext(windInput);
+        const islandField = resolveIslandSurfaceContext(islandInput);
         this.world.getAnchorPosition(this._worldAnchor);
         this._syncTreeAssetProviders();
-        this._updateTreeWorldWind(elapsed, camera, heroPos, worldWind);
+        this._updateTreeWorldWind(elapsed, camera, heroPos, wind);
         this._releaseDisabledLayers();
         // The lab updates before the root visibility guard so disabling its last
         // visible layer also releases preview clones immediately.
@@ -1369,7 +1389,7 @@ export class WorldVisualLab extends Group {
      */
     private _syncTreeWorldLayers(
         speciesIds: readonly string[],
-        islandField: IslandField | null,
+        islandField: IslandSurfaceContext,
     ) {
         const windowState = this.world.getChunkWindowState(this._treeWindowState);
         const chunkSize = Math.max(0.0001, windowState.chunkSize);
@@ -2150,22 +2170,17 @@ export class WorldVisualLab extends Group {
         elapsed: number,
         camera: Camera | null,
         heroPos: Vector3 | null,
-        worldWind: WorldWind | null,
+        wind: TreesWindContext,
     ) {
         if (!this.config.trees.providers.seedthree) return;
         if (camera) camera.getWorldPosition(this._treeWindPosition);
         else if (heroPos) this._treeWindPosition.copy(heroPos);
         else this.world.getOriginPosition(this._treeWindPosition);
-        const velocity = worldWind?.resolveDirectionalConsumer(
-            "trees",
-            0,
-            0,
-            this._treeWindPosition,
-        ).velocity;
+        const velocity = wind.getVelocity(this._treeWindPosition, this._treeWindVelocity);
         this._treeAssets.updateSeedThreeWorldWind(
             elapsed,
-            velocity?.x ?? 0,
-            velocity?.z ?? 0,
+            velocity.x,
+            velocity.z,
         );
     }
 

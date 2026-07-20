@@ -5,7 +5,6 @@ import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import {
     GRASS_STATIC_WORLD_CELL_SIZE,
     getStaticGrassWindowWidth,
-    type GrassSurfaceWindSyncState,
     type GrassWorldContext,
 } from "../Grass/GrassWorldContext";
 import type { WorldFieldUniformTarget } from "../WorldField/WorldFieldTypes";
@@ -88,17 +87,6 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
         return this._source.worldField?.getGroundHeightMaskKey() ?? "static";
     }
 
-    getSurfaceWindSync(out: GrassSurfaceWindSyncState) {
-        const environment = this._source.config.environment;
-        if (!(environment.enabled && environment.wind.enabled && environment.wind.sync_grass)) {
-            return false;
-        }
-        out.directionDeg = environment.wind.direction;
-        out.speed = environment.wind.speed;
-        out.bendStrength = environment.wind.strength;
-        out.waveScale = environment.wind.wave_scale;
-        return true;
-    }
 }
 
 export function createMorphMeshGrassWorldContext(source: MorphMesh) {

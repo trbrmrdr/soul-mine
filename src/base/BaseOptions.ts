@@ -111,7 +111,7 @@ export default class BaseOptions {
             followActor: true,
             captureInput: true,
             speed: 10,
-            boost: 1,
+            boost: 6,
             focusOnEnable: false,
             verticalAxis: "world",
         },
@@ -450,7 +450,10 @@ export default class BaseOptions {
         developmentCamera.followActor = developmentCamera.followActor !== false;
         developmentCamera.captureInput = developmentCamera.captureInput !== false;
         developmentCamera.speed = Math.max(0.01, Number(developmentCamera.speed) || Number(base.speed) || 10);
-        developmentCamera.boost = Math.max(1, Number(developmentCamera.boost) || 1);
+        // boost≤1 — «мёртвое» значение (Shift ничего не ускоряет): считаем его
+        // незаданным и мигрируем на текущий default, чтобы старые сейвы получили буст.
+        const developmentCameraBoost = Number(developmentCamera.boost) || 0;
+        developmentCamera.boost = developmentCameraBoost > 1 ? developmentCameraBoost : 6;
         developmentCamera.focusOnEnable = developmentCamera.focusOnEnable === true;
         developmentCamera.verticalAxis = ["world", "cameraUp", "actorUp"].includes(developmentCamera.verticalAxis)
             ? developmentCamera.verticalAxis

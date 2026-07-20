@@ -43,6 +43,16 @@ export type ChunkGuiOwnerId =
     | "islands"
     | "field";
 
+const CHUNK_NAVIGATION_LABELS: Record<ChunkGuiOwnerId, string> = {
+    morph: "Morph",
+    grass: "Grass",
+    objects: "Objects",
+    trees: "Trees",
+    wind: "Wind",
+    islands: "Islands",
+    field: "Field",
+};
+
 /**
  * Дополнительная navigation-only команда уже существующего production owner-а.
  * Она не монтирует config и не создаёт mirror-проекцию. Map Document сюда не
@@ -97,7 +107,6 @@ function linkObjectToChunkPage({
     accent,
     objectTitle,
     chunkPath,
-    inlineNavigationTitle,
     ownerHeaderCapabilities,
     navigationDisposers,
 }: {
@@ -111,7 +120,6 @@ function linkObjectToChunkPage({
     accent: string;
     objectTitle: string;
     chunkPath: string;
-    inlineNavigationTitle?: string;
     ownerHeaderCapabilities: readonly ChunkGuiOwnerHeaderCapability[];
     navigationDisposers: Array<() => void>;
 }) {
@@ -124,7 +132,7 @@ function linkObjectToChunkPage({
             target: layout,
             targetAncestors: [chunksRoot],
             beforeReveal: () => { page.selected = true; },
-            title: inlineNavigationTitle ?? `↗ Chunks · ${objectTitle}`,
+            title: `↗ Чанк · ${CHUNK_NAVIGATION_LABELS[ownerId]}`,
             placement: "first",
             compact: true,
         });
@@ -137,7 +145,7 @@ function linkObjectToChunkPage({
             targetAncestors: [chunksRoot],
             beforeReveal: () => { page.selected = true; },
             title: "▦",
-            tooltip: `Open Chunks → ${chunkPath}`,
+            tooltip: `Открыть Chunks → ${chunkPath}`,
             linkId: `chunks:${ownerId}`,
             capability: true,
         });
@@ -313,6 +321,7 @@ export function initChunkControlPanel({
             objectFolder: surfaceObjectsFolder,
             inlineChunkFolder: surfaceObjectsInlineChunkFolder,
             objectAncestors: surfaceObjectsAncestors,
+            // Только GUI navigation-id; runtime owner scatter остаётся `morph_mesh`.
             ownerId: "objects",
             accent: CHUNK_GUI_COLORS.objects,
             objectTitle: "Surface Objects",
@@ -354,7 +363,6 @@ export function initChunkControlPanel({
             accent: CHUNK_GUI_COLORS.trees,
             objectTitle: "Trees",
             chunkPath: "Trees / Tree Layout",
-            inlineNavigationTitle: "Открыть в Chunks → Trees",
             ownerHeaderCapabilities,
             navigationDisposers,
         });

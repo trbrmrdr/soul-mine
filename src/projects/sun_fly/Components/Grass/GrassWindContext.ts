@@ -10,6 +10,23 @@ export type GrassResolvedWindState = {
     worldHorizontalSpeed: number;
 };
 
+/** Значения legacy Surface Wind sync (MorphMesh Environment) для local-ветра травы. */
+export type GrassSurfaceWindSyncState = {
+    directionDeg: number;
+    speed: number;
+    bendStrength: number;
+    waveScale: number;
+};
+
+/** Узкий источник legacy Surface Wind; composition bridge передаёт его wind-port-у. */
+export interface GrassSurfaceWindSyncSource {
+    getSurfaceWindSync(out: GrassSurfaceWindSyncState): boolean;
+}
+
+export const GRASS_NO_SURFACE_WIND_SYNC: GrassSurfaceWindSyncSource = {
+    getSurfaceWindSync: () => false,
+};
+
 /**
  * Узкий wind-port травы: consumer-режим и разрешённый направленный ветер.
  * Grass не знает о concrete WorldWind. Собственные local-параметры травы
@@ -29,6 +46,8 @@ export interface GrassWindContext {
         samplePosition: Vector3,
         out: GrassResolvedWindState,
     ): GrassResolvedWindState;
+    /** Legacy Morph Surface Wind остаётся частью wind-port, а не world-port. */
+    getSurfaceWindSync(out: GrassSurfaceWindSyncState): boolean;
 }
 
 export type GrassWindInput = GrassWindContext | null | undefined;
@@ -47,6 +66,7 @@ export const GRASS_STATIC_WIND_CONTEXT: GrassWindContext = {
         out.worldHorizontalSpeed = 0;
         return out;
     },
+    getSurfaceWindSync: () => false,
 };
 
 export function resolveGrassWindContext(input: GrassWindInput): GrassWindContext {

@@ -379,9 +379,17 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             out.halfY = 0;
             out.halfZ = record.size * 0.5;
             out.tier = record.band;
-            out.phase = this._resolvePhase(record.fade, record.targetFade);
+            out.phase = record.retained
+                ? "resident"
+                : record.fade > 0.001
+                    ? "retiring"
+                    : "hidden";
             out.presenceLinear = record.fade;
-            out.presenceRender = applyTreeFadeCurve(record.fade, this._fadeCurve);
+            // Retained record остаётся полноценным proxy карты даже в Preload;
+            // производственный scale-fade хранится отдельно в presenceLinear.
+            out.presenceRender = record.retained
+                ? 1
+                : applyTreeFadeCurve(record.fade, this._fadeCurve);
             out.lodProgress = record.detailFade;
             let prepared = record.entries.length > 0;
             let submitted = record.proxy?.visible === true;
@@ -516,11 +524,15 @@ export class TreeIslandWorldLayerProvider implements WorldLayerSnapshotProvider 
             out.halfY = presence.halfY;
             out.halfZ = presence.halfZ;
             out.tier = record.band;
-            out.phase = this._resolvePhase(presence);
-            // Authority уже применил свою curve к renderFade; adapter публикует
-            // одно и то же значение как linear и render, не применяя вторую.
+            out.phase = presence.retained
+                ? "resident"
+                : presence.renderFade > 0.001
+                    ? "retiring"
+                    : "hidden";
+            // Authority уже применил curve к renderFade. Карта держит retained
+            // identity полной, а visual fade использует только при уходе записи.
             out.presenceLinear = presence.renderFade;
-            out.presenceRender = presence.renderFade;
+            out.presenceRender = presence.retained ? 1 : presence.renderFade;
             out.lodProgress = presence.lodProgress;
             out.prepared = record.entries.length > 0 && presence.waitingAssets === 0;
             out.frustumVisible = presence.frustumVisible;

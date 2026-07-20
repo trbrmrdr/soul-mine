@@ -13,6 +13,11 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 
 ## Граница ответственности
 
+- Grass получает поле только через `GrassWorldContext`, а ветер — только через
+  отдельный `GrassWindContext`. Static-заглушки сохраняют blade renderer: без
+  поверхности используется нейтральная плоскость, без ветра трава неподвижна.
+- Island roots/presence приходят через read-only `IslandFieldSurfaceContext`;
+  no-record stub отключает только островной adapter и не затрагивает ground Grass.
 - Distribution публикует единый effective Density × Ground Mask sampler для roots и
   разрешённых consumers.
 - Wind и Color Effects могут читать root position и effective mask, но не создают вторую
@@ -117,6 +122,13 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     `identity - wrapDelta`, а snapshot публикует
     `layoutToWorldOffset = fieldShift - wrapDelta`. `focusCell` остаётся unwrapped,
     `focusWorld` обязан совпадать с этой же формулой.
+36. `presenceLinear` хранит production fade, но retained ground/island record
+    публикуется для Map как `phase=resident`, `presenceRender=1`. Proxy не исчезает
+    и не схлопывает bounds вместе с визуальным scale-fade.
+37. `GrassChunkRepresentationAdapter` структурно удовлетворяет generic contract:
+    Production — текущий blade renderer, Simplified — фактический N/M/F blend,
+    Schematic — выборка `GrassDensityField` без blade assets. Недоступный schematic
+    host остаётся disabled с причиной и не запускает отдельный sampler-loop.
 
 ## Проверка перед приёмкой
 

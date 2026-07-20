@@ -266,6 +266,12 @@ snapshot остаются у MorphMesh под существующей паро�
 `morph_mesh/environment_scatter`; отдельные `ownerId`, world-port и snapshot-adapter
 не создаются.
 
+Generic scatter Representation публикует asset-free schematic source, но текущий
+`WorldMapRuntime` ещё не является consumer-ом этого point-provider. До отдельной
+задачи WorldMap host честно disabled с причиной: общая карта показывает snapshot
+record-boxes, а точечную россыпь — `Surface Object Records` в Debug Map Dock.
+Consumer-gap не меняет классификацию и не разрешает создавать owner `objects`.
+
 У retained record четыре render-фазы: `hidden / entering / resident / retiring`.
 `planned/preload/prepared` остаются отдельными eligibility/resource состояниями;
 released record уже не публикуется. Frustum меняет только submission, LOD — только
@@ -296,9 +302,10 @@ Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/e
 - `Selected Region` только усиливает линии и подписи выбранной области. Он не скрывает
   остальные области. Отдельный `Show All Regions` может отключить общий обзор ради
   локальной проверки, но не меняет physics или particle placement.
-- Planned region bounds, samples плановых residency shells и фактические particle samples — три
-  независимых debug-канала. В `Color by Residency` Near/Mid/Far показывают eligibility;
-  в `Color by Region` видно, какой профиль назначен каждой области.
+- Planned region bounds, samples фактических residency shells и particle samples — три
+  независимых debug-канала. В `Color by Residency` Near/Mid/Far показывают
+  visible eligibility, а Preload — resident/prepared shell; в `Color by Profile` видно
+  назначенный каждой области Ground/Mid/Sky profile.
 - Реализованный Region Grid показывает residency не только вложенными bounds, но и
   одним ограниченным `Points` buffer: Near/Mid/Far/Preload считаются
   непересекающимися shells, focus cell рисуется отдельно. Большой объём получает
@@ -385,16 +392,23 @@ altitude policy или освобождение памяти. Fullscreen Cloud p
    XYZ records, deterministic generation/reuse, Near/Mid/Far/Preload и отдельный
    record budget. Grass/scatter/physics adapters остаются следующими задачами.
 
-Текущий статус `world_regions_v1`: этапы 2–3 реализованы, этапы 4–5 работают до Far
-в одном GPU pool, а Preload остаётся planned/debug. Visual overlap выбирает владельца
-по priority/stable region id. Region trace дополнен focus cell и детерминированными
-samples плановых residency shells; они не выдаются за фактическую allocation. GPU
-particles и Scene Vectors имеют независимую классификацию
-`Appearance / Region / Physical Domain / Residency / Strength / Density`; Profile
-Domain planned-trace по-прежнему означает назначение региона, а Physical Domain samples
-читает фактические terrain/cloud weights. Если pool cap не вмещает хотя бы один slot
-на максимальный Far-охват, включается явно видимый `sparse_pool` fallback; swept
-preload/hysteresis и строгая plane-stability в нём ещё не считаются реализованными.
+Текущий статус `world_regions_v1`: этапы 2–6 реализованы. Один GPU pool хранит
+packed resident ranges до Preload со stable identity
+`(regionId, cellX, cellY, cellZ, slot)`; Far остаётся видимой границей. Visual overlap
+выбирает владельца по priority/stable region id. Обычный переход на одну
+клетку сохраняет пересечение и меняет только входящую/уходящую plane; быстрый
+пролёт покрывается bounded swept Preload, а Schmitt hysteresis на границе убирает
+ping-pong при остановке и реверсе. При нехватке cap `sparse_pool` выбирает
+глобально выровненную XYZ-подрешётку: одни и те же world cells/slots не перенумеровываются
+из-за изменения общего cell count.
+
+Каждый Region record явно ссылается на профиль Ground/Mid/Sky. Region, Profile,
+Physical Domain и Residency остаются независимыми классификациями: trace показывает
+`Region / Profile / Residency`, а samples —
+`Appearance / Region / Physical Domain / Residency / Strength / Density`. Runtime публикует
+численные Surface/Cloud bounds и раздельные residency/frustum/altitude-policy counters.
+Профиль — metadata региона, а не LOD и не физический домен; физика `global_analytic`
+на этом этапе не изменена.
 
 Критерии приёмки каждого этапа:
 
@@ -536,9 +550,17 @@ MorphMesh не управляют сроком жизни этих production-д
 - Non-chunk owner не получает `▦`. Если chunk capability объявлена, но её
   runtime/host временно недоступен, `▦` остаётся видимой disabled и показывает
   owner-provided reason; пустой drawer и молчаливый no-op запрещены.
-- `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field` является центральной проекцией диагностического layout из `Space Field`; он использует тот же `-field_debug_config` и не становится production LOD.
-- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на XZ-клетки отдельного stable layout-space `WorldField`: автономная фаза terrain/noise через сетку проходит, но не двигает сами границы чанков. `WORLD_SCROLL` учитывается unwrapped. Текущие `Y Cells` делят `Min/Max Height` на slabs, закреплённые относительно `World Field Y=0` либо legacy anchor; их cell height меняется вместе с диапазоном, поэтому это ещё не общий fixed-height XYZ contract. Population остаётся `window² × particles/chunk` и не умножается на Y, затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
-- В целевом `Region Grid` вкладка Wind показывает read-only общий размер куба, registry
+- `CloudField` имеет локальный drawer `▦` (`Cloud Intervals`: demand-интервалы
+  Upper/Island, edge transition 150 ms и Representation read-only) и world-port с
+  нулевой заглушкой, но отдельный central chunk-tab остаётся отложенным:
+  fullscreen_field не имеет чанковых окон, и ложные Near/Mid/Far зоны для него
+  запрещены; форма центральной cloud-вкладки решается отдельным решением ядра. `Field` является центральной проекцией диагностического layout из `Space Field`; он использует тот же `-field_debug_config` и не становится production LOD.
+- `Wind` управляет только пространственным GPU-представлением `WorldWind`. Само поле ветра
+  глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. Region Grid делит
+  один GPU pool на fixed-height XYZ cells общей `WorldField`-решётки; `WORLD_SCROLL`
+  учитывается unwrapped, а GPU получает малые focus-relative coordinates. Прежние
+  `Active Window`, `Y Cells` и `Min/Max Height` сохранены только в `Legacy Slab · Migration`.
+- В реализованном `Region Grid` вкладка Wind показывает read-only общий размер куба, registry
   Ground/Mid/Sky, `base Y / height` в целых чанках, XYZ residency windows и resolved
   world bounds. `Min/Max Height`, свободный `Height Reference` и текущее растягивающее
   `Y Cells` остаются только внутри явно подписанной `Legacy Slab` migration-группы и
@@ -550,7 +572,7 @@ MorphMesh не управляют сроком жизни этих production-д
 - Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Planned-layout trace всегда показывает полную effective-сетку зон, независимо от production enable, density, количества, frustum, fade и готовности ассетов. Точки поверх сетки остаются специализированным evidence фактически принятых объектов; trace не создаёт травинки, деревья, кусты, ассеты или отдельный игровой мир.
 - При остановленной птице production-результат остаётся статичным. Изменение config пересобирает выбранный слой, а движение снова показывает его штатное появление и уход на краях; debug trace не подменяет fade/streaming.
 - `▦` только открывает локальный drawer. Переход drawer → `Chunks` выполняет
-  компактная строка `↗ Chunks · <owner>`; переход `Chunks` → owner использует
+  компактная строка `↗ Чанк · <owner>`; переход `Chunks` → owner использует
   `↗`. Обе навигационные команды не меняют enable, LOD, debug или runtime.
 - `Map` не является production layer-tab в общих `Chunks`. Его `▦` открывает
   собственную верхнюю панель `Map Document / Page Chunks` с тем же Map config и
@@ -563,7 +585,7 @@ MorphMesh не управляют сроком жизни этих production-д
   видимая Folder `Chunk Layout` внутри объекта не создаётся.
 - Центральная проекция живёт в `Chunks / Morph / Surface Layout`. Она строится публичным builder-ом MorphMesh поверх того же объекта config и того же apply/save/rebuild callback; это не копия состояния.
 - `▦` раскрывает локальные настройки. Компактная внутренняя строка
-  `↗ Chunks · MorphMesh` выбирает страницу `Morph` и раскрывает `Surface Layout`;
+  `↗ Чанк · Morph` выбирает страницу `Morph` и раскрывает `Surface Layout`;
   отдельная большая кнопка перехода в Map не создаётся. `Map · Schematic Gizmo`
   выбирается в общем Representation selector-е; `↗` центральной проекции
   возвращает к корневой MorphMesh Folder.
@@ -671,12 +693,13 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
 - Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload, record budget,
   per-tier shell resolution и camera-frustum mesh allocation.
-- Wind Particles в текущем legacy: active XZ window, Y Cells, Min/Max Height, Height
-  Reference, particles per chunk, total GPU pool cap и Hero/Camera XZ anchor. Это
-  распределение общего instanced pool, а не production wind chunks.
-- Wind Region Grid после миграции: registry fixed regions, read-only base cell,
+- Wind Particles `Legacy Slab · Migration`: active XZ window, Y Cells, Min/Max Height,
+  Height Reference и legacy edge fade. Это сравнительный layout общего instanced pool,
+  а не production wind chunks; в Quick он не проецируется.
+- Wind Region Grid: registry fixed regions/profiles, read-only base cell,
   `base_cell_y / height_cells`, bounded XZ placement либо world stratum, XYZ
-  Near/Mid/Far, общий particle pool и отдельный all-region trace.
+  Near/Mid/Far/Preload, swept/hysteresis, общий packed particle pool и отдельный
+  all-region trace.
 
 `Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
@@ -706,6 +729,16 @@ Scatter-слой Surface Objects публикует отдельный descripto
    внутренний переход на точный tab, обратный `↗`, reset in-place, reload save,
    Representation evidence, trace при owner Off, availability карты и отсутствие
    rebuild/update при закрытом debug.
+
+Результат паспорт-аудита Grass / Trees / Surface Objects:
+
+- world/wind/island dependencies Grass и Trees проходят через owner-порты с
+  neutral/static/no-record заглушками; Surface Objects остаётся внутренним scatter-слоем Morph;
+- retained snapshots публикуют логические `phase/presenceRender` отдельно от production fade;
+- все три owner descriptor имеют structural generic evidence и asset-free schematic
+  source; отсутствие generic consumer в WorldMap публикуется disabled с причиной;
+- owner-папки соблюдают `[⏻][▦][ⓘ][D][↺]`, drawer свёрнут по умолчанию, а его mount
+  исключает дубли `Enabled` и header tools.
 
 ## Field Debug: что переиспользуется
 

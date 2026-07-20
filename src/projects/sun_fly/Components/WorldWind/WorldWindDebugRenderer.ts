@@ -352,7 +352,7 @@ export class WorldWindDebugRenderer extends Group {
         for (let regionIndex = 0; regionIndex < regionLayout.regions.length; regionIndex += 1) {
             const region = regionLayout.regions[regionIndex];
             if (!region.enabled) continue;
-            const range = useResidentCells ? region.far : region.planned;
+            const range = useResidentCells ? region.active : region.planned;
             if (range.cellCount <= 0) continue;
 
             const sampleCountX = Math.max(1, Math.min(gridXZ, Math.floor(range.sizeCells.x)));
@@ -566,13 +566,30 @@ export class WorldWindDebugRenderer extends Group {
             cellZ = this._sampleCell.z;
         }
         if (mode === "residency") {
-            const tier = classifyWorldVolumeResidencyTier(
+            let tier = classifyWorldVolumeResidencyTier(
                 cellX,
                 cellY,
                 cellZ,
-                regionLayout.focusCell,
+                regionLayout.residencyFocusCell,
                 regionLayout.residency,
             );
+            // Swept corridor может выходить за nominal Preload вокруг
+            // текущего focus, но остаётся фактически resident/prepared.
+            if (tier === "outside") {
+                // Slice scope не имеет explicit owner, поэтому проверяем компактные
+                // active bounds всех трёх fixed records без поиска/аллокаций.
+                for (let regionIndex = 0; regionIndex < regionLayout.regions.length; regionIndex += 1) {
+                    const region = regionLayout.regions[regionIndex];
+                    if (!region.enabled || !region.hasResident) continue;
+                    const bounds = region.active.cellBounds;
+                    if (cellX >= bounds.minX && cellX <= bounds.maxX
+                        && cellY >= bounds.minY && cellY <= bounds.maxY
+                        && cellZ >= bounds.minZ && cellZ <= bounds.maxZ) {
+                        tier = "preload";
+                        break;
+                    }
+                }
+            }
             if (tier === "outside") return false;
             this._semanticColor.copy(tier === "near"
                 ? COLOR_RESIDENCY_NEAR

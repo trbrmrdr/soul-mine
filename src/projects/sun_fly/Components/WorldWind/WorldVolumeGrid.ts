@@ -119,6 +119,53 @@ export const copyWorldVolumeCellBounds = (
     source.maxZ,
 );
 
+export const equalsWorldVolumeCellBounds = (
+    a: WorldVolumeCellBounds,
+    b: WorldVolumeCellBounds,
+) => a.minX === b.minX
+    && a.minY === b.minY
+    && a.minZ === b.minZ
+    && a.maxX === b.maxX
+    && a.maxY === b.maxY
+    && a.maxZ === b.maxZ;
+
+export const translateWorldVolumeCellBounds = (
+    bounds: WorldVolumeCellBounds,
+    offsetX: number,
+    offsetY: number,
+    offsetZ: number,
+    out: WorldVolumeCellBounds,
+) => {
+    if (!hasWorldVolumeCells(bounds)) return clearWorldVolumeCellBounds(out);
+    return setWorldVolumeCellBounds(
+        out,
+        bounds.minX + offsetX,
+        bounds.minY + offsetY,
+        bounds.minZ + offsetZ,
+        bounds.maxX + offsetX,
+        bounds.maxY + offsetY,
+        bounds.maxZ + offsetZ,
+    );
+};
+
+export const unionWorldVolumeCellBounds = (
+    a: WorldVolumeCellBounds,
+    b: WorldVolumeCellBounds,
+    out: WorldVolumeCellBounds,
+) => {
+    if (!hasWorldVolumeCells(a)) return copyWorldVolumeCellBounds(b, out);
+    if (!hasWorldVolumeCells(b)) return copyWorldVolumeCellBounds(a, out);
+    return setWorldVolumeCellBounds(
+        out,
+        Math.min(a.minX, b.minX),
+        Math.min(a.minY, b.minY),
+        Math.min(a.minZ, b.minZ),
+        Math.max(a.maxX, b.maxX),
+        Math.max(a.maxY, b.maxY),
+        Math.max(a.maxZ, b.maxZ),
+    );
+};
+
 export const hasWorldVolumeCells = (bounds: WorldVolumeCellBounds) => {
     return bounds.maxX >= bounds.minX
         && bounds.maxY >= bounds.minY
@@ -218,13 +265,23 @@ export class WorldVolumeGrid {
         return this;
     }
 
-    worldToCell(world: { x: number; y: number; z: number; }, out: Vector3) {
+    /** Дробные координаты общей кубической решётки до center-index округления. */
+    worldToGrid(world: { x: number; y: number; z: number; }, out: Vector3) {
         const worldField = this._requireWorldField();
         worldField.worldToLayoutFieldXZ(world.x, world.z, this._layoutXZ);
         return out.set(
-            worldVolumeCenteredCellIndex(this._layoutXZ.x, this.cellSize),
-            worldVolumeCenteredCellIndex(world.y - this.origin.y, this.cellSize),
-            worldVolumeCenteredCellIndex(this._layoutXZ.y, this.cellSize),
+            this._layoutXZ.x / this.cellSize,
+            (world.y - this.origin.y) / this.cellSize,
+            this._layoutXZ.y / this.cellSize,
+        );
+    }
+
+    worldToCell(world: { x: number; y: number; z: number; }, out: Vector3) {
+        this.worldToGrid(world, out);
+        return out.set(
+            worldVolumeCenteredCellIndex(out.x, 1),
+            worldVolumeCenteredCellIndex(out.y, 1),
+            worldVolumeCenteredCellIndex(out.z, 1),
         );
     }
 

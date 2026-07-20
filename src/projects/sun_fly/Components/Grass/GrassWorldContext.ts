@@ -1,24 +1,37 @@
 import { Vector2, Vector3 } from "three";
 
 import { normalizeChSize } from "../../config";
-import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldUniformTarget } from "../WorldField/WorldFieldTypes";
 
 /** Базовый размер клетки мира-заглушки; совпадает с дефолтным WorldField.chunkSize. */
 export const GRASS_STATIC_WORLD_CELL_SIZE = 5;
 
-/** Значения legacy Surface Wind sync (MorphMesh Environment) для local-ветра травы. */
-export type GrassSurfaceWindSyncState = {
-    directionDeg: number;
-    speed: number;
-    bendStrength: number;
-    waveScale: number;
-};
+/**
+ * Структурный carrier-порт production-подсистем Grass. Он содержит только
+ * операции, которые реально нужны roots/interaction/snapshot, и не раскрывает
+ * concrete WorldField классу Grass.
+ */
+export interface GrassWorldFieldPort {
+    readonly origin: Vector3;
+    readonly amplitude: number;
+    readonly chunkConfig: { readonly chunkSize: number };
+    readonly generator: {
+        getChunkIndex(value: number, chunkSize: number): number;
+    };
+    bindMaterialUniforms(material: WorldFieldUniformTarget): void;
+    getFieldShiftWorld(scale: number, out?: Vector3): Vector3;
+    worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
+    fieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
+    getWorldPeriod(): number;
+    sampleHeightWorld(position: Vector3): number;
+    sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    getGroundHeightMaskKey(): string;
+}
 
 /**
- * Узкий world-port травы: uniforms поля, окно чанков, якорь слоя, ground-mask
- * сэмплер и legacy surface-wind sync. Grass не знает о concrete MorphMesh;
- * эталон контракта — HeroWorldContext / ParticleWorldContext.
+ * Узкий world-port травы: uniforms поля, окно чанков, якорь слоя и ground-mask
+ * сэмплер. Ветер передаётся отдельным GrassWindContext; Grass не знает о
+ * concrete MorphMesh. Эталон контракта — HeroWorldContext / ParticleWorldContext.
  */
 export interface GrassWorldContext {
     readonly kind: "grass_world_context";
@@ -29,7 +42,7 @@ export interface GrassWorldContext {
      * renderer, snapshot adapters). В заглушке null: эти подсистемы честно
      * простаивают, а трава рисуется legacy-окном над пустой плоскостью.
      */
-    readonly worldField: WorldField | null;
+    readonly worldField: GrassWorldFieldPort | null;
     /** Мировая позиция якоря слоя травы. */
     getAnchorPosition(out: Vector3): Vector3;
     /** Полная ширина окна травы в world units для ch_size владельца. */
@@ -51,8 +64,6 @@ export interface GrassWorldContext {
     /** Ground Height Mask; заглушка возвращает 1 — трава разрешена везде. */
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
     getGroundHeightMaskKey(): string;
-    /** Legacy Surface Wind sync; false = синка нет, out не заполняется. */
-    getSurfaceWindSync(out: GrassSurfaceWindSyncState): boolean;
 }
 
 export type GrassWorldInput = GrassWorldContext | null | undefined;
@@ -78,7 +89,6 @@ export const GRASS_STATIC_WORLD_CONTEXT: GrassWorldContext = {
     getTerrainAmplitude: () => 0,
     sampleGroundHeightMaskAtField: () => 1,
     getGroundHeightMaskKey: () => "static",
-    getSurfaceWindSync: () => false,
 };
 
 export function resolveGrassWorldContext(input: GrassWorldInput): GrassWorldContext {

@@ -16,11 +16,20 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneInlineFolderDrawer,
+    decorateTweakpaneFolder,
+    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import options from "../../options";
 import type { MorphMeshEnvironmentConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
-import { WorldField } from "../WorldField/WorldField";
+import { shouldRenderCloudFieldUpperLayer } from "./CloudFieldCameraDemand";
+import { CloudFieldChunkRepresentationAdapter } from "./CloudFieldChunkRepresentation";
+import {
+    resolveCloudFieldWorldContext,
+    type CloudFieldWorldContext,
+    type CloudFieldWorldInput,
+} from "./CloudFieldWorldContext";
 import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
@@ -60,6 +69,8 @@ import {
     CLOUD_FIELD_ISLAND_DISTRIBUTION_INFO,
     CLOUD_FIELD_ISLAND_SHAPE_INFO,
     CLOUD_FIELD_ISLAND_MONITORS,
+    CLOUD_FIELD_INTERVALS_INFO,
+    CLOUD_FIELD_REPRESENTATION_INFO,
     CLOUD_FIELD_GUI,
     CLOUD_FIELD_LIGHT_INFO,
     CLOUD_FIELD_NIGHT_SKY_COLORS_INFO,
@@ -224,7 +235,7 @@ export class CloudField extends Group {
     private readonly _configListeners = new Set<() => void>();
     static guiFolder: FolderApi | null = null;
 
-    readonly worldField: WorldField;
+    readonly worldField: CloudFieldWorldContext;
     config: CloudFieldConfig;
 
     private readonly _rootShift = new Vector3();
@@ -297,10 +308,31 @@ export class CloudField extends Group {
         cloud_march_culled: false,
     };
 
-    constructor(worldField: WorldField) {
+    /** Read-only Representation-дескриптор (generic `WorldField/ChunkRepresentation`). */
+    readonly chunkRepresentationProvider = new CloudFieldChunkRepresentationAdapter({
+        isEnabled: () => this.config.enabled === true,
+        isScreenEnabled: () => this.config.screen_enabled === true,
+        isCloudMarchEnabled: () => this.config.screen_clouds_enabled === true,
+        isPassPublished: () => this._runtime.screen_pass_enabled === true,
+        isUpperPlanned: () => shouldRenderCloudFieldUpperLayer(
+            this.config.volume_appearance.experimental_enabled === true
+                && this.config.island_clouds.experimental_enabled === true,
+            this.config.island_clouds.mode,
+        ),
+        isIslandRequested: () => this._runtime.island_requested === true,
+        isIslandAvailable: () => this._runtime.island_available === true,
+        getScreenScale: () => this.config.screen_scale,
+        getScreenSteps: () => this.config.screen_steps,
+        getTopologyRevision: () => `${this.config.screen_mode}|${this.config.island_clouds.mode}|${this.config.volume_appearance.experimental_enabled ? 1 : 0}`,
+    });
+    private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
+
+    constructor(worldField: CloudFieldWorldInput = null) {
         super();
         this.name = "CloudField";
-        this.worldField = worldField;
+        // Без внешнего мира монтируется нулевая заглушка: небо и Upper-облака
+        // работают, island-underside честно недоступен (нет height-источника).
+        this.worldField = resolveCloudFieldWorldContext(worldField);
         // Read the saved object before defaults are merged. The normalizer owns
         // that merge and needs the original key presence to migrate legacy
         // volume profiles into the independent Upper / Island layer settings.
@@ -630,6 +662,16 @@ export class CloudField extends Group {
             onChange,
             tooltip: "Создаёт или освобождает основной runtime CloudField",
             sourceBinding: cloudEnabledBinding,
+        });
+        // Chunk capability владельца: `▦` после `⏻` раскрывает панель интервалов.
+        // CloudField — fullscreen_field: чанковых окон нет, ложные Near/Mid/Far
+        // не изображаются; панель показывает demand-интервалы и Representation.
+        this._chunkDrawer?.dispose();
+        this._chunkDrawer = addTweakpaneInlineFolderDrawer({
+            folder,
+            panelTitle: "Cloud Intervals",
+            tooltip: "Показать интервалы и стадии CloudField",
+            buildPanel: (panel) => this._buildIntervalsPanel(panel),
         });
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
@@ -2206,7 +2248,48 @@ export class CloudField extends Group {
         this._updateBoundsDebug();
     }
 
+    /** Содержимое drawer-панели: demand-интервалы и Representation, read-only. */
+    private _buildIntervalsPanel(panel: FolderApi) {
+        decorateTweakpaneFolder(panel, CLOUD_FIELD_GUI.accent);
+        addLabeledSectionBlade({ folder: panel, title: "Layer Status (Статус слоя)", accent: CLOUD_FIELD_GUI.accent });
+        panel.addMonitor(this._runtime, "screen_pass_enabled", { label: "screen pass" });
+        panel.addMonitor(this._runtime, "upper_camera_visible", { label: "upper in camera" });
+        panel.addMonitor(this._runtime, "island_requested", { label: "island requested" });
+        panel.addMonitor(this._runtime, "island_active", { label: "island active" });
+        panel.addMonitor(this._runtime, "cloud_march_culled", { label: "march culled" });
+        addConfigDescriptionList({ folder: panel, expanded: false, items: CLOUD_FIELD_INTERVALS_INFO });
+        addLabeledSectionBlade({ folder: panel, title: "Representation", accent: CLOUD_FIELD_GUI.accent });
+        // Getter-модель дёргает pull-refresh дескриптора только при чтении.
+        const representation = this.chunkRepresentationProvider;
+        const representationStatus = {
+            get production() {
+                const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+                return snapshot.productionAvailable
+                    ? `ready · upper ${snapshot.upperPlanned ? "on" : "off"} / island ${snapshot.islandRequested ? "on" : "off"}`
+                    : snapshot.productionUnavailableReason;
+            },
+            get simplified() {
+                const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+                return snapshot.simplifiedActive
+                    ? `active · scale ${snapshot.screenScale} / steps ${snapshot.screenSteps}`
+                    : "full quality pass";
+            },
+            get schematic() {
+                const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+                return snapshot.schematicAvailable
+                    ? "ready · vertical bounds volumes"
+                    : snapshot.schematicUnavailableReason;
+            },
+        };
+        panel.addMonitor(representationStatus as any, "production", { label: "production" });
+        panel.addMonitor(representationStatus as any, "simplified", { label: "simplified" });
+        panel.addMonitor(representationStatus as any, "schematic", { label: "schematic" });
+        addConfigDescriptionList({ folder: panel, expanded: false, items: CLOUD_FIELD_REPRESENTATION_INFO });
+    }
+
     dispose() {
+        this._chunkDrawer?.dispose();
+        this._chunkDrawer = null;
         if (this._stateObstacleApplyTimer !== null) {
             clearTimeout(this._stateObstacleApplyTimer);
             this._stateObstacleApplyTimer = null;
