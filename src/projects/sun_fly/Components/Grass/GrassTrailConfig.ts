@@ -157,37 +157,40 @@ export const GRASS_TRAIL_LIMITS = {
 export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     enabled: true,
     atlas_update_mode: "dirty_chunks",
-    ch_size: 21,
-    resolution: 256,
-    radius: 0.27,
-    softness: 0.4,
+    ch_size: 31,
+    resolution: 660,
+    radius: 0.34,
+    softness: 0.29,
     front_fade: 0.15,
-    scatter: 0.12,
-    actor_radius_scale: 1.0,
-    actor_height_scale: 1.0,
-    actor_pressure_gain: 1.0,
-    actor_softness_scale: 1.0,
-    center_back: 0.016,
-    spread: 0.65,
-    thinness: 0.49,
-    react_height: 0.84,
-    pressure: 1.06,
-    tilt: 1.92,
-    open: 0.18,
-    turn: 0.42,
-    close: 3.5,
+    scatter: 0.45,
+    actor_radius_scale: 0.012,
+    actor_height_scale: 0.725,
+    actor_pressure_gain: 1.608,
+    actor_softness_scale: 4.916,
+    center_back: 0.026,
+    spread: 0.56,
+    thinness: 0.66,
+    react_height: 1.14,
+    pressure: 1.21,
+    tilt: 3,
+    open: 0.42,
+    turn: 1.03,
+    close: 7.2,
     speed_range: { min: 0.2, max: 1.2 },
     pulse: {
         enabled: true,
         mode: "press",
-        color: "#c34bff",
-        mix: 0.85,
-        travel_time: 0.18,
-        travel_link_open: true,
-        fade_time: 3.5,
-        fade_link_close: true,
-        softness: 0.1,
-        pressure_range: { min: 0.08, max: 0.4 },
+        color: "#b32dfb",
+        mix: 0.607,
+        // Эталонный экспорт 2026-07-21: тайминги пульса отвязаны от open/close
+        // (1.35 ≠ 0.42, 3.27 ≠ 7.2), поэтому связки по умолчанию выключены —
+        // иначе syncFromSource затёр бы значения при первом построении GUI.
+        travel_time: 1.35,
+        travel_link_open: false,
+        fade_time: 3.27,
+        fade_link_close: false,
+        softness: 0.345,
+        pressure_range: { min: 0.08, max: 0.2 },
         debug_map_enabled: false,
         debug_channels: {
             trail: true,
@@ -198,13 +201,13 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         island: {
             enabled: true,
             color: "#7d5cff",
-            radius: 8.0,
-            speed: 4.0,
-            life: 3.0,
+            radius: 12.299557385582322,
+            speed: 2.6000987737368835,
+            life: 5.099778692791162,
             fade_in_time: 0.25,
             end_falloff_width: 3.6,
             release_time: 0.9,
-            connect: 0.12,
+            connect: 0.16,
             mix: 0.8,
             cells_per_chunk: 0,
             debug_map_enabled: false,
@@ -218,7 +221,8 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         },
     },
     application: {
-        mix_override_enabled: false,
+        // Эталонный экспорт 2026-07-21: override заливки включён по умолчанию.
+        mix_override_enabled: true,
         mix_override: 1.0,
         trail_only: false,
     },
@@ -226,9 +230,9 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         enabled: false,
         contact_enabled: false,
         contact_fill: true,
-        height: 1.25,
-        opacity: 0.92,
-        mode: "applied",
+        height: 0.35,
+        opacity: 1,
+        mode: "time_left",
     },
 };
 
@@ -267,12 +271,6 @@ const PREVIEW_MODES: GrassTrailPreviewMode[] = [
     "time_left",
     "raw",
 ];
-
-const readAtlasUpdateMode = (value: unknown, fallback: GrassTrailAtlasUpdateMode): GrassTrailAtlasUpdateMode => {
-    return value === "dirty_chunks" || value === "full_atlas"
-        ? value
-        : fallback;
-};
 
 const readPreviewMode = (value: unknown, fallback: GrassTrailPreviewMode): GrassTrailPreviewMode => {
     return typeof value === "string" && PREVIEW_MODES.includes(value as GrassTrailPreviewMode)
@@ -358,10 +356,11 @@ export class GrassTrailConfigModel {
 
         return {
             enabled: raw.enabled !== false,
-            atlas_update_mode: readAtlasUpdateMode(
-                raw.atlas_update_mode ?? raw.atlasUpdateMode,
-                defaults.atlas_update_mode,
-            ),
+            // Приёмка A/B пройдена (2026-07-21): Dirty Chunks — единственный
+            // production-путь (тот же RGBA, меньше CPU на всех платформах).
+            // Ключ остаётся только совместимостью сейвов; Full Atlas — внутренний
+            // эталон для тестов без GUI-переключателя.
+            atlas_update_mode: "dirty_chunks",
             ch_size: Math.max(
                 minChunkSize,
                 normalizeChSize(raw.ch_size ?? defaults.ch_size, minChunkSize)
@@ -398,9 +397,13 @@ export class GrassTrailConfigModel {
                 color: typeof pulseRaw.color === "string" ? pulseRaw.color : defaults.pulse.color,
                 mix: clampNumber(pulseRaw.mix, defaults.pulse.mix, GRASS_TRAIL_LIMITS.pulseMix.min, GRASS_TRAIL_LIMITS.pulseMix.max),
                 travel_time: clampNumber(pulseRaw.travel_time, defaults.pulse.travel_time, GRASS_TRAIL_LIMITS.pulseTravel.min, GRASS_TRAIL_LIMITS.pulseTravel.max),
-                travel_link_open: pulseRaw.travel_link_open !== false,
+                travel_link_open: typeof pulseRaw.travel_link_open === "boolean"
+                    ? pulseRaw.travel_link_open
+                    : defaults.pulse.travel_link_open,
                 fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
-                fade_link_close: pulseRaw.fade_link_close !== false,
+                fade_link_close: typeof pulseRaw.fade_link_close === "boolean"
+                    ? pulseRaw.fade_link_close
+                    : defaults.pulse.fade_link_close,
                 softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
                 pressure_range: readInterval(
                     pulseRaw.pressure_range,
@@ -462,7 +465,11 @@ export class GrassTrailConfigModel {
                 },
             },
             application: {
-                mix_override_enabled: applicationRaw.mix_override_enabled === true || raw.mixOverrideEnabled === true,
+                mix_override_enabled: typeof applicationRaw.mix_override_enabled === "boolean"
+                    ? applicationRaw.mix_override_enabled
+                    : typeof raw.mixOverrideEnabled === "boolean"
+                        ? raw.mixOverrideEnabled
+                        : defaults.application.mix_override_enabled,
                 mix_override: clampNumber(applicationRaw.mix_override ?? raw.mixOverride, defaults.application.mix_override, GRASS_TRAIL_LIMITS.applicationMix.min, GRASS_TRAIL_LIMITS.applicationMix.max),
                 trail_only: applicationRaw.trail_only === true || raw.trailOnly === true,
             },

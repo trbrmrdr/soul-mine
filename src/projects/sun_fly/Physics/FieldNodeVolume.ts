@@ -35,14 +35,48 @@ export type FieldNodeChunkState = {
     pending_layers: number;
 };
 
+export type FieldNodeVolumeDiagnostics = {
+    requested_sample_resolution: number;
+    effective_sample_resolution: number;
+    requested_nodes: number;
+    sampled_nodes: number;
+    sample_node_budget: number;
+    budget_overflow: number;
+    budget_hits: number;
+    rebuilds: number;
+    samples_total: number;
+};
+
+export type FieldNodeSamplingGridRequest = {
+    requested_sample_resolution: number;
+    chunk_size: number;
+    size_x: number;
+    size_y: number;
+    size_z: number;
+    sample_node_budget: number;
+};
+
+export type FieldNodeSamplingGrid = {
+    requested_sample_resolution: number;
+    effective_sample_resolution: number;
+    requested_nodes: number;
+    sampled_nodes: number;
+    sample_node_budget: number;
+    budget_overflow: number;
+    cell_size: number;
+    resolution_x: number;
+    resolution_y: number;
+    resolution_z: number;
+    effective_size_x: number;
+    effective_size_y: number;
+    effective_size_z: number;
+};
+
 export type FieldNodeSample = {
     position_local: Vector3;
-    boundary_point_local: Vector3;
     phi: number;
     surface_w: number;
     inside: boolean;
-    on_surface: boolean;
-    normal: Vector3;
     gravity_v: Vector3;
     flow_v: Vector3;
     slope_v: Vector3;
@@ -53,7 +87,6 @@ export type FieldNodeSample = {
     field_w: number;
     flow_w: number;
     hold_w: number;
-    drag_w: number;
 };
 
 const _tmpProbeWorld = new Vector3();
@@ -78,8 +111,97 @@ function toSignedDir(v: number): -1 | 1 {
     return v >= 0 ? 1 : -1;
 }
 
+function resolveAxisCellCount(size: number, cellSize: number) {
+    return Math.max(1, Math.ceil(size / Math.max(0.000000001, cellSize) - 1e-9));
+}
+
+function safeNodeProduct(countX: number, countY: number, countZ: number) {
+    const product = countX * countY * countZ;
+    return Number.isSafeInteger(product) ? product : Number.MAX_SAFE_INTEGER;
+}
+
+export function resolveFieldNodeSamplingGrid(request: FieldNodeSamplingGridRequest): FieldNodeSamplingGrid {
+    const chunkSize = Math.max(0.000000001, Number(request.chunk_size) || 0.000000001);
+    const sizeX = Math.max(0.000000001, Number(request.size_x) || 0.000000001);
+    const sizeY = Math.max(0.000000001, Number(request.size_y) || 0.000000001);
+    const sizeZ = Math.max(0.000000001, Number(request.size_z) || 0.000000001);
+    const requestedSampleResolution = Math.max(1, Math.floor(Number(request.requested_sample_resolution) || 1));
+    const maxNodes = Math.max(1, Math.floor(Number(request.sample_node_budget) || 1));
+    const requestedCellSize = chunkSize / requestedSampleResolution;
+    const requestedX = resolveAxisCellCount(sizeX, requestedCellSize);
+    const requestedY = resolveAxisCellCount(sizeY, requestedCellSize);
+    const requestedZ = resolveAxisCellCount(sizeZ, requestedCellSize);
+    const requestedNodes = safeNodeProduct(requestedX, requestedY, requestedZ);
+
+    let cellSize = requestedCellSize;
+    let resolutionX = requestedX;
+    let resolutionY = requestedY;
+    let resolutionZ = requestedZ;
+    if (requestedNodes > maxNodes) {
+        // Integer sample resolution заканчивается на 1, но это не повод нарушать
+        // hard budget. Ищем единый более крупный куб, который покрывает весь extent;
+        // количество клеток по каждой оси округляется вверх, поэтому края не режутся.
+        let low = requestedCellSize;
+        let high = Math.max(requestedCellSize, sizeX, sizeY, sizeZ);
+        for (let iteration = 0; iteration < 64; iteration++) {
+            const middle = (low + high) * 0.5;
+            const countX = resolveAxisCellCount(sizeX, middle);
+            const countY = resolveAxisCellCount(sizeY, middle);
+            const countZ = resolveAxisCellCount(sizeZ, middle);
+            if (safeNodeProduct(countX, countY, countZ) <= maxNodes) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+
+        // Небольшой запас переводит найденную discontinuous ceil-границу на
+        // безопасную сторону и не даёт floating-point погрешности срезать край.
+        cellSize = high * (1 + 1e-9);
+        resolutionX = resolveAxisCellCount(sizeX, cellSize);
+        resolutionY = resolveAxisCellCount(sizeY, cellSize);
+        resolutionZ = resolveAxisCellCount(sizeZ, cellSize);
+        if (safeNodeProduct(resolutionX, resolutionY, resolutionZ) > maxNodes) {
+            cellSize = Math.max(sizeX, sizeY, sizeZ) * (1 + 1e-9);
+            resolutionX = resolveAxisCellCount(sizeX, cellSize);
+            resolutionY = resolveAxisCellCount(sizeY, cellSize);
+            resolutionZ = resolveAxisCellCount(sizeZ, cellSize);
+        }
+    }
+
+    const sampledNodes = safeNodeProduct(resolutionX, resolutionY, resolutionZ);
+    return {
+        requested_sample_resolution: requestedSampleResolution,
+        effective_sample_resolution: chunkSize / cellSize,
+        requested_nodes: requestedNodes,
+        sampled_nodes: sampledNodes,
+        sample_node_budget: maxNodes,
+        budget_overflow: Math.max(0, requestedNodes - maxNodes),
+        cell_size: cellSize,
+        resolution_x: resolutionX,
+        resolution_y: resolutionY,
+        resolution_z: resolutionZ,
+        effective_size_x: resolutionX * cellSize,
+        effective_size_y: resolutionY * cellSize,
+        effective_size_z: resolutionZ * cellSize,
+    };
+}
+
 export class FieldNodeVolume {
     readonly worldField: WorldField;
+
+    private readonly _diagnostics: FieldNodeVolumeDiagnostics = {
+        requested_sample_resolution: 1,
+        effective_sample_resolution: 1,
+        requested_nodes: 0,
+        sampled_nodes: 0,
+        sample_node_budget: 0,
+        budget_overflow: 0,
+        budget_hits: 0,
+        rebuilds: 0,
+        samples_total: 0,
+    };
+    readonly diagnostics: Readonly<FieldNodeVolumeDiagnostics> = this._diagnostics;
 
     private readonly _profileProvider: () => FieldProfile | null | undefined;
     private readonly _fallbackProfile: FieldProfile = {
@@ -122,6 +244,9 @@ export class FieldNodeVolume {
     private _stateKey = "";
     private _version = 0;
     private _hasVolume = false;
+    private _lastBudgetRequestedNodes = -1;
+    private _lastBudgetLimit = -1;
+    private _lastBudgetSampledNodes = -1;
 
     constructor(
         worldField: WorldField,
@@ -140,33 +265,61 @@ export class FieldNodeVolume {
         const sizeY = Math.max(chunkSize, Number(config.volume_size_y) || chunkSize);
         const requestedSampleResolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
         const maxNodes = Math.max(4096, Math.floor(Number(config.max_nodes) || 4096));
-        const sampleResolution = this._resolveSafeSampleResolution({
-            requestedSampleResolution,
-            chunkSize,
-            sizeX,
-            sizeY,
-            sizeZ,
-            maxNodes,
+        const samplingGrid = resolveFieldNodeSamplingGrid({
+            requested_sample_resolution: requestedSampleResolution,
+            chunk_size: chunkSize,
+            size_x: sizeX,
+            size_y: sizeY,
+            size_z: sizeZ,
+            sample_node_budget: maxNodes,
         });
-        const cellSize = chunkSize / sampleResolution;
-        const resolutionX = Math.max(1, Math.round(sizeX / cellSize));
-        const resolutionY = Math.max(1, Math.round(sizeY / cellSize));
-        const resolutionZ = Math.max(1, Math.round(sizeZ / cellSize));
-        const profile = this._resolveFieldProfile();
-        const nextLayoutKey = this._getLayoutKey(sizeX, sizeY, sizeZ, cellSize, resolutionX, resolutionY, resolutionZ);
-        const nextSampleKey = this._getSampleKey(profile);
+        const cellSize = samplingGrid.cell_size;
+        const resolutionX = samplingGrid.resolution_x;
+        const resolutionY = samplingGrid.resolution_y;
+        const resolutionZ = samplingGrid.resolution_z;
+        // При дробном effective resolution крайние клетки дают только симметричный
+        // padding: исходный физический extent всегда целиком остаётся внутри объёма.
+        const effectiveSizeX = samplingGrid.effective_size_x;
+        const effectiveSizeY = samplingGrid.effective_size_y;
+        const effectiveSizeZ = samplingGrid.effective_size_z;
+        const sampledNodes = samplingGrid.sampled_nodes;
+        const budgetOverflow = samplingGrid.budget_overflow;
+        const budgetRequestChanged = samplingGrid.requested_nodes !== this._lastBudgetRequestedNodes
+            || maxNodes !== this._lastBudgetLimit
+            || sampledNodes !== this._lastBudgetSampledNodes;
+        if (budgetOverflow > 0 && budgetRequestChanged) {
+            this._diagnostics.budget_hits++;
+        }
+        this._lastBudgetRequestedNodes = samplingGrid.requested_nodes;
+        this._lastBudgetLimit = maxNodes;
+        this._lastBudgetSampledNodes = sampledNodes;
+        this._diagnostics.requested_sample_resolution = requestedSampleResolution;
+        this._diagnostics.effective_sample_resolution = samplingGrid.effective_sample_resolution;
+        this._diagnostics.requested_nodes = samplingGrid.requested_nodes;
+        this._diagnostics.sampled_nodes = sampledNodes;
+        this._diagnostics.sample_node_budget = maxNodes;
+        this._diagnostics.budget_overflow = budgetOverflow;
         const targetCenterFieldX = Number(config.target_center_field_x) || 0;
         const targetCenterLocalY = Number(config.target_center_local_y) || 0;
         const targetCenterFieldZ = Number(config.target_center_field_z) || 0;
         const streamBatchLayers = Math.max(1, Math.floor(Number(config.stream_batch_layers) || 1));
+        const profile = this._resolveFieldProfile();
+        const nextLayoutKey = this._getLayoutKey(effectiveSizeX, effectiveSizeY, effectiveSizeZ, cellSize, resolutionX, resolutionY, resolutionZ);
+        const nextSampleKey = this._getSampleKey(profile, this._getWorldChunkRevisionKey({
+            targetCenterFieldX,
+            targetCenterFieldZ,
+            effectiveSizeX,
+            effectiveSizeZ,
+            cellSize,
+        }));
 
         let changed = false;
 
         if (!this._hasVolume || nextLayoutKey !== this._layoutKey) {
             this._initializeVolume({
-                sizeX,
-                sizeY,
-                sizeZ,
+                sizeX: effectiveSizeX,
+                sizeY: effectiveSizeY,
+                sizeZ: effectiveSizeZ,
                 cellSize,
                 resolutionX,
                 resolutionY,
@@ -176,6 +329,7 @@ export class FieldNodeVolume {
                 targetCenterFieldZ,
                 profile,
             });
+            this._diagnostics.rebuilds++;
             this._layoutKey = nextLayoutKey;
             this._sampleKey = nextSampleKey;
             changed = true;
@@ -183,6 +337,7 @@ export class FieldNodeVolume {
             if (nextSampleKey !== this._sampleKey) {
                 this._sampleKey = nextSampleKey;
                 this._resampleAll(profile);
+                this._diagnostics.rebuilds++;
                 changed = true;
             }
 
@@ -206,26 +361,6 @@ export class FieldNodeVolume {
         }
 
         return changed;
-    }
-
-    private _resolveSafeSampleResolution(args: {
-        requestedSampleResolution: number;
-        chunkSize: number;
-        sizeX: number;
-        sizeY: number;
-        sizeZ: number;
-        maxNodes: number;
-    }) {
-        let resolution = args.requestedSampleResolution;
-        while (resolution > 1) {
-            const cellSize = args.chunkSize / resolution;
-            const countX = Math.max(1, Math.round(args.sizeX / cellSize));
-            const countY = Math.max(1, Math.round(args.sizeY / cellSize));
-            const countZ = Math.max(1, Math.round(args.sizeZ / cellSize));
-            if (countX * countY * countZ <= args.maxNodes) break;
-            resolution--;
-        }
-        return resolution;
     }
 
     getStateKey() {
@@ -264,8 +399,9 @@ export class FieldNodeVolume {
         ].join("|");
     }
 
-    private _getSampleKey(profile: FieldProfile) {
+    private _getSampleKey(profile: FieldProfile, worldChunkRevisionKey: string) {
         return [
+            worldChunkRevisionKey,
             this.worldField.amplitude.toFixed(6),
             this.worldField.speed.x.toFixed(6),
             this.worldField.speed.y.toFixed(6),
@@ -285,6 +421,46 @@ export class FieldNodeVolume {
             profile.drag_k.toFixed(6),
             profile.friction_k.toFixed(6),
         ].join("|");
+    }
+
+    /**
+     * Read-only fingerprint только production-чанков текущего debug-окна:
+     * terrain rebuild обязан инвалидировать samples, но для этого нельзя
+     * обходить весь WorldField window или создавать mirror-карту.
+     */
+    private _getWorldChunkRevisionKey({
+        targetCenterFieldX,
+        targetCenterFieldZ,
+        effectiveSizeX,
+        effectiveSizeZ,
+        cellSize,
+    }: {
+        targetCenterFieldX: number;
+        targetCenterFieldZ: number;
+        effectiveSizeX: number;
+        effectiveSizeZ: number;
+        cellSize: number;
+    }) {
+        const chunkSize = Math.max(0.000000001, Number(this.worldField.chunkConfig.chunkSize) || 0.000000001);
+        const centerFieldX = this._hasVolume ? this._chunkState.center_field_x : targetCenterFieldX;
+        const centerFieldZ = this._hasVolume ? this._chunkState.center_field_z : targetCenterFieldZ;
+        const halfCell = cellSize * 0.5;
+        const minChunkX = this.worldField.generator.getChunkIndex(centerFieldX - effectiveSizeX * 0.5 + halfCell, chunkSize);
+        const maxChunkX = this.worldField.generator.getChunkIndex(centerFieldX + effectiveSizeX * 0.5 - halfCell, chunkSize);
+        const minChunkZ = this.worldField.generator.getChunkIndex(centerFieldZ - effectiveSizeZ * 0.5 + halfCell, chunkSize);
+        const maxChunkZ = this.worldField.generator.getChunkIndex(centerFieldZ + effectiveSizeZ * 0.5 - halfCell, chunkSize);
+        let hash = 2166136261;
+        let count = 0;
+        for (let chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+            for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+                const chunk = this.worldField.activeChunks.get(this.worldField.generator.getChunkKey(chunkX, chunkZ));
+                hash = Math.imul(hash ^ (chunkX | 0), 16777619) >>> 0;
+                hash = Math.imul(hash ^ (chunkZ | 0), 16777619) >>> 0;
+                hash = Math.imul(hash ^ (chunk?.revision ?? 0), 16777619) >>> 0;
+                count++;
+            }
+        }
+        return `${count}:${hash}`;
     }
 
     private _composeStateKey() {
@@ -515,6 +691,7 @@ export class FieldNodeVolume {
     }
 
     private _buildNode(ix: number, iy: number, iz: number, profile: FieldProfile) {
+        this._diagnostics.samples_total++;
         const halfX = this._chunkState.size_x * 0.5;
         const halfY = this._chunkState.size_y * 0.5;
         const halfZ = this._chunkState.size_z * 0.5;
@@ -570,12 +747,9 @@ export class FieldNodeVolume {
         const surfaceW = clamp01(1 - Math.abs(sample.phi) / surfaceBand);
         return {
             position_local: new Vector3(fieldX, localY, fieldZ),
-            boundary_point_local: new Vector3(fieldX, sample.boundary_point.y - this.worldField.origin.y, fieldZ),
             phi: sample.phi,
             surface_w: surfaceW,
             inside: sample.phi < 0,
-            on_surface: surfaceW > 0.001,
-            normal: _tmpSafeNormal.clone(),
             gravity_v: sample.gravity_v.clone(),
             flow_v: sample.flow_v.clone(),
             slope_v: _tmpGravityTangent.clone(),
@@ -586,7 +760,6 @@ export class FieldNodeVolume {
             field_w: fieldW,
             flow_w: flowW,
             hold_w: holdW,
-            drag_w: dragW,
         };
     }
 

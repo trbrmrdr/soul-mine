@@ -101,7 +101,14 @@ export class WorldMapRuntime extends Group {
         new BufferGeometry(),
         new LineBasicMaterial({ color: 0x58d9ff, transparent: true, opacity: 1 }),
     );
+    /** Рамки страниц кольца полной детализации (page_ring) на XZ-срезе; цвет — Mid-тир. */
+    private readonly _ringGrid = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: WORLD_MAP_COLORS.mid, transparent: true, opacity: 0.85 }),
+    );
     private readonly _axes = new AxesHelper(1);
+    /** Перекрестие hero_start из WorldRecipe; видимость включает host. */
+    private readonly _heroStartMarker = new AxesHelper(1);
     private readonly _surface = new Mesh(
         new BufferGeometry(),
         new MeshBasicMaterial({
@@ -186,10 +193,14 @@ export class WorldMapRuntime extends Group {
         this._documentGrid.name = "WorldMapDocumentCellGrid";
         this._pageGrid.name = "WorldMapDocumentPageGrid";
         this._selectedPage.name = "WorldMapSelectedPage";
+        this._ringGrid.name = "WorldMapPageRingFrames";
         this._documentGrid.frustumCulled = false;
         this._pageGrid.frustumCulled = false;
         this._selectedPage.frustumCulled = false;
+        this._ringGrid.frustumCulled = false;
         this._axes.name = "WorldMapOrigin";
+        this._heroStartMarker.name = "WorldMapHeroStartMarker";
+        this._heroStartMarker.visible = false;
         this._surface.name = "WorldMapSurfaceProxy";
 
         this._zonePositionAttribute.setUsage(DynamicDrawUsage);
@@ -246,7 +257,9 @@ export class WorldMapRuntime extends Group {
             this._documentGrid,
             this._pageGrid,
             this._selectedPage,
+            this._ringGrid,
             this._axes,
+            this._heroStartMarker,
             this._surface,
             this._zones,
         );
@@ -286,6 +299,7 @@ export class WorldMapRuntime extends Group {
         this._documentGrid.visible = this.config.show_grid;
         this._pageGrid.visible = this.config.show_grid;
         this._selectedPage.visible = this.config.show_grid;
+        this._ringGrid.visible = this._ringFramesVisible();
         this._axes.visible = this.config.show_origin;
         TIER_ORDER.forEach(tier => {
             this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
@@ -334,8 +348,12 @@ export class WorldMapRuntime extends Group {
         disposeMaterial(this._pageGrid.material);
         this._selectedPage.geometry.dispose();
         disposeMaterial(this._selectedPage.material);
+        this._ringGrid.geometry.dispose();
+        disposeMaterial(this._ringGrid.material);
         this._axes.geometry.dispose();
         disposeMaterial(this._axes.material);
+        this._heroStartMarker.geometry.dispose();
+        disposeMaterial(this._heroStartMarker.material);
         this._recordGeometry.dispose();
         this._ellipsoidGeometry.dispose();
         this._coneGeometry.dispose();
@@ -362,6 +380,7 @@ export class WorldMapRuntime extends Group {
             this._documentGrid.visible = false;
             this._pageGrid.visible = false;
             this._selectedPage.visible = false;
+            this._ringGrid.visible = false;
             this._axes.visible = false;
             this.monitors.base_cell_size = 0;
             this.monitors.document_pages = 0;
@@ -390,6 +409,8 @@ export class WorldMapRuntime extends Group {
             document.selected_page_x,
             document.selected_page_y,
             document.selected_page_z,
+            this.config.page_ring_enabled ? 1 : 0,
+            this.config.page_ring,
         ].join("|");
         if (stateKey !== this._documentStateKey) {
             this._documentStateKey = stateKey;
@@ -401,6 +422,7 @@ export class WorldMapRuntime extends Group {
         this._documentGrid.visible = this.config.show_grid;
         this._pageGrid.visible = this.config.show_grid;
         this._selectedPage.visible = this.config.show_grid;
+        this._ringGrid.visible = this._ringFramesVisible();
         this._axes.visible = this.config.show_origin;
         this._axes.position.set(
             layout.reference.originWorld.x,
@@ -498,9 +520,45 @@ export class WorldMapRuntime extends Group {
             writeLine(pageVertices, bounds.maxX, bounds.minY, worldZ, bounds.maxX, bounds.maxY, worldZ);
         }
         writeBox(selectedVertices, selectedPage.bounds, lift);
+
+        const ringVertices: number[] = [];
+        if (this.config.page_ring_enabled) {
+            const document = this.config.document;
+            const ring = Math.max(0, Math.floor(this.config.page_ring));
+            const pageSize = document.page_cells * reference.baseCellSize;
+            const selX = document.selected_page_x;
+            const selZ = document.selected_page_z;
+            const ringY = sliceY + lift * 0.5;
+            const minPX = Math.max(0, selX - ring);
+            const maxPX = Math.min(document.pages_x - 1, selX + ring);
+            const minPZ = Math.max(0, selZ - ring);
+            const maxPZ = Math.min(document.pages_z - 1, selZ + ring);
+            for (let px = minPX; px <= maxPX; px++) {
+                for (let pz = minPZ; pz <= maxPZ; pz++) {
+                    if (px === selX && pz === selZ) continue;
+                    const minX = bounds.minX + px * pageSize;
+                    const maxX = minX + pageSize;
+                    const minZ = bounds.minZ + pz * pageSize;
+                    const maxZ = minZ + pageSize;
+                    writeLine(ringVertices, minX, ringY, minZ, maxX, ringY, minZ);
+                    writeLine(ringVertices, maxX, ringY, minZ, maxX, ringY, maxZ);
+                    writeLine(ringVertices, maxX, ringY, maxZ, minX, ringY, maxZ);
+                    writeLine(ringVertices, minX, ringY, maxZ, minX, ringY, minZ);
+                }
+            }
+        }
+
         this._replaceLineGeometry(this._documentGrid, cellVertices);
         this._replaceLineGeometry(this._pageGrid, pageVertices);
         this._replaceLineGeometry(this._selectedPage, selectedVertices);
+        this._replaceLineGeometry(this._ringGrid, ringVertices);
+    }
+
+    /** Рамки кольца видимы вместе с сеткой и только когда ring реально режет записи (editor). */
+    private _ringFramesVisible() {
+        return this.config.show_grid
+            && this.config.page_ring_enabled
+            && this.config.editor.enabled;
     }
 
     private _replaceLineGeometry(lines: LineSegments, vertices: number[]) {
@@ -534,12 +592,32 @@ export class WorldMapRuntime extends Group {
             return;
         }
 
-        const resolution = this.config.surface_resolution;
+        // Поверхность покрывает выбранную страницу ± page_ring страниц по XZ
+        // (кламп рамками документа): «кусок Morph» растёт вместе с кольцом,
+        // размер задаётся в клетках-чанках через page_cells и page_ring.
+        const ringPages = this.config.page_ring_enabled
+            ? Math.max(0, Math.round(this.config.page_ring))
+            : 0;
+        const resolution = Math.min(
+            129,
+            Math.max(2, Math.round(this.config.surface_resolution * (ringPages * 2 + 1))),
+        );
         this._ensureSurfaceGeometry(resolution);
         const geometry = this._surface.geometry;
         const positions = geometry.getAttribute("position") as Float32BufferAttribute;
         const colors = geometry.getAttribute("color") as Float32BufferAttribute;
-        const bounds = page.bounds;
+        const docBounds = this._documentLayout!.bounds;
+        const pageBounds = page.bounds;
+        const boundsMinX = Math.max(docBounds.minX, pageBounds.minX - pageBounds.sizeX * ringPages);
+        const boundsMaxX = Math.min(docBounds.maxX, pageBounds.maxX + pageBounds.sizeX * ringPages);
+        const boundsMinZ = Math.max(docBounds.minZ, pageBounds.minZ - pageBounds.sizeZ * ringPages);
+        const boundsMaxZ = Math.min(docBounds.maxZ, pageBounds.maxZ + pageBounds.sizeZ * ringPages);
+        const bounds = {
+            minX: boundsMinX,
+            minZ: boundsMinZ,
+            sizeX: Math.max(0.0001, boundsMaxX - boundsMinX),
+            sizeZ: Math.max(0.0001, boundsMaxZ - boundsMinZ),
+        };
         const heightPivot = this._documentLayout!.reference.originWorld.y;
         let minHeight = Infinity;
         let maxHeight = -Infinity;
@@ -695,14 +773,21 @@ export class WorldMapRuntime extends Group {
             }
             const targetMeshes = shapeMeshes ?? this._recordMeshes;
             const targetCounts = shapeMeshes ? shapeCounts : counts;
+            // Поверхностные слои живут на высоте рельефа, а не в Y-странице
+            // документа: кольцо режет их только по XZ, иначе смена selected Y
+            // «выключает» траву/деревья целиком.
+            const ringSkipY = snapshot.spatialType === "surface_shell"
+                || snapshot.spatialType === "surface_2d";
             provider.forEachWorldLayerRecord(record => {
                 if (proxyCount >= this.config.record_limit) return;
                 if (record.phase === "hidden") return;
                 const tier = this._normalizeTier(record.tier);
                 if (!this.config.runtime_overlay[tier]) return;
                 // Кольцо действует только ВНУТРИ документа: дальние страницы
-                // сворачиваются к рамкам. Записи вне документа — обычный
+                // ПРИГЛУШАЮТСЯ, но не прячутся — карта всегда показывает все
+                // слои (правило стадий). Записи вне документа — обычный
                 // runtime-overlay вокруг камеры/героя, их кольцо не трогает.
+                let ringDim = 1;
                 if (ringLayout) {
                     const documentBounds = ringLayout.bounds;
                     const insideDocument = record.centerX >= documentBounds.minX
@@ -713,16 +798,16 @@ export class WorldMapRuntime extends Group {
                         && record.centerZ <= documentBounds.maxZ;
                     if (insideDocument && (
                         record.centerX < ringMinX || record.centerX > ringMaxX
-                        || record.centerY < ringMinY || record.centerY > ringMaxY
+                        || (!ringSkipY && (record.centerY < ringMinY || record.centerY > ringMaxY))
                         || record.centerZ < ringMinZ || record.centerZ > ringMaxZ
                     )) {
                         ringCulled++;
-                        return;
+                        ringDim = 0.18;
                     }
                 }
                 const index = targetCounts[tier];
                 if (index >= this._recordCapacity) return;
-                const presence = Math.max(0.04, Math.min(1, record.presenceRender));
+                const presence = Math.max(0.04, Math.min(1, record.presenceRender)) * ringDim;
                 let centerY = record.centerY;
                 if (
                     projectTreeGround
@@ -945,6 +1030,25 @@ export class WorldMapRuntime extends Group {
         this._surface.geometry = geometry;
         this._surfaceHeights = new Float32Array(vertexCount);
         this._surfaceDensities = new Float32Array(vertexCount);
+    }
+
+    /** Крест старта как attach-цель TransformControls хоста; позицией владеет sync. */
+    get heroStartMarkerObject() {
+        return this._heroStartMarker;
+    }
+
+    /** Перекрестие стартовой позиции героя (WorldRecipe); зовёт host. */
+    setHeroStartMarker(x: number, y: number, z: number, visible: boolean) {
+        this._heroStartMarker.visible = visible;
+        if (!visible) return;
+        const pivotY = this._documentLayout?.reference.originWorld.y ?? 0;
+        const cell = Number(this.monitors.base_cell_size) || 5;
+        this._heroStartMarker.scale.setScalar(Math.max(1.5, cell * 1.5));
+        this._heroStartMarker.position.set(
+            x,
+            pivotY + (y - pivotY) * this.config.height_exaggeration + 0.02,
+            z,
+        );
     }
 
     private _matchesLayer(ownerId: string) {

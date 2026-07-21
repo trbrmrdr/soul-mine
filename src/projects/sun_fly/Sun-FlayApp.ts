@@ -10,7 +10,7 @@ import { options } from './options';
 
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
-import type { HeroCameraRuntimeMode } from './Components/Hero/HeroCamera';
+import type { SunFlyQuickCameraMode } from './Components/QuickControls/SunFlyFeatureRegistry';
 import type { HeroInputMode } from './Components/Hero/BaseHero';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { FolderApi, TabApi } from 'tweakpane';
@@ -432,6 +432,8 @@ export default class SunFlyApp extends BaseApp {
 				true,
 			));
 			this._worldRecipe = worldRecipe;
+			this._syncWorldRecipeHeroMarker();
+			this._syncRecipeGizmo();
 			this.registerRuntimeConfigAdapter({
 				id: "sunfly.world-recipe",
 				storageKey: WORLD_RECIPE_STORAGE_KEY,
@@ -546,7 +548,12 @@ export default class SunFlyApp extends BaseApp {
 		this._featureRegistry = new SunFlyFeatureRegistry({
 			hero: () => this.hero,
 			cameraMode: {
-				get: () => this.hero?.getCameraRuntimeMode() ?? "observer",
+				get: () => {
+					const runtime = this.hero?.getCameraRuntimeMode() ?? "observer";
+					return runtime === "debug" && this._cameraCoordinator.state.inputOwner === "hero"
+						? "observe"
+						: runtime;
+				},
 				set: (mode) => this._applyQuickCameraRuntimeMode(mode),
 			},
 			lights: () => this.lights ?? null,
@@ -1025,11 +1032,30 @@ export default class SunFlyApp extends BaseApp {
 		});
 	}
 
+	private _cameraInputToggleBound = false;
+	/**
+	 * Тильда (`) переключает владельца ввода в developer-view: клавиши, Shift
+	 * и мышь целиком уходят герою (Observe & Play) или возвращаются камере.
+	 * Замена старого Shift-гибрида — Shift теперь ускоряет камеру.
+	 */
+	private readonly _onCameraInputToggleKey = (event: KeyboardEvent) => {
+		if (event.code !== "Backquote" || event.repeat) return;
+		const target = event.target as HTMLElement | null;
+		if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+		if (this._cameraCoordinator.hasContext("map_editor")) return;
+		this._cameraCoordinator.toggleActorInput();
+	};
+
 	/** Ленивая регистрация production Hero в координаторе с runtime-снапшотом. */
 	private _ensureCameraCoordinatorActor() {
 		const hero = this.hero;
 		const capability = hero?.cameraOwnershipCapability ?? null;
-		if (!capability || this._cameraCoordinator.capability === capability) return;
+		if (!capability) return;
+		if (!this._cameraInputToggleBound) {
+			this._cameraInputToggleBound = true;
+			window.addEventListener("keydown", this._onCameraInputToggleKey);
+		}
+		if (this._cameraCoordinator.capability === capability) return;
 		const runtimeGame = hero.getCameraRuntimeMode() === "game";
 		this._cameraCoordinator.state.requestedViewCamera = runtimeGame ? "hero" : "development";
 		this._cameraCoordinator.state.requestedInputOwner = "hero";
@@ -1051,10 +1077,20 @@ export default class SunFlyApp extends BaseApp {
 	 * клавиши и Shift-boost целиком у неё. Режим не персистится в сейв
 	 * персонажа (CAMERA_RUNTIME_RULES.ru.md §3).
 	 */
-	private _applyQuickCameraRuntimeMode(mode: HeroCameraRuntimeMode) {
+	private _applyQuickCameraRuntimeMode(mode: SunFlyQuickCameraMode) {
 		const hero = this.hero;
 		if (!hero) return;
 		this._ensureCameraCoordinatorActor();
+		if (mode === "observe") {
+			// Observe: играем героем (клавиши/Shift/мышь у него), стабильная
+			// камера-наблюдатель на орбите следует за ним, риг считает и
+			// рисует свою реакцию (debug preview) — тест игровой камеры.
+			this._cameraCoordinator.setMode("observe", { persist: false });
+			hero.setCameraRuntimeMode("debug", { save: false });
+			// Орбита сразу вокруг героя, дальше follow держит связку.
+			this.focusDevelopmentCameraActor();
+			return;
+		}
 		if (mode === "game") {
 			this._cameraCoordinator.setMode("hero", { persist: false });
 		} else if (mode === "debug") {
@@ -1095,6 +1131,9 @@ export default class SunFlyApp extends BaseApp {
 			readTerrainSeed: this.morph_mesh
 				? () => this.morph_mesh!.config.environment.terrain.seed
 				: undefined,
+			applyTerrainSeed: this.morph_mesh
+				? (seed) => this.morph_mesh?.applyTerrainSeedPatch(seed)
+				: undefined,
 			readGrassDensitySeed: this.grass
 				? () => this.grass!.config.tree.camera_tiles.density_map.seed
 				: undefined,
@@ -1129,10 +1168,101 @@ export default class SunFlyApp extends BaseApp {
 		};
 	}
 
+	/** Перекрестие hero_start на 3D-карте: видно только в Map editor. */
+	private _recipeGizmo: TransformControls | null = null;
+	private _recipeGizmoDragging = false;
+	private _pendingRecipeTeleport: Vector3 | null = null;
+	private readonly _recipeTeleportDelta = new Vector3();
+
+	private _disposeRecipeGizmo() {
+		if (!this._recipeGizmo) return;
+		// TransformControls.dispose() в этой версии three падает (traverse на
+		// controls); используем тот же safe-паттерн, что BaseApp: detach +
+		// disconnect + ручной dispose геометрий helper-а.
+		const controls = this._recipeGizmo;
+		const helper = controls.getHelper?.();
+		controls.detach?.();
+		(controls as any).disconnect?.();
+		helper?.traverse?.((child: THREE.Object3D & {
+			geometry?: { dispose?: () => void };
+			material?: { dispose?: () => void } | { dispose?: () => void }[];
+		}) => {
+			child.geometry?.dispose?.();
+			const material = child.material;
+			if (Array.isArray(material)) material.forEach((entry) => entry?.dispose?.());
+			else material?.dispose?.();
+		});
+		helper?.removeFromParent();
+		this._recipeGizmo = null;
+		this._recipeGizmoDragging = false;
+	}
+
+	/**
+	 * Drag-гизмо старта героя на 3D-карте: TransformControls тащит крест
+	 * рецепта по XZ (Y скрыт). Активен только в Map editor с input=inspect.
+	 */
+	private _syncRecipeGizmo() {
+		const marker = this._worldMap?.heroStartMarkerObject ?? null;
+		const active = this._worldMap?.config.editor.enabled === true
+			&& this._worldMap.config.editor.input_owner === "inspect"
+			&& this._worldRecipe != null
+			&& marker != null;
+		if (!active) {
+			this._disposeRecipeGizmo();
+			return;
+		}
+		if (this._recipeGizmo) return;
+		const gizmo = new TransformControls(this.camera, this.div_click);
+		gizmo.setSize(0.6);
+		gizmo.setMode("translate");
+		gizmo.setSpace("world");
+		(gizmo as any).showY = false;
+		this.mainGroup.add(gizmo.getHelper());
+		gizmo.attach(marker!);
+		(gizmo as any).addEventListener("dragging-changed", (event: { value?: boolean }) => {
+			this._recipeGizmoDragging = event.value === true;
+			// Save — на отпускании, а не на каждом тике перетаскивания.
+			if (!this._recipeGizmoDragging) this._commitWorldRecipe();
+		});
+		(gizmo as any).addEventListener("objectChange", () => {
+			const recipe = this._worldRecipe;
+			const target = this._worldMap?.heroStartMarkerObject;
+			if (!recipe || !target) return;
+			recipe.hero_start.x = target.position.x;
+			recipe.hero_start.z = target.position.z;
+			this._syncWorldRecipeHeroMarker();
+		});
+		this._recipeGizmo = gizmo;
+	}
+
+	/** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
+	private _queueRecipeTeleport() {
+		if (!this.hero || !this._worldRecipe) return;
+		const start = this._worldRecipe.hero_start;
+		this._recipeTeleportDelta.set(
+			start.x - this.hero.posHero.x,
+			0,
+			start.z - this.hero.posHero.z,
+		);
+		this._pendingRecipeTeleport = this._recipeTeleportDelta;
+		this._worldRecipeStatus.last_action = `teleport → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
+	}
+
+	private _syncWorldRecipeHeroMarker() {
+		if (!this._worldMap || !this._worldRecipe) return;
+		this._worldMap.setHeroStartMarker(
+			this._worldRecipe.hero_start.x,
+			this._worldRecipe.hero_start.y,
+			this._worldRecipe.hero_start.z,
+			this._worldMap.config.editor.enabled === true,
+		);
+	}
+
 	private _commitWorldRecipe() {
 		if (!this._worldRecipe) return;
 		normalizeWorldRecipeConfigInPlace(this._worldRecipe);
 		options.Set(WORLD_RECIPE_STORAGE_KEY, this._worldRecipe);
+		this._syncWorldRecipeHeroMarker();
 	}
 
 	private _captureWorldRecipe() {
@@ -1155,6 +1285,8 @@ export default class SunFlyApp extends BaseApp {
 		map.applyConfig(map.config);
 		options.Set(WORLD_MAP_CONFIG_STORAGE_KEY, map.config);
 		(options.gui as any)?.refresh?.();
+		this._syncWorldRecipeHeroMarker();
+		this._syncRecipeGizmo();
 	}
 
 	private _resolveWorldMapSimulationFrame(elapsed: number, delta: number) {
@@ -1226,6 +1358,10 @@ export default class SunFlyApp extends BaseApp {
 		this._restoreWorldMapProductionVisibility();
 		if (this._worldMap) this._worldMap.config.editor.enabled = false;
 		this._syncWorldMapEditorContext();
+		if (this._cameraInputToggleBound) {
+			this._cameraInputToggleBound = false;
+			window.removeEventListener("keydown", this._onCameraInputToggleKey);
+		}
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
 		this._disposePresetAdapters?.();
@@ -1273,6 +1409,7 @@ export default class SunFlyApp extends BaseApp {
 			false,
 			"World Map host disposed",
 		);
+		this._disposeRecipeGizmo();
 		this.islandField?.chunkRepresentationProvider.setSchematicHostAvailability(
 			false,
 			"World Map host disposed",
@@ -1405,16 +1542,6 @@ export default class SunFlyApp extends BaseApp {
 				layerOptions: this._worldMap.getLayerOwnerOptions(),
 			});
 			worldMapGuiFolder = worldMapGui.folder;
-			if (this._worldRecipe) {
-				addWorldRecipeFolder({
-					parentFolder: worldMapGui.folder,
-					recipe: this._worldRecipe,
-					status: this._worldRecipeStatus,
-					onCommit: () => this._commitWorldRecipe(),
-					onCapture: () => this._captureWorldRecipe(),
-					onApply: () => this._applyWorldRecipe(),
-				});
-			}
 		}
 		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
 		this.cloudField?.initGUI(visualWorldFolder, [visualWorldFolder])
@@ -1485,7 +1612,7 @@ export default class SunFlyApp extends BaseApp {
 			[visualWorldFolder, legacyFolder],
 			surfaceContentFolder,
 			[visualWorldFolder, surfaceContentFolder],
-			{ treeTitle: "Tree" },
+			{ treeTitle: "Tree", lodRecordsMapConnected: this.debugMapDock.element != null },
 		) ?? null;
 		const treesFolder = this.worldVisualLab?.treeGuiFolder ?? null;
 		const grassFolder = this.grass?.initGUI(
@@ -1592,6 +1719,37 @@ export default class SunFlyApp extends BaseApp {
 			});
 		}
 		this.worldField?.initGUI(chunksFolder);
+		// Рецепт монтируется после объявления папок владельцев: его секции несут
+		// ссылки `↗` на эти папки (map-заголовок к этому моменту уже создан).
+		if (this._worldRecipe && worldMapGuiFolder && this._worldMap) {
+			addWorldRecipeFolder({
+				parentFolder: worldMapGuiFolder,
+				recipe: this._worldRecipe,
+				status: this._worldRecipeStatus,
+				onCommit: () => this._commitWorldRecipe(),
+				onCapture: () => this._captureWorldRecipe(),
+				onApply: () => this._applyWorldRecipe(),
+				onTeleport: () => this._queueRecipeTeleport(),
+				ownerLinks: {
+					morph: morphFolder
+						? { target: morphFolder, ancestors: [visualWorldFolder, worldSurfaceFolder], label: "MorphMesh" }
+						: undefined,
+					islands: islandFolder
+						? { target: islandFolder, ancestors: [visualWorldFolder, worldSurfaceFolder], label: "IslandField" }
+						: undefined,
+					grass: grassFolder
+						? { target: grassFolder, ancestors: [visualWorldFolder, surfaceContentFolder], label: "Grass" }
+						: undefined,
+					trees: treesFolder
+						? { target: treesFolder, ancestors: [visualWorldFolder, surfaceContentFolder], label: "Trees" }
+						: undefined,
+				},
+				mapProjection: {
+					config: this._worldMap.config,
+					commit: () => this._commitWorldMapConfig(),
+				},
+			});
+		}
 		const morphInlineChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder ?? null;
 		const surfaceObjectsInlineChunkFolder = this.morph_mesh?.localSurfaceObjectLayoutGuiFolder ?? null;
 		const grassInlineChunkFolder = this.grass?.localChunkLayoutGuiFolder ?? null;
@@ -1656,6 +1814,7 @@ export default class SunFlyApp extends BaseApp {
 				: [],
 			fieldDebug: this.fieldDebug,
 			fieldFolder: spaceFieldFolder,
+			fieldInlineChunkFolder: this.fieldDebug?.localChunkLayoutGuiFolder ?? null,
 			fieldAncestors: [spaceFieldFolder],
 		});
 
@@ -1773,7 +1932,9 @@ export default class SunFlyApp extends BaseApp {
 			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesCount, treeTargets.count);
 			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesScale, treeTargets.scale);
 			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity, treeTargets.density);
-			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod, treeTargets.lod);
+			if (treeTargets.lod) {
+				registerTree(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod, treeTargets.lod);
+			}
 			registerTree(SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask, treeTargets.groundMask);
 			registerTree(
 				SUNFLY_QUICK_CONTROL_TARGETS.treesIslandSurfaceEnabled,
@@ -2237,7 +2398,14 @@ export default class SunFlyApp extends BaseApp {
 				travelFrame.delta.set(0, 0);
 			}
 			this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
-			this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+			if (this._pendingRecipeTeleport) {
+				// Разовый телепорт из рецепта — тем же travel-каналом, что Dock.
+				this._debugMapTravelDelta.add(this._pendingRecipeTeleport);
+				this._pendingRecipeTeleport = null;
+				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, true);
+			} else {
+				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+			}
 		}
 
 		if (this.morph_mesh) {
@@ -2261,6 +2429,10 @@ export default class SunFlyApp extends BaseApp {
 			}
 		}
 		if (this._heroCameraCompositionPointerId !== null) {
+			allowBaseCameraControl = false;
+		}
+		if (this._recipeGizmoDragging) {
+			// Перетаскивание креста старта не должно вращать камеру карты.
 			allowBaseCameraControl = false;
 		}
 		const mapEditor = this._worldMap?.config.editor;

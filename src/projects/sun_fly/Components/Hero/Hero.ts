@@ -1663,6 +1663,10 @@ export class Hero extends BaseHero {
         return this._heroMotion.subscribePoseHeadingMode(listener);
     }
 
+    subscribePhysicsSettings(listener: () => void) {
+        return this._heroMotion.subscribePhysicsSettings(listener);
+    }
+
     setCameraFlightControlEnabled(enabled: boolean, save = true) {
         this.setFlightControlMode(enabled ? "CAMERA_3D" : "CAMERA_LEVEL", save);
     }

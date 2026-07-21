@@ -775,7 +775,7 @@ export class WorldWind extends Group {
             bands: [
                 {
                     band: "near",
-                    title: "Near Residency (Ближняя зона)",
+                    title: "Near",
                     min: 1,
                     max: 31,
                     step: 2,
@@ -786,7 +786,7 @@ export class WorldWind extends Group {
                 },
                 {
                     band: "mid",
-                    title: "Mid Residency (Средняя зона)",
+                    title: "Mid",
                     min: 1,
                     max: 31,
                     step: 2,
@@ -797,7 +797,7 @@ export class WorldWind extends Group {
                 },
                 {
                     band: "far",
-                    title: "Far Residency (Дальняя зона)",
+                    title: "Far",
                     min: 1,
                     max: 31,
                     step: 2,
@@ -810,7 +810,7 @@ export class WorldWind extends Group {
             advancedBands: [
                 {
                     band: "preload",
-                    title: "Preload Residency (Предзагрузка)",
+                    title: "Preload",
                     min: 1,
                     max: 31,
                     step: 2,
@@ -823,7 +823,7 @@ export class WorldWind extends Group {
             sections: [
                 {
                     id: "region_layout",
-                    title: "World Regions (Мировые регионы)",
+                    title: "Distribution/Generation (Распределение/Генерация)",
                     fields: [
                         {
                             id: "selected_region",
@@ -846,15 +846,54 @@ export class WorldWind extends Group {
                             onChange: apply,
                             quick: true,
                         },
+                        {
+                            id: "anchor",
+                            label: "Focus Anchor (Якорь фокуса)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "anchor",
+                            kind: "select",
+                            options: { Hero: "hero", Camera: "camera" },
+                            onChange: apply,
+                            quick: true,
+                        },
+                    ],
+                },
+                {
+                    id: "population",
+                    title: "Quality (Качество)",
+                    fields: [
+                        {
+                            id: "particles_per_chunk",
+                            label: "Particles / Chunk (Частиц на чанк)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "particles_per_chunk",
+                            min: 1,
+                            max: 512,
+                            step: 1,
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "pool_cap",
+                            label: "Total Pool Cap (Общий лимит)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "count",
+                            min: 16,
+                            max: 16384,
+                            step: 1,
+                            disabled: () => visualization.quality !== "custom",
+                            onChange: apply,
+                            quick: true,
+                        },
                     ],
                 },
                 {
                     id: "residency_transition",
-                    title: "Residency Transition (Переходы)",
+                    title: "Edge Transition (Переход края)",
                     fields: [
                         {
                             id: "hysteresis_cells",
-                            label: "Hysteresis, cells (Гистерезис)",
+                            label: "Hysteresis (Гистерезис), cells",
                             model: regionGrid.residency as unknown as Record<string, any>,
                             key: "hysteresis_cells",
                             min: 0,
@@ -865,7 +904,7 @@ export class WorldWind extends Group {
                         },
                         {
                             id: "swept_preload_max_cells",
-                            label: "Swept Preload Max, cells (Предел пролёта)",
+                            label: "Swept Preload Max (Предел пролёта), cells",
                             model: regionGrid.residency as unknown as Record<string, any>,
                             key: "swept_preload_max_cells",
                             min: 0,
@@ -879,7 +918,7 @@ export class WorldWind extends Group {
                 },
                 {
                     id: "presentation",
-                    title: "Presentation (Представление)",
+                    title: "Representation (Представление)",
                     fields: [
                         {
                             id: "presentation",
@@ -920,53 +959,9 @@ export class WorldWind extends Group {
                     foldable: true,
                 },
                 {
-                    id: "population",
-                    title: "Population (Количество)",
-                    fields: [
-                        {
-                            id: "particles_per_chunk",
-                            label: "Particles / Chunk (Частиц на чанк)",
-                            model: visualization as unknown as Record<string, any>,
-                            key: "particles_per_chunk",
-                            min: 1,
-                            max: 512,
-                            step: 1,
-                            onChange: apply,
-                            quick: true,
-                        },
-                        {
-                            id: "pool_cap",
-                            label: "Total Pool Cap (Общий лимит)",
-                            model: visualization as unknown as Record<string, any>,
-                            key: "count",
-                            min: 16,
-                            max: 16384,
-                            step: 1,
-                            disabled: () => visualization.quality !== "custom",
-                            onChange: apply,
-                            quick: true,
-                        },
-                    ],
-                },
-                {
-                    id: "placement",
-                    title: "Placement (Размещение)",
-                    fields: [
-                        {
-                            id: "anchor",
-                            label: "Focus Anchor (Якорь фокуса)",
-                            model: visualization as unknown as Record<string, any>,
-                            key: "anchor",
-                            kind: "select",
-                            options: { Hero: "hero", Camera: "camera" },
-                            onChange: apply,
-                            quick: true,
-                        },
-                    ],
-                },
-                {
                     id: "legacy_slab_migration",
                     title: "Legacy Slab · Migration",
+                    advanced: true,
                     fields: [
                         {
                             id: "layout_mode",
@@ -1003,12 +998,12 @@ export class WorldWind extends Group {
                         },
                         {
                             id: "vertical_cells",
-                            label: "Y Cells (Ячейки по высоте)",
+                            label: "Y Window, cells",
                             model: visualization as unknown as Record<string, any>,
                             key: "vertical_cells",
                             min: 1,
                             max: 15,
-                            step: 2,
+                            step: 1,
                             disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                         },

@@ -241,6 +241,8 @@ export class Keyboard {
     }
 
 
+    /** false — орбита/пан активны, но WASD-полёт камеры выключен (Observe). */
+    movementEnabled = true;
     _cEnable = true;
     get controlEnabled() { return this._cEnable }
     set controlEnabled(value) {
@@ -412,6 +414,8 @@ export class Keyboard {
 
         const configuredSpeed = this.options.base.developmentCamera?.speed ?? this.options.base.speed;
         var distance = Math.max(0, Number(configuredSpeed) || 0) * delta;
+        // Observe-режим: орбита/пан живут, а WASD-перемещение отдано актору.
+        if (!this.movementEnabled) distance = 0;
         if (Keyboard.hasShift) distance *= Math.max(1, Number(boost) || 1);
 
         // смореть THREE.PointerLockControls - там управление камерой

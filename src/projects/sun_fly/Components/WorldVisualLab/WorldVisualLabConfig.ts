@@ -1,5 +1,10 @@
 import { normalizeChSize } from "../../config";
 import {
+    createSurfaceVerticalLodConfig,
+    normalizeSurfaceVerticalLodConfig,
+    type SurfaceVerticalLodConfig,
+} from "../WorldField/SurfaceVerticalLodPolicy";
+import {
     DEFAULT_TREE_SPECIES_ID,
     getTreeSpeciesCatalogItem,
     TREE_SPECIES_CATALOG,
@@ -24,14 +29,6 @@ export type TreeProviderConfig = {
     seedthree: boolean;
     biome_link_enabled: boolean;
     biome_filter: TreeBiomeFilter;
-};
-
-export type TreeSurfaceVerticalLodConfig = {
-    enabled: boolean;
-    near_end_cells: number;
-    fit_end_cells: number;
-    far_end_cells: number;
-    hysteresis_cells: number;
 };
 
 export type TreeIslandSurfaceConfig = {
@@ -139,7 +136,7 @@ export type WorldVisualLabConfig = {
         enabled: boolean;
         island_surface: TreeIslandSurfaceConfig;
         providers: TreeProviderConfig;
-        vertical_lod: TreeSurfaceVerticalLodConfig;
+        vertical_lod: SurfaceVerticalLodConfig;
         chunk_lod_enabled: boolean;
         near_chunks: number;
         mid_chunks: number;
@@ -299,13 +296,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
                 biome_link_enabled: true,
                 biome_filter: "auto",
             },
-            vertical_lod: {
-                enabled: false,
-                near_end_cells: 1.5,
-                fit_end_cells: 4,
-                far_end_cells: 12,
-                hysteresis_cells: 0.35,
-            },
+            vertical_lod: createSurfaceVerticalLodConfig(),
             chunk_lod_enabled: true,
             near_chunks: 1,
             mid_chunks: 2,
@@ -371,7 +362,10 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const trees = (source.trees ?? {}) as any;
     const treeProviders = (trees.providers ?? {}) as any;
     const treeIslandSurface = (trees.island_surface ?? {}) as any;
-    const treeVerticalLod = (trees.vertical_lod ?? {}) as any;
+    const treeVerticalLod = normalizeSurfaceVerticalLodConfig(
+        trees.vertical_lod,
+        defaults.trees.vertical_lod,
+    );
     const treeCalibration = (trees.calibration ?? {}) as any;
     const migrateOldTreeDefaults = Number(trees.near_chunks) === 0
         && Number(trees.mid_chunks) === 1
@@ -404,30 +398,6 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
         0.001,
         100
     );
-    const treeVerticalNear = clampNumber(
-        treeVerticalLod.near_end_cells,
-        defaults.trees.vertical_lod.near_end_cells,
-        0.05,
-        62,
-    );
-    const treeVerticalFit = clampNumber(
-        treeVerticalLod.fit_end_cells,
-        defaults.trees.vertical_lod.fit_end_cells,
-        treeVerticalNear + 0.05,
-        63,
-    );
-    const treeVerticalFar = clampNumber(
-        treeVerticalLod.far_end_cells,
-        defaults.trees.vertical_lod.far_end_cells,
-        treeVerticalFit + 0.05,
-        64,
-    );
-    const treeVerticalSmallestGap = Math.min(
-        treeVerticalNear,
-        treeVerticalFit - treeVerticalNear,
-        treeVerticalFar - treeVerticalFit,
-    );
-
     return {
         enabled: source.enabled === true,
         debug: source.debug !== false,
@@ -537,18 +507,9 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
                     ? treeProviders.biome_filter
                     : defaults.trees.providers.biome_filter,
             },
-            vertical_lod: {
-                enabled: treeVerticalLod.enabled === true,
-                near_end_cells: treeVerticalNear,
-                fit_end_cells: treeVerticalFit,
-                far_end_cells: treeVerticalFar,
-                hysteresis_cells: clampNumber(
-                    treeVerticalLod.hysteresis_cells,
-                    defaults.trees.vertical_lod.hysteresis_cells,
-                    0,
-                    Math.max(0, treeVerticalSmallestGap * 0.49),
-                ),
-            },
+            // Имена trees.vertical_lod.* не меняются: старые Project Save проходят
+            // через общий normalizer без миграции ключей или второго config.
+            vertical_lod: treeVerticalLod,
             chunk_lod_enabled: true,
             near_chunks: treeNearChunks,
             mid_chunks: treeMidChunks,

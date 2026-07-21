@@ -72,6 +72,29 @@ Double Jump. После release обычная Character physics продолж�
 - [x] Forecast отделён от guidance: локальный `D` показывает траекторию всегда,
   а сила разрешена только для ручного быстрого Dive и уступает посадке/Jump/Air Lift.
 
+## Закрытый этап: единообразие и стоимость Space Field Debug
+
+- [x] Канонические owner-D сведены к семи отображениям:
+  `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`;
+  detailed active/applied channel-маски не пересекаются между владельцами.
+- [x] Локальный drawer `Space Field / ▦` и `Chunks / Field` используют один
+  builder и один `-field_debug_config`, без mirror-state и второго save-path.
+- [x] Оконные и focus-пороги показываются как целые `…, cells` с шагом 1;
+  legacy frustum/sub-chunk/fill controls в GUI отсутствуют.
+- [x] Общий D-off gate предшествует layout, sampling, history и render update;
+  стабильные per-frame counters делают нулевой путь проверяемым.
+- [x] Dense sampling жёстко ограничен `sample_node_budget` с сохранением extent;
+  requested/sampled/overflow показываются monitor-ами.
+- [x] Focus history жёстко ограничена `focus_history_limit` и
+  `focus_vector_limit`; entry/vector overflow и drops больше не молчаливы.
+- [x] Vector/surface geometry pooled и обновляется по state key; trace использует
+  `depthTest: true`, `depthWrite: false`, внешний edge-only объём и одну выбранную
+  плотную surface-grid.
+- [x] Направление данных остаётся только runtime → debug adapter; `applied` не
+  участвует в `FieldSample` или response solver-е.
+- [x] В уже запущенном SunFly проверить совместную читаемость Space Field с
+  Morph/Wind/Islands и обе GUI-проекции после общей webpack-пересборки.
+
 ## Закрытый этап: перенос импульса на перегибе
 
 - [x] Удалить field/contact механику из `HeroMotionSubsteps`; файл снова владеет

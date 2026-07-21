@@ -682,6 +682,9 @@ builder-методом. Chunk-aware owner использует один `ChunkLa
   `Открыть в Chunks → ...`, собственные размеры и локальный CSS запрещены;
 - центральная проекция строится тем же builder-ом. Её `↗` возвращает к корневой
   Folder владельца и не раскрывает локальный drawer автоматически;
+- списки переходов к owner/source, включая `Debug Maps / Owner Links`, используют
+  `addTweakpaneCompactNavigationButton(...)`; полноразмерные локальные `addButton`
+  для той же навигации, собственные размеры и отдельный CSS запрещены;
 - полная центральная проекция поднимает `definition.enabled` в собственный header
   `⏻` через `sourceBinding`: это второй UI-target того же owner-state, а не новый
   config или runtime. Поэтому optional section masters не подменяют смысл кнопки

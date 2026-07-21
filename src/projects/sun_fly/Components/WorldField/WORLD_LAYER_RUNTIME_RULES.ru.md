@@ -243,15 +243,15 @@ Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхни�
 
 | Владелец | World-port | Snapshot | Drawer `▦` | Representation | LOD | Debug `D` |
 |---|---|---|---|---|---|---|
-| MorphMesh | ✅ источник портов | ✅ | ✅ эталон | ✅ эталон | ⚠️ vertical есть (tier→разрешения секторов), без preload | ✅ |
+| MorphMesh | ✅ источник портов | ✅ | ✅ эталон; owner-группы по канону | ✅ эталон | ⚠️ vertical есть (tier→разрешения секторов), без preload | ✅ tier tokens; frustum-control удалён |
 | Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ |
 | Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | ⚠️ |
-| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle | ✅ Blade / N-M-F blend / `GrassDensityField.sample`; host disabled с причиной | ⚠️ N/M/F + vertical (weight→coverage, off→draw 0), без preload | ✅ |
-| Trees | ✅ `TreesWorldContext`/`TreesWindContext`/island surface port + neutral/static/no-record stubs | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle | ✅ GLTF / Legacy Far Proxy / records + `TreeDensityField`; host disabled с причиной | ✅ preload + vertical | ✅ |
-| Surface Objects | n/a — внутренний scatter-слой Morph, отдельный port/owner запрещён | n/a — provider уже у Morph (`morph_mesh/environment_scatter`) | ✅ `[⏻][▦][ⓘ][D][↺]` | ✅ отдельный generic descriptor + records/density sampler; host disabled с причиной | ⚠️ Near/Mid/Purple preload готовы, vertical altitude policy не подключена | ✅ |
-| IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ inline drawer | ✅ стадии + status-monitors | ✅ XYZ + preload, без vertical | ✅ |
+| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle; owner-группы по канону | ✅ Blade / N-M-F blend / `GrassDensityField.sample`; host disabled с причиной | ⚠️ N/M/F + vertical (weight→coverage, off→draw 0), без preload | ✅ tier tokens; без frustum-галочки |
+| Trees | ✅ `TreesWorldContext`/`TreesWindContext`/island surface port + neutral/static/no-record stubs | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle; owner-группы по канону | ✅ GLTF / Legacy Far Proxy / records + `TreeDensityField`; host disabled с причиной | ✅ preload + vertical | ✅ tier tokens; без frustum-галочки |
+| Surface Objects | n/a — внутренний scatter-слой Morph, отдельный port/owner запрещён | n/a — provider уже у Morph (`morph_mesh/environment_scatter`) | ✅ `[⏻][▦][ⓘ][D][↺]`; owner-группы по канону | ✅ отдельный generic descriptor + records/density sampler; host disabled с причиной | ⚠️ Near/Mid/Purple preload готовы, vertical altitude policy не подключена | ✅ tier tokens; без frustum-галочки |
+| IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ inline drawer; owner-группы по канону | ✅ стадии + status-monitors | ✅ XYZ + preload, без vertical | ✅ tier tokens; без frustum-галочки |
 | CloudField | ✅ порт + нулевая заглушка | ✅ | ✅ drawer `Cloud Intervals` (central tab отложен — fullscreen_field) | ✅ maxLod 1, стадии + status-monitors | n/a интервалы demand | ⚠️ свой debug |
-| WorldWind | ❌ concrete WorldField | ❌ после Region Grid | ⚠️ compat-ссылка | ❌ | ✅ XYZ + preload, без vertical | ✅ |
+| WorldWind | ❌ concrete WorldField | ❌ после Region Grid | ⚠️ compat-ссылка; owner-группы по канону | ❌ | ✅ XYZ + preload, без vertical | ✅ tier tokens; без frustum-галочки |
 
 ## 10. Приёмка owner adapter
 

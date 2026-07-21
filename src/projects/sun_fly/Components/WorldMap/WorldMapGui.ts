@@ -5,9 +5,12 @@ import {
     addConfigDescriptionList,
     addConfigEnableToggle,
     addConfigResetButton,
+    addLabeledSectionBlade,
+    addTweakpaneFolderNavigationButton,
     addTweakpaneInlineFolderDrawer,
     refreshTweakpaneBindings,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { CHUNK_GUI_COLORS } from "../WorldField/ChunkGuiCoordinator";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import {
     applyWorldMapConfigInPlace,
@@ -23,6 +26,7 @@ import type { DevelopmentCameraConfig } from "../../../../base/camera/Developmen
 import {
     createWorldMapRuntimeLegend,
     WORLD_MAP_ACCENT,
+    WORLD_MAP_COLORS,
     WORLD_MAP_DISPLAY_INFO,
     WORLD_MAP_DOCUMENT_INFO,
     WORLD_MAP_EDITOR_INFO,
@@ -279,23 +283,9 @@ export function buildWorldMapGui({
     addInput(config as unknown as Record<string, any>, "page_ring_enabled", { label: "page ring (кольцо страниц)" });
     addInput(config as unknown as Record<string, any>, "page_ring", { label: "ring, pages", min: 0, max: 3, step: 1 });
 
-    addConfigSectionBlade({
-        folder,
-        title: "Morph surface projection",
-        accent: WORLD_MAP_ACCENT,
-        info: { items: WORLD_MAP_SURFACE_INFO },
-        reset: {
-            target: config as unknown as Record<string, any>,
-            getDefaults: () => pickDefaults(SURFACE_DEFAULT_KEYS),
-            tooltip: "Reset Morph surface projection",
-            onReset: commit,
-        },
-    });
-    addInput(config as unknown as Record<string, any>, "show_surface", { label: "surface proxy" });
-    addInput(config as unknown as Record<string, any>, "surface_resolution", { label: "resolution", min: 3, max: 65, step: 2 });
-    addInput(config as unknown as Record<string, any>, "surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
-    addInput(config as unknown as Record<string, any>, "height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
-
+    // Morph surface projection переехала в секцию Terrain рецепта мира
+    // (просьба пользователя): поля те же (WorldMapConfig), корень Map держит
+    // только отображение и runtime-диагностику.
     addConfigSectionBlade({
         folder,
         title: "Map display",
@@ -308,8 +298,8 @@ export function buildWorldMapGui({
             onReset: commit,
         },
     });
-    addInput(config as unknown as Record<string, any>, "show_grid", { label: "document grid" });
-    addInput(config as unknown as Record<string, any>, "show_origin", { label: "world origin" });
+    // Каналы show_* живут поканальной легендой первой строки панели Map
+    // Document / Page Chunks (те же config-поля, канон drawer).
     addInput(config as unknown as Record<string, any>, "show_hero", { label: "Hero proxy" });
     addInput(config as unknown as Record<string, any>, "show_disabled_layers", { label: "disabled layers" });
     addInput(config as unknown as Record<string, any>, "refresh_interval_s", { label: "refresh, sec", min: 0.05, max: 2, step: 0.05 });
@@ -351,19 +341,57 @@ export function buildWorldMapDocumentChunkPanel({
             onReset: commit,
         },
     });
-    addInput("min_cell_x", { label: "first cell X", min: -1048576, max: 1048576, step: 1 });
-    addInput("min_cell_y", { label: "first cell Y", min: -1048576, max: 1048576, step: 1 });
-    addInput("min_cell_z", { label: "first cell Z", min: -1048576, max: 1048576, step: 1 });
+    // Канон drawer «Единообразие owner-групп»: дубль D карты на заголовке
+    // панели + та же кликабельная легенда каналов, что в header корня Map
+    // (никаких отдельных boolean-строк в теле панели).
+    addConfigDebugToggle({
+        folder,
+        model: config.runtime_overlay as unknown as Record<string, any>,
+        key: "enabled",
+        title: "D",
+        tooltip: "Runtime Near / Mid / Far overlay",
+        legend: createWorldMapRuntimeLegend(config, commit),
+        onChange: commit,
+    });
+    // 2D-пад сдвига документа по миру (вперёд/вправо-влево; высота — first cell Y).
+    const originPad = { xz: { x: config.document.min_cell_x, y: config.document.min_cell_z } };
+    (folder as any).addInput(originPad, "xz", {
+        label: "document origin XZ, cells (пад)",
+        x: { step: 1 },
+        y: { step: 1 },
+    }).on("change", () => {
+        config.document.min_cell_x = Math.round(originPad.xz.x);
+        config.document.min_cell_z = Math.round(originPad.xz.y);
+        commit();
+        originPad.xz.x = config.document.min_cell_x;
+        originPad.xz.y = config.document.min_cell_z;
+    });
+    // Осевые строки покрашены по осям: X красный, Y зелёный, Z жёлтый —
+    // одна схема на first cell / pages / selected.
+    const AXIS_COLORS = { x: "#ff5a52", y: "#36d66b", z: "#ffd84a" } as const;
+    const paintAxisLabel = (binding: any, axis: keyof typeof AXIS_COLORS) => {
+        const labelEl = binding?.element?.querySelector?.(".tp-lblv_l") as HTMLElement | null;
+        if (labelEl) labelEl.style.color = AXIS_COLORS[axis];
+    };
+    paintAxisLabel(addInput("min_cell_x", { label: "first cell X", min: -1048576, max: 1048576, step: 1 }), "x");
+    paintAxisLabel(addInput("min_cell_y", { label: "first cell Y", min: -1048576, max: 1048576, step: 1 }), "y");
+    paintAxisLabel(addInput("min_cell_z", { label: "first cell Z", min: -1048576, max: 1048576, step: 1 }), "z");
     addInput("page_cells", { label: "page cells XZ", min: 1, max: 64, step: 1 });
     addInput("page_cells_y", { label: "page cells Y", min: 1, max: 64, step: 1 });
-    addInput("pages_x", { label: "pages X", min: 1, max: 32, step: 1 });
-    addInput("pages_y", { label: "pages Y", min: 1, max: 32, step: 1 });
-    addInput("pages_z", { label: "pages Z", min: 1, max: 32, step: 1 });
-    addInput("selected_page_x", { label: "selected X", min: 0, max: 31, step: 1 });
-    addInput("selected_page_y", { label: "selected Y", min: 0, max: 31, step: 1 });
-    addInput("selected_page_z", { label: "selected Z", min: 0, max: 31, step: 1 });
+    paintAxisLabel(addInput("pages_x", { label: "pages X", min: 1, max: 32, step: 1 }), "x");
+    paintAxisLabel(addInput("pages_y", { label: "pages Y", min: 1, max: 32, step: 1 }), "y");
+    paintAxisLabel(addInput("pages_z", { label: "pages Z", min: 1, max: 32, step: 1 }), "z");
+    paintAxisLabel(addInput("selected_page_x", { label: "selected X", min: 0, max: 31, step: 1 }), "x");
+    paintAxisLabel(addInput("selected_page_y", { label: "selected Y", min: 0, max: 31, step: 1 }), "y");
+    paintAxisLabel(addInput("selected_page_z", { label: "selected Z", min: 0, max: 31, step: 1 }), "z");
     return folder;
 }
+
+export type WorldRecipeOwnerLink = {
+    target: FolderApi;
+    ancestors?: FolderApi[];
+    label: string;
+};
 
 export type AddWorldRecipeFolderOptions = {
     parentFolder: FolderApi;
@@ -372,6 +400,20 @@ export type AddWorldRecipeFolderOptions = {
     onCommit: () => void;
     onCapture: () => void;
     onApply: () => void;
+    /** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
+    onTeleport?: () => void;
+    /** Ссылки `↗` секций рецепта на канонические папки владельцев. */
+    ownerLinks?: {
+        morph?: WorldRecipeOwnerLink;
+        islands?: WorldRecipeOwnerLink;
+        grass?: WorldRecipeOwnerLink;
+        trees?: WorldRecipeOwnerLink;
+    };
+    /** Display-поля Morph-проекции карты, живущие в секции Terrain рецепта. */
+    mapProjection?: {
+        config: WorldMapConfig;
+        commit: () => void;
+    };
 };
 
 /** Папка рецепта мира внутри Map: поля документа + Capture/Apply (W2.4). */
@@ -382,6 +424,9 @@ export function addWorldRecipeFolder({
     onCommit,
     onCapture,
     onApply,
+    onTeleport,
+    ownerLinks,
+    mapProjection,
 }: AddWorldRecipeFolderOptions) {
     const folder = parentFolder.addFolder({ title: "Recipe (Рецепт мира)", expanded: false });
     addConfigDescriptionList({ folder, expanded: false, items: WORLD_RECIPE_INFO });
@@ -392,8 +437,11 @@ export function addWorldRecipeFolder({
         onReset: onCommit,
         tooltip: "Reset world recipe",
     });
-    const commit = () => {
+    const commit = (ev?: { last?: boolean }) => {
         onCommit();
+        // Live-режим применяет рецепт к миру сразу, но только на финальном
+        // значении слайдера (event.last) — без пересборки окна на каждом тике.
+        if (recipe.live_apply && ev?.last !== false) onApply();
         refreshTweakpaneBindings(folder);
     };
     const add = (
@@ -401,10 +449,50 @@ export function addWorldRecipeFolder({
         key: string,
         params: Record<string, any> = {},
     ) => (folder as any).addInput(model, key, params).on("change", commit);
+    // Пад пишет в тот же hero_start (x → x, y пада → z мира), второй state нет.
+    const heroPad = { start: { x: recipe.hero_start.x, y: recipe.hero_start.z } };
+
     add(recipe as unknown as Record<string, any>, "name", { label: "name" });
-    add(recipe.seeds, "terrain", { label: "terrain seed", min: 0, max: 999999, step: 1 });
-    add(recipe.seeds, "grass_density", { label: "grass seed", min: 0, max: 9999, step: 1 });
-    add(recipe.seeds, "tree_density", { label: "tree seed", min: 0, max: 999999, step: 1 });
+    add(recipe as unknown as Record<string, any>, "live_apply", { label: "apply live (сразу в мир)" });
+    (folder as any).addButton({ title: "Capture from world" }).on("click", () => {
+        onCapture();
+        heroPad.start.x = recipe.hero_start.x;
+        heroPad.start.y = recipe.hero_start.z;
+        refreshTweakpaneBindings(folder);
+    });
+    (folder as any).addButton({ title: "Apply to world" }).on("click", onApply);
+    (folder as any).addMonitor(status, "last_action", { label: "last action" });
+
+    // Секции по владельцам: цвет секции = accent владельца, ссылка `↗` ведёт к
+    // его канонической папке — видно по цвету, чьё поле и где его дом.
+    const ownerSection = (title: string, accent: string, link?: WorldRecipeOwnerLink) => {
+        addLabeledSectionBlade({ folder, title, accent });
+        if (link) {
+            addTweakpaneFolderNavigationButton({
+                folder,
+                target: link.target,
+                targetAncestors: link.ancestors ?? [],
+                title: `↗ ${link.label}`,
+                compact: true,
+            });
+        }
+    };
+
+    ownerSection("Terrain · MorphMesh", CHUNK_GUI_COLORS.morph, ownerLinks?.morph);
+    add(recipe.seeds, "terrain", { label: "terrain seed", min: 1, max: 999999, step: 1 });
+    if (mapProjection) {
+        // Display-поля Morph-проекции карты: те же поля WorldMapConfig, без
+        // второго state — просто живут в «мировой» секции рецепта.
+        const mp = (key: string, params: Record<string, any>) => (folder as any)
+            .addInput(mapProjection.config as unknown as Record<string, any>, key, params)
+            .on("change", mapProjection.commit);
+        mp("show_surface", { label: "surface proxy" });
+        mp("surface_resolution", { label: "resolution", min: 3, max: 65, step: 2 });
+        mp("surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
+        mp("height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
+    }
+
+    ownerSection("Islands · IslandField", CHUNK_GUI_COLORS.islands, ownerLinks?.islands);
     add(recipe.seeds, "island", { label: "island seed", min: -2147483648, max: 2147483647, step: 1 });
     add(recipe.island, "density", { label: "island density", min: 0, max: 1, step: 0.01 });
     add(recipe.island, "spacing_cells", { label: "island spacing", min: 1, max: 12, step: 1 });
@@ -412,16 +500,29 @@ export function addWorldRecipeFolder({
         label: "island type",
         options: { Balanced: "balanced", Plateau: "plateau", Spire: "spire" },
     });
-    add(recipe.hero_start, "x", { label: "hero x", step: 0.5 });
-    add(recipe.hero_start, "y", { label: "hero y", step: 0.5 });
-    add(recipe.hero_start, "z", { label: "hero z", step: 0.5 });
-    add(recipe.hero_start, "yaw_deg", { label: "hero yaw°", min: -180, max: 180, step: 1 });
-    (folder as any).addButton({ title: "Capture from world" }).on("click", () => {
-        onCapture();
-        refreshTweakpaneBindings(folder);
+
+    ownerSection("Grass (seed)", CHUNK_GUI_COLORS.grass, ownerLinks?.grass);
+    add(recipe.seeds, "grass_density", { label: "grass seed", min: 0, max: 9999, step: 1 });
+
+    ownerSection("Trees (seed)", CHUNK_GUI_COLORS.trees, ownerLinks?.trees);
+    add(recipe.seeds, "tree_density", { label: "tree seed", min: 0, max: 999999, step: 1 });
+
+    ownerSection("Hero start", WORLD_MAP_COLORS.hero);
+    // 2D-пад старта героя: интерактивная точка Tweakpane.
+    (folder as any).addInput(heroPad, "start", {
+        label: "hero start XZ (пад)",
+        x: { step: 0.5 },
+        y: { step: 0.5 },
+    }).on("change", (ev: { last?: boolean }) => {
+        recipe.hero_start.x = heroPad.start.x;
+        recipe.hero_start.z = heroPad.start.y;
+        commit(ev);
     });
-    (folder as any).addButton({ title: "Apply to world" }).on("click", onApply);
-    (folder as any).addMonitor(status, "last_action", { label: "last action" });
+    add(recipe.hero_start, "y", { label: "hero y", step: 0.5 });
+    add(recipe.hero_start, "yaw_deg", { label: "hero yaw°", min: -180, max: 180, step: 1 });
+    if (onTeleport) {
+        (folder as any).addButton({ title: "Teleport world to start" }).on("click", onTeleport);
+    }
     return folder;
 }
 

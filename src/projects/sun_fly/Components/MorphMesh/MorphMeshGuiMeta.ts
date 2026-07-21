@@ -1,17 +1,6 @@
 import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 import type { DebugCoverageLedger, DebugGizmoSetMeta } from "../../../../base/debug/DebugGizmoContracts";
-
-export const MORPH_MESH_LOD_COLORS = {
-    near: "#36d66b",
-    mid: "#ffd84a",
-    far: "#ff5a52",
-} as const;
-
-export const MORPH_MESH_SCATTER_COLORS = {
-    near: "#48ff7a",
-    mid: "#ffcf4a",
-    preload: "#9a72ff",
-} as const;
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 export const MORPH_MESH_SCATTER_GUI = {
     accent: "#b892ff",
@@ -22,21 +11,21 @@ export const MORPH_MESH_LOD_LEGEND: readonly DebugLegendItem[] = [
         id: "morph_lod_near",
         label: "Near",
         description: "Planned Near/center-зона; в Auto production она использует максимальное разрешение.",
-        color: MORPH_MESH_LOD_COLORS.near,
+        color: CHUNK_TIER_COLORS.near,
         shape: "area",
     },
     {
         id: "morph_lod_mid",
         label: "Mid",
         description: "Planned Mid-кольцо N/M/F layout; в Auto production оно использует среднее разрешение.",
-        color: MORPH_MESH_LOD_COLORS.mid,
+        color: CHUNK_TIER_COLORS.mid,
         shape: "area",
     },
     {
         id: "morph_lod_far",
         label: "Far",
         description: "Planned Far/outer-зона; в Auto production она использует минимальное разрешение.",
-        color: MORPH_MESH_LOD_COLORS.far,
+        color: CHUNK_TIER_COLORS.far,
         shape: "area",
     },
 ];
@@ -275,7 +264,7 @@ export const MORPH_MESH_SURFACE_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "CHUNK_LOCAL",
             anchor: { kind: "chunk_cell" },
             unit: "world_units",
-            color: MORPH_MESH_LOD_COLORS.near,
+            color: CHUNK_TIER_COLORS.near,
             cost: "dense",
             label: "Near layout",
             description: "Запланированная Near-область carrier-секторов MorphMesh.",
@@ -290,7 +279,7 @@ export const MORPH_MESH_SURFACE_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "CHUNK_LOCAL",
             anchor: { kind: "chunk_cell" },
             unit: "world_units",
-            color: MORPH_MESH_LOD_COLORS.mid,
+            color: CHUNK_TIER_COLORS.mid,
             cost: "dense",
             label: "Mid layout",
             description: "Запланированная Mid-область carrier-секторов.",
@@ -305,7 +294,7 @@ export const MORPH_MESH_SURFACE_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "CHUNK_LOCAL",
             anchor: { kind: "chunk_cell" },
             unit: "world_units",
-            color: MORPH_MESH_LOD_COLORS.far,
+            color: CHUNK_TIER_COLORS.far,
             cost: "dense",
             label: "Far layout",
             description: "Полная внешняя граница carrier-секторов MorphMesh.",
@@ -334,6 +323,7 @@ export const MORPH_MESH_SURFACE_COVERAGE_FIELDS = [
     "config.lod.vertical_lod.fit_end_cells",
     "config.lod.vertical_lod.far_end_cells",
     "config.lod.vertical_lod.hysteresis_cells",
+    "config.lod.vertical_lod.smoothing_s",
     "config.lod.debug.enabled",
     "config.lod.debug.height_offset",
     "runtime.surface_records",
@@ -359,6 +349,7 @@ export const MORPH_MESH_SURFACE_DEBUG_COVERAGE: DebugCoverageLedger = {
         { field: "config.lod.vertical_lod.fit_end_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
         { field: "config.lod.vertical_lod.far_end_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
         { field: "config.lod.vertical_lod.hysteresis_cells", consumer: "MorphMesh._syncVerticalLodTier (SurfaceVerticalLodPolicy)", datum: null, backend: "monitor", status: "active" },
+        { field: "config.lod.vertical_lod.smoothing_s", consumer: null, datum: null, backend: "none", status: "unused", note: "Морф применяет tier дискретной пересборкой секторов; мягкость даёт гистерезис, сглаживание веса не потребляется." },
         { field: "config.lod.debug.enabled", consumer: "MorphMesh._syncLodDebug", datum: null, backend: "legend", status: "active" },
         { field: "config.lod.debug.height_offset", consumer: "MorphMeshLodDebug.sync", datum: null, backend: "info", status: "active" },
         { field: "runtime.surface_records", consumer: "MorphMesh._surfaceMeshes", datum: null, backend: "monitor", status: "active" },
@@ -376,7 +367,7 @@ export const MORPH_MESH_SCATTER_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "MAP_2D",
             anchor: { kind: "map_uv" },
             unit: "world_units",
-            color: MORPH_MESH_SCATTER_COLORS.near,
+            color: CHUNK_TIER_COLORS.near,
             cost: "dense",
             label: "Near records",
             description: "Retained scatter records и production points Near.",
@@ -391,7 +382,7 @@ export const MORPH_MESH_SCATTER_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "MAP_2D",
             anchor: { kind: "map_uv" },
             unit: "world_units",
-            color: MORPH_MESH_SCATTER_COLORS.mid,
+            color: CHUNK_TIER_COLORS.mid,
             cost: "dense",
             label: "Mid records",
             description: "Retained scatter records и production points Mid.",
@@ -406,7 +397,7 @@ export const MORPH_MESH_SCATTER_WORLD_DEBUG_META: DebugGizmoSetMeta = {
             space: "MAP_2D",
             anchor: { kind: "map_uv" },
             unit: "world_units",
-            color: MORPH_MESH_SCATTER_COLORS.preload,
+            color: CHUNK_TIER_COLORS.preload,
             cost: "dense",
             label: "Preload records",
             description: "Retained scatter records и production points внешнего появления.",

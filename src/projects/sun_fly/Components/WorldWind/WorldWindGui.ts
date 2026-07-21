@@ -1086,7 +1086,13 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     });
     const visualizationHeightReferenceBinding = addBinding(spatialFolder, config.visualization, "height_reference", { options: WORLD_WIND_HEIGHT_REFERENCE_OPTIONS }, "visualization.height_reference");
     const visualizationWindowBinding = addBinding(spatialFolder, config.visualization, "window_chunks", WORLD_WIND_CONTROL_LIMITS.visualization.window_chunks, "visualization.window_chunks");
-    const visualizationVerticalCellsBinding = addBinding(spatialFolder, config.visualization, "vertical_cells", WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells, "visualization.vertical_cells");
+    const visualizationVerticalCellsBinding = addBinding(
+        spatialFolder,
+        config.visualization,
+        "vertical_cells",
+        { ...WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells, label: "Y Window, cells" },
+        "visualization.vertical_cells",
+    );
     const visualizationMinHeightBinding = addBinding(spatialFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
     const visualizationMaxHeightBinding = addBinding(spatialFolder, config.visualization, "max_height", WORLD_WIND_CONTROL_LIMITS.visualization.max_height, "visualization.max_height");
     const visualizationEdgeFadeBinding = addBinding(spatialFolder, config.visualization, "edge_fade", WORLD_WIND_CONTROL_LIMITS.visualization.edge_fade, "visualization.edge_fade");
@@ -1280,14 +1286,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             regionFolder,
             region as unknown as Record<string, any>,
             "base_cell_y",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.base_cell_y,
+            { ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.base_cell_y, label: "Base Y, cells" },
             `region_grid.regions.${id}.base_cell_y`,
         );
         const height = addBinding(
             regionFolder,
             region as unknown as Record<string, any>,
             "height_cells",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.height_cells,
+            { ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.height_cells, label: "Height, cells" },
             `region_grid.regions.${id}.height_cells`,
         );
         const edgeFade = addBinding(

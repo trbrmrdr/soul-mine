@@ -18,7 +18,7 @@ import { Hero } from "../../Components/Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../../Components/Hero/HeroCamera";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { DebugMapDock } from "../../Components/DebugMap/DebugMapDock";
-import { SunFlyFeatureRegistry } from "../../Components/QuickControls/SunFlyFeatureRegistry";
+import { SunFlyFeatureRegistry, type SunFlyQuickCameraMode } from "../../Components/QuickControls/SunFlyFeatureRegistry";
 import { SunFlyQuickControls } from "../../Components/QuickControls/SunFlyQuickControls";
 import { createMorphMeshEnvironmentConfig } from "../../Components/MorphMesh/MorphMeshEnvironmentConfig";
 import {
@@ -927,9 +927,13 @@ export class HeroLabApp extends BaseApp {
         }
     }
 
-    private _applyQuickCameraMode(hero: Hero, mode: HeroCameraRuntimeMode) {
+    private _applyQuickCameraMode(hero: Hero, mode: SunFlyQuickCameraMode) {
         if (this._motionHero !== hero) return;
-        if (mode === "game") {
+        if (mode === "observe") {
+            // Observe: героем играем, Development Camera следует со стороны,
+            // риг считает и рисует debug preview — тест реакции игровой камеры.
+            this._applyMotionControlPreset("observe_play", true);
+        } else if (mode === "game") {
             this._applyMotionControlPreset("hero_play", true);
         } else if (mode === "debug") {
             // Debug = Developer Follow: сцену и клавиши держит Development
@@ -940,7 +944,7 @@ export class HeroLabApp extends BaseApp {
         } else {
             this._applyMotionControlPreset("inspect", true);
         }
-        hero.setCameraRuntimeMode(mode, { save: false });
+        hero.setCameraRuntimeMode(mode === "observe" ? "debug" : mode, { save: false });
         this._syncHeroCameraPreviewState();
         syncConfigDebugToggles();
         options.gui?.refresh?.();
@@ -971,7 +975,7 @@ export class HeroLabApp extends BaseApp {
         this._quickControls = new SunFlyQuickControls(
             registry,
             this._gameHudRoot,
-            { panels: ["camera"] },
+            { panels: ["camera", "physics"] },
         );
     }
 

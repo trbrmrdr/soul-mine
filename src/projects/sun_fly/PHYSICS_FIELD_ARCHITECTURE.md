@@ -692,6 +692,39 @@ fallback до его удаления.
 
 `FieldDebugSystem` должен только координировать эти объекты, GUI и связь с runtime state.
 
+### GUI и диагностический контракт Space Field
+
+- Единственный сохраняемый источник debug-состояния — `-field_debug_config`.
+  Локальный drawer `Space Field / ▦` и `Chunks / Field` являются двумя
+  проекциями одного `FieldDebugConfig`; mirror-модели, отдельного save и третьего
+  набора callback-ов нет.
+- Верхняя `D`-легенда содержит семь самостоятельных отображений:
+  `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`.
+  Их detailed active/applied-маски owner-qualified: одинаковый физический вектор
+  у двух владельцев не связывает их переключатели.
+- Backend различает `planned`, `active`, `applied` и `focus`. `Applied` — только
+  read-only снимок consumer response; он не содержит итоговую скорость/позицию и
+  никогда не возвращается в solver.
+- Общий D-off gate расположен до layout, sampling, focus history и renderer-ов.
+  При выключенных семи отображениях per-frame diagnostics фиксирует нулевые
+  sampling calls, geometry rebuild/update, обход history и рост pool-ов.
+- Dense nodes всегда проходят через `sample_node_budget`. При переполнении
+  увеличивается единый размер sample-cell с сохранением полного extent, а
+  `requested / sampled / budget / overflow` остаются видимыми мониторами.
+  Focus history аналогично ограничивается `focus_history_limit` и
+  `focus_vector_limit`; entry/vector overflow и cumulative drops не скрываются.
+- Buffer geometry растёт по capacity и переиспользуется. Surface cache ключуется
+  по `chunk key / revision / resolution` и ограничен текущим видимым debug-окном;
+  revision fingerprint также обходит только это окно, а отдельная копия normal
+  field не хранится. Focus overlay ключуется по окну, revision, слою и resolution;
+  изменение fade/opacity не пересоздаёт topology.
+- У всех trace единый режим `depthTest: true`, `depthWrite: false`. В объёме
+  рисуются только внешние рёбра без заливки и внутренних sub-chunk линий;
+  плотная surface-grid остаётся у одного явно выбранного слоя.
+- Цвета Near/Mid/Far/Preload допустимы только для фактической residency-семантики
+  и берутся из `ChunkTierColors.ts`. Семантические Field-векторы не выдаются за
+  residency, а легенды `Region / Physical Domain / Residency` не объединяются.
+
 ### Spatial model
 
 - Surface и vectors используют один spatial center.

@@ -867,8 +867,8 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                         { id: "seed", label: "Seed", model: config.generation as unknown as Record<string, any>, key: "seed", min: -2147483648, max: 2147483647, step: 1, onChange: apply("generation.seed") },
                         { id: "density", label: "Density", model: config.generation as unknown as Record<string, any>, key: "density", min: 0, max: 1, step: 0.01, onChange: apply("generation.density"), quick: true },
                         { id: "spacing_cells", label: "Spacing, cells", model: config.generation as unknown as Record<string, any>, key: "spacing_cells", min: 1, max: 12, step: 1, onChange: apply("generation.spacing_cells"), quick: true },
-                        { id: "min_cell_y", label: "Min Cell Y", model: config.generation as unknown as Record<string, any>, key: "min_cell_y", min: -256, max: 256, step: 1, onChange: apply("generation.min_cell_y") },
-                        { id: "max_cell_y", label: "Max Cell Y", model: config.generation as unknown as Record<string, any>, key: "max_cell_y", min: -256, max: 256, step: 1, onChange: apply("generation.max_cell_y") },
+                        { id: "min_cell_y", label: "Min Cell Y, cells", model: config.generation as unknown as Record<string, any>, key: "min_cell_y", min: -256, max: 256, step: 1, onChange: apply("generation.min_cell_y") },
+                        { id: "max_cell_y", label: "Max Cell Y, cells", model: config.generation as unknown as Record<string, any>, key: "max_cell_y", min: -256, max: 256, step: 1, onChange: apply("generation.max_cell_y") },
                         { id: "horizontal_jitter", label: "Horizontal Jitter, cells", model: config.generation as unknown as Record<string, any>, key: "horizontal_jitter_cells", min: 0, max: 0.48, step: 0.01, onChange: apply("generation.horizontal_jitter_cells") },
                         { id: "vertical_jitter", label: "Vertical Jitter, cells", model: config.generation as unknown as Record<string, any>, key: "vertical_jitter_cells", min: 0, max: 0.48, step: 0.01, onChange: apply("generation.vertical_jitter_cells") },
                     ],
@@ -946,6 +946,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 {
                     id: "physics",
                     title: ISLAND_FIELD_GUI.physics,
+                    advanced: true,
                     foldable: true,
                     info: ISLAND_FIELD_PHYSICS_INFO,
                     headerEnableFieldId: "physics_enabled",
@@ -963,7 +964,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 },
                 {
                     id: "representation",
-                    title: "Representation",
+                    title: "Representation (Представление)",
                     foldable: true,
                     info: ISLAND_FIELD_REPRESENTATION_INFO,
                     fields: [],

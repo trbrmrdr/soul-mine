@@ -92,6 +92,7 @@ export type ChunkGuiInput = {
     islandAncestors?: FolderApi[];
     fieldDebug?: FieldDebugSystem | null;
     fieldFolder?: FolderApi | null;
+    fieldInlineChunkFolder?: FolderApi | null;
     fieldAncestors?: FolderApi[];
     ownerHeaderCapabilities?: readonly ChunkGuiOwnerHeaderCapability[];
 };
@@ -200,6 +201,7 @@ export function initChunkControlPanel({
     islandAncestors = [],
     fieldDebug = null,
     fieldFolder = null,
+    fieldInlineChunkFolder = null,
     fieldAncestors = [],
     ownerHeaderCapabilities = [],
 }: ChunkGuiInput) {
@@ -478,6 +480,7 @@ export function initChunkControlPanel({
             page: fieldPage,
             layout,
             objectFolder: fieldFolder,
+            inlineChunkFolder: fieldInlineChunkFolder,
             objectAncestors: fieldAncestors,
             ownerId: "field",
             accent: CHUNK_GUI_COLORS.field,

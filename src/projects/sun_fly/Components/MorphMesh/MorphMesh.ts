@@ -17,6 +17,7 @@ import {
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { WorldField } from "../WorldField/WorldField";
 import {
     resolveSurfaceVerticalLod,
@@ -49,9 +50,7 @@ import {
     MORPH_MESH_CHUNK_REPRESENTATION_INFO,
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
-    MORPH_MESH_LAYOUT_MODE_INFO,
     MORPH_MESH_ROOT_INFO,
-    MORPH_MESH_SCATTER_COLORS,
     MORPH_MESH_SCATTER_GUI,
     MORPH_MESH_SURFACE_LAYOUT_INFO,
     MORPH_MESH_SURFACE_LAYOUT_MONITORS,
@@ -2296,6 +2295,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         (options.gui as any)?.refresh?.();
     }
 
+    /**
+     * Owner seed-патч рельефа для WorldRecipe: меняет terrain.seed и проводит
+     * обычный environment-путь (generation state key → пересборка окна).
+     */
+    applyTerrainSeedPatch(seed: number) {
+        const terrain = this.config.environment.terrain;
+        terrain.seed = Math.max(1, Math.min(999999, Math.round(Number(seed) || terrain.seed)));
+        this._applyEnvironmentConfig();
+    }
+
     private _applyEnvironmentConfig(rebuildMaterialVariant = false, commit = true) {
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
         this.surfaceObjectChunkRepresentationProvider.refresh();
@@ -2426,6 +2435,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         if (this._surfaceChunkLayerControl) return this._surfaceChunkLayerControl;
         const lod = this.config.lod;
         const representation = this.config.representation;
+        const representationSnapshot = this.getMorphMeshChunkRepresentationSnapshot() as unknown as Record<string, any>;
         const windowChanged = (key: MorphMeshLodWindowKey) => () => this.applySurfaceLayoutWindowChange(key);
         const resolutionChanged = (key: MorphMeshLodResolutionKey) => () => this.applySurfaceLayoutResolutionChange(key);
         this._surfaceChunkLayerControl = new ChunkLayerControl({
@@ -2470,46 +2480,27 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             ],
             sections: [
                 {
-                    id: "visibility", title: "Visibility (Видимость)",
-                    info: MORPH_MESH_LAYOUT_MODE_INFO,
+                    // Вертикаль по общему SurfaceVerticalLodPolicy: границы меняют
+                    // только выбор tier; пересборка идёт штатным stateKey-путём.
+                    id: "vertical_lod",
+                    title: "Vertical LOD (Вертикаль)",
+                    info: MORPH_MESH_VERTICAL_LOD_INFO,
                     reset: {
-                        target: lod as unknown as Record<string, any>,
-                        getDefaults: () => {
-                            const defaults = createMorphMeshLodConfig();
-                            return {
-                                frustum_visibility: defaults.frustum_visibility,
-                            };
-                        },
+                        target: lod.vertical_lod as unknown as Record<string, any>,
+                        getDefaults: () => ({ ...createMorphMeshLodConfig().vertical_lod }),
                         onReset: () => this.applySurfaceLayoutRuntimeChange(),
-                        tooltip: "Reset MorphMesh visibility",
+                        tooltip: "Reset MorphMesh vertical LOD",
                     },
                     fields: [
+                        { id: "vertical_enabled", label: "Enabled", model: lod.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange(), quick: true },
+                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: () => this.applySurfaceLayoutRuntimeChange() },
                     ],
                 },
                 {
-                    id: "representation",
-                    title: "Representation (Отображение)",
-                    info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
-                    fields: [
-                        {
-                            id: "representation_mode",
-                            label: "Representation (Отображение)",
-                            model: representation as unknown as Record<string, any>,
-                            key: "mode",
-                            kind: "select",
-                            options: {
-                                "Auto · Production": "auto",
-                                "Near · LOD 0": "near",
-                                "Mid · LOD 1": "mid",
-                                "Far · LOD 2": "far",
-                                "Map · Schematic Gizmo": "map_schematic",
-                            },
-                            onChange: () => this.applySurfaceRepresentationChange(),
-                        },
-                    ],
-                },
-                {
-                    id: "resolution", title: "Surface Resolution (Разрешение)",
+                    id: "quality", title: "Quality (Качество)",
                     info: MORPH_MESH_SURFACE_RESOLUTION_INFO,
                     reset: {
                         target: lod as unknown as Record<string, any>,
@@ -2531,24 +2522,34 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     ],
                 },
                 {
-                    // Вертикаль по общему SurfaceVerticalLodPolicy: границы меняют
-                    // только выбор tier; пересборка идёт штатным stateKey-путём.
-                    id: "vertical_lod",
-                    title: "Vertical LOD (Вертикаль)",
-                    info: MORPH_MESH_VERTICAL_LOD_INFO,
-                    reset: {
-                        target: lod.vertical_lod as unknown as Record<string, any>,
-                        getDefaults: () => ({ ...createMorphMeshLodConfig().vertical_lod }),
-                        onReset: () => this.applySurfaceLayoutRuntimeChange(),
-                        tooltip: "Reset MorphMesh vertical LOD",
+                    id: "representation",
+                    title: "Representation (Представление)",
+                    foldable: true,
+                    info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
+                    monitors: {
+                        model: representationSnapshot,
+                        items: [
+                            { key: "requestedMode", label: "Requested Stage (Запрошено)" },
+                            { key: "effectiveMode", label: "Effective Stage (Применено)" },
+                            { key: "effectiveUnavailableReason", label: "Unavailable Reason (Причина)" },
+                        ],
                     },
                     fields: [
-                        { id: "vertical_enabled", label: "Enabled", model: lod.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange(), quick: true },
-                        // Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
-                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: () => this.applySurfaceLayoutRuntimeChange() },
+                        {
+                            id: "representation_mode",
+                            label: "Representation (Отображение)",
+                            model: representation as unknown as Record<string, any>,
+                            key: "mode",
+                            kind: "select",
+                            options: {
+                                "Auto · Production": "auto",
+                                "Near · LOD 0": "near",
+                                "Mid · LOD 1": "mid",
+                                "Far · LOD 2": "far",
+                                "Map · Schematic Gizmo": "map_schematic",
+                            },
+                            onChange: () => this.applySurfaceRepresentationChange(),
+                        },
                     ],
                 },
             ],
@@ -2578,9 +2579,23 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 model: scatter as unknown as Record<string, any>, key: "debug_enabled",
                 tooltip: "Surface object chunk traces; models may remain disabled",
                 legend: [
-                    { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: MORPH_MESH_SCATTER_COLORS.near, shape: "area" },
-                    { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: MORPH_MESH_SCATTER_COLORS.mid, shape: "area" },
-                    { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: MORPH_MESH_SCATTER_COLORS.preload, shape: "area" },
+                    { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: CHUNK_TIER_COLORS.near, shape: "area" },
+                    { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: CHUNK_TIER_COLORS.mid, shape: "area" },
+                    { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: CHUNK_TIER_COLORS.preload, shape: "area" },
+                    {
+                        id: "scatter_records_map",
+                        label: "Records Map",
+                        description: "Retained surface-object records in the shared Debug Maps host",
+                        color: CHUNK_TIER_COLORS.near,
+                        shape: "point",
+                        channel: {
+                            isEnabled: () => scatter.map_debug_enabled === true,
+                            setEnabled: enabled => {
+                                scatter.map_debug_enabled = enabled === true;
+                                apply();
+                            },
+                        },
+                    },
                 ],
                 onChange: apply,
                 heightOffset: {
@@ -2622,7 +2637,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             ],
             sections: [
                 {
-                    id: "population", title: "Population (Количество)",
+                    id: "distribution_generation", title: "Distribution/Generation (Распределение/Генерация)",
                     info: MORPH_ENV_SCATTER_POPULATION_INFO,
                     fields: [
                         { id: "rock_per_chunk", label: "Rocks / Chunk (Камни)", model: scatter as unknown as Record<string, any>, key: "rock_per_chunk", min: 0, max: 32, step: 1, onChange: apply, quick: true },
@@ -2639,20 +2654,22 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 },
                 {
                     id: "representation",
-                    title: "Representation (Отображение)",
+                    title: "Representation (Представление)",
+                    foldable: true,
                     info: MORPH_ENV_SCATTER_REPRESENTATION_INFO,
-                    fields: [
-                        { id: "representation_identity", label: "Owner / Layer · read-only (Владелец)", model: representation, key: "identityEvidence", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_stages", label: "Stages · read-only (Стадии)", model: representation, key: "stageEvidence", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_lod", label: "LOD Policy · read-only (Политика)", model: representation, key: "lodEvidence", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_lod_count", label: "Active LOD Count · read-only (Ступени)", model: representation, key: "activeLodCount", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_requested", label: "Requested Mode · read-only (Запрошено)", model: representation, key: "requestedMode", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_effective", label: "Effective Mode · read-only (Применено)", model: representation, key: "effectiveMode", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_available", label: "Production · read-only (Доступность)", model: representation, key: "effectiveAvailable", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_reason", label: "Production Reason · read-only (Причина)", model: representation, key: "effectiveUnavailableReason", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_schematic", label: "Schematic Source · read-only (Источник)", model: representation, key: "schematicSource", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_schematic_reason", label: "Schematic Reason · read-only (Причина)", model: representation, key: "schematicUnavailableReason", kind: "monitor", onChange: () => undefined },
-                    ],
+                    fields: [],
+                    monitors: {
+                        model: representation,
+                        items: [
+                            { key: "identityEvidence", label: "Owner / Layer (Владелец)" },
+                            { key: "stageEvidence", label: "Stages (Стадии)" },
+                            { key: "lodEvidence", label: "LOD Policy (Политика)" },
+                            { key: "effectiveMode", label: "Effective Stage (Применено)" },
+                            { key: "effectiveUnavailableReason", label: "Production Reason (Причина)" },
+                            { key: "schematicSource", label: "Schematic Source (Источник)" },
+                            { key: "schematicUnavailableReason", label: "Schematic Reason (Причина)" },
+                        ],
+                    },
                 },
             ],
         });
@@ -2718,12 +2735,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this.saveConfig();
         };
         const updateWorldRuntime = () => this._applyWorldFieldMotionConfig();
-        addConfigDescriptionList({
-            folder: folderWaver,
-            expanded: false,
-            items: MORPH_MESH_ROOT_INFO,
-        });
-
         // Часто используемые controls всегда находятся в первых строках.
         const morphEnabledBinding = folderWaver.addInput(this.config, "enable", { label: "MorphMesh enabled" })
             .on("change", () => this.applyEnabledChange());
@@ -2746,6 +2757,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             label: "▦",
             tooltip: "Показать настройки чанков MorphMesh",
             buildPanel: (panel) => this.addChunkLayoutGui(panel, true, true),
+        });
+        addConfigDescriptionList({
+            folder: folderWaver,
+            expanded: false,
+            items: MORPH_MESH_ROOT_INFO,
         });
         const surfaceChunkDefinition = this.getSurfaceChunkLayerControl().definition;
         addConfigDebugToggle({

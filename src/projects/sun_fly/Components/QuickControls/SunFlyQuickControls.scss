@@ -45,7 +45,7 @@
 
 .sunfly-quick-controls__item {
   display: grid;
-  grid-template-columns: 38px 20px;
+  grid-template-columns: 42px;
   height: 34px;
   border-right: 1px solid rgba(226, 232, 240, 0.1);
 }
@@ -61,13 +61,16 @@
 
 .sunfly-quick-controls__main {
   display: flex;
-  min-width: 38px;
+  width: 42px;
   padding: 2px 4px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
   line-height: 1;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .sunfly-quick-controls__main-icon {
@@ -87,22 +90,18 @@
   white-space: nowrap;
 }
 
-.sunfly-quick-controls__power {
-  width: 20px;
-  padding: 0;
-  font-size: 11px;
-}
+.sunfly-quick-controls__item:hover .sunfly-quick-controls__main,
+.sunfly-quick-controls__item.is-open .sunfly-quick-controls__main { color: var(--quick-text); }
 
-.sunfly-quick-controls__item:hover button,
-.sunfly-quick-controls__item.is-open button { color: var(--quick-text); }
-
-.sunfly-quick-controls__item.is-active .sunfly-quick-controls__power {
+.sunfly-quick-controls__item.is-active .sunfly-quick-controls__main {
   color: var(--quick-active);
+  background: rgba(45, 212, 167, 0.08);
   text-shadow: 0 0 10px rgba(45, 212, 167, 0.64);
 }
 
-.sunfly-quick-controls__item.is-mixed .sunfly-quick-controls__power {
+.sunfly-quick-controls__item.is-mixed .sunfly-quick-controls__main {
   color: #fbbf24;
+  background: rgba(251, 191, 36, 0.08);
   text-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
 }
 

@@ -15,6 +15,7 @@ import ProjectSettingsManager, {
     type ProjectSaveSlotStatesListener,
     type ProjectSettingsHost,
 } from "./settings/ProjectSettingsManager";
+import { registerAgentProfileHost } from "./settings/AgentSessionProfile";
 import type {
     ProjectSaveCatalog,
     ProjectSaveSnapshot,
@@ -348,6 +349,23 @@ export default class BaseOptions {
         }
 
         this.SSet("versionName", this.name_versiones);
+        // Agent-профиль (?agent_profile=): регистрируем namespace-хост.
+        // Профиль применяется, когда готовы и хост, и загруженный JSON —
+        // в любом порядке (init может идти и до, и после fetch профиля).
+        registerAgentProfileHost({
+            namespace: String(this.mainKey || ""),
+            read: (key, def) => this.Get(key, def),
+            write: (key, value) => this.Set(key, value),
+            resetAndSeed: () => {
+                this.clearCache(true);
+                this.seedBundledProjectDefaults();
+            },
+            refresh: () => {
+                this.base = this.Read("base", this.base, true);
+                this.ambLight = this.Read("ambLight", this.ambLight, true);
+                this.normalizeBaseRuntimeConfig();
+            },
+        });
         this.base = this.Read("base", this.base, true);
         this.ambLight = this.Read("ambLight", this.ambLight, true);
         this.normalizeBaseRuntimeConfig();

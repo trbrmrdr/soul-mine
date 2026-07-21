@@ -178,7 +178,7 @@ export function initHeroMotionGui({
         expanded: false,
     });
     const fieldRootFolder = externalFieldRootFolder ?? rootFolder.addFolder({
-        title: "Space field",
+        title: "Space Field",
         expanded: false,
     });
 
@@ -266,7 +266,7 @@ export function initHeroMotionGui({
         model: conf.field as unknown as Record<string, any>,
         key: "enabled",
         onChange,
-        tooltip: "Включает воздействие Space Field на героя; настройки и Field Debug сохраняются",
+        tooltip: "Включает воздействие Space Field на героя; настройки и debug-отображения сохраняются",
     });
     addConfigDescriptionList({
         folder: fieldRootFolder,
@@ -283,7 +283,7 @@ export function initHeroMotionGui({
         fieldRootFolder,
         conf.field as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().field as unknown as Record<string, any>,
-        "Reset Space field",
+        "Reset Space Field",
     );
 
     const capabilityFolder = motionFolder.addFolder({
@@ -883,7 +883,7 @@ export function initHeroMotionGui({
     initWorldModeGUI(worldModeFolder ?? motionFolder, conf, onChange);
 
     const fieldFolder = fieldRootFolder.addFolder({
-        title: "Core field",
+        title: "Core",
         expanded: false,
     });
     const fieldControllerBinding = fieldFolder.addInput(conf.field, "controller", {
@@ -931,7 +931,7 @@ export function initHeroMotionGui({
                 field_curve_preset: defaults.field_curve_preset,
             };
         },
-        "Reset Core field",
+        "Reset Core",
     );
 
     const gravityFolder = fieldRootFolder.addFolder({
@@ -970,7 +970,7 @@ export function initHeroMotionGui({
     );
 
     const nearFieldFolder = fieldRootFolder.addFolder({
-        title: "Near response legacy",
+        title: "Near",
         expanded: false,
     });
     nearFieldFolder.addInput(conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -1000,7 +1000,7 @@ export function initHeroMotionGui({
                 friction_k: defaults.friction_k,
             };
         },
-        "Reset Near response legacy",
+        "Reset Near",
     );
 
     const colliderFolder = fieldRootFolder.addFolder({

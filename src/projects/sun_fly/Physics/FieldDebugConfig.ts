@@ -21,7 +21,6 @@ export type FieldDebugConfig = {
     focus_surface_opacity: number;
     focus_surface_radius: number;
     focus_vector_radius: number;
-    focus_vector_thickness: number;
     focus_history_limit: number;
     focus_vector_limit: number;
     sample_resolution: number;
@@ -33,26 +32,24 @@ export type FieldDebugConfig = {
     vector_scale: number;
     vector_band: number;
     point_size: number;
-    show_chunk_bounds: boolean;
-    show_sub_chunks: boolean;
-    show_axes: boolean;
-    surface_wireframe: boolean;
+    core_chunk_bounds: boolean;
     surface_layer_count: number;
     field_extent_mul: number;
     surface_opacity: number;
-    show_gravity: boolean;
-    show_flow: boolean;
-    show_hold: boolean;
-    show_drag: boolean;
-    show_boundary: boolean;
-    show_slope: boolean;
-    show_applied_gravity: boolean;
-    show_applied_flow: boolean;
-    show_applied_hold: boolean;
-    show_applied_drag: boolean;
-    show_applied_boundary: boolean;
-    show_applied_slope: boolean;
-    show_total: boolean;
+    world_physics_active_gravity: boolean;
+    world_physics_applied_gravity: boolean;
+    near_active_hold: boolean;
+    near_active_drag: boolean;
+    near_applied_hold: boolean;
+    collider_active_boundary: boolean;
+    collider_applied_boundary: boolean;
+    capture_active_flow: boolean;
+    capture_applied_flow: boolean;
+    layer_applied_hold: boolean;
+    surface_follow_active_flow: boolean;
+    surface_follow_active_slope: boolean;
+    surface_follow_applied_flow: boolean;
+    surface_follow_applied_slope: boolean;
 };
 
 export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConfig {
@@ -81,7 +78,6 @@ export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConf
         focus_surface_opacity: 0.52,
         focus_surface_radius: 1,
         focus_vector_radius: 1,
-        focus_vector_thickness: 1.6,
         focus_history_limit: 48,
         focus_vector_limit: 12,
         sample_resolution: 4,
@@ -93,26 +89,24 @@ export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConf
         vector_scale: 0.18,
         vector_band: Math.max(0.05, mainChunkSize * 0.16),
         point_size: 0.02,
-        show_chunk_bounds: true,
-        show_sub_chunks: true,
-        show_axes: false,
-        surface_wireframe: false,
+        core_chunk_bounds: true,
         surface_layer_count: 5,
         field_extent_mul: 1,
         surface_opacity: 0.36,
-        show_gravity: true,
-        show_flow: false,
-        show_hold: true,
-        show_drag: false,
-        show_boundary: true,
-        show_slope: false,
-        show_applied_gravity: true,
-        show_applied_flow: true,
-        show_applied_hold: true,
-        show_applied_drag: true,
-        show_applied_boundary: true,
-        show_applied_slope: true,
-        show_total: false,
+        world_physics_active_gravity: true,
+        world_physics_applied_gravity: true,
+        near_active_hold: true,
+        near_active_drag: false,
+        near_applied_hold: true,
+        collider_active_boundary: true,
+        collider_applied_boundary: true,
+        capture_active_flow: false,
+        capture_applied_flow: true,
+        layer_applied_hold: true,
+        surface_follow_active_flow: false,
+        surface_follow_active_slope: false,
+        surface_follow_applied_flow: true,
+        surface_follow_applied_slope: true,
     });
 }
 
@@ -140,6 +134,11 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
             ? stored[legacyChannel] === true
             : legacyChannelDefault;
         return legacyVectorsEnabled && channelEnabled;
+    };
+    const readChannel = (key: string, legacyKey: string, fallback: boolean) => {
+        if (typeof stored[key] === "boolean") return stored[key] === true;
+        if (typeof stored[legacyKey] === "boolean") return stored[legacyKey] === true;
+        return fallback;
     };
 
     return normalizeFieldDebugConfig(worldField, {
@@ -176,9 +175,6 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
         focus_vector_radius: Number.isFinite(Number(stored.focus_vector_radius))
             ? Number(stored.focus_vector_radius)
             : (Number.isFinite(Number(stored.focus_radius)) ? Number(stored.focus_radius) : 1),
-        focus_vector_thickness: Number.isFinite(Number(stored.focus_vector_thickness))
-            ? Number(stored.focus_vector_thickness)
-            : 1.6,
         focus_history_limit: Number.isFinite(Number(stored.focus_history_limit))
             ? Number(stored.focus_history_limit)
             : 48,
@@ -212,10 +208,7 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
         point_size: Number.isFinite(Number(stored.point_size))
             ? Number(stored.point_size)
             : 0.02,
-        show_chunk_bounds: stored.show_chunk_bounds !== false,
-        show_sub_chunks: stored.show_sub_chunks !== false,
-        show_axes: false,
-        surface_wireframe: stored.surface_wireframe === true,
+        core_chunk_bounds: readChannel("core_chunk_bounds", "show_chunk_bounds", true),
         surface_layer_count: Number.isFinite(Number(stored.surface_layer_count))
             ? Number(stored.surface_layer_count)
             : 5,
@@ -229,19 +222,20 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
         surface_opacity: Number.isFinite(Number(stored.surface_opacity))
             ? Number(stored.surface_opacity)
             : 0.36,
-        show_gravity: stored.show_gravity !== false,
-        show_flow: stored.show_flow === true,
-        show_hold: stored.show_hold !== false,
-        show_drag: stored.show_drag === true,
-        show_boundary: stored.show_boundary === true || stored.show_boundary == null,
-        show_slope: stored.show_slope === true,
-        show_applied_gravity: stored.show_applied_gravity !== false,
-        show_applied_flow: stored.show_applied_flow !== false,
-        show_applied_hold: stored.show_applied_hold !== false,
-        show_applied_drag: stored.show_applied_drag !== false,
-        show_applied_boundary: stored.show_applied_boundary !== false,
-        show_applied_slope: stored.show_applied_slope !== false,
-        show_total: false,
+        world_physics_active_gravity: readChannel("world_physics_active_gravity", "show_gravity", true),
+        world_physics_applied_gravity: readChannel("world_physics_applied_gravity", "show_applied_gravity", true),
+        near_active_hold: readChannel("near_active_hold", "show_hold", true),
+        near_active_drag: readChannel("near_active_drag", "show_drag", false),
+        near_applied_hold: readChannel("near_applied_hold", "show_applied_hold", true),
+        collider_active_boundary: readChannel("collider_active_boundary", "show_boundary", true),
+        collider_applied_boundary: readChannel("collider_applied_boundary", "show_applied_boundary", true),
+        capture_active_flow: readChannel("capture_active_flow", "show_flow", false),
+        capture_applied_flow: readChannel("capture_applied_flow", "show_applied_flow", true),
+        layer_applied_hold: readChannel("layer_applied_hold", "show_applied_hold", true),
+        surface_follow_active_flow: readChannel("surface_follow_active_flow", "show_flow", false),
+        surface_follow_active_slope: readChannel("surface_follow_active_slope", "show_slope", false),
+        surface_follow_applied_flow: readChannel("surface_follow_applied_flow", "show_applied_flow", true),
+        surface_follow_applied_slope: readChannel("surface_follow_applied_slope", "show_applied_slope", true),
     });
 }
 
@@ -265,7 +259,6 @@ export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldD
     source.focus_surface_opacity = Math.max(0.02, Math.min(1, Number(source.focus_surface_opacity) || 0.52));
     source.focus_surface_radius = Math.max(0, Math.floor(Number(source.focus_surface_radius) || 0));
     source.focus_vector_radius = Math.max(0, Math.floor(Number(source.focus_vector_radius) || 0));
-    source.focus_vector_thickness = Math.max(0.25, Math.min(8, Number(source.focus_vector_thickness) || 1.6));
     source.focus_history_limit = Math.max(1, Math.min(512, Math.floor(Number(source.focus_history_limit) || 48)));
     source.focus_vector_limit = Math.max(1, Math.min(64, Math.floor(Number(source.focus_vector_limit) || 12)));
     source.sample_resolution = Math.max(1, Math.floor(Number(source.sample_resolution) || 1));
@@ -277,26 +270,24 @@ export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldD
     source.vector_scale = Math.max(0, Number(source.vector_scale) || 0);
     source.vector_band = Math.max(0, Number(source.vector_band) || 0);
     source.point_size = Math.max(0.001, Number(source.point_size) || 0.02);
-    source.show_chunk_bounds = source.show_chunk_bounds !== false;
-    source.show_sub_chunks = source.show_sub_chunks !== false;
-    source.show_axes = false;
-    source.surface_wireframe = source.surface_wireframe === true;
+    source.core_chunk_bounds = source.core_chunk_bounds !== false;
     source.surface_layer_count = Math.max(1, Math.floor(Number(source.surface_layer_count) || 1));
     source.field_extent_mul = Math.max(0, Number(source.field_extent_mul) || 0);
     source.surface_opacity = Math.max(0.01, Math.min(1, Number(source.surface_opacity) || 0.36));
-    source.show_gravity = source.show_gravity === true;
-    source.show_flow = source.show_flow === true;
-    source.show_hold = source.show_hold !== false;
-    source.show_drag = source.show_drag === true;
-    source.show_boundary = source.show_boundary === true;
-    source.show_slope = source.show_slope === true;
-    source.show_applied_gravity = source.show_applied_gravity !== false;
-    source.show_applied_flow = source.show_applied_flow !== false;
-    source.show_applied_hold = source.show_applied_hold !== false;
-    source.show_applied_drag = source.show_applied_drag !== false;
-    source.show_applied_boundary = source.show_applied_boundary !== false;
-    source.show_applied_slope = source.show_applied_slope !== false;
-    source.show_total = false;
+    source.world_physics_active_gravity = source.world_physics_active_gravity === true;
+    source.world_physics_applied_gravity = source.world_physics_applied_gravity !== false;
+    source.near_active_hold = source.near_active_hold !== false;
+    source.near_active_drag = source.near_active_drag === true;
+    source.near_applied_hold = source.near_applied_hold !== false;
+    source.collider_active_boundary = source.collider_active_boundary !== false;
+    source.collider_applied_boundary = source.collider_applied_boundary !== false;
+    source.capture_active_flow = source.capture_active_flow === true;
+    source.capture_applied_flow = source.capture_applied_flow !== false;
+    source.layer_applied_hold = source.layer_applied_hold !== false;
+    source.surface_follow_active_flow = source.surface_follow_active_flow === true;
+    source.surface_follow_active_slope = source.surface_follow_active_slope === true;
+    source.surface_follow_applied_flow = source.surface_follow_applied_flow !== false;
+    source.surface_follow_applied_slope = source.surface_follow_applied_slope !== false;
     return source;
 }
 

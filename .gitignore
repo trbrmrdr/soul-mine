@@ -55,3 +55,10 @@ Resources/flow-master
 Resources/threejs-procedural-spider-main
 
 Resources/threejs-procedural-dungeon-main
+
+# Временные JSON-профили изоляции для AI-агентов (см. AGENTS.md).
+# Агентские профили не коммитятся; примеры example-* — закоммиченные образцы.
+tmp/agent-profiles/*
+!tmp/agent-profiles/.gitkeep
+!tmp/agent-profiles/example-minimal.json
+!tmp/agent-profiles/example-iso-trees.json

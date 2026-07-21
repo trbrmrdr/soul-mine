@@ -14,6 +14,12 @@ import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
+
+/**
+ * Quick CAM режимы: три runtime-режима рига + "observe" — играем героем,
+ * камера-наблюдатель следует за ним, риг рисует свою реакцию (debug preview).
+ */
+export type SunFlyQuickCameraMode = HeroCameraRuntimeMode | "observe";
 import type { FieldControllerMode, HeroFlightControlMode, HeroPoseHeadingMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type { IslandField } from "../IslandField/IslandField";
@@ -67,7 +73,7 @@ export type CloudQuickMode = "off" | "sky" | "clouds";
 export type CloudQuickSkyTimeMode = "day" | "cycle" | "night";
 
 export type SunFlyFeatureSnapshot = {
-    cameraMode: HeroCameraRuntimeMode;
+    cameraMode: SunFlyQuickCameraMode;
     flightControlMode: HeroFlightControlMode;
     poseHeadingMode: HeroPoseHeadingMode;
     physics: {
@@ -349,8 +355,8 @@ type SunFlyFeatureSources = {
     hero: () => Hero | null;
     /** Lab/host adapter keeps camera view/input ownership outside Hero config. */
     cameraMode?: {
-        get: () => HeroCameraRuntimeMode;
-        set: (mode: HeroCameraRuntimeMode) => void;
+        get: () => SunFlyQuickCameraMode;
+        set: (mode: SunFlyQuickCameraMode) => void;
     };
     lights: () => Lights | null;
     spirit: () => HeroSpirit | null;
@@ -371,6 +377,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeEnableSync: () => void;
     private readonly _unsubscribeHeroControlMode: () => void;
     private readonly _unsubscribePoseHeadingMode: () => void;
+    private readonly _unsubscribePhysicsSettings: () => void;
     private readonly _unsubscribeSpiritConfig: () => void;
     private readonly _unsubscribeCloudFieldConfig: () => void;
     private readonly _unsubscribeMorphMeshConfig: () => void;
@@ -385,6 +392,9 @@ export class SunFlyFeatureRegistry {
             () => this._emit(),
         ) ?? (() => undefined);
         this._unsubscribePoseHeadingMode = this._sources.hero()?.subscribePoseHeadingMode(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribePhysicsSettings = this._sources.hero()?.subscribePhysicsSettings(
             () => this._emit(),
         ) ?? (() => undefined);
         this._unsubscribeSpiritConfig = this._sources.spirit()?.subscribeConfig(
@@ -423,6 +433,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeEnableSync();
         this._unsubscribeHeroControlMode();
         this._unsubscribePoseHeadingMode();
+        this._unsubscribePhysicsSettings();
         this._unsubscribeSpiritConfig();
         this._unsubscribeCloudFieldConfig();
         this._unsubscribeMorphMeshConfig();
@@ -786,11 +797,12 @@ export class SunFlyFeatureRegistry {
         };
     }
 
-    setCameraMode(mode: HeroCameraRuntimeMode) {
+    setCameraMode(mode: SunFlyQuickCameraMode) {
         if (this._sources.cameraMode) {
             this._sources.cameraMode.set(mode);
         } else {
-            this._sources.hero()?.setCameraRuntimeMode(mode);
+            // Без host-адаптера "observe" недостижим — рига хватает на debug.
+            this._sources.hero()?.setCameraRuntimeMode(mode === "observe" ? "debug" : mode);
         }
         this._changed();
     }

@@ -6,9 +6,9 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 
 ## Режимы
 
-- `organic roots = on` — основной путь. Root имеет canonical identity `(field chunk x, field chunk z, root index)` и движется общей фазой WorldField без локального tile-wrap.
-- `organic roots = off` — визуальный и технический fallback к предыдущему R2 layout. Его нельзя удалять, пока Organic Roots не проверен во всех игровых камерах.
-- `experimental N/M/F` выбирает количество LOD-зон, а `camera tiles` только включает frustum culling. Они не должны менять root identity.
+- `organic roots` всегда включены (приёмка 2026-07-21, normalize форсирует ключ): root имеет canonical identity `(field chunk x, field chunk z, root index)` и движется общей фазой WorldField без локального tile-wrap. Старая R2-ветка остаётся в коде внутренним эталоном тестов, не пользовательским режимом; ключ в сейвах — только совместимость.
+- `camera tiles` (frustum culling) всегда включены — постоянный инвариант чанк-канона (приёмка 2026-07-21), переключателя в GUI нет. Culling не меняет root identity и плотность.
+- `experimental N/M/F` выбирает количество LOD-зон и остаётся единственным переключателем режима (Center/Outer — совместимый legacy-режим).
 - `ground mask = Off / Height / Height × Density` выбирает источник принятия canonical root. `Height` использует общий Morph/WorldField Ground Height Mask вместо Grass Density, а `Height × Density` перемножает оба поля.
 
 ## Граница ответственности
@@ -74,7 +74,7 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 6. Near/Mid/Far не выделяют скрытый Near-pool. GPU buffer каждого tile содержит только фактический budget его зоны.
 7. На LOD-границе общий редкий набор остаётся на месте и полного размера. Только добавочные roots проявляются через alpha coverage по стабильному birth threshold; менять их высоту запрещено.
 8. Нельзя снова смешивать всю полосу одинаковым height scale: это создаёт квадратную траншею.
-9. `organic roots = off` должен собираться и отображаться после любых изменений Organic Roots.
+9. R2-ветка (`organic roots = off`) обязана продолжать собираться как внутренний эталон тестов, пока legacy-путь не удалён целиком; пользовательского переключателя у неё нет.
 10. Density Map компактизируется на CPU до создания geometry. Shader-only discard не считается оптимизацией instances.
 11. Изменение density-параметров делает один отложенный rebuild. Движение карты не меняет `rebuilds`: на пересечении WorldField-клетки допускается только edge-stream update с reuse пересечения окна.
 12. Preview Density Map живёт слоем общей `World / Morph / Grass` карты и включается существующим Grass `D`, без отдельного canvas/WebGL renderer.
@@ -104,7 +104,7 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 25. Главный Morph opacity не участвует в размещении растений. Источником является только Terrain Alpha с `source = Height`; при отключённом источнике Ground Height Mask возвращает единицу.
 26. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
 27. `Island Influence` не создаёт вторую density-noise систему. Его связная маска обязана читать тот же effective Density × Ground Height Mask sampler, а выключенный эффект не держит полноразмерное поле или отдельный update loop.
-28. `Interaction Atlas` сохраняет два A/B-режима одного owner-config. `Full Atlas` является эталоном, `Dirty Chunks` обязан выдавать тот же RGBA и меняет только CPU-сборку занятых тайлов. Частичный GPU upload нельзя заявлять, пока renderer действительно не использует texture sub-image.
+28. `Interaction Atlas` собирается всегда инкрементально (`Dirty Chunks`); приёмка A/B пройдена, пользовательского переключателя нет. `Full Atlas` остаётся внутренним эталоном тестов compose и обязан выдавать тот же RGBA. Частичный GPU upload нельзя заявлять, пока renderer действительно не использует texture sub-image.
 29. Island roots не читают `getPosInMesh()`, Ground Height Mask или WorldField tile-wrap. Их `offset.y` уже является sampled top height конкретного island record.
 30. IslandField LOD/frustum/fade не входят во второй Grass residency solver. Один island record соответствует максимум одному island-grass mesh, пока отдельное batching-измерение не докажет пользу объединения.
 31. Переключение `Grass on Islands` не имеет права пересобирать обычную наземную Grass; изменение density/edge/cap затрагивает только IslandGrassRenderer.
@@ -132,10 +132,10 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 
 ## Проверка перед приёмкой
 
-- Сравнить Organic On/Off при одинаковых Near/Mid/Far budgets.
+- ~~Сравнить Organic On/Off при одинаковых Near/Mid/Far budgets~~ — приёмка пройдена 2026-07-21; Organic всегда включён, off-ветка — внутренний эталон.
 - Проверить Near `3×3` сверху и под низким контрастным светом: внутренние tile-границы не должны читаться.
-- Проверить `Experimental N/M/F off + Camera Tiles on`: Center/Outer использует Organic Roots без высотной траншеи.
-- Проверить оба переключателя Off: legacy renderer продолжает загружаться.
+- Проверить `Experimental N/M/F off`: Center/Outer использует Organic Roots и frustum culling без высотной траншеи.
+- Legacy full-window renderer достижим только через port-stub fallback (лаборатории без world-порта) и обязан продолжать загружаться там.
 - Во время полёта `rebuilds` не растёт; на границе клетки может расти только `field edge updates`.
 - При Camera Tiles On количество visible instances меньше либо равно total instances.
 - При Density Map On `instances` показывает accepted total и не превышает candidate budget/safety cap.

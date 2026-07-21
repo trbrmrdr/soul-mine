@@ -1,3 +1,5 @@
+import { BASE_DEBUG_COLORS } from "../../../base/BaseDebugColors";
+
 export const FIELD_DEBUG_COLORS = {
     chunkBounds: "#2fd0ff",
     subChunkBounds: "#7dd3fc",
@@ -16,7 +18,7 @@ export const FIELD_DEBUG_COLORS = {
     boundary: "#ffd166",
     slope: "#70e000",
     total: "#ffffff",
-    axisX: "#ff5555",
-    axisY: "#55ff88",
-    axisZ: "#55aaff",
+    axisX: BASE_DEBUG_COLORS.worldAxisX,
+    axisY: BASE_DEBUG_COLORS.worldAxisY,
+    axisZ: BASE_DEBUG_COLORS.worldAxisZ,
 } as const;

@@ -49,6 +49,11 @@ const config = merge(common, {
                     path.join(publicRoot, 'labs/corn-flight/**'),
                 ],
             },
+        }, {
+            // Временные изоляционные профили AI-агентов (?agent_profile=, см. AGENTS.md).
+            directory: path.resolve(__dirname, '../tmp/agent-profiles'),
+            publicPath: '/agent-profiles',
+            watch: false,
         }, ...getSeedThreeDevStaticEntries()],
         hot: false,
 

@@ -70,21 +70,21 @@ export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     {
         id: "grass_camera_tiles_near",
         label: "Near",
-        description: "Полная planned-зона Near. Production-трава внутри неё использует геометрию 10 сегментов.",
+        description: "Полная planned-зона Near (геометрия 10 сегментов). При включённой вертикали тем же цветом рисуется рамка Y-границы near end.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.near,
         shape: "area",
     },
     {
         id: "grass_camera_tiles_mid",
         label: "Mid",
-        description: "Полная planned-зона Mid, независимо от frustum и density. Production использует 5 сегментов.",
+        description: "Полная planned-зона Mid, независимо от frustum и density (5 сегментов). Тем же цветом — рамка Y-границы fit end.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid,
         shape: "area",
     },
     {
         id: "grass_camera_tiles_far",
         label: "Far",
-        description: "Полная planned-зона Far, включая пустые клетки. Production использует минимальные 2 сегмента.",
+        description: "Полная planned-зона Far, включая пустые клетки (2 сегмента). Тем же цветом — рамка Y-границы far end; прозрачность рамок падает с высотой.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.far,
         shape: "area",
     },
@@ -359,7 +359,7 @@ export const GRASS_INTERACTION_INFO = {
         { name: "contract", desc: "Grass всегда читает Hero Actor Profile, когда герой публикует размеры контакта. Для других actors без профиля автоматически остаётся базовый Contact Footprint; отдельного Legacy mode больше нет." },
     ] as ConfigDescriptionItem[],
     space: [
-        { name: "dirty chunks", desc: "ON — production default и обновляет только активные trail-чанки на CPU. OFF оставляет Full Atlas для A/B-проверки того же RGBA-результата; в Three r169 GPU upload DataTexture пока остаётся полным." },
+        { name: "atlas compose", fieldHelp: false, desc: "Сборка атласа всегда инкрементальная (Dirty Chunks): CPU очищает и пересобирает только занятые/изменившиеся тайлы, при неподвижном пустом окне работа нулевая. Приёмка A/B пройдена — RGBA идентичен эталонному Full Atlas, переключателя больше нет; в Three r169 GPU upload DataTexture остаётся полным." },
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
@@ -442,7 +442,6 @@ export const GRASS_INTERACTION_INFO = {
 } as const;
 
 export const GRASS_INTERACTION_SPACE_MONITORS: MonitorListItem[] = [
-    { key: "atlas_mode", label: "mode", format: (v: number) => Number(v) >= 0.5 ? "Dirty Chunks" : "Full Atlas" },
     { key: "atlas_requested_resolution", label: "requested res", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "atlas_resolution", label: "effective res", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "atlas_chunk_resolution", label: "res / chunk", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
@@ -540,15 +539,23 @@ export const GRASS_WIND_ADVANCED_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_CHUNK_INTERACTION_ATLAS_INFO: ConfigDescriptionItem[] = [
-    { name: "Dirty Chunks", desc: "Обновляет только активные части bounded interaction atlas. Full Atlas остаётся A/B режимом с тем же production-результатом." },
+    { name: "atlas compose", fieldHelp: false, desc: "Атлас собирается всегда инкрементально (Dirty Chunks): только занятые/изменившиеся тайлы. Приёмка A/B пройдена, переключателя нет; Full Atlas остался внутренним эталоном тестов." },
     { name: "Trail Window, ch", desc: "Размер окна сохраняемого следа вокруг carrier в WorldField-чанках." },
     { name: "Atlas Resolution", desc: "Полное разрешение карты следа. Влияет на CPU compose, upload и память, но не на плотность Grass roots." },
 ];
 
 export const GRASS_CHUNK_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
     { name: "N / M / F Layout", desc: "Переключает Center/Outer на полноценные Near/Mid/Far зоны без создания второго Grass owner." },
-    { name: "Camera Tiles", desc: "Включает frustum visibility активной игровой камеры; identity и плотность тайлов от этого не меняются." },
-    { name: "Organic Roots", desc: "Использует стабильную WorldField identity для roots, Density Map и streaming вместо legacy render-tile seed." },
+    {
+        name: "camera tiles",
+        desc: "Frustum submission — постоянный инвариант (приёмка 2026-07-21): тайлы всегда отсекаются активной игровой камерой, identity и плотность от этого не меняются. Переключателя нет; ключ в сейвах — только совместимость.",
+        fieldHelp: false,
+    },
+    {
+        name: "organic roots",
+        desc: "Canonical WorldField identity roots, Density Map и streaming всегда включены (приёмка 2026-07-21). Старый R2 seed остаётся в коде внутренним эталоном тестов, не пользовательским режимом.",
+        fieldHelp: false,
+    },
 ];
 
 export const GRASS_CHUNK_POPULATION_INFO: ConfigDescriptionItem[] = [
@@ -597,6 +604,12 @@ export const GRASS_CHUNK_VERTICAL_INFO: ConfigDescriptionItem[] = [
     { name: "fit end, cells", label: "Конец среднего", desc: "До этой высоты действует средний вес; дальше плотность плавно падает к нулю на far.", showInInfo: false },
     { name: "far end, cells", label: "Конец видимости", desc: "На этой высоте плотность доходит до нуля и слой выключается (tier off).", showInInfo: false },
     { name: "hysteresis, cells", label: "Мёртвая зона", desc: "Запас у каждой границы против мигания tier при зависании на границе.", showInInfo: false },
+    {
+        name: "smoothing, s",
+        label: "Затяжка перехода",
+        desc: "Временнóе сглаживание применённого веса: при быстром подъёме или снижении плотность догоняет цель экспоненциально за это время, и каждая травинка успевает пройти свою alpha-рампу — вместо смены «травы в другую траву» в кадр пересечения границы. 0 = мгновенно. Слой гаснет (off) только когда сглаженный вес дошёл до нуля.",
+        showInInfo: false,
+    },
     { name: "cost", fieldHelp: false, desc: "Стоимость: один uniform и одна выборка высоты на кадр; пересборка буферов не выполняется. При off draw-стоимость травы ноль." },
 ];
 
@@ -621,7 +634,7 @@ export const GRASS_CHUNK_LOD_TRANSITION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_CHUNK_LEGACY_INFO: ConfigDescriptionItem[] = [
-    { name: "Legacy Blend", desc: "Совместимый Center/Outer border blend. Используется только когда новый N/M/F layout выключен." },
+    { name: "Legacy Blend", desc: "Совместимый Center/Outer border blend. Используется только когда новый N/M/F layout выключен; при активном N/M/F вся секция скрыта (правило legacy-блоков) и удалится вместе с legacy-путём." },
 ];
 
 export const GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND: readonly DebugLegendItem[] = [
@@ -749,10 +762,10 @@ export const GRASS_ISLAND_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "До создания GPU buffers отбрасывает candidate roots по непрерывной field-space noise map. Raw noise кэшируется по WorldField-чанкам и не пересчитывается для каждого root при пересечении границы." },
     { name: "quality", desc: "Число samples на один WorldField-чанк: Low 2, Balanced 4, High 8, Ultra 16. Между samples используется билинейная выборка; Balanced — основной производительный режим." },
-    { name: "scale, ch", desc: "Размер крупных пятен карты в WorldField-чанках. Большее значение создаёт более широкие поля и просветы без привязки к render-tile границам." },
+    { name: "patch size, chunks", label: "Размер пятен", desc: "Размер крупных пятен карты в WorldField-чанках. Большее значение создаёт более широкие поля и просветы без привязки к render-tile границам." },
     { name: "coverage", desc: "Приблизительная доля поверхности с травой. Per chunk остаётся candidate cap; фактическое accepted total после карты видно в monitors." },
-    { name: "softness", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },
-    { name: "seed", desc: "Стабильный вариант карты. Одинаковые настройки и seed всегда дают одинаковое распределение." },
+    { name: "edge softness", label: "Мягкость края пятен", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },
+    { name: "Density Seed", desc: "Стабильный вариант карты. Одинаковые настройки и seed всегда дают одинаковое распределение." },
     { name: "World / Morph map", desc: "Отдельный флаг Grass Density включает зелёный слой в существующем DebugMapDock. Chunk D управляет независимой 3D-трассировкой; отдельный overlay и второй WebGL context не создаются." },
 ];
 

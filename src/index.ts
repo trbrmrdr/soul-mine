@@ -3,6 +3,10 @@ import "./../styles/style.scss";
 import * as THREE from 'three';
 import type { BaseApp } from "./base/BaseApp";
 import { installDevRafShimFromQuery } from "./helper/DevRafShim";
+import {
+    hasAgentSessionProfileRequest,
+    prepareAgentSessionProfile,
+} from "./base/settings/AgentSessionProfile";
 import S from "./helper/S_Cookies";
 import SS from "./helper/SS_localStorage";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
@@ -228,6 +232,15 @@ class BtnProj {
                     }
                 });
             };
+
+            if (hasAgentSessionProfileRequest()) {
+                updateProjectLoader({
+                    status: "Загрузка agent-профиля…",
+                    progress: 0.14,
+                });
+                // Ошибка попадает в общий catch и показывается на loader-экране.
+                await prepareAgentSessionProfile();
+            }
 
             updateProjectLoader({
                 status: definition?.bundleUrl ? "Загрузка кода проекта…" : "Подключение встроенного проекта…",

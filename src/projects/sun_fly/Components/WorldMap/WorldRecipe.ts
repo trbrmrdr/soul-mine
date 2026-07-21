@@ -11,6 +11,8 @@ export type WorldRecipeIslandType = "balanced" | "plateau" | "spire";
 export type WorldRecipeConfig = {
     schemaVersion: 1;
     name: string;
+    /** Live-режим: изменение поля сразу применяет рецепт к миру (на event.last). */
+    live_apply: boolean;
     seeds: {
         terrain: number;
         grass_density: number;
@@ -34,6 +36,7 @@ export function createWorldRecipeConfig(): WorldRecipeConfig {
     return {
         schemaVersion: 1,
         name: "world-01",
+        live_apply: false,
         seeds: {
             terrain: 1737,
             grass_density: 37,
@@ -62,8 +65,9 @@ export function normalizeWorldRecipeConfigInPlace(config: WorldRecipeConfig) {
     const defaults = createWorldRecipeConfig();
     config.schemaVersion = 1;
     config.name = String(config.name ?? defaults.name).slice(0, 48) || defaults.name;
+    config.live_apply = config.live_apply === true;
     if (!config.seeds || typeof config.seeds !== "object") config.seeds = { ...defaults.seeds };
-    config.seeds.terrain = int(config.seeds.terrain, defaults.seeds.terrain, 0, 999999);
+    config.seeds.terrain = int(config.seeds.terrain, defaults.seeds.terrain, 1, 999999);
     config.seeds.grass_density = int(config.seeds.grass_density, defaults.seeds.grass_density, 0, 9999);
     config.seeds.tree_density = int(config.seeds.tree_density, defaults.seeds.tree_density, 0, 999999);
     config.seeds.island = int(config.seeds.island, defaults.seeds.island, -2147483648, 2147483647);
@@ -89,6 +93,7 @@ export function normalizeWorldRecipeConfigInPlace(config: WorldRecipeConfig) {
  */
 export type WorldRecipeWorldPorts = {
     readTerrainSeed?: () => number;
+    applyTerrainSeed?: (seed: number) => void;
     readGrassDensitySeed?: () => number;
     readTreeDensitySeed?: () => number;
     readIsland?: () => {
@@ -166,6 +171,10 @@ export function applyWorldRecipe(
 ): WorldRecipeActionReport {
     const applied: string[] = [];
     const skipped: string[] = [];
+    if (ports.applyTerrainSeed) {
+        ports.applyTerrainSeed(config.seeds.terrain);
+        applied.push("terrain seed");
+    } else skipped.push("terrain seed (owner patch недоступен)");
     if (ports.applyIsland) {
         ports.applyIsland({
             seed: config.seeds.island,
@@ -175,7 +184,7 @@ export function applyWorldRecipe(
         });
         applied.push("island");
     } else skipped.push("island (owner patch недоступен)");
-    skipped.push("terrain/grass/tree seeds (owner seed-патчи появятся паспортами)");
+    skipped.push("grass/tree seeds (owner seed-патчи появятся их паспортами)");
     skipped.push("hero start (применяет live-режим W2.5)");
     return { applied, skipped };
 }

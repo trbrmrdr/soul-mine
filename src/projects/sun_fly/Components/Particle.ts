@@ -16,7 +16,44 @@ import {
     type ParticleWorldContext,
     type ParticleWorldInput,
 } from './ParticleWorldContext';
-import { addConfigEnableBinding } from '../../../base/tweakpane/TweakpaneTools';
+import {
+    addConfigDescriptionList,
+    addConfigEnableBinding,
+    addConfigResetButton,
+} from '../../../base/tweakpane/TweakpaneTools';
+import { PARTICLE_INFO } from './ParticleGuiMeta';
+
+type ParticleConfig = {
+    particle: {
+        enabled: boolean;
+        ch_size: number;
+        count: number;
+        size: number;
+        progressSpeed: number;
+        Height: number;
+        ScaleHeight: number;
+    };
+    boom: {
+        duration: number;
+        h: number;
+    };
+};
+
+const createParticleConfigDefaults = (hasBottom = false): ParticleConfig => ({
+    particle: {
+        enabled: true,
+        ch_size: 1,
+        count: hasBottom ? conf_many.CNT_PARTICLES_b : conf_many.CNT_PARTICLES_t,
+        size: 50,
+        progressSpeed: 0.0005,
+        Height: 2,
+        ScaleHeight: 1,
+    },
+    boom: {
+        duration: 10,
+        h: 0.5,
+    },
+});
 
 /** Узкий якорь героя: частицам нужна только мировая позиция. */
 export type ParticleHeroAnchor = { readonly position: THREE.Vector3 } | null | undefined;
@@ -28,22 +65,7 @@ export default class Particle extends Group {
     // widthRtMesh;
     points: THREE.Points = null
 
-    config = {
-        particle: {
-            enabled: true,
-            ch_size: 1,
-            count: conf_many.CNT_PARTICLES_t,
-            size: 50,
-            progressSpeed: 0.0005,
-
-            Height: 2.,
-            ScaleHeight: 1.,
-        },
-        boom: {
-            duration: 10,
-            h: 0.5,
-        }
-    }
+    config = createParticleConfigDefaults();
 
     material = new THREE.ShaderMaterial({
         transparent: true,
@@ -116,8 +138,7 @@ export default class Particle extends Group {
         this.has_bottom = type_bottom;
         // this.saveConfig();
         this._key += id;
-        this.config.particle.count = this._getDefaultCount();
-        this.config = options.Read(this._key, this.config);
+        this.config = options.Read(this._key, createParticleConfigDefaults(type_bottom));
         this.config.particle.enabled = this.config.particle.enabled !== false;
         this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
         this.config.particle.count = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
@@ -349,7 +370,7 @@ export default class Particle extends Group {
 
     test_mesh: THREE.Object3D = null
 
-    initGUI(name = "Частицы (Legacy)", parentFolder: FolderApi = options.gui) {
+    initGUI(name = "Particles (Частицы, Legacy)", parentFolder: FolderApi = options.gui) {
 
         const folderWaver = parentFolder.addFolder({
             title: name,
@@ -376,7 +397,7 @@ export default class Particle extends Group {
 			tooltip: `Создаёт или освобождает legacy-систему ${name}`,
 			sourceBinding: enabledBinding,
 		});
-        folderWaver.addInput(this.config.particle, 'ch_size', { min: 1, max: 31, step: 2 }).on('change', () => {
+        folderWaver.addInput(this.config.particle, 'ch_size', { label: "window size", min: 1, max: 31, step: 2 }).on('change', () => {
             this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
             this.saveConfig();
             this._layoutKey = "";
@@ -388,19 +409,38 @@ export default class Particle extends Group {
         })
 
         folderWaver.addInput(this.config.particle, 'size', { min: 0, max: 200, step: 0.1 }).on('change', () => { this.saveConfig() })
-        folderWaver.addInput(this.config.boom, 'duration', { min: 0, max: 10, step: 0.1 }).on('change', () => {
+        folderWaver.addInput(this.config.boom, 'duration', { label: "burst duration", min: 0, max: 10, step: 0.1 }).on('change', () => {
             this.uTimeStart_prc = -1.
             this.saveConfig()
         })
-        folderWaver.addInput(this.config.boom, 'h', { min: 0, max: 5, step: 0.01 }).on('change', () => { this.saveConfig() })
+        folderWaver.addInput(this.config.boom, 'h', { label: "burst height", min: 0, max: 5, step: 0.01 }).on('change', () => { this.saveConfig() })
 
         folderWaver.addInput(this.config.particle, 'progressSpeed',
-            { min: 0, max: 0.005, step: 0.000001 }).on('change', () => this.saveConfig())
+            { label: "cycle speed", min: 0, max: 0.005, step: 0.000001 }).on('change', () => this.saveConfig())
 
         folderWaver.addInput(this.config.particle, 'Height',
-            { min: 0, max: 100, step: 0.000001 }).on('change', () => this.saveConfig())
+            { label: "travel height", min: 0, max: 100, step: 0.000001 }).on('change', () => this.saveConfig())
         folderWaver.addInput(this.config.particle, 'ScaleHeight',
-            { min: 0, max: 1, step: 0.000001 }).on('change', (env) => this.saveConfig())
+            { label: "size ramp", min: 0, max: 1, step: 0.000001 }).on('change', () => this.saveConfig())
+
+        addConfigDescriptionList({
+            folder: folderWaver,
+            expanded: false,
+            items: PARTICLE_INFO,
+        });
+        addConfigResetButton({
+            folder: folderWaver,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createParticleConfigDefaults(this.has_bottom) as unknown as Record<string, any>,
+            tooltip: `Сбросить настройки ${name}`,
+            onReset: () => {
+                this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
+                this.config.particle.count = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
+                this.uTimeStart_prc = -1;
+                this._layoutKey = "";
+                onEnableChange();
+            },
+        });
 
         return folderWaver;
 

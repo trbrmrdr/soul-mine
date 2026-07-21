@@ -3,6 +3,7 @@ import { FolderApi } from "tweakpane";
 
 import options from "../options";
 import {
+    addConfigDescriptionList,
     addConfigEnableToggle,
     addConfigResetButton,
     addCustomBezierControl,
@@ -40,9 +41,13 @@ import {
     SKY_BOX_MORPH_INFO,
     SKY_BOX_MORPH_PATH_INFO,
     SKY_BOX_MORPH_SOURCE_INFO,
+    SKY_BOX_ORIGINAL_INFO,
     SKY_BOX_OPTIMIZATION_INFO,
     SKY_BOX_OPTIMIZATION_MONITORS,
+    SKY_BOX_ROOT_INFO,
     SKY_BOX_RUNTIME_INFO,
+    SKY_BOX_STAR_FIELD_INFO,
+    SKY_BOX_STAR_MORPH_INFO,
     SKY_BOX_VOLUME_DEBUG_INFO,
     SKY_BOX_VOLUME_DIRECTION_INFO,
     SKY_BOX_VOLUME_DIRECTION_MONITORS,
@@ -302,11 +307,17 @@ export class SkyBox extends Group {
         };
 		const defaults = () => createSkyBoxConfigDefaults(this._defaultType).sky;
 
+        addConfigDescriptionList({
+            folder: gui,
+            expanded: false,
+            items: SKY_BOX_ROOT_INFO,
+        });
+
         addConfigResetButton({
             folder: gui,
             target: sky as unknown as Record<string, any>,
             getDefaults: () => defaults() as unknown as Record<string, any>,
-            tooltip: "Reset all SkyBox settings",
+            tooltip: "Сбросить все настройки SkyBox",
             onReset: saveAndRefresh,
         });
         addConfigSectionBlade({
@@ -317,7 +328,7 @@ export class SkyBox extends Group {
             reset: {
                 target: sky as unknown as Record<string, any>,
                 getDefaults: () => ({ enabled: true, type: this._defaultType }),
-                tooltip: "Reset SkyBox runtime",
+                tooltip: "Сбросить режим работы SkyBox",
                 onReset: saveAndRefresh,
             },
 		});
@@ -329,7 +340,7 @@ export class SkyBox extends Group {
 				sky.enabled = enabled;
 				saveAndRefresh();
 			},
-			tooltip: "Создаёт или скрывает выбранный слой SkyBox и его звёзды",
+			tooltip: "Показывает или скрывает SkyBox и его звёзды; настройки остаются доступными",
 			sourceBinding: enabledBinding,
 		});
         const typeBinding = gui.addInput(sky, "type", {
@@ -342,6 +353,28 @@ export class SkyBox extends Group {
         }).on("change", saveAndRefresh);
 
         const original = this._originalFolder = gui.addFolder({ title: "Original", expanded: false });
+        addConfigDescriptionList({ folder: original, expanded: false, items: SKY_BOX_ORIGINAL_INFO });
+        addConfigResetButton({
+            folder: original,
+            target: sky as unknown as Record<string, any>,
+            getDefaults: () => {
+                const value = defaults();
+                return {
+                    glow: value.glow,
+                    count: value.count,
+                    saturation: value.saturation,
+                    length: value.length,
+                    width: value.width,
+                    speed: value.speed,
+                    angle: value.angle,
+                    followHero: value.followHero,
+                    followGlowDelta: value.followGlowDelta,
+                    followSpeedDelta: value.followSpeedDelta,
+                };
+            },
+            tooltip: "Сбросить все настройки режима Original",
+            onReset: saveAndRefresh,
+        });
         addConfigSectionBlade({
             folder: original,
             title: "Appearance",
@@ -359,6 +392,7 @@ export class SkyBox extends Group {
                         width: value.width,
                     };
                 },
+                tooltip: "Сбросить внешний вид режима Original",
                 onReset: saveAndRefresh,
             },
         });
@@ -376,6 +410,7 @@ export class SkyBox extends Group {
             reset: {
                 target: sky as unknown as Record<string, any>,
                 getDefaults: () => ({ speed: defaults().speed, angle: defaults().angle }),
+                tooltip: "Сбросить движение режима Original",
                 onReset: saveAndRefresh,
             },
         });
@@ -394,6 +429,7 @@ export class SkyBox extends Group {
                     followGlowDelta: defaults().followGlowDelta,
                     followSpeedDelta: defaults().followSpeedDelta,
                 }),
+                tooltip: "Сбросить реакцию режима Original на Hero",
                 onReset: saveAndRefresh,
             },
         });
@@ -402,6 +438,20 @@ export class SkyBox extends Group {
         original.addInput(sky, "followSpeedDelta", { label: "speed delta", min: 0, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
 
         const starVolume = this._volumeFolder = gui.addFolder({ title: "Star Field", expanded: true });
+        addConfigDescriptionList({
+            folder: starVolume,
+            expanded: false,
+            items: [...SKY_BOX_STAR_FIELD_INFO, ...SKY_BOX_OPTIMIZATION_INFO],
+            model: this._volumeRenderer.runtime,
+            monitors: SKY_BOX_OPTIMIZATION_MONITORS,
+        });
+        addConfigResetButton({
+            folder: starVolume,
+            target: volume as unknown as Record<string, any>,
+            getDefaults: () => defaults().volume as unknown as Record<string, any>,
+            tooltip: "Сбросить все настройки Star Field",
+            onReset: saveAndRefresh,
+        });
         addConfigSectionBlade({
             folder: starVolume,
             title: "Stars",
@@ -422,6 +472,7 @@ export class SkyBox extends Group {
                         twinkle: value.twinkle,
                     };
                 },
+                tooltip: "Сбросить раскладку и параметры звёзд",
                 onReset: saveAndRefresh,
             },
         });
@@ -467,6 +518,7 @@ export class SkyBox extends Group {
                         exposure: value.exposure,
                     };
                 },
+                tooltip: "Сбросить форму и яркость звёзд",
                 onReset: saveAndRefresh,
             },
         });
@@ -476,7 +528,7 @@ export class SkyBox extends Group {
 
         addConfigSectionBlade({
             folder: starVolume,
-            title: "Профиль звёзд(Star profile)",
+            title: "Star profile",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_MORPH_INFO },
             reset: {
@@ -497,6 +549,7 @@ export class SkyBox extends Group {
                         morphTipBrightness: value.morphTipBrightness,
                     };
                 },
+                tooltip: "Сбросить профиль формы звёзд",
                 onReset: saveAndRefresh,
             },
         });
@@ -569,9 +622,31 @@ export class SkyBox extends Group {
         }).on("change", this.saveConfig.bind(this));
 
         const starMorph = this._morphFolder = starVolume.addFolder({ title: "Star Morph", expanded: true });
+        addConfigDescriptionList({ folder: starMorph, expanded: false, items: SKY_BOX_STAR_MORPH_INFO });
+        addConfigResetButton({
+            folder: starMorph,
+            target: volume as unknown as Record<string, any>,
+            getDefaults: () => {
+                const value = defaults().volume;
+                return {
+                    starSource: value.starSource,
+                    nightGridDensity: value.nightGridDensity,
+                    nightGridScale: value.nightGridScale,
+                    nightGridIntensity: value.nightGridIntensity,
+                    trailPathMode: value.trailPathMode,
+                    trailQuality: value.trailQuality,
+                    historyTime: value.historyTime,
+                    curveStrength: value.curveStrength,
+                    waveAmplitudeRange: value.waveAmplitudeRange,
+                    waveFrequencyRange: value.waveFrequencyRange,
+                };
+            },
+            tooltip: "Сбросить источник и траекторию Star Morph",
+            onReset: saveAndRefresh,
+        });
         addConfigSectionBlade({
             folder: starMorph,
-            title: "Источник морфинга(Morph source)",
+            title: "Morph source",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_MORPH_SOURCE_INFO },
             reset: {
@@ -585,6 +660,7 @@ export class SkyBox extends Group {
                         nightGridIntensity: value.nightGridIntensity,
                     };
                 },
+                tooltip: "Сбросить источник Star Morph",
                 onReset: saveAndRefresh,
             },
         });
@@ -633,6 +709,7 @@ export class SkyBox extends Group {
                         waveFrequencyRange: value.waveFrequencyRange,
                     };
                 },
+                tooltip: "Сбросить траекторию шлейфа Star Morph",
                 onReset: saveAndRefresh,
             },
         });
@@ -703,17 +780,15 @@ export class SkyBox extends Group {
                         effectCurvePreset: value.effectCurvePreset,
                     };
                 },
+                tooltip: "Сбросить реакцию Speed -> Warp",
                 onReset: saveAndRefresh,
             },
-            explicitActions: [{
-                title: "H",
-                tooltip: "Fit activation interval to current Hero cruise and boost speeds",
-                onClick: () => {
-                    this.fitActivationSpeedToMotionLimits(true);
-                    this._refreshGui(gui);
-                },
-            }],
         });
+        const fitActivationButton = starVolume.addButton({ title: "Fit to Hero" }).on("click", () => {
+            this.fitActivationSpeedToMotionLimits(true);
+            this._refreshGui(gui);
+        });
+        fitActivationButton.element.title = "Подогнать диапазон активации под текущие скорости Hero cruise и boost";
         starVolume.addInput(volume, "followHero", { label: "follow hero" }).on("change", saveAndRefresh);
         this._manualBindings.push(
             starVolume.addInput(volume, "manualEffect", { label: "manual effect", min: 0, max: 1, step: 0.001 }).on("change", this.saveConfig.bind(this)),
@@ -721,10 +796,6 @@ export class SkyBox extends Group {
             starVolume.addInput(volume, "manualPitch", { label: "manual pitch", min: -89, max: 89, step: 0.1 }).on("change", this.saveConfig.bind(this)),
         );
         starVolume.addInput(volume, "inputScale", { label: "input scale", min: 0, max: 10, step: 0.001 }).on("change", this.saveConfig.bind(this));
-        starVolume.addMonitor(this._volumeRenderer.runtime, "speed_scaled", { label: "current speed" });
-        starVolume.addMonitor(this._volumeRenderer.runtime, "cruise_speed", { label: "Hero cruise" });
-        starVolume.addMonitor(this._volumeRenderer.runtime, "boost_speed", { label: "Hero boost" });
-        starVolume.addMonitor(this._volumeRenderer.runtime, "effect", { label: "warp effect" });
         const effectSpeedBinding = starVolume.addInput(volume, "effectSpeedRange", { label: "activation speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "effectRiseTime", { label: "rise time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "effectFallTime", { label: "fall time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
@@ -757,6 +828,7 @@ export class SkyBox extends Group {
                         directionCurvePreset: value.directionCurvePreset,
                     };
                 },
+                tooltip: "Сбросить сглаживание направления",
                 onReset: saveAndRefresh,
             },
         });
@@ -790,6 +862,7 @@ export class SkyBox extends Group {
                         colorMode: value.colorMode,
                     };
                 },
+                tooltip: "Сбросить параметры шлейфа и цвета",
                 onReset: saveAndRefresh,
             },
         });
@@ -830,17 +903,6 @@ export class SkyBox extends Group {
 
         addConfigSectionBlade({
             folder: starVolume,
-            title: "Optimization / cost",
-            accent: SKY_BOX_GUI.accent,
-            info: {
-                items: SKY_BOX_OPTIMIZATION_INFO,
-                model: this._volumeRenderer.runtime,
-                monitors: SKY_BOX_OPTIMIZATION_MONITORS,
-            },
-        });
-
-        addConfigSectionBlade({
-            folder: starVolume,
             title: "Debug",
             accent: SKY_BOX_GUI.accent,
             info: {
@@ -851,6 +913,7 @@ export class SkyBox extends Group {
             reset: {
                 target: volume as unknown as Record<string, any>,
                 getDefaults: () => ({ debugMode: defaults().volume.debugMode }),
+                tooltip: "Сбросить shader debug-режим",
                 onReset: saveAndRefresh,
             },
         });

@@ -139,7 +139,7 @@
 - reset возвращает Hero в config spawn, обнуляет накопленный movement/runtime state и убирает
   unwrapped travel-offset WorldField; production конфиги и автономные фазы среды не сбрасываются;
 - при pointer cancel, blur, pagehide и hidden-document временный input обязан нейтрализоваться.
-- Канонические Tweakpane-группы идут в порядке `Space Field → Travel Mode → Hero`.
+- Канонические Tweakpane-группы идут в порядке `Space Field → Travel Mode → Chunks → Hero → ~ World ~`.
   `Travel Mode` является app-level точкой стыка мира и персонажа, но `world_motion`
   по-прежнему хранится в Character Motion config без mirror-state.
 - На карте нет двухступенчатого выбора `Move + mode`: `Map / Hero / World` сразу выбирают
@@ -269,6 +269,7 @@ Tweakpane остаётся редактором параметров, но ча�
 
 Текущие HUD-элементы:
 - `CAM / Control (Управление)` в нижнем `SunFlyQuickControls` выбирает `Level / 3D / Free`, а `Q` циклически переключает те же три значения через HeroMotion config;
+- `PHY` переключает канонический `World Physics`, а внутри выбирает только `Surface Arcade / Collider Only` через существующий `field.controller`; отдельного physics-config в HUD нет;
 - при `Free` camera orbit остаётся активным, но её yaw/pitch не попадают в управляющий frame персонажа;
 - status-плитка boost слева только показывает `boost_ready_k`, активный boost и текущую self-speed; отдельная touch-кнопка `Boost (Ускорение)` отправляет action владельцу движения, но не повторяет проверку готовности.
 - touch actions используют English primary и Russian reminder в скобках: `Takeoff (Взлёт)`, `Jump (Прыжок)`, `Double Jump (Двойной прыжок)`, `Ascend (Подъём)`, `Dive (Пике)`, `Boost (Ускорение)`.

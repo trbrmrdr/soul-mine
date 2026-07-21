@@ -1828,9 +1828,9 @@ function ensureTextRowStyle() {
     const style = document.createElement("style");
     style.id = "sunfly-tp-text-row-style";
     style.textContent = `
-.${TEXT_ROW_CLASS}{display:block;padding:2px 6px 4px;margin:1px 0;}
+.${TEXT_ROW_CLASS}{display:block;padding:2px 6px 4px;margin:1px 0;color:var(--tp-label-foreground-color,var(--tp-container-foreground-color,#c8d2dc));}
 .${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-label{font-size:10px;opacity:.62;line-height:1.2;}
-.${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-value{font-size:11px;line-height:1.35;white-space:normal;word-break:break-word;}
+.${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-value{font-size:11px;line-height:1.35;white-space:normal;word-break:break-word;color:var(--tp-input-foreground-color,inherit);}
 `;
     document.head.appendChild(style);
 }
@@ -2076,10 +2076,7 @@ export function addTweakpaneFolderLink({
     return handle;
 }
 
-/**
- * Обычная навигационная строка внутри раскрытого service drawer. В отличие от
- * header-link она остаётся частью содержимого и не подменяет capability-toggle.
- */
+/** Компактная строка перехода к канонической настройке или owner-источнику. */
 export function addTweakpaneCompactNavigationButton({
     folder,
     title,
@@ -2102,6 +2099,10 @@ export function addTweakpaneCompactNavigationButton({
     return button;
 }
 
+/**
+ * Обычная навигационная строка внутри раскрытого service drawer. В отличие от
+ * header-link она остаётся частью содержимого и не подменяет capability-toggle.
+ */
 export function addTweakpaneFolderNavigationButton({
     folder,
     target,

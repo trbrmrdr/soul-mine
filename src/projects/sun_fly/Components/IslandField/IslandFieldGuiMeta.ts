@@ -3,6 +3,7 @@ import type {
     DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 const group = (
     name: string,
@@ -29,12 +30,12 @@ const field = (
 export const ISLAND_FIELD_GUI = {
     folder: "IslandField",
     accent: "#72d98b",
-    generation: "Generation",
+    generation: "Distribution/Generation (Распределение/Генерация)",
     shape: "Closed Shell Shape",
     residency: "XYZ Residency",
-    quality: "Mesh Quality",
+    quality: "Quality (Качество)",
     appearance: "Appearance",
-    transition: "Streaming Transition",
+    transition: "Edge Transition (Переход края)",
     physics: "Solid Field (experimental)",
 } as const;
 
@@ -50,10 +51,10 @@ export const ISLAND_FIELD_ISLAND_TYPE_OPTIONS = {
 } as const;
 
 export const ISLAND_FIELD_RESIDENCY_COLORS = {
-    near: "#48ff7a",
-    mid: "#ffcf4a",
-    far: "#ff665f",
-    preload: "#9a72ff",
+    near: CHUNK_TIER_COLORS.near,
+    mid: CHUNK_TIER_COLORS.mid,
+    far: CHUNK_TIER_COLORS.far,
+    preload: CHUNK_TIER_COLORS.preload,
 } as const;
 
 export const ISLAND_FIELD_RESIDENCY_LEGEND: readonly DebugLegendItem[] = [

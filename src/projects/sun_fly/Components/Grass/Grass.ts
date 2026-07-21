@@ -945,15 +945,8 @@ export default class Grass extends Group {
 			options: { Off: "off", "Height only": "replace", "Height × Density": "multiply" },
 		}).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
 
-		const syncDistribution = () => {
-			const tiles = this.config.tree.camera_tiles;
-			const available = tiles.organic_roots_enabled === true
-				&& (tiles.experimental_enabled === true || tiles.enabled === true);
-			densityBindings.forEach(api => { api.disabled = !available; });
-		};
-		this._renderLayoutGuiSyncers.push(syncDistribution);
-		syncDistribution();
-
+		// Camera Tiles и Organic Roots всегда включены (normalize форсирует),
+		// поэтому Density-поля больше не дизейблятся по режиму.
 		if (this._guiFolder) {
 			const rootAncestors = [this._guiFolder, folder];
 			const densityAncestors = [...rootAncestors, densityFolder];
@@ -972,14 +965,6 @@ export default class Grass extends Group {
 		const tiles = tree.camera_tiles;
 		const interaction = tree.interaction;
 		const islandSurface = tree.island_surface;
-		const atlasOptimizationUi = {
-			get enabled() {
-				return interaction.atlas_update_mode === "dirty_chunks";
-			},
-			set enabled(enabled: boolean) {
-				interaction.atlas_update_mode = enabled ? "dirty_chunks" : "full_atlas";
-			},
-		};
 		const applyWindow = (band: "near" | "mid" | "far") => (event?: { last?: boolean }) => {
 			this._applyHeavyRenderLayoutChange(event, () => this._applyRenderLayoutWindowChange(band));
 		};
@@ -1034,9 +1019,7 @@ export default class Grass extends Group {
 						ch_size: defaults.ch_size,
 						ch_size_c: defaults.ch_size_c,
 						camera_tiles: {
-							enabled: defaults.camera_tiles.enabled,
 							experimental_enabled: defaults.camera_tiles.experimental_enabled,
-							organic_roots_enabled: defaults.camera_tiles.organic_roots_enabled,
 							mid_ch_size: defaults.camera_tiles.mid_ch_size,
 							near_per_chunk: defaults.camera_tiles.near_per_chunk,
 							mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
@@ -1060,30 +1043,29 @@ export default class Grass extends Group {
 			],
 			sections: [
 				{
-					id: "interaction_storage",
-					title: "Interaction Atlas",
-					info: GRASS_CHUNK_INTERACTION_ATLAS_INFO,
+					// Вертикаль по общему SurfaceVerticalLodPolicy: только вес
+					// детализации и off-гейт, без rebuild — onChange дешёвый.
+					id: "vertical_lod",
+					title: "Vertical LOD (Вертикаль)",
+					info: GRASS_CHUNK_VERTICAL_INFO,
 					reset: {
-						target: interaction as unknown as Record<string, any>,
-						getDefaults: () => {
-							const defaults = createGrassConfigDefaults().tree.interaction;
-							return {
-								atlas_update_mode: defaults.atlas_update_mode,
-								ch_size: defaults.ch_size,
-								resolution: defaults.resolution,
-							};
-						},
-						onReset: interactionStorage,
-						tooltip: "Reset Interaction Atlas",
+						target: tiles.vertical_lod as unknown as Record<string, any>,
+						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.vertical_lod }),
+						onReset: material,
+						tooltip: "Reset Grass vertical LOD",
 					},
 					fields: [
-						{ id: "interaction_atlas_mode", label: "Dirty Chunks", model: atlasOptimizationUi as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: interactionStorage },
-						{ id: "interaction_window", label: "Trail Window, ch", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
-						{ id: "interaction_resolution", label: "Atlas Resolution", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
+						{ id: "vertical_enabled", label: "Enabled", model: tiles.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: material, quick: true },
+						// Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
+						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: material },
+						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: material },
+						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: material },
+						{ id: "vertical_hysteresis", label: "hysteresis, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: material },
+						{ id: "vertical_smoothing", label: "smoothing, s", model: tiles.vertical_lod as unknown as Record<string, any>, key: "smoothing_s", min: 0, max: 5, step: 0.05, onChange: material },
 					],
 				},
 				{
-					id: "mode", title: "Layout Mode",
+					id: "mode", title: "Distribution/Generation (Распределение/Генерация)",
 					info: GRASS_CHUNK_LAYOUT_MODE_INFO,
 					reset: {
 						target: tiles as unknown as Record<string, any>,
@@ -1091,35 +1073,20 @@ export default class Grass extends Group {
 							const defaults = createGrassConfigDefaults().tree.camera_tiles;
 							return {
 								experimental_enabled: defaults.experimental_enabled,
-								enabled: defaults.enabled,
-								organic_roots_enabled: defaults.organic_roots_enabled,
 							};
 						},
 						onReset: () => this.applyChunkGuiConfig(),
 						tooltip: "Reset Grass layout mode",
 					},
+					// Camera Tiles (frustum-инвариант канона) и Organic Roots
+					// (canonical identity) всегда включены — приёмка 2026-07-21,
+					// переключателей нет; normalize форсирует оба ключа.
 					fields: [
 						{ id: "experimental", label: "N / M / F Layout", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
-						{ id: "camera_tiles", label: "Camera Tiles", model: tiles as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig() },
-						{ id: "organic_roots", label: "Organic Roots", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
-					],
-				},
-				{
-					// Read-only декларация стадий: у Grass нет force/preview-режима,
-					// поэтому selector не создаётся (fake mode запрещён), только
-					// monitor-строки того же descriptor, который читает карта.
-					id: "representation",
-					title: "Representation (Отображение)",
-					info: GRASS_CHUNK_REPRESENTATION_INFO,
-					fields: [
-						{ id: "representation_mode", label: "mode · read-only (Режим)", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_production", label: "production (Травинки)", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_simplified", label: "simplified (N/M/F плотность)", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_schematic", label: "schematic (Плотность)", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
 					],
 				},
 					{
-						id: "population", title: "Population",
+						id: "population", title: "Quality (Качество)",
 						info: GRASS_CHUNK_POPULATION_INFO,
 						reset: {
 							target: tiles as unknown as Record<string, any>,
@@ -1167,28 +1134,7 @@ export default class Grass extends Group {
 						],
 					},
 				{
-					// Вертикаль по общему SurfaceVerticalLodPolicy: только вес
-					// детализации и off-гейт, без rebuild — onChange дешёвый.
-					id: "vertical_lod",
-					title: "Vertical LOD (Вертикаль)",
-					info: GRASS_CHUNK_VERTICAL_INFO,
-					reset: {
-						target: tiles.vertical_lod as unknown as Record<string, any>,
-						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.vertical_lod }),
-						onReset: material,
-						tooltip: "Reset Grass vertical LOD",
-					},
-					fields: [
-						{ id: "vertical_enabled", label: "Enabled", model: tiles.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: material, quick: true },
-						// Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
-						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: material },
-						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: material },
-						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: material },
-						{ id: "vertical_hysteresis", label: "hysteresis, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: material },
-					],
-				},
-				{
-					id: "stream_transition", title: "Streaming Edge",
+					id: "stream_transition", title: "Edge Transition (Переход края)",
 					info: GRASS_CHUNK_STREAM_INFO,
 					reset: {
 						target: tiles.stream_fade as unknown as Record<string, any>,
@@ -1205,7 +1151,7 @@ export default class Grass extends Group {
 					],
 				},
 				{
-					id: "lod_transition", title: "LOD Density Transition",
+					id: "lod_transition", title: "LOD Density Transition", advanced: true,
 					info: GRASS_CHUNK_LOD_TRANSITION_INFO,
 					reset: {
 						target: tiles as unknown as Record<string, any>,
@@ -1228,7 +1174,50 @@ export default class Grass extends Group {
 					],
 				},
 				{
+					// Read-only декларация стадий: у Grass нет force/preview-режима,
+					// поэтому selector не создаётся (fake mode запрещён), только
+					// monitor-строки того же descriptor, который читает карта.
+					id: "representation",
+					title: "Representation (Представление)",
+					info: GRASS_CHUNK_REPRESENTATION_INFO,
+					fields: [
+						{ id: "representation_mode", label: "mode · read-only (Режим)", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_production", label: "production (Травинки)", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_simplified", label: "simplified (N/M/F плотность)", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
+						{ id: "representation_schematic", label: "schematic (Плотность)", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
+					],
+				},
+				{
+					id: "interaction_storage",
+					title: "Interaction Atlas",
+					advanced: true,
+					info: GRASS_CHUNK_INTERACTION_ATLAS_INFO,
+					reset: {
+						target: interaction as unknown as Record<string, any>,
+						getDefaults: () => {
+							const defaults = createGrassConfigDefaults().tree.interaction;
+							return {
+								ch_size: defaults.ch_size,
+								resolution: defaults.resolution,
+							};
+						},
+						onReset: interactionStorage,
+						tooltip: "Reset Interaction Atlas",
+					},
+					// Сборка атласа всегда инкрементальная (Dirty Chunks) — приёмка
+					// A/B пройдена, переключателя нет.
+					fields: [
+						{ id: "interaction_window", label: "Trail Window, ch", model: interaction as unknown as Record<string, any>, key: "ch_size", min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step, onChange: interactionStorage },
+						{ id: "interaction_resolution", label: "Atlas Resolution", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
+					],
+				},
+				{
+					// Legacy-блок Center/Outer: скрыт, пока активен новый N/M/F
+					// layout (правило legacy-блоков «Единообразия owner-групп»);
+					// удаляется вместе со всем legacy-путём отдельным проходом.
 					id: "legacy_transition", title: "Legacy Edge", advanced: true,
+					foldable: true,
+					visible: () => tiles.experimental_enabled !== true,
 					info: GRASS_CHUNK_LEGACY_INFO,
 					reset: {
 						target: tree as unknown as Record<string, any>,
@@ -1627,27 +1616,18 @@ export default class Grass extends Group {
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
 		const interactionPulseFolder = renderModesFolder.addFolder({ title: "Pressure Pulse", expanded: false });
 		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
-		const atlasOptimizationUi = {
-			get enabled() {
-				return trail.atlas_update_mode === "dirty_chunks";
-			},
-			set enabled(enabled: boolean) {
-				trail.atlas_update_mode = enabled ? "dirty_chunks" : "full_atlas";
-			},
-		};
+		// Сборка атласа всегда инкрементальная (Dirty Chunks) — приёмка A/B
+		// пройдена, переключателя нет; Full Atlas остался внутренним эталоном.
 		addConfigResetButton({
 			folder: interactionSpaceFolder,
 			target: trail as unknown as Record<string, any>,
 			getDefaults: () => {
 				const defaults = createGrassConfigDefaults().tree.interaction;
-				return { atlas_update_mode: defaults.atlas_update_mode, ch_size: defaults.ch_size, resolution: defaults.resolution };
+				return { ch_size: defaults.ch_size, resolution: defaults.resolution };
 			},
 			tooltip: "Reset Interaction Space",
 			onReset: saveTrail,
 		});
-		interactionSpaceFolder.addInput(atlasOptimizationUi, 'enabled', {
-			label: 'dirty chunks',
-		}).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
 		const interactionSpaceInfo = addConfigDescriptionList({
@@ -2232,7 +2212,6 @@ export default class Grass extends Group {
 			error,
 		);
 		this.config.tree.enabled = false;
-		this.config.tree.camera_tiles.enabled = false;
 		this.config.tree.camera_tiles.experimental_enabled = false;
 		this._renderLayoutEditing = false;
 		this._stableRenderLayout = null;
@@ -2855,8 +2834,10 @@ export default class Grass extends Group {
 		// fallback — legacy-окно над пустой плоскостью.
 		const tileRendererActive = (zoneBudget.experimental || zoneBudget.cameraTiles)
 			&& world.worldField != null;
-		this._syncVerticalLod(world, camera, zoneBudget.chunkWorld);
-		const verticalOff = this._verticalLodTier === "off";
+		this._syncVerticalLod(world, camera, zoneBudget.chunkWorld, delta);
+		// Слой гаснет только когда сглаженный вес дошёл до нуля — off не режет
+		// последние травинки посреди их alpha-рампы.
+		const verticalOff = this._verticalLodTier === "off" && this._verticalDetail <= 0.012;
 
 		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
 			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
@@ -3175,6 +3156,7 @@ export default class Grass extends Group {
 		world: GrassWorldContext,
 		camera: Camera | null,
 		chunkWorld: number,
+		delta: number,
 	) {
 		const config = this.config.tree.camera_tiles.vertical_lod;
 		const worldField = world.worldField;
@@ -3197,7 +3179,18 @@ export default class Grass extends Group {
 			this._verticalLodTier,
 			config,
 		);
-		this._verticalDetail = computeSurfaceRepresentationWeight(altitudeCells, config);
+		// «Затянутые границы»: применённый вес догоняет цель экспоненциально,
+		// поэтому даже при быстром подъёме травинки проходят свою alpha-рампу
+		// за smoothing_s, а не за кадр пересечения границы.
+		const targetDetail = computeSurfaceRepresentationWeight(altitudeCells, config);
+		const smoothing = Math.max(0, config.smoothing_s);
+		const responseK = smoothing <= 0.0001
+			? 1
+			: 1 - Math.exp(-Math.max(0, delta) / smoothing);
+		this._verticalDetail += (targetDetail - this._verticalDetail) * responseK;
+		if (Math.abs(targetDetail - this._verticalDetail) < 0.001) {
+			this._verticalDetail = targetDetail;
+		}
 		this._cameraTileMonitor.vertical_lod = this._verticalLodTier;
 		this._cameraTileMonitor.altitude_cells = altitudeCells;
 		this._cameraTileMonitor.vertical_detail = this._verticalDetail;

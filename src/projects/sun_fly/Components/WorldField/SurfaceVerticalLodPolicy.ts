@@ -23,6 +23,14 @@ export type SurfaceVerticalLodConfig = {
     far_end_cells: number;
     /** Мёртвая зона Шмитта у каждой границы против мигания на границе. */
     hysteresis_cells: number;
+    /**
+     * Временнóе сглаживание применения веса (сек): при быстром подъёме
+     * детализация догоняет цель экспоненциально, а не скачком в кадр
+     * пересечения. 0 = мгновенно. Владельцы с дискретным применением
+     * (пересборка секторов по tier) могут игнорировать — у них мягкость
+     * дают гистерезис и редкость смены tier.
+     */
+    smoothing_s: number;
 };
 
 const SURFACE_VERTICAL_LODS: readonly SurfaceVerticalLod[] = ["near", "fit", "far", "off"];
@@ -75,6 +83,7 @@ export function createSurfaceVerticalLodConfig(): SurfaceVerticalLodConfig {
         fit_end_cells: 4,
         far_end_cells: 12,
         hysteresis_cells: 0.35,
+        smoothing_s: 0.9,
     };
 }
 
@@ -103,5 +112,6 @@ export function normalizeSurfaceVerticalLodConfig(
         fit_end_cells: fitEnd,
         far_end_cells: farEnd,
         hysteresis_cells: clampNumber(raw.hysteresis_cells, defaults.hysteresis_cells, 0, 32),
+        smoothing_s: clampNumber(raw.smoothing_s, defaults.smoothing_s, 0, 10),
     };
 }

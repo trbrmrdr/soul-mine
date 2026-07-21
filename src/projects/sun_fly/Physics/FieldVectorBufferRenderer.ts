@@ -1,6 +1,7 @@
 import {
     BufferGeometry,
     Color,
+    DynamicDrawUsage,
     Float32BufferAttribute,
     Group,
     LineBasicMaterial,
@@ -26,7 +27,6 @@ export type FieldVectorBufferConfig = {
     vector_scale: number;
     vector_band: number;
     show_chunk_bounds: boolean;
-    show_sub_chunks: boolean;
     show_axes: boolean;
     show_nodes: boolean;
     show_gravity: boolean;
@@ -39,9 +39,15 @@ export type FieldVectorBufferConfig = {
     show_applied_gravity: boolean;
     show_applied_flow: boolean;
     show_applied_hold: boolean;
-    show_applied_drag: boolean;
     show_applied_boundary: boolean;
     show_applied_slope: boolean;
+    world_physics_applied_gravity: boolean;
+    near_applied_hold: boolean;
+    collider_applied_boundary: boolean;
+    capture_applied_flow: boolean;
+    layer_applied_hold: boolean;
+    surface_follow_applied_flow: boolean;
+    surface_follow_applied_slope: boolean;
     world_physics_enable: boolean;
     near_enable: boolean;
     collider_enable: boolean;
@@ -56,7 +62,6 @@ export type FieldVectorBufferConfig = {
     focus_sector_box: boolean;
     focus_dim: number;
     focus_vector_radius: number;
-    focus_vector_thickness: number;
     focus_position_local: Vector3 | null;
     focus_sector_size: number;
     focus_sector_x: number;
@@ -65,6 +70,37 @@ export type FieldVectorBufferConfig = {
     focus_sector_history?: FieldFocusVectorHistoryEntry[];
     hero_vectors: SpaceFieldDebugVector[];
 };
+
+export type FieldVectorBufferDiagnostics = Readonly<{
+    /** Рост capacity GPU-атрибута; обычное обновление content сюда не входит. */
+    buffer_rebuilds: number;
+    /** Записи content в уже существующие pooled-атрибуты. */
+    buffer_updates: number;
+    /** Изменения layout/revision/channel state для статической части trace. */
+    topology_updates: number;
+    /** Кадры, в которых обновлялись applied/focus buffers. */
+    dynamic_updates: number;
+}>;
+
+type MutableFieldVectorBufferDiagnostics = {
+    buffer_rebuilds: number;
+    buffer_updates: number;
+    topology_updates: number;
+    dynamic_updates: number;
+};
+
+type GeometryScratch = {
+    positions: number[];
+    colors: number[];
+};
+
+type PooledFloat32BufferAttribute = Float32BufferAttribute & {
+    _fieldDebugUpdateRange?: { start: number; count: number };
+};
+
+function createGeometryScratch(): GeometryScratch {
+    return { positions: [], colors: [] };
+}
 
 const _outsideColor = new Color(FIELD_DEBUG_COLORS.nodeOutside);
 const _insideColor = new Color(FIELD_DEBUG_COLORS.nodeInside);
@@ -116,7 +152,8 @@ export class FieldVectorBufferRenderer extends Group {
             color: FIELD_DEBUG_COLORS.chunkBounds,
             transparent: true,
             opacity: 0.75,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _axesGeometry = new BufferGeometry();
@@ -126,7 +163,8 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 0.85,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _vectorGeometry = new BufferGeometry();
@@ -136,7 +174,8 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 0.92,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _focusGeometry = new BufferGeometry();
@@ -146,7 +185,8 @@ export class FieldVectorBufferRenderer extends Group {
             color: FIELD_DEBUG_COLORS.focusBounds,
             transparent: true,
             opacity: 0.95,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _heroVectorGeometry = new BufferGeometry();
@@ -156,7 +196,8 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 0.98,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _focusVectorGeometry = new BufferGeometry();
@@ -166,7 +207,8 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 1,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _sectorResultVectorGeometry = new BufferGeometry();
@@ -176,7 +218,8 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 0.96,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
         }),
     );
     private readonly _pointGeometry = new BufferGeometry();
@@ -187,18 +230,54 @@ export class FieldVectorBufferRenderer extends Group {
             vertexColors: true,
             transparent: true,
             opacity: 0.92,
-            depthTest: false,
+            depthTest: true,
+            depthWrite: false,
             sizeAttenuation: true,
         }),
     );
     private readonly _colorCache = new Map<string, Color>();
     private readonly _sectorAnchor = new Vector3();
-    private _stateKey = "";
+    private readonly _boundsScratch = createGeometryScratch();
+    private readonly _axesScratch = createGeometryScratch();
+    private readonly _vectorScratch = createGeometryScratch();
+    private readonly _focusScratch = createGeometryScratch();
+    private readonly _heroVectorScratch = createGeometryScratch();
+    private readonly _focusVectorScratch = createGeometryScratch();
+    private readonly _sectorResultVectorScratch = createGeometryScratch();
+    private readonly _pointScratch = createGeometryScratch();
+    private readonly _sectorSummaries = new Map<string, SectorFieldSummary>();
+    private readonly _allowedSectors = new Set<string>();
+    private readonly _sectorSummaryPool: SectorFieldSummary[] = [];
+    private readonly _diagnostics: MutableFieldVectorBufferDiagnostics = {
+        buffer_rebuilds: 0,
+        buffer_updates: 0,
+        topology_updates: 0,
+        dynamic_updates: 0,
+    };
+    private _staticStateKey = "";
 
     constructor() {
         super();
         this.name = "FieldVectorBufferRenderer";
         this.add(this._bounds, this._focusBounds, this._axes, this._vectors, this._focusVectors, this._sectorResultVectors, this._heroVectors, this._points);
+        this._bounds.visible = false;
+        this._focusBounds.visible = false;
+        this._axes.visible = false;
+        this._vectors.visible = false;
+        this._focusVectors.visible = false;
+        this._sectorResultVectors.visible = false;
+        this._heroVectors.visible = false;
+        this._points.visible = false;
+
+        // Pooled capacity может быть больше текущего drawRange, поэтому debug trace
+        // не полагается на bounding sphere, содержащую неиспользуемый хвост буфера.
+        this.children.forEach((child) => {
+            child.frustumCulled = false;
+        });
+    }
+
+    getDiagnostics(): FieldVectorBufferDiagnostics {
+        return this._diagnostics;
     }
 
     update(
@@ -206,7 +285,7 @@ export class FieldVectorBufferRenderer extends Group {
         volume: FieldNodeVolume,
         config: FieldVectorBufferConfig,
     ) {
-        const nextKey = [
+        const nextStaticKey = [
             layout.center_field_x.toFixed(6),
             layout.center_local_y.toFixed(6),
             layout.center_field_z.toFixed(6),
@@ -222,7 +301,6 @@ export class FieldVectorBufferRenderer extends Group {
             config.vector_scale.toFixed(6),
             config.vector_band.toFixed(6),
             config.show_chunk_bounds ? 1 : 0,
-            config.show_sub_chunks ? 1 : 0,
             config.show_axes ? 1 : 0,
             config.show_nodes ? 1 : 0,
             config.show_gravity ? 1 : 0,
@@ -232,42 +310,21 @@ export class FieldVectorBufferRenderer extends Group {
             config.show_boundary ? 1 : 0,
             config.show_slope ? 1 : 0,
             config.show_total ? 1 : 0,
-            config.show_applied_gravity ? 1 : 0,
-            config.show_applied_flow ? 1 : 0,
-            config.show_applied_hold ? 1 : 0,
-            config.show_applied_drag ? 1 : 0,
-            config.show_applied_boundary ? 1 : 0,
-            config.show_applied_slope ? 1 : 0,
-            config.world_physics_enable ? 1 : 0,
-            config.near_enable ? 1 : 0,
-            config.collider_enable ? 1 : 0,
-            config.capture_enable ? 1 : 0,
-            config.layer_enable ? 1 : 0,
-            config.surface_follow_enable ? 1 : 0,
-            config.applied_enable ? 1 : 0,
-            config.consumer_mode ?? "none",
             config.focus_enable ? 1 : 0,
             config.focus_vectors ? 1 : 0,
-            config.focus_hero_vectors ? 1 : 0,
             config.focus_sector_box ? 1 : 0,
+            config.focus_position_local ? 1 : 0,
             config.focus_dim.toFixed(6),
             config.focus_vector_radius,
-            config.focus_vector_thickness.toFixed(6),
-            config.focus_position_local?.x?.toFixed(6) ?? "none",
-            config.focus_position_local?.y?.toFixed(6) ?? "none",
-            config.focus_position_local?.z?.toFixed(6) ?? "none",
             config.focus_sector_size.toFixed(6),
             config.focus_sector_x,
             config.focus_sector_y,
             config.focus_sector_z,
-            (config.focus_sector_history ?? []).map((entry) => `${entry.sector_x}:${entry.sector_y}:${entry.sector_z}:${entry.strength.toFixed(3)}:${entry.hero_vectors.map((it) => this._getVectorStateKey(it)).join(",")}`).join("|"),
-            config.hero_vectors.map((it) => this._getVectorStateKey(it)).join("|"),
+            config.consumer_mode ?? "none",
         ].join("|");
 
-        if (nextKey === this._stateKey) return false;
-
-        this._stateKey = nextKey;
-        this._bounds.visible = config.show_chunk_bounds || config.show_sub_chunks;
+        const staticStateChanged = nextStaticKey !== this._staticStateKey;
+        this._bounds.visible = config.show_chunk_bounds;
         this._focusBounds.visible = config.focus_enable && config.focus_sector_box && config.focus_position_local != null;
         this._axes.visible = config.show_axes;
         this._vectors.visible = config.show_gravity || config.show_flow || config.show_hold || config.show_drag || config.show_boundary || config.show_slope || config.show_total;
@@ -276,61 +333,34 @@ export class FieldVectorBufferRenderer extends Group {
         this._heroVectors.visible = config.applied_enable && config.focus_position_local != null;
         this._points.visible = config.show_nodes;
 
-        if (this._bounds.visible) {
-            this._updateBounds(layout, config.show_chunk_bounds, config.show_sub_chunks);
-        } else {
-            this._boundsGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
+        if (staticStateChanged) {
+            this._staticStateKey = nextStaticKey;
+            this._diagnostics.topology_updates++;
+            if (this._bounds.visible) this._updateBounds(layout);
+            if (this._focusBounds.visible) this._updateFocusBounds(layout, config);
+            if (this._axes.visible) this._updateAxes(layout);
+            if (this._vectors.visible) this._updateVectors(layout, volume.getNodes(), config);
+            if (this._points.visible) this._updatePoints(volume.getNodes(), config.point_size);
         }
 
-        if (this._focusBounds.visible) {
-            this._updateFocusBounds(layout, config);
-        } else {
-            this._focusGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-        }
-
-        if (this._axes.visible) {
-            this._updateAxes(layout);
-        } else {
-            this._axesGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._axesGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
-        }
-
-        if (this._vectors.visible) {
-            this._updateVectors(layout, volume.getNodes(), config);
-        } else {
-            this._vectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._vectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
-        }
-
+        // Focus fade и applied vectors являются динамическим content. Они меняют
+        // существующие typed buffers/drawRange, но не topology и не attributes.
+        let dynamicStateUpdated = false;
         if (this._focusVectors.visible) {
             this._updateFocusVectors(layout, volume.getNodes(), config);
-        } else {
-            this._focusVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._focusVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+            dynamicStateUpdated = true;
         }
-
         if (this._sectorResultVectors.visible) {
             this._updateSectorResultVectors(layout, config);
-        } else {
-            this._sectorResultVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._sectorResultVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+            dynamicStateUpdated = true;
         }
-
         if (this._heroVectors.visible) {
             this._updateHeroVectors(config);
-        } else {
-            this._heroVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._heroVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+            dynamicStateUpdated = true;
         }
+        if (dynamicStateUpdated) this._diagnostics.dynamic_updates++;
 
-        if (this._points.visible) {
-            this._updatePoints(volume.getNodes(), config.point_size);
-        } else {
-            this._pointGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
-            this._pointGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
-        }
-
-        return true;
+        return staticStateChanged || dynamicStateUpdated;
     }
 
     dispose() {
@@ -353,8 +383,9 @@ export class FieldVectorBufferRenderer extends Group {
         this.removeFromParent();
     }
 
-    private _updateBounds(layout: FieldDebugLayoutState, showOuter: boolean, showSubChunks: boolean) {
-        const positions: number[] = [];
+    private _updateBounds(layout: FieldDebugLayoutState) {
+        const positions = this._boundsScratch.positions;
+        positions.length = 0;
         const halfX = layout.vector_size_x * 0.5;
         const halfY = layout.vector_size_y * 0.5;
         const halfZ = layout.vector_size_z * 0.5;
@@ -365,54 +396,29 @@ export class FieldVectorBufferRenderer extends Group {
         const minZ = layout.center_field_z - halfZ;
         const maxZ = layout.center_field_z + halfZ;
 
-        if (showOuter) {
-            this._pushBoxEdges(positions, minX, minY, minZ, maxX, maxY, maxZ);
-        }
-
-        if (showSubChunks) {
-            const stepX = layout.vector_chunk_size;
-            const stepY = layout.vector_chunk_size;
-            const stepZ = layout.vector_chunk_size;
-            for (let x = minX + stepX; x < maxX - 0.000001; x += stepX) {
-                this._pushLine(positions, x, minY, minZ, x, maxY, minZ);
-                this._pushLine(positions, x, minY, maxZ, x, maxY, maxZ);
-                this._pushLine(positions, x, minY, minZ, x, minY, maxZ);
-                this._pushLine(positions, x, maxY, minZ, x, maxY, maxZ);
-            }
-            for (let y = minY + stepY; y < maxY - 0.000001; y += stepY) {
-                this._pushLine(positions, minX, y, minZ, maxX, y, minZ);
-                this._pushLine(positions, minX, y, maxZ, maxX, y, maxZ);
-                this._pushLine(positions, minX, y, minZ, minX, y, maxZ);
-                this._pushLine(positions, maxX, y, minZ, maxX, y, maxZ);
-            }
-            for (let z = minZ + stepZ; z < maxZ - 0.000001; z += stepZ) {
-                this._pushLine(positions, minX, minY, z, maxX, minY, z);
-                this._pushLine(positions, minX, maxY, z, maxX, maxY, z);
-                this._pushLine(positions, minX, minY, z, minX, maxY, z);
-                this._pushLine(positions, maxX, minY, z, maxX, maxY, z);
-            }
-        }
-
-        this._boundsGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._boundsGeometry.computeBoundingSphere();
+        // В объёме допустимы только внешние рёбра без внутренней решётки.
+        this._pushBoxEdges(positions, minX, minY, minZ, maxX, maxY, maxZ);
+        this._commitGeometry(this._boundsGeometry, this._boundsScratch, false);
     }
 
     private _updateFocusBounds(layout: FieldDebugLayoutState, config: FieldVectorBufferConfig) {
         if (!config.focus_position_local) return;
-        const positions: number[] = [];
+        const positions = this._focusScratch.positions;
+        positions.length = 0;
         const step = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
 
         const chunkMinX = config.focus_sector_x * step;
         const chunkMinY = config.focus_sector_y * step;
         const chunkMinZ = config.focus_sector_z * step;
         this._pushBoxEdges(positions, chunkMinX, chunkMinY, chunkMinZ, chunkMinX + step, chunkMinY + step, chunkMinZ + step);
-        this._focusGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._focusGeometry.computeBoundingSphere();
+        this._commitGeometry(this._focusGeometry, this._focusScratch, false);
     }
 
     private _updateAxes(layout: FieldDebugLayoutState) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._axesScratch.positions;
+        const colors = this._axesScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
         const axisLen = Math.max(layout.vector_size_x, layout.vector_size_y, layout.vector_size_z) * 0.35;
         const x = layout.center_field_x;
         const y = layout.center_local_y;
@@ -422,14 +428,14 @@ export class FieldVectorBufferRenderer extends Group {
         this._pushColoredLine(positions, colors, x, y - axisLen, z, x, y + axisLen, z, _colorAxisY);
         this._pushColoredLine(positions, colors, x, y, z - axisLen, x, y, z + axisLen, _colorAxisZ);
 
-        this._axesGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._axesGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._axesGeometry.computeBoundingSphere();
+        this._commitGeometry(this._axesGeometry, this._axesScratch, true);
     }
 
     private _updateVectors(layout: FieldDebugLayoutState, nodes: FieldNodeSample[], config: FieldVectorBufferConfig) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._vectorScratch.positions;
+        const colors = this._vectorScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
         const vectorBand = Math.max(0, Number(config.vector_band) || 0);
         const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
         const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
@@ -473,18 +479,18 @@ export class FieldVectorBufferRenderer extends Group {
             }
         });
 
-        this._vectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._vectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._vectorGeometry.computeBoundingSphere();
+        this._commitGeometry(this._vectorGeometry, this._vectorScratch, true);
     }
 
     private _updateHeroVectors(config: FieldVectorBufferConfig) {
         if (!config.focus_position_local) return;
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._heroVectorScratch.positions;
+        const colors = this._heroVectorScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
         const heroArrowMaxLength = Math.max(0.08, config.focus_sector_size * 0.28);
         config.hero_vectors.forEach((entry) => {
-            if (!this._shouldRenderHeroVector(entry, config, false)) return;
+            if (!this._shouldRenderHeroVector(entry, config)) return;
             this._pushArrowVector(
                 positions,
                 colors,
@@ -496,14 +502,14 @@ export class FieldVectorBufferRenderer extends Group {
                 heroArrowMaxLength,
             );
         });
-        this._heroVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._heroVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._heroVectorGeometry.computeBoundingSphere();
+        this._commitGeometry(this._heroVectorGeometry, this._heroVectorScratch, true);
     }
 
     private _updateFocusVectors(layout: FieldDebugLayoutState, nodes: FieldNodeSample[], config: FieldVectorBufferConfig) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._focusVectorScratch.positions;
+        const colors = this._focusVectorScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
         const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
         const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
         const summaries = this._collectSectorSummaries(layout, nodes, config);
@@ -543,21 +549,21 @@ export class FieldVectorBufferRenderer extends Group {
             }
         });
 
-        this._focusVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._focusVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._focusVectorGeometry.computeBoundingSphere();
+        this._commitGeometry(this._focusVectorGeometry, this._focusVectorScratch, true);
     }
 
     private _updateSectorResultVectors(layout: FieldDebugLayoutState, config: FieldVectorBufferConfig) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._sectorResultVectorScratch.positions;
+        const colors = this._sectorResultVectorScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
         const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
 
         (config.focus_sector_history ?? []).forEach((entry) => {
             if (entry.hero_vectors.length <= 0) return;
             const origin = this._getSectorMiniMapAnchor(entry.sector_x, entry.sector_y, entry.sector_z, focusSectorSize);
             entry.hero_vectors.forEach((heroVector) => {
-                if (!this._shouldRenderHeroVector(heroVector, config, true)) return;
+                if (!this._shouldRenderHeroVector(heroVector, config)) return;
                 this._pushMiniMapVector(
                     positions,
                     colors,
@@ -571,14 +577,14 @@ export class FieldVectorBufferRenderer extends Group {
             });
         });
 
-        this._sectorResultVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._sectorResultVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._sectorResultVectorGeometry.computeBoundingSphere();
+        this._commitGeometry(this._sectorResultVectorGeometry, this._sectorResultVectorScratch, true);
     }
 
     private _updatePoints(nodes: FieldNodeSample[], pointSize: number) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        const positions = this._pointScratch.positions;
+        const colors = this._pointScratch.colors;
+        positions.length = 0;
+        colors.length = 0;
 
         nodes.forEach((node) => {
             const fieldW = clamp01(node.field_w);
@@ -596,9 +602,7 @@ export class FieldVectorBufferRenderer extends Group {
         const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
         const material = this._points.material as PointsMaterial;
         material.size = Math.max(0.001, pointSize * circleScale * 1.4);
-        this._pointGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._pointGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        this._pointGeometry.computeBoundingSphere();
+        this._commitGeometry(this._pointGeometry, this._pointScratch, true);
     }
 
     private _pushVector(
@@ -688,11 +692,14 @@ export class FieldVectorBufferRenderer extends Group {
         nodes: FieldNodeSample[],
         config: FieldVectorBufferConfig,
     ) {
-        const summaries = new Map<string, SectorFieldSummary>();
+        const summaries = this._sectorSummaries;
+        const allowedSectors = this._allowedSectors;
+        summaries.clear();
+        allowedSectors.clear();
+        let summaryIndex = 0;
         const vectorBand = Math.max(0, Number(config.vector_band) || 0);
         const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
         const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
-        const allowedSectors = new Set<string>();
 
         for (let dz = -focusRadius; dz <= focusRadius; dz++) {
             for (let dy = -focusRadius; dy <= focusRadius; dy++) {
@@ -717,19 +724,35 @@ export class FieldVectorBufferRenderer extends Group {
 
             let summary = summaries.get(key);
             if (!summary) {
-                summary = {
-                    sector_x: sectorX,
-                    sector_y: sectorY,
-                    sector_z: sectorZ,
-                    count: 0,
-                    gravity_v: new Vector3(),
-                    flow_v: new Vector3(),
-                    hold_v: new Vector3(),
-                    drag_v: new Vector3(),
-                    boundary_v: new Vector3(),
-                    slope_v: new Vector3(),
-                    total_v: new Vector3(),
-                };
+                summary = this._sectorSummaryPool[summaryIndex];
+                if (!summary) {
+                    summary = {
+                        sector_x: 0,
+                        sector_y: 0,
+                        sector_z: 0,
+                        count: 0,
+                        gravity_v: new Vector3(),
+                        flow_v: new Vector3(),
+                        hold_v: new Vector3(),
+                        drag_v: new Vector3(),
+                        boundary_v: new Vector3(),
+                        slope_v: new Vector3(),
+                        total_v: new Vector3(),
+                    };
+                    this._sectorSummaryPool.push(summary);
+                }
+                summaryIndex++;
+                summary.sector_x = sectorX;
+                summary.sector_y = sectorY;
+                summary.sector_z = sectorZ;
+                summary.count = 0;
+                summary.gravity_v.set(0, 0, 0);
+                summary.flow_v.set(0, 0, 0);
+                summary.hold_v.set(0, 0, 0);
+                summary.drag_v.set(0, 0, 0);
+                summary.boundary_v.set(0, 0, 0);
+                summary.slope_v.set(0, 0, 0);
+                summary.total_v.set(0, 0, 0);
                 summaries.set(key, summary);
             }
             summary.count += 1;
@@ -859,29 +882,39 @@ export class FieldVectorBufferRenderer extends Group {
     private _shouldRenderHeroVector(
         entry: Pick<SpaceFieldDebugVector, "key" | "owner">,
         config: FieldVectorBufferConfig,
-        focusLayer: boolean,
     ) {
-        if (!focusLayer && !this._isOwnerEnabled(entry.owner, config)) return false;
         if (!this._isOwnerCompatibleWithMode(entry.owner, config.consumer_mode)) return false;
         const key = entry.key;
-        if (key === "gravity") return config.show_applied_gravity;
-        if (key === "flow" || key === "field_flow") return config.show_applied_flow;
-        if (key === "hold" || key === "field_normal") return config.show_applied_hold;
-        if (key === "drag") return config.show_applied_drag;
-        if (key === "slope") return config.show_applied_slope;
-        if (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration") {
-            return config.show_applied_boundary;
+        if (entry.owner === "world_physics") {
+            return config.world_physics_enable
+                && config.world_physics_applied_gravity
+                && key === "gravity";
         }
-        return false;
-    }
-
-    private _isOwnerEnabled(owner: SpaceFieldDebugOwner | undefined, config: FieldVectorBufferConfig) {
-        if (owner === "world_physics") return config.world_physics_enable;
-        if (owner === "near") return config.near_enable;
-        if (owner === "collider") return config.collider_enable;
-        if (owner === "capture") return config.capture_enable;
-        if (owner === "layer") return config.layer_enable;
-        if (owner === "follow") return config.surface_follow_enable;
+        if (entry.owner === "near") {
+            return config.near_enable
+                && config.near_applied_hold
+                && key === "hold";
+        }
+        if (entry.owner === "collider") {
+            return config.collider_enable
+                && config.collider_applied_boundary
+                && (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration");
+        }
+        if (entry.owner === "capture") {
+            return config.capture_enable
+                && config.capture_applied_flow
+                && (key === "flow" || key === "field_flow");
+        }
+        if (entry.owner === "layer") {
+            return config.layer_enable
+                && config.layer_applied_hold
+                && (key === "hold" || key === "field_normal");
+        }
+        if (entry.owner === "follow") {
+            if (!config.surface_follow_enable) return false;
+            if (key === "flow" || key === "field_flow") return config.surface_follow_applied_flow;
+            if (key === "slope") return config.surface_follow_applied_slope;
+        }
         return false;
     }
 
@@ -893,6 +926,57 @@ export class FieldVectorBufferRenderer extends Group {
         return true;
     }
 
+    private _commitGeometry(geometry: BufferGeometry, scratch: GeometryScratch, withColors: boolean) {
+        const floatCount = scratch.positions.length;
+        if (floatCount <= 0) {
+            geometry.setDrawRange(0, 0);
+            return;
+        }
+
+        const position = this._ensureAttributeCapacity(geometry, "position", floatCount);
+        (position.array as Float32Array).set(scratch.positions, 0);
+        this._markAttributeUpdated(position, floatCount);
+
+        if (withColors) {
+            const color = this._ensureAttributeCapacity(geometry, "color", scratch.colors.length);
+            (color.array as Float32Array).set(scratch.colors, 0);
+            this._markAttributeUpdated(color, scratch.colors.length);
+        }
+
+        geometry.setDrawRange(0, Math.floor(floatCount / 3));
+        this._diagnostics.buffer_updates++;
+    }
+
+    private _ensureAttributeCapacity(geometry: BufferGeometry, name: "position" | "color", requiredFloats: number) {
+        const current = geometry.getAttribute(name) as PooledFloat32BufferAttribute | undefined;
+        const currentCapacity = current ? current.array.length : 0;
+        if (current && currentCapacity >= requiredFloats) return current;
+
+        const requiredVertices = Math.max(1, Math.ceil(requiredFloats / 3));
+        let capacityVertices = Math.max(1, Math.floor(currentCapacity / 3));
+        while (capacityVertices < requiredVertices) capacityVertices *= 2;
+
+        const next = new Float32BufferAttribute(
+            new Float32Array(capacityVertices * 3),
+            3,
+        ) as PooledFloat32BufferAttribute;
+        next.setUsage(DynamicDrawUsage);
+        next._fieldDebugUpdateRange = { start: 0, count: 0 };
+        geometry.setAttribute(name, next);
+        this._diagnostics.buffer_rebuilds++;
+        return next;
+    }
+
+    private _markAttributeUpdated(attribute: PooledFloat32BufferAttribute, count: number) {
+        const range = attribute._fieldDebugUpdateRange
+            ?? (attribute._fieldDebugUpdateRange = { start: 0, count: 0 });
+        range.start = 0;
+        range.count = count;
+        attribute.updateRanges.length = 1;
+        attribute.updateRanges[0] = range;
+        attribute.needsUpdate = true;
+    }
+
     private _getColor(value: string) {
         let color = this._colorCache.get(value);
         if (!color) {
@@ -900,16 +984,6 @@ export class FieldVectorBufferRenderer extends Group {
             this._colorCache.set(value, color);
         }
         return color;
-    }
-
-    private _getVectorStateKey(entry: Pick<SpaceFieldDebugVector, "key" | "owner" | "vector">) {
-        return [
-            entry.key,
-            entry.owner ?? "none",
-            entry.vector.x.toFixed(5),
-            entry.vector.y.toFixed(5),
-            entry.vector.z.toFixed(5),
-        ].join(":");
     }
 
     private _disposeMaterial(material: unknown) {

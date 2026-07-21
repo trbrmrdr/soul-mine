@@ -40,7 +40,7 @@ production owner, не создаёт mirror config и не управляет r
 
 ## GUI-проекции
 
-- после полной сборки `Visual World` канонический префикс закрепляется публичным
+- после полной сборки `~ World ~` канонический префикс закрепляется публичным
   rack API в порядке `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`;
 - опции `selected_layer` строятся из `WorldLayerSnapshotRegistry` через
   `WorldMapRuntime.getLayerOwnerOptions()`; ручной whitelist owners в GUI и в

@@ -4,12 +4,12 @@ import {
     ChunkLayerTraceView,
     type ChunkLayerTraceCell,
 } from "../WorldField/ChunkLayerTraceView";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import { MORPH_MESH_TERRAIN_ASSET_ROOT, MORPH_MESH_TERRAIN_THEMES } from "./MorphMeshTerrainCatalog";
-import { MORPH_MESH_SCATTER_COLORS } from "./MorphMeshGuiMeta";
 import {
     MorphWorldLayerAdapter,
     resolveMorphScatterPresencePhase,
@@ -867,10 +867,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const points: number[] = [];
         const pointColors: number[] = [];
         const bandColor = (band: MorphScatterBand) => band === "near"
-            ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.near)
+            ? new THREE.Color(CHUNK_TIER_COLORS.near)
             : band === "mid"
-                ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.mid)
-                : new THREE.Color(MORPH_MESH_SCATTER_COLORS.preload);
+                ? new THREE.Color(CHUNK_TIER_COLORS.mid)
+                : new THREE.Color(CHUNK_TIER_COLORS.preload);
         this._records.forEach(record => {
             if (!record.retained) return;
             const color = bandColor(record.band);
@@ -901,9 +901,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             const y = worldField.sampleHeightField(chunk.centerX, chunk.centerZ)
                 + 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
                 + environment.scatter.debug_height_offset;
-            const color = chunk.band === "near" ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.near)
-                : chunk.band === "mid" ? new THREE.Color(MORPH_MESH_SCATTER_COLORS.mid)
-                    : new THREE.Color(MORPH_MESH_SCATTER_COLORS.preload);
+            const color = chunk.band === "near" ? new THREE.Color(CHUNK_TIER_COLORS.near)
+                : chunk.band === "mid" ? new THREE.Color(CHUNK_TIER_COLORS.mid)
+                    : new THREE.Color(CHUNK_TIER_COLORS.preload);
             points.push(chunk.centerX, y + 0.02, chunk.centerZ);
             pointColors.push(color.r, color.g, color.b);
         });
@@ -920,9 +920,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             centerX: chunk.centerX,
             centerZ: chunk.centerZ,
             size: chunk.size,
-            color: chunk.band === "near" ? MORPH_MESH_SCATTER_COLORS.near
-                : chunk.band === "mid" ? MORPH_MESH_SCATTER_COLORS.mid
-                    : MORPH_MESH_SCATTER_COLORS.preload,
+            color: chunk.band === "near" ? CHUNK_TIER_COLORS.near
+                : chunk.band === "mid" ? CHUNK_TIER_COLORS.mid
+                    : CHUNK_TIER_COLORS.preload,
         }));
         const stateKey = this._traceChunks
             .map((chunk) => `${chunk.key}:${chunk.band}`)

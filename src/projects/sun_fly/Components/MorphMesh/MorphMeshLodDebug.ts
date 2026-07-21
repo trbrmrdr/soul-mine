@@ -1,7 +1,7 @@
 import { Group } from "three";
 
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
-import { MORPH_MESH_LOD_COLORS } from "./MorphMeshGuiMeta";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 export type MorphMeshLodDebugInput = {
     chunkSize: number;
@@ -28,9 +28,9 @@ export class MorphMeshLodDebug extends Group {
             true,
             input.chunkSize,
             [
-                { id: "near", outerWindow: input.nearWindow, color: MORPH_MESH_LOD_COLORS.near },
-                { id: "mid", outerWindow: input.midWindow, color: MORPH_MESH_LOD_COLORS.mid },
-                { id: "far", outerWindow: input.farWindow, color: MORPH_MESH_LOD_COLORS.far },
+                { id: "near", outerWindow: input.nearWindow, color: CHUNK_TIER_COLORS.near },
+                { id: "mid", outerWindow: input.midWindow, color: CHUNK_TIER_COLORS.mid },
+                { id: "far", outerWindow: input.farWindow, color: CHUNK_TIER_COLORS.far },
             ],
             Math.abs(Number(input.amplitude) || 0) + 0.12 + input.heightOffset,
         );

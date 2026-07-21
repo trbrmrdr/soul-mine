@@ -720,7 +720,7 @@ export class DebugMapDock {
         DEBUG_MAP_DEFINITIONS.forEach((definition) => {
             addTweakpaneCompactNavigationButton({
                 folder: ownerLinksFolder,
-                title: `↗ ${DEBUG_MAP_OWNER_TITLES[definition.owner]} / ${definition.shortTitle}`,
+                title: `↗ ${DEBUG_MAP_OWNER_TITLES[definition.owner]} · ${definition.shortTitle}`,
                 onActivate: () => revealSunFlyQuickControlTarget(definition.settingsTarget, "focus"),
             });
         });

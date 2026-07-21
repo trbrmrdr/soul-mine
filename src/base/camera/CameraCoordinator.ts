@@ -285,6 +285,20 @@ export class CameraCoordinator {
         this._host.persistDevelopmentConfig();
     }
 
+    /**
+     * Горячее переключение владельца ввода в developer-view (hotkey `~`):
+     * inspect ⇄ hero (Observe & Play). Камера остаётся development-view;
+     * в режиме hero-view ввод и так у актора — переключать нечего.
+     */
+    toggleActorInput({ persist = false }: { persist?: boolean } = {}) {
+        if (this.state.viewCamera === "hero" || this._capability === null) {
+            return this.state.inputOwner;
+        }
+        const next: CameraOwnershipInput = this.state.requestedInputOwner === "hero" ? "inspect" : "hero";
+        this.requestOwnership("development", next, { persist });
+        return next;
+    }
+
     /** Handoff scene-camera актору при отключении Development Camera. */
     handoffToActor(camera: Camera, orbitTarget: Vector3 | null) {
         if (this.state.viewCamera !== "hero") return false;

@@ -2257,7 +2257,12 @@ export class BaseApp {
             this.keyboard.controls?.target ?? null,
         );
         if (config.enabled) {
-            this.keyboard.controlEnabled = config.captureInput && !this.suppressDevelopmentCameraInput();
+            const suppressed = this.suppressDevelopmentCameraInput();
+            // Пока dev-камера владеет view, орбита и пан активны всегда
+            // (Observe: мышь вращает вокруг актора); WASD-перемещение камеры —
+            // только когда input у камеры (captureInput).
+            this.keyboard.controlEnabled = !suppressed;
+            this.keyboard.movementEnabled = config.captureInput && !suppressed;
             if (config.captureInput && !this.keyboard.controls) {
                 this._developmentCameraInitialPosition.copy(this.camera.position);
                 if (!this.getDevelopmentCameraAnchor(this._developmentCameraInitialTarget)) {
@@ -2295,7 +2300,7 @@ export class BaseApp {
         );
     }
 
-    private focusDevelopmentCameraActor() {
+    protected focusDevelopmentCameraActor() {
         this.keyboard.setCamera(this.camera);
         const focused = this._developmentCamera.focusActor(
             this.keyboard.controls?.target ?? null,

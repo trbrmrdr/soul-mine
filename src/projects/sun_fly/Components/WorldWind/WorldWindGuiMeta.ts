@@ -4,6 +4,7 @@ import type {
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import type { WorldWindConfig, WorldWindConsumerId } from "./WorldWindConfig";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 const group = (
     name: string,
@@ -225,10 +226,10 @@ export const WORLD_WIND_REGION_COLORS = {
     ground: "#ff5c7a",
     mid: "#4f6fff",
     sky: "#ff6fd8",
-    near: "#70e39a",
-    midResidency: "#ffd166",
-    far: "#ff9b73",
-    preload: "#9aa7b8",
+    near: CHUNK_TIER_COLORS.near,
+    midResidency: CHUNK_TIER_COLORS.mid,
+    far: CHUNK_TIER_COLORS.far,
+    preload: CHUNK_TIER_COLORS.preload,
     planned: "#5f6b7a",
     focus: "#ffffff",
     origin: "#ffffff",
@@ -1130,7 +1131,7 @@ export const WORLD_WIND_REGION_RUNTIME_MONITORS: readonly MonitorListItem[] = [
     { key: "outgoing_region_cells", label: "outgoing cells" },
     { key: "plane_delta_stable", label: "plane delta stable", format: (value: any) => value ? "yes" : "no" },
     { key: "swept_preload", label: "swept preload", format: (value: any) => value ? "yes" : "no" },
-    { key: "hysteresis_cells", label: "hysteresis cells", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "hysteresis_cells", label: "hysteresis, cells", format: (value: number) => Number(value || 0).toFixed(2) },
     { key: "teleport_reset", label: "teleport reset", format: (value: any) => value ? "yes" : "no" },
     { key: "frustum_culled_cells", label: "frustum culled" },
     { key: "altitude_policy_culled_cells", label: "altitude-policy culled" },
@@ -1208,7 +1209,7 @@ export const WORLD_WIND_CONTROL_LIMITS = {
     visualization: {
         count: { min: 16, max: 16384, step: 1 },
         particles_per_chunk: { min: 1, max: 512, step: 1 },
-        vertical_cells: { min: 1, max: 15, step: 2 },
+        vertical_cells: { min: 1, max: 15, step: 1 },
         size: { min: 0.05, max: 20, step: 0.01 },
         world_size: { min: 0.001, max: 5, step: 0.001 },
         size_variation: { min: 0, max: 1, step: 0.01 },

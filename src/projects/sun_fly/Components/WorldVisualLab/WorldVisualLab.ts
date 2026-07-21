@@ -176,7 +176,7 @@ export type WorldVisualLabTreeGuiTargets = Readonly<{
     count: WorldVisualLabTreeGuiTarget;
     scale: WorldVisualLabTreeGuiTarget;
     density: WorldVisualLabTreeGuiTarget;
-    lod: WorldVisualLabTreeGuiTarget;
+    lod: WorldVisualLabTreeGuiTarget | null;
     groundMask: WorldVisualLabTreeGuiTarget;
     islandSurface: WorldVisualLabTreeFolderGuiTarget;
 }>;
@@ -606,7 +606,25 @@ export class WorldVisualLab extends Group {
             ],
             sections: [
                 {
-                    id: "population", title: "Population (Количество)",
+                    id: "vertical_lod",
+                    title: "Vertical LOD (Вертикаль)",
+                    info: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO,
+                    reset: {
+                        target: trees.vertical_lod as unknown as Record<string, any>,
+                        getDefaults: () => ({ ...createWorldVisualLabConfig().trees.vertical_lod }),
+                        onReset: apply,
+                        tooltip: "Reset Tree vertical LOD",
+                    },
+                    fields: [
+                        { id: "vertical_enabled", label: "Enabled", model: trees.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply, quick: true },
+                        { id: "vertical_near_end", label: "near end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: apply },
+                        { id: "vertical_fit_end", label: "fit end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 64, step: 1, onChange: apply },
+                        { id: "vertical_far_end", label: "far end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 64, step: 1, onChange: apply },
+                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 8, step: 0.05, onChange: apply },
+                    ],
+                },
+                {
+                    id: "population", title: "Quality (Качество)",
                     info: WORLD_VISUAL_LAB_TREE_POPULATION_INFO,
                     reset: {
                         target: trees as unknown as Record<string, any>,
@@ -644,7 +662,7 @@ export class WorldVisualLab extends Group {
                 },
                 {
                     id: "representation",
-                    title: "Representation (Представления)",
+                    title: "Representation (Представление)",
                     foldable: true,
                     info: WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
                     fields: [
@@ -695,7 +713,7 @@ export class WorldVisualLab extends Group {
         ancestors: FolderApi[] = [],
         treeParentFolder: FolderApi | null = null,
         treeAncestors: FolderApi[] = [],
-        layout: { treeTitle?: string } = {},
+        layout: { treeTitle?: string; lodRecordsMapConnected?: boolean } = {},
     ) {
         if (WorldVisualLab.guiFolder) return WorldVisualLab.guiFolder;
 
@@ -722,7 +740,7 @@ export class WorldVisualLab extends Group {
             model: this.config as unknown as Record<string, any>,
             key: "debug",
             title: "D",
-            tooltip: "World Visual Lab debug helpers",
+            tooltip: "Показать общую world-space границу активных experimental layers",
             legend: WORLD_VISUAL_LAB_DEBUG_LEGEND,
             onChange: () => onChange(),
         });
@@ -730,7 +748,7 @@ export class WorldVisualLab extends Group {
             folder,
             target: this.config as unknown as Record<string, any>,
             getDefaults: () => createWorldVisualLabConfig() as unknown as Record<string, any>,
-            tooltip: "Reset World Visual Lab",
+            tooltip: "Сбросить все настройки Experimental Layers",
             onReset: () => onChange(true),
         });
 
@@ -741,7 +759,7 @@ export class WorldVisualLab extends Group {
             folder: spaceFolder,
             target: this.config.space as unknown as Record<string, any>,
             getDefaults: () => createWorldVisualLabConfig().space as unknown as Record<string, any>,
-            tooltip: "Reset World Visual Flow",
+            tooltip: "Сбросить связь experimental layers с World Flow",
             onReset: () => onChange(),
         });
 
@@ -782,7 +800,7 @@ export class WorldVisualLab extends Group {
             folder: cloudFolder,
             target: this.config.clouds as unknown as Record<string, any>,
             getDefaults: () => createWorldVisualLabConfig().clouds as unknown as Record<string, any>,
-            tooltip: "Reset Cloud anchors legacy",
+            tooltip: "Сбросить настройки legacy Cloud Anchors",
             onReset: () => onChange(true),
         });
 
@@ -818,7 +836,7 @@ export class WorldVisualLab extends Group {
             folder: dustFolder,
             target: this.config.dust as unknown as Record<string, any>,
             getDefaults: () => createWorldVisualLabConfig().dust as unknown as Record<string, any>,
-            tooltip: "Reset Float dust",
+            tooltip: "Сбросить настройки Floating Dust",
             onReset: () => onChange(true),
         });
 
@@ -854,7 +872,7 @@ export class WorldVisualLab extends Group {
             folder: jellyfishFolder,
             target: this.config.jellyfish as unknown as Record<string, any>,
             getDefaults: () => createWorldVisualLabConfig().jellyfish as unknown as Record<string, any>,
-            tooltip: "Reset Jellyfish",
+            tooltip: "Сбросить настройки Jellyfish",
             onReset: () => onChange(true),
         });
 
@@ -946,25 +964,28 @@ export class WorldVisualLab extends Group {
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
 
-        const treeLodMapFolder = treeFolder.addFolder({
-            title: "LOD Records Map (Карта records)",
-            expanded: false,
-        });
-        addConfigDebugToggle({
-            folder: treeLodMapFolder,
-            model: this.config.trees as unknown as Record<string, any>,
-            key: "lod_map_debug",
-            title: "D",
-            tooltip: "Tree retained records: Debug Maps",
-            legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
-            propagateToAncestors: false,
-            onChange: () => onChange(),
-        });
-        addConfigDescriptionList({
-            folder: treeLodMapFolder,
-            expanded: false,
-            items: WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO,
-        });
+        let treeLodMapFolder: FolderApi | null = null;
+        if (layout.lodRecordsMapConnected === true) {
+            treeLodMapFolder = treeFolder.addFolder({
+                title: "LOD Records Map (Карта records)",
+                expanded: false,
+            });
+            addConfigDebugToggle({
+                folder: treeLodMapFolder,
+                model: this.config.trees as unknown as Record<string, any>,
+                key: "lod_map_debug",
+                title: "D",
+                tooltip: "Tree retained records: Debug Maps",
+                legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
+                propagateToAncestors: false,
+                onChange: () => onChange(),
+            });
+            addConfigDescriptionList({
+                folder: treeLodMapFolder,
+                expanded: false,
+                items: WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO,
+            });
+        }
 
         const treeSourcesFolder = treeFolder.addFolder({ title: "Tree Sources & Biome", expanded: true });
         const sourceChanged = () => {
@@ -1058,34 +1079,6 @@ export class WorldVisualLab extends Group {
             onReset: islandTreeChanged,
         });
 
-        const verticalLodFolder = treeFolder.addFolder({ title: "Vertical LOD (3D Flight)", expanded: false });
-        const verticalLodEnabledBinding = verticalLodFolder.addInput(this.config.trees.vertical_lod, "enabled", { label: "enable" }).on("change", () => onChange());
-        addConfigEnableBinding({
-            folder: verticalLodFolder,
-            model: this.config.trees.vertical_lod as unknown as Record<string, any>,
-            key: "enabled",
-            onChange: () => onChange(),
-            tooltip: "Включает переключение детализации деревьев по высоте полёта",
-            sourceBinding: verticalLodEnabledBinding,
-        });
-        verticalLodFolder.addInput(this.config.trees.vertical_lod, "near_end_cells", { label: "Near end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
-        verticalLodFolder.addInput(this.config.trees.vertical_lod, "fit_end_cells", { label: "Mid end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
-        verticalLodFolder.addInput(this.config.trees.vertical_lod, "far_end_cells", { label: "Far end, cells", min: 0, max: 64, step: 0.1 }).on("change", () => onChange());
-        verticalLodFolder.addInput(this.config.trees.vertical_lod, "hysteresis_cells", { label: "hysteresis, cells", min: 0, max: 8, step: 0.05 }).on("change", () => onChange());
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "vertical_lod", { label: "effective tier", interval: 100 });
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "altitude_world", { label: "altitude world", interval: 100 });
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "altitude_cells", { label: "altitude cells", interval: 100 });
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "vertical_detail", { label: "detail weight", interval: 100 });
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "animated_models", { label: "animated", interval: 100 });
-        verticalLodFolder.addMonitor(this._treeChunkLod.runtime, "shadow_casters", { label: "shadow casters", interval: 100 });
-        addConfigDescriptionList({ folder: verticalLodFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO });
-        addConfigResetButton({
-            folder: verticalLodFolder,
-            target: this.config.trees.vertical_lod as unknown as Record<string, any>,
-            getDefaults: () => createWorldVisualLabConfig().trees.vertical_lod as unknown as Record<string, any>,
-            tooltip: "Reset tree vertical LOD",
-            onReset: () => onChange(),
-        });
         const treeDensityFolder = treeFolder.addFolder({ title: "Density Map", expanded: false });
         const treeDensityEnabledBinding = treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
         addConfigEnableBinding({
@@ -1238,7 +1231,9 @@ export class WorldVisualLab extends Group {
             count: { ancestors: treeNavigationAncestors, target: treeCountBinding },
             scale: { ancestors: treeNavigationAncestors, target: treeScaleBinding },
             density: { ancestors: [...treeNavigationAncestors, treeDensityFolder], target: treeDensityFolder },
-            lod: { ancestors: [...treeNavigationAncestors, treeLodMapFolder], target: treeLodMapFolder },
+            lod: treeLodMapFolder
+                ? { ancestors: [...treeNavigationAncestors, treeLodMapFolder], target: treeLodMapFolder }
+                : null,
             groundMask: { ancestors: [...treeNavigationAncestors, treeGroundMaskFolder], target: treeGroundMaskBinding },
             islandSurface: { ancestors: [...treeNavigationAncestors, islandTreeFolder], target: islandTreeFolder },
         };
@@ -2564,7 +2559,8 @@ export class WorldVisualLab extends Group {
     }
 
     private _isJellyfishRuntimeEnabled() {
-        return this.config.jellyfish.enabled
+        return this.config.enabled
+            && this.config.jellyfish.enabled
             && this.config.jellyfish.count > 0
             && (this.config.jellyfish.purple || this.config.jellyfish.moon);
     }

@@ -47,11 +47,11 @@ export const WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_LEGEND: DebugLegendItem[] = [
 
 export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
     groupInfo(
-        "Назначение",
+        "Purpose",
         "Экспериментальные visual-only слои мира. Каждый дочерний слой включается отдельно и не меняет физику героя.",
         [
             "Cloud anchors — legacy-сравнение с активным CloudField.",
-            "Dust, Jellyfish и Trees — независимые визуальные слои.",
+            "Floating Dust и Jellyfish — независимые дочерние слои общего master Enable.",
             "D показывает общую world-space границу активных слоёв.",
         ],
     ),
@@ -60,7 +60,7 @@ export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
 
 export const WORLD_VISUAL_LAB_LEGACY_EFFECTS_INFO: ConfigDescriptionItem[] = [
     groupInfo(
-        "Назначение",
+        "Purpose",
         "Старые визуальные эффекты частиц. Они сохранены для сравнения, но не являются частью новой системы World Visual Lab.",
         [
             "Частицы — исходный слой над поверхностью.",
@@ -71,13 +71,13 @@ export const WORLD_VISUAL_LAB_LEGACY_EFFECTS_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_VISUAL_LAB_SPACE_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Назначение", "Общая связь visual layers с движением WorldField."),
+    groupInfo("Purpose", "Общая связь visual layers с движением WorldField."),
     fieldInfo("follow_flow", "Следовать потоку", "Передаёт смещение WorldField всем поддерживающим его visual layers."),
 ];
 
 export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
     groupInfo(
-        "Назначение",
+        "Purpose",
         "Legacy-слой облачных anchors для сравнения и отладки. Активное игровое небо рисует CloudField Screen pass.",
     ),
     fieldInfo("surface", "Облачная поверхность", "Включает плоскую shader-подложку с FBM-формой облака."),
@@ -100,7 +100,7 @@ export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_VISUAL_LAB_DUST_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Назначение", "Лёгкие объёмные частицы, которые следуют полю и отдельно реагируют на быстрое движение героя."),
+    groupInfo("Purpose", "Лёгкие объёмные частицы, которые следуют полю и отдельно реагируют на быстрое движение героя."),
     fieldInfo("inner_ch", "Внутреннее окно", "Chunk-окно полного размера dust volume."),
     fieldInfo("fade_ch", "Граница затухания", "Внешняя chunk-граница плавного alpha/size перехода."),
     fieldInfo("min_h", "Минимальная высота", "Нижняя граница dust volume над sampled surface."),
@@ -118,7 +118,7 @@ export const WORLD_VISUAL_LAB_DUST_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_VISUAL_LAB_JELLYFISH_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Назначение", "Независимый visual-only слой GLTF-медуз с chunk-раскладкой и собственной анимацией."),
+    groupInfo("Purpose", "Visual-only слой GLTF-медуз с legacy window-раскладкой и собственной анимацией; общий master Enable принадлежит Experimental Layers."),
     fieldInfo("purple", "Purple Jellyfish", "Добавляет модель Purple Striped Jellyfish в генератор."),
     fieldInfo("moon", "Moon Jellyfish", "Добавляет модель Moon Jellyfish в генератор."),
     fieldInfo("inner_ch", "Внутреннее окно", "Chunk-окно полного размера и видимости медуз."),

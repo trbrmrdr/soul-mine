@@ -16,6 +16,10 @@ export const WORLD_MAP_COLORS = {
     hero: "#58d9ff",
     velocity: "#ff7bd5",
     heading: "#fff27a",
+    origin: "#d7e4ef",
+    surface: "#7fc9a2",
+    zones: "#9fb7c9",
+    records: "#c8d8e8",
 } as const;
 
 export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
@@ -88,7 +92,7 @@ export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
         fieldHelp: false,
     },
     { name: "selected_layer", label: "Owner", desc: "Фильтрует record proxy и выбирает owner live-зон.", showInInfo: false },
-    { name: "page_ring_enabled", label: "Кольцо страниц", desc: "Внутри документа полные record-прокси рисуются только в выбранной странице и кольце соседей; дальние страницы остаются рамками. Записи ВНЕ документа кольцо не трогает — runtime-overlay вокруг камеры виден всегда. По умолчанию выключено; отсечённое считает монитор ring culled.", showInInfo: false },
+    { name: "page_ring_enabled", label: "Кольцо страниц", desc: "Внутри документа записи выбранной страницы и кольца соседей рисуются в полную яркость, дальние страницы ПРИГЛУШАЮТСЯ (но не прячутся — карта всегда показывает все слои). Поверхностные слои (трава, деревья) кольцо режет только по XZ. Записи ВНЕ документа кольцо не трогает. Приглушённое считает монитор ring dimmed.", showInInfo: false },
     { name: "page_ring", label: "Радиус кольца", desc: "Сколько страниц-соседей вокруг выбранной входят в полную детализацию; 0 — только выбранная страница.", showInInfo: false },
     { name: "record_limit", label: "Proxy limit", desc: "Общий предел pooled box-proxy; production records не меняются.", showInInfo: false },
 ];
@@ -108,13 +112,41 @@ export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     { id: "map-far", label: "Far", description: "Дальняя production-зона.", color: WORLD_MAP_COLORS.far, shape: "volume" },
     { id: "map-preload", label: "Preload", description: "Подготовленная невидимая production-зона.", color: WORLD_MAP_COLORS.preload, shape: "volume" },
     { id: "map-hero", label: "Hero", description: "Actor bounds и направления.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
+    { id: "map-grid", label: "Grid", description: "Сетка cells, рамки страниц и кольцо полной детализации.", color: WORLD_MAP_COLORS.pages, shape: "line" },
+    { id: "map-origin", label: "Origin", description: "Оси canonical World origin.", color: WORLD_MAP_COLORS.origin, shape: "line" },
+    { id: "map-surface", label: "Surface", description: "Morph height-проекция выбранной страницы.", color: WORLD_MAP_COLORS.surface, shape: "area" },
+    { id: "map-zones", label: "Zones", description: "Контуры live-зон выбранного owner (красятся тирами).", color: WORLD_MAP_COLORS.zones, shape: "line" },
+    { id: "map-records", label: "Records", description: "Box/schematic-прокси retained records (красятся тирами).", color: WORLD_MAP_COLORS.records, shape: "volume" },
 ];
+
+/** Каналы отображения карты: id легенды → boolean-флаг WorldMapConfig. */
+const WORLD_MAP_DISPLAY_CHANNELS = {
+    "map-hero": "show_hero",
+    "map-grid": "show_grid",
+    "map-origin": "show_origin",
+    "map-surface": "show_surface",
+    "map-zones": "show_zones",
+    "map-records": "show_records",
+} as const;
 
 export function createWorldMapRuntimeLegend(
     config: WorldMapConfig,
     onChange?: () => void,
 ): DebugLegendItem[] {
-    return WORLD_MAP_LEGEND.filter(item => item.id !== "map-hero").map(item => {
+    return WORLD_MAP_LEGEND.map(item => {
+        const displayKey = WORLD_MAP_DISPLAY_CHANNELS[item.id as keyof typeof WORLD_MAP_DISPLAY_CHANNELS];
+        if (displayKey) {
+            return {
+                ...item,
+                channel: {
+                    isEnabled: () => config[displayKey] === true,
+                    setEnabled: (enabled: boolean) => {
+                        config[displayKey] = enabled;
+                        onChange?.();
+                    },
+                },
+            };
+        }
         const tier = item.id.slice("map-".length) as keyof WorldMapConfig["runtime_overlay"];
         return {
             ...item,
@@ -153,7 +185,7 @@ export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "available_layers", label: "available layers" },
     { key: "retained_records", label: "retained records" },
     { key: "shown_records", label: "shown proxies" },
-    { key: "ring_culled", label: "ring culled" },
+    { key: "ring_culled", label: "ring dimmed" },
     { key: "surface_samples", label: "surface samples" },
     { key: "base_cell_size", label: "base cell", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "document_pages", label: "document pages" },

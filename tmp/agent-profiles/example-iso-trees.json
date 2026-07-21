@@ -1,0 +1,21 @@
+{
+  "description": "Изоляция деревьев: minimal + включённый слой Trees (WorldVisualLab). Morph-поверхность оставлена — деревья строятся на её контексте.",
+  "storage": {
+    "gras_config": { "tree": { "enabled": false } },
+    "world_visual_lab_config": { "trees": { "enabled": true } },
+    "cloud_field_config_v2": { "enabled": false, "screen_enabled": false },
+    "sky_box_config": { "sky": { "enabled": false } },
+    "world_wind_config_v1": { "enabled": false, "visualization": { "enabled": false } },
+    "hero_spirit_config_v5": { "enabled": false },
+    "island_field_config_v1": { "enabled": false },
+    "post_effects_config": {
+      "bloom": { "enabled": false },
+      "pencil": { "enabled": false },
+      "aqua": { "enabled": false },
+      "streak": { "enabled": false },
+      "recolor": { "enabled": false },
+      "glitch": { "enabled": false }
+    },
+    "debug_map_dock_config_v1": { "enabled": false }
+  }
+}

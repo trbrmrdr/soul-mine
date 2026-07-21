@@ -5,6 +5,47 @@ export const SKY_BOX_GUI = {
     accent: "#6ee7ff",
 } as const;
 
+export const SKY_BOX_ROOT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "SkyBox",
+        desc: "Глобальный non-chunk владелец фона и звёзд: render-path выбирается здесь, а локальные режимы не создают residency windows или второй streaming lifecycle.",
+        bullets: [
+            "Original сохраняет прежний procedural streak renderer.",
+            "Star Field использует один стабильный instanced volume; Star Morph меняет форму и траекторию тех же звёзд.",
+            "Выключение скрывает SkyBox и останавливает его визуальные обновления, но оставляет настройки доступными для редактирования.",
+        ],
+        fieldHelp: false,
+    },
+];
+
+export const SKY_BOX_ORIGINAL_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Original",
+        desc: "Legacy render-path SkyBox со своей формой, движением и реакцией на Hero; его параметры не изменяют Star Field.",
+        fieldHelp: false,
+    },
+];
+
+export const SKY_BOX_STAR_FIELD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Star Field",
+        desc: "Единый instanced renderer стабильных звёзд для режимов Star volume и Star morph; переключение профиля не создаёт второй набор instances.",
+        bullets: [
+            "Изменение seed, count или source перестраивает раскладку; motion, shape и color применяются без второго world lifecycle.",
+            "Info показывает runtime и стоимость лениво, только пока панель сведений открыта.",
+        ],
+        fieldHelp: false,
+    },
+];
+
+export const SKY_BOX_STAR_MORPH_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Star Morph",
+        desc: "Настраивает источник и изгиб шлейфа тех же Star Field instances; это визуальный профиль, а не отдельный слой или LOD.",
+        fieldHelp: false,
+    },
+];
+
 export const SKY_BOX_RUNTIME_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",

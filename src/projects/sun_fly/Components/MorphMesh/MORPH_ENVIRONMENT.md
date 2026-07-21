@@ -1,15 +1,15 @@
 # MorphMesh Environment
 
-`Visual World / Layer / 0.1 MorphMesh / Surface Generation & Materials` — opt-in слой окружения поверх существующего
+`~ World ~ / Layer / 0.1 MorphMesh / Surface Generation & Materials` — opt-in слой окружения поверх существующего
 `WorldField`. Корневой `enable` и все тяжёлые подсистемы выключены по умолчанию,
 поэтому старые пресеты продолжают использовать прежнюю формулу высоты, материал,
 ветер травы, небо и renderer shadow state.
 
 GUI намеренно разделён по ответственности, не по месту хранения config:
 
-- генерация MorphMesh, terrain height, material, texture scale и alpha остаются в `Visual World / Layer / 0.1 MorphMesh`;
-- камни, кусты и ground cover находятся в `Visual World / Content / Object`;
-- общий физический scale, wind и sun находятся на уровне `Visual World`;
+- генерация MorphMesh, terrain height, material, texture scale и alpha остаются в `~ World ~ / Layer / 0.1 MorphMesh`;
+- камни, кусты и ground cover находятся в `~ World ~ / Content / Object`;
+- общий физический scale, wind и sun находятся на уровне `~ World ~`;
 - spatial окна MorphMesh и Surface Objects строятся одним owner-builder-ом:
   локально в верхнем drawer `▦` объекта и центрально в `Chunks / Morph`
   либо `Chunks / Objects`; обе проекции меняют один config;
@@ -88,12 +88,12 @@ GUI намеренно разделён по ответственности, н�
 - `wind.enabled` сохранён как локальный legacy-ветер Surface Objects и Grass.
   Cloud больше не синхронизируется из этой группы: его Local-ветер живёт в CloudField,
   а Off / Local / World / Blend для всех веток настраиваются в
-  `Visual World / Layer / 0.2 Wind`.
+  `~ World ~ / Layer / 0.2 Wind`.
 - MorphMesh создаёт один `DirectionalLight`, следующий за игровой камерой, но не
   владеет положением и цветом солнца. Направление, дневной коэффициент, цвет и
   интенсивность приходят из канонического CloudField SkyTime runtime; legacy
   sun-поля сохранены только как fallback старых конфигов и не дублируются в GUI.
-  `Visual World / World Shadows` управляет только shadow map, её камерой и helper.
+  `~ World ~ / World Shadows` управляет только shadow map, её камерой и helper.
   MorphMesh сохраняет и восстанавливает прежнее состояние `renderer.shadowMap`.
   Поверхность и opt-in scatter подключены к теням; у scatter cast shadows имеет
   отдельный выключенный по умолчанию флаг.

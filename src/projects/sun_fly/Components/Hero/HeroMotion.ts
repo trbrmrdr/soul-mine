@@ -682,8 +682,11 @@ export class HeroMotion {
     private readonly _flightImpulses: HeroFlightImpulse[] = [];
     private readonly _controlModeListeners = new Set<(mode: HeroFlightControlMode) => void>();
     private readonly _poseHeadingModeListeners = new Set<(mode: HeroPoseHeadingMode) => void>();
+    private readonly _physicsSettingsListeners = new Set<() => void>();
     private _lastControlMode: HeroFlightControlMode | null = null;
     private _lastPoseHeadingMode: HeroPoseHeadingMode | null = null;
+    private _lastFieldControllerMode: FieldControllerMode | null = null;
+    private _lastWorldPhysicsEnabled: boolean | null = null;
 
     constructor() {
         // Raw read is required for schema migration: Read() merges new defaults
@@ -797,6 +800,7 @@ export class HeroMotion {
         this._syncAirCapabilityRuntime();
         this._emitControlModeChangeIfNeeded();
         this._emitPoseHeadingModeChangeIfNeeded();
+        this._emitPhysicsSettingsChangeIfNeeded();
     }
 
     refresh(save = true) {
@@ -851,6 +855,11 @@ export class HeroMotion {
         this.refresh(save);
     }
 
+    subscribePhysicsSettings(listener: () => void) {
+        this._physicsSettingsListeners.add(listener);
+        return () => this._physicsSettingsListeners.delete(listener);
+    }
+
     setClosedSolidFieldSource(source: ClosedSolidFieldSource | null) {
         this._closedSolidFieldSource = source;
         this._surfaceFieldUsesClosedSolid = false;
@@ -895,6 +904,18 @@ export class HeroMotion {
         if (mode === this._lastPoseHeadingMode) return;
         this._lastPoseHeadingMode = mode;
         this._poseHeadingModeListeners.forEach((listener) => listener(mode));
+    }
+
+    private _emitPhysicsSettingsChangeIfNeeded() {
+        const controller = this.conf.field.controller;
+        const worldPhysicsEnabled = this.conf.field.world_physics_enabled === true;
+        if (
+            controller === this._lastFieldControllerMode
+            && worldPhysicsEnabled === this._lastWorldPhysicsEnabled
+        ) return;
+        this._lastFieldControllerMode = controller;
+        this._lastWorldPhysicsEnabled = worldPhysicsEnabled;
+        this._physicsSettingsListeners.forEach((listener) => listener());
     }
 
     private _usesVerticalFlightControl() {

@@ -450,7 +450,7 @@ export class WorldMapLabApp extends BaseApp {
             [root, production, legacy],
             content,
             [root, production, content],
-            { treeTitle: "Trees" },
+            { treeTitle: "Trees", lodRecordsMapConnected: false },
         );
         this._hero.initGUI({
             spaceFieldFolder: spaceField,

@@ -152,8 +152,8 @@ export type GrassConfigRoot = {
 // Дефолты выровнены по эталонному Project JSON пользователя (2026-07-21).
 const DEFAULT_OUTLINE: GrassOutlineConfig = {
     enabled: false,
-    width: 0.497,
-    color: "#0d2f7d",
+    width: 0.605,
+    color: "#040c69",
     glowColor: "#9154e7",
 };
 
@@ -171,8 +171,8 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     enabled: true,
     down_color: "#0c6bba",
     up_color: "#c34ba5",
-    mix: 0.199,
-    threshold: 0.111,
+    mix: 0.468,
+    threshold: 0.104,
     softness: 0.136,
     echo: 0.973,
     tip_start: 0.61,
@@ -180,13 +180,13 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
 
 const DEFAULT_WIND: GrassWindConfig = {
     enabled: true,
-    local_direction_deg: 143.2,
-    local_speed: 12.75,
-    phase_scale: 0.97,
-    bend_gain: 0.534,
-    variation: 0.684,
-    wave_scale: 1.446,
-    smoothing_time: 0.38,
+    local_direction_deg: 45,
+    local_speed: 0.5,
+    phase_scale: 1,
+    bend_gain: 0.44,
+    variation: 0.65,
+    wave_scale: 1,
+    smoothing_time: 0.35,
 };
 
 const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
@@ -237,6 +237,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         fit_end_cells: 2,
         far_end_cells: 41,
         hysteresis_cells: 0.35,
+        smoothing_s: 0.9,
     },
     debug: {
         enabled: false,
@@ -395,7 +396,9 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     const legacyNearPerChunk = tree.prt_grass / nearChunks;
     const legacyOuterPerChunk = outerChunks > 0 ? tree.prt_grass_out / outerChunks : 0;
     const legacyBlendChunks = tree.border_blend * centerWindow;
-    const cameraTilesEnabled = cameraTilesRaw.enabled === true;
+    // Приёмка 2026-07-21: frustum submission — постоянный инвариант чанк-канона,
+    // Camera Tiles всегда включены; сохранённый ключ — только совместимость сейвов.
+    const cameraTilesEnabled = true;
     // N/M/F описывает layout и не зависит от camera-culling backend.
     const experimentalEnabled = cameraTilesRaw.experimental_enabled === true;
     const midChunks = experimentalEnabled
@@ -417,9 +420,9 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         // Layout и camera-culling включаются независимо. Camera Tiles может
         // оптимизировать и Center/Outer, и N/M/F.
         experimental_enabled: cameraTilesRaw.experimental_enabled === true,
-        // Новый глобальный sampler включён по умолчанию, но старый R2 остаётся
-        // доступным явным fallback для визуального A/B и безопасного отката.
-        organic_roots_enabled: cameraTilesRaw.organic_roots_enabled !== false,
+        // Приёмка 2026-07-21: canonical WorldField identity всегда включена;
+        // R2-ветка остаётся в коде внутренним эталоном, ключ — совместимость сейвов.
+        organic_roots_enabled: true,
         mid_ch_size: midWindow,
         near_per_chunk: fittedBudget.nearPerChunk,
         mid_per_chunk: fittedBudget.midPerChunk,
