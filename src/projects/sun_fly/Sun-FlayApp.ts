@@ -8,7 +8,7 @@ import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader'
 
 import { options } from './options';
 
-import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
+import { AmbientLight, CanvasTexture, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
 import type { SunFlyQuickCameraMode } from './Components/QuickControls/SunFlyFeatureRegistry';
 import type { HeroInputMode } from './Components/Hero/BaseHero';
@@ -53,7 +53,8 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { WorldLayerSnapshotRegistry } from './Components/WorldField/WorldLayerSnapshotRegistry';
 import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLayerSnapshot';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
-import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
+import { WorldMapRuntime, type WorldMapPreviewSources } from './Components/WorldMap/WorldMapRuntime';
+import { forEachIslandFieldPreviewVolume } from './Components/IslandField/IslandFieldWorldLayerAdapter';
 import {
 	createWorldMapConfig,
 	WORLD_MAP_CONFIG_STORAGE_KEY,
@@ -406,6 +407,7 @@ export default class SunFlyApp extends BaseApp {
 				registry: this.worldLayerSnapshots,
 				morphSurface: this.morph_mesh?.mapProjectionProvider ?? null,
 				hero: this.hero,
+				previews: this._createWorldMapPreviewSources(),
 			}, options.Read(
 				WORLD_MAP_CONFIG_STORAGE_KEY,
 				createWorldMapConfig(),
@@ -434,6 +436,19 @@ export default class SunFlyApp extends BaseApp {
 			this._worldRecipe = worldRecipe;
 			this._syncWorldRecipeHeroMarker();
 			this._syncRecipeGizmo();
+			// Перезапуск в режиме карты: вернуть владение камерой координатору
+			// и восстановить сохранённую map-позу без анимации.
+			this._syncWorldMapEditorContext();
+			const startupEditor = this._worldMap.config.editor;
+			if (
+				startupEditor.enabled
+				&& startupEditor.view_camera !== "hero"
+				&& startupEditor.map_camera
+			) {
+				const pose = startupEditor.map_camera;
+				this.camera.position.set(pose.x, pose.y, pose.z);
+				this.camera.lookAt(pose.tx, pose.ty, pose.tz);
+			}
 			this.registerRuntimeConfigAdapter({
 				id: "sunfly.world-recipe",
 				storageKey: WORLD_RECIPE_STORAGE_KEY,
@@ -567,6 +582,17 @@ export default class SunFlyApp extends BaseApp {
 			worldVisualLab: () => this.worldVisualLab,
 			worldWind: () => this.worldWind,
 			effects: () => this._postEffects,
+			mapEditor: {
+				isEnabled: () => this._worldMap?.config.editor.enabled === true,
+				setEnabled: (enabled) => this._setWorldMapModeAnimated(enabled),
+				isOverlayEnabled: () => this._worldMap?.config.show_dock_overlay === true,
+				setOverlayEnabled: (enabled) => {
+					const map = this._worldMap;
+					if (!map) return;
+					map.config.show_dock_overlay = enabled === true;
+					this._commitWorldMapConfig();
+				},
+			},
 		});
 		this._quickControls = new SunFlyQuickControls(this._featureRegistry, this._gameHudRoot);
 		if (this.grass && this.cloudField && this.hero && this.heroSpirit && this._postEffects) {
@@ -1014,6 +1040,61 @@ export default class SunFlyApp extends BaseApp {
 		}
 	}
 
+	/**
+	 * W2.6: детерминированные превью-сэмплеры карты. Тонкие обёртки над
+	 * ПУБЛИЧНЫМИ чистыми сэмплерами владельцев (hash островов, density леса и
+	 * травы) — карта рисует слои по всему документу без residency; конфиги и
+	 * runtime владельцев не трогаются. Лямбды перечитывают поля App, потому что
+	 * владельцы могут быть выключены/утилизированы позже.
+	 */
+	private _createWorldMapPreviewSources(): WorldMapPreviewSources {
+		const fieldXZ = new Vector2();
+		const toFieldXZ = (worldX: number, worldZ: number) => {
+			const worldField = this.worldField;
+			if (!worldField) return fieldXZ.set(worldX, worldZ);
+			return worldField.worldToLayoutFieldXZ(worldX, worldZ, fieldXZ);
+		};
+		return {
+			islands: {
+				forEachPreviewVolume: (minX, minY, minZ, maxX, maxY, maxZ, visitor) => {
+					const islandField = this.islandField;
+					if (!islandField) return;
+					forEachIslandFieldPreviewVolume(
+						islandField,
+						minX,
+						minY,
+						minZ,
+						maxX,
+						maxY,
+						maxZ,
+						visitor,
+					);
+				},
+			},
+			trees: {
+				samplePreviewDensity: (worldX, worldZ) => {
+					const worldVisualLab = this.worldVisualLab;
+					if (!worldVisualLab || worldVisualLab.config.trees.enabled !== true) return 0;
+					const field = toFieldXZ(worldX, worldZ);
+					return worldVisualLab.sampleTreeDensityAtField(field.x, field.y);
+				},
+			},
+			grass: {
+				samplePreviewDensity: (worldX, worldZ) => {
+					const grass = this.grass;
+					const worldField = this.worldField;
+					if (!grass || !worldField) return 0;
+					const field = toFieldXZ(worldX, worldZ);
+					return grass.sampleDensityMapAtField(
+						field.x,
+						field.y,
+						worldField.chunkConfig.chunkSize,
+					);
+				},
+			},
+		};
+	}
+
 	private _registerDebugGizmoProvider(
 		provider: DebugGizmoOwnerProvider | null | undefined,
 		setAttached?: (attached: boolean) => void,
@@ -1123,6 +1204,147 @@ export default class SunFlyApp extends BaseApp {
 			inputOwner: editor.input_owner === "hero"
 				? "hero"
 				: editor.input_owner === "inspect" ? "inspect" : "none",
+		});
+	}
+
+	/** Анимированный перелёт камеры при входе в режим карты (выход мягко доводит пружина героя). */
+	private readonly _mapFlight = {
+		active: false,
+		t: 0,
+		duration: 0.9,
+		fromPos: new Vector3(),
+		fromQuat: new Quaternion(),
+		toPos: new Vector3(),
+		toQuat: new Quaternion(),
+	};
+	private readonly _mapFlightLookMatrix = new Matrix4();
+	private readonly _mapFlightTarget = new Vector3();
+
+	/**
+	 * Переключение карта⇄игра (Quick Panel). Вход: сохранить игровой ракурс не
+	 * нужно (follow-камера деривативна), включить editor и лететь к сохранённой
+	 * map-позе (или дефолту над выбранной страницей). Выход: записать map-позу
+	 * в config (persist), выключить editor — handoff вернёт камеру герою, его
+	 * пружина мягко доведёт ракурс.
+	 */
+	private _setWorldMapModeAnimated(enabled: boolean) {
+		const map = this._worldMap;
+		if (!map) return;
+		if (map.config.editor.enabled === enabled) return;
+		if (enabled) {
+			map.config.editor.enabled = true;
+			this._commitWorldMapConfig();
+			if (map.config.editor.view_camera !== "hero") this._startMapCameraFlight();
+		} else {
+			this._storeMapCameraPose();
+			this._mapFlight.active = false;
+			map.config.editor.enabled = false;
+			this._commitWorldMapConfig();
+		}
+	}
+
+	private _startMapCameraFlight() {
+		const map = this._worldMap;
+		if (!map) return;
+		const flight = this._mapFlight;
+		const target = this._mapFlightTarget;
+		const pose = map.config.editor.map_camera;
+		if (pose) {
+			flight.toPos.set(pose.x, pose.y, pose.z);
+			target.set(pose.tx, pose.ty, pose.tz);
+		} else {
+			const layout = map.getDocumentLayout();
+			if (!layout) return;
+			const page = layout.selectedPage.bounds;
+			const span = Math.max(layout.bounds.sizeX, layout.bounds.sizeZ);
+			flight.toPos.set(
+				page.centerX,
+				layout.bounds.maxY + span * 0.35,
+				page.centerZ + Math.max(page.sizeZ, span * 0.18),
+			);
+			target.set(page.centerX, page.centerY, page.centerZ);
+		}
+		flight.fromPos.copy(this.camera.position);
+		flight.fromQuat.copy(this.camera.quaternion);
+		this._mapFlightLookMatrix.lookAt(flight.toPos, target, this.camera.up);
+		flight.toQuat.setFromRotationMatrix(this._mapFlightLookMatrix);
+		flight.t = 0;
+		flight.active = true;
+	}
+
+	/** Текущий ракурс камеры → editor.map_camera (точка взгляда — по направлению). */
+	private _storeMapCameraPose() {
+		const map = this._worldMap;
+		if (!map || map.config.editor.view_camera === "hero") return;
+		const direction = this._mapFlightTarget;
+		this.camera.getWorldDirection(direction);
+		map.config.editor.map_camera = {
+			x: this.camera.position.x,
+			y: this.camera.position.y,
+			z: this.camera.position.z,
+			tx: this.camera.position.x + direction.x * 60,
+			ty: this.camera.position.y + direction.y * 60,
+			tz: this.camera.position.z + direction.z * 60,
+		};
+	}
+
+	private _updateMapCameraFlight(delta: number) {
+		const flight = this._mapFlight;
+		if (!flight.active) return;
+		if (this._worldMap?.config.editor.enabled !== true) {
+			flight.active = false;
+			return;
+		}
+		flight.t = Math.min(1, flight.t + delta / Math.max(0.1, flight.duration));
+		const eased = flight.t * flight.t * (3 - 2 * flight.t);
+		this.camera.position.lerpVectors(flight.fromPos, flight.toPos, eased);
+		this.camera.quaternion.slerpQuaternions(flight.fromQuat, flight.toQuat, eased);
+		if (flight.t >= 1) flight.active = false;
+	}
+
+	/** Overlay Stack: живая текстура активной dock-карты для 3D-карты. */
+	private _dockOverlayTexture: CanvasTexture | null = null;
+	private _dockOverlayCanvas: HTMLCanvasElement | null = null;
+	private _dockOverlayNextSyncAt = 0;
+	private readonly _dockOverlayCenterWorld = new Vector3();
+
+	private _syncWorldMapDockOverlay(elapsed: number) {
+		const map = this._worldMap;
+		if (!map) return;
+		const active = map.config.editor.enabled
+			&& map.config.show_dock_overlay
+			&& this.debugMapDock != null
+			&& this.worldField != null;
+		if (!active) {
+			map.setDockOverlay(null);
+			return;
+		}
+		// Канвас dock перерисовывается с update_hz; текстуре хватает ~4 Гц.
+		if (elapsed < this._dockOverlayNextSyncAt) return;
+		this._dockOverlayNextSyncAt = elapsed + 0.25;
+		const snapshot = this.debugMapDock!.getActiveMapOverlaySnapshot();
+		if (!snapshot) {
+			map.setDockOverlay(null);
+			return;
+		}
+		if (this._dockOverlayCanvas !== snapshot.canvas || !this._dockOverlayTexture) {
+			this._dockOverlayTexture?.dispose();
+			this._dockOverlayTexture = new CanvasTexture(snapshot.canvas);
+			this._dockOverlayCanvas = snapshot.canvas;
+		}
+		this._dockOverlayTexture.needsUpdate = true;
+		this.worldField!.layoutFieldToWorldPosition(
+			snapshot.centerFieldX,
+			snapshot.centerFieldZ,
+			0,
+			this._dockOverlayCenterWorld,
+		);
+		map.setDockOverlay({
+			texture: this._dockOverlayTexture,
+			centerX: this._dockOverlayCenterWorld.x,
+			centerZ: this._dockOverlayCenterWorld.z,
+			size: snapshot.worldSize,
+			opacity: 0.8,
 		});
 	}
 
@@ -1287,6 +1509,47 @@ export default class SunFlyApp extends BaseApp {
 		(options.gui as any)?.refresh?.();
 		this._syncWorldRecipeHeroMarker();
 		this._syncRecipeGizmo();
+		// Владение камерой/инпутом следует за editor.enabled при любом источнике
+		// изменения (галка ⏻, Quick Panel, программные патчи).
+		this._syncWorldMapEditorContext();
+	}
+
+	/**
+	 * Стартовая точка мира = hero start рецепта. Кнопка панели документа
+	 * сдвигает first cell так, чтобы старт оказался в центре документа, и
+	 * выбирает страницу старта; топология (pages/page_cells) не меняется.
+	 */
+	private _centerWorldMapDocumentOnStart() {
+		const map = this._worldMap;
+		const recipe = this._worldRecipe;
+		const layout = map?.getDocumentLayout();
+		if (!map || !recipe || !layout) return;
+		const reference = layout.reference;
+		const cell = reference.baseCellSize;
+		if (!(cell > 0)) return;
+		const document = map.config.document;
+		const totalCellsX = document.pages_x * document.page_cells;
+		const totalCellsY = document.pages_y * document.page_cells_y;
+		const totalCellsZ = document.pages_z * document.page_cells;
+		const startCellX = Math.round((recipe.hero_start.x - reference.originWorld.x) / cell);
+		const startCellY = Math.round((recipe.hero_start.y - reference.originWorld.y) / cell);
+		const startCellZ = Math.round((recipe.hero_start.z - reference.originWorld.z) / cell);
+		document.min_cell_x = startCellX - Math.floor(totalCellsX / 2);
+		document.min_cell_y = startCellY - Math.floor(totalCellsY / 2);
+		document.min_cell_z = startCellZ - Math.floor(totalCellsZ / 2);
+		document.selected_page_x = Math.min(
+			document.pages_x - 1,
+			Math.floor(Math.floor(totalCellsX / 2) / document.page_cells),
+		);
+		document.selected_page_y = Math.min(
+			document.pages_y - 1,
+			Math.floor(Math.floor(totalCellsY / 2) / document.page_cells_y),
+		);
+		document.selected_page_z = Math.min(
+			document.pages_z - 1,
+			Math.floor(Math.floor(totalCellsZ / 2) / document.page_cells),
+		);
+		this._commitWorldMapConfig();
 	}
 
 	private _resolveWorldMapSimulationFrame(elapsed: number, delta: number) {
@@ -1358,6 +1621,9 @@ export default class SunFlyApp extends BaseApp {
 		this._restoreWorldMapProductionVisibility();
 		if (this._worldMap) this._worldMap.config.editor.enabled = false;
 		this._syncWorldMapEditorContext();
+		this._dockOverlayTexture?.dispose();
+		this._dockOverlayTexture = null;
+		this._dockOverlayCanvas = null;
 		if (this._cameraInputToggleBound) {
 			this._cameraInputToggleBound = false;
 			window.removeEventListener("keydown", this._onCameraInputToggleKey);
@@ -1540,6 +1806,7 @@ export default class SunFlyApp extends BaseApp {
 				monitors: this._worldMap.monitors,
 				onChange: () => this._commitWorldMapConfig(),
 				layerOptions: this._worldMap.getLayerOwnerOptions(),
+				onCenterOnStart: () => this._centerWorldMapDocumentOnStart(),
 			});
 			worldMapGuiFolder = worldMapGui.folder;
 		}
@@ -2451,6 +2718,9 @@ export default class SunFlyApp extends BaseApp {
 		if (this.hero) {
 			this.hero.finishFrame(this._heroWorldContext, frameCamera, frameDelta);
 		}
+		// Перелёт в map-позу применяется последним и по реальному времени —
+		// пауза симуляции карты не должна замораживать саму анимацию входа.
+		this._updateMapCameraFlight(rawFrameDelta);
 		// Когда hero-camera выключена, её игровой ракурс всё равно может жить в
 		// debug preview. Для camera-culling травы именно он является player view;
 		// внешняя orbit-camera нужна только наблюдателю, чтобы видеть результат.
@@ -2564,6 +2834,7 @@ export default class SunFlyApp extends BaseApp {
 			&& this._worldMap.config.enabled)
 			|| this._worldMap?.hasExternalRepresentationRequest() === true;
 		if (mapProjectionActive) this._worldMap?.update(elapsed);
+		this._syncWorldMapDockOverlay(elapsed);
 		const schematicMapView = this._syncWorldMapPresentation();
 
 		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive || schematicMapView);

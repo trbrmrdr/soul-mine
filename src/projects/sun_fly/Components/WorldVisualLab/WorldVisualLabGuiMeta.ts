@@ -156,7 +156,9 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("Clear radius", "Чистая центральная зона", "Исключает деревья вокруг центра активного WorldField-окна; задаётся в долях чанка."),
     groupInfo("LOD debug", "Кнопка D в корневом Trees и центральном Chunks → Trees показывает 3D-трассировку реальных Tree chunk records и candidate points цветными квадратами на поверхности. Карта Tree LOD Records в DebugMapDock имеет отдельный флаг."),
     fieldInfo("root_y", "Сдвиг корня", "Вертикальная поправка корня дерева относительно sampled surface."),
-    fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
+    fieldInfo("scale soulmine", "Масштаб своих GLTF", "Прямой множитель группы Soulmine поверх общего scale. Модели рисуются в нативных юнитах ассета."),
+    fieldInfo("scale seedthree", "Масштаб SeedThree", "Прямой множитель группы SeedThree поверх общего scale. Модели запечены в метрах и нативно крупнее Soulmine-GLTF, поэтому дефолт меньше единицы."),
+    fieldInfo("species scale", "Масштаб видов", "Opt-in режим лаборатории калибровки: индивидуальная физическая высота и generation range вида. При выключении production использует только прямые scale-множители."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_ISLAND_INFO: ConfigDescriptionItem[] = [
@@ -215,18 +217,20 @@ export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = 
 export const WORLD_VISUAL_LAB_TREE_FADE_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Появление дерева",
-        "Record появляется и уходит за заданное время, а выбранная curve преобразует прогресс в реальный scale. Fade не перестраивает чанк и не меняет identity дерева.",
+        "Присутствие дерева = временной fade record × пространственная кайма края. Выбранная curve преобразует оба прогресса в реальный scale; fade не перестраивает чанк и не меняет identity дерева.",
         [
+            "edge band — кайма в чанках у внешнего края Far: дерево полноразмерно внутри, плавно уходит к нулю на краю и не хлопает при входе/выходе чанка из окна.",
             "appear — время роста от scale 0 до полного размера при входе Preload → Far.",
             "leave — время уменьшения при выходе; освобождение clone происходит только после scale 0.",
-            "LOD blend — переход между настоящей GLTF и legacy proxy, если diagnostic proxy включён.",
+            "LOD blend — время смены представления одного record: уходящая модель держит полный масштаб, пока входящая растёт (grow-through, без сжатия обеих).",
             "active fade показывает диапазон незавершённых переходов; idle означает, что все records стабилизировались.",
         ],
     ),
     fieldInfo("curve", "Функция плавности", "Linear равномерна; Smoothstep мягче на концах; Smootherstep имеет самый спокойный старт и остановку."),
+    fieldInfo("Edge Band, chunks", "Кайма края", "Ширина пространственного спада у внешнего края Far, в чанках. 0 выключает кайму и оставляет только временной fade."),
     fieldInfo("appear, sec", "Время появления", "Длительность увеличения настоящего дерева на входной границе."),
     fieldInfo("leave, sec", "Время исчезновения", "Длительность уменьшения дерева перед возвратом GLTF в pool."),
-    fieldInfo("LOD blend, sec", "Переход LOD", "Время crossfade только между разными представлениями одного record."),
+    fieldInfo("LOD blend, sec", "Переход LOD", "Время grow-through между разными представлениями одного record."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [

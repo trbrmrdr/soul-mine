@@ -15,13 +15,75 @@ import type {
 } from "../WorldWind/WorldVolumeGrid";
 import type { IslandField, IslandFieldRecordView } from "./IslandField";
 import {
+    createIslandFieldRecordShape,
     getIslandFieldSurfaceBounds,
+    shouldGenerateIslandFieldRecord,
     type IslandFieldSurfaceBounds,
 } from "./IslandFieldGenerator";
 
 type MutableSnapshot = {
     -readonly [Key in keyof WorldLayerSnapshot]: WorldLayerSnapshot[Key];
 };
+
+const PREVIEW_ROOT = new Vector3();
+const PREVIEW_BOUNDS: IslandFieldSurfaceBounds = { radiusX: 0, radiusZ: 0, top: 0, bottom: 0 };
+const PREVIEW_VOLUME = { centerX: 0, centerY: 0, centerZ: 0, sizeX: 0, sizeY: 0, sizeZ: 0 };
+/** Страховка от гигантских AABB: превью-скан не длиннее этого числа клеток. */
+const PREVIEW_MAX_CELL_VISITS = 250_000;
+
+/**
+ * Детерминированное превью островов для карты: перечисляет острова hash-
+ * генератора в мировом AABB БЕЗ residency и record-жизненного цикла. Те же
+ * generation-функции, что у production, поэтому превью совпадает с миром
+ * при текущем layout-сдвиге. Скан идёт сразу по spacing-кратным клеткам.
+ */
+export function forEachIslandFieldPreviewVolume(
+    source: IslandField,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    visitor: (volume: Readonly<typeof PREVIEW_VOLUME>) => void,
+) {
+    const config = source.config;
+    if (config.enabled !== true) return;
+    const cellSize = source.getCellSize();
+    if (!(cellSize > 0)) return;
+    const root = source.getWorldRootPosition(PREVIEW_ROOT);
+    const generation = config.generation;
+    const spacing = Math.max(1, Math.round(generation.spacing_cells));
+    const alignedStart = (value: number) => Math.ceil(value / spacing) * spacing;
+    const minCellX = alignedStart(Math.floor((minX - root.x) / cellSize) - 1);
+    const maxCellX = Math.ceil((maxX - root.x) / cellSize) + 1;
+    const minCellY = alignedStart(Math.max(
+        generation.min_cell_y,
+        Math.floor((minY - root.y) / cellSize) - 1,
+    ));
+    const maxCellY = Math.min(generation.max_cell_y, Math.ceil((maxY - root.y) / cellSize) + 1);
+    const minCellZ = alignedStart(Math.floor((minZ - root.z) / cellSize) - 1);
+    const maxCellZ = Math.ceil((maxZ - root.z) / cellSize) + 1;
+    let visits = 0;
+    for (let cellY = minCellY; cellY <= maxCellY; cellY += spacing) {
+        for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ += spacing) {
+            for (let cellX = minCellX; cellX <= maxCellX; cellX += spacing) {
+                if (++visits > PREVIEW_MAX_CELL_VISITS) return;
+                if (!shouldGenerateIslandFieldRecord(cellX, cellY, cellZ, config)) continue;
+                const shape = createIslandFieldRecordShape(cellX, cellY, cellZ, config);
+                getIslandFieldSurfaceBounds(shape, cellSize, PREVIEW_BOUNDS);
+                PREVIEW_VOLUME.centerX = root.x + (cellX + shape.offsetXCells) * cellSize;
+                PREVIEW_VOLUME.centerY = root.y + (cellY + shape.offsetYCells) * cellSize
+                    + (PREVIEW_BOUNDS.top + PREVIEW_BOUNDS.bottom) * 0.5;
+                PREVIEW_VOLUME.centerZ = root.z + (cellZ + shape.offsetZCells) * cellSize;
+                PREVIEW_VOLUME.sizeX = PREVIEW_BOUNDS.radiusX * 2;
+                PREVIEW_VOLUME.sizeY = Math.max(0.001, PREVIEW_BOUNDS.top - PREVIEW_BOUNDS.bottom);
+                PREVIEW_VOLUME.sizeZ = PREVIEW_BOUNDS.radiusZ * 2;
+                visitor(PREVIEW_VOLUME);
+            }
+        }
+    }
+}
 
 type MutableRecordSnapshot = {
     -readonly [Key in keyof WorldLayerRecordSnapshot]: WorldLayerRecordSnapshot[Key];

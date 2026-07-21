@@ -305,6 +305,7 @@ export type SunFlyFeatureSnapshot = {
             id: DebugMapDockActive;
             owner: DebugMapOwnerId;
             title: string;
+            shortTitle: string;
             coordinateSpace: DebugMapCoordinateSpace;
             enabled: boolean;
             available: boolean;
@@ -349,6 +350,13 @@ export type SunFlyFeatureSnapshot = {
         recolorOpacity: number;
         glitch: boolean;
     };
+    /** Режим редактора карты мира (host-переключение с перелётом камеры). */
+    mapEditor: {
+        available: boolean;
+        enabled: boolean;
+        /** Активная dock-карта проецируется на 3D-карту (Overlay Stack). */
+        overlayEnabled: boolean;
+    };
 };
 
 type SunFlyFeatureSources = {
@@ -369,6 +377,13 @@ type SunFlyFeatureSources = {
     worldVisualLab: () => WorldVisualLab | null;
     worldWind: () => WorldWind | null;
     effects: () => PostEffectsController | null;
+    /** Host-адаптер режима карты: перелёт камеры и позы остаются у хоста. */
+    mapEditor?: {
+        isEnabled: () => boolean;
+        setEnabled: (enabled: boolean) => void;
+        isOverlayEnabled?: () => boolean;
+        setOverlayEnabled?: (enabled: boolean) => void;
+    };
 };
 
 export class SunFlyFeatureRegistry {
@@ -743,6 +758,7 @@ export class SunFlyFeatureRegistry {
                     id: definition.id,
                     owner: definition.owner,
                     title: definition.title,
+                    shortTitle: definition.shortTitle,
                     coordinateSpace: definition.coordinateSpace,
                     enabled: state.enabled,
                     available: state.available,
@@ -794,7 +810,32 @@ export class SunFlyFeatureRegistry {
                 recolorOpacity: effects?.config.recolor.fill.opacity ?? 0,
                 glitch: effects?.config.glitch.enabled === true,
             },
+            mapEditor: {
+                available: this._sources.mapEditor != null,
+                enabled: this._sources.mapEditor?.isEnabled() === true,
+                overlayEnabled: this._sources.mapEditor?.isOverlayEnabled?.() === true,
+            },
         };
+    }
+
+    /** Включение/выключение режима карты; анимацию камеры выполняет host. */
+    setMapEditorEnabled(enabled: boolean) {
+        this._sources.mapEditor?.setEnabled(enabled === true);
+        this._changed();
+    }
+
+    /** Табы Overlay Stack: спроецировать dock-карту на 3D-карту или выключить. */
+    setMapDockOverlay(id: DebugMapDockActive | null) {
+        const mapEditor = this._sources.mapEditor;
+        if (!mapEditor) return;
+        if (id == null) {
+            mapEditor.setOverlayEnabled?.(false);
+            this._changed();
+            return;
+        }
+        this._sources.debugMapDock()?.activateMap(id);
+        mapEditor.setOverlayEnabled?.(true);
+        this._changed();
     }
 
     setCameraMode(mode: SunFlyQuickCameraMode) {

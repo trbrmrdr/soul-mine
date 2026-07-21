@@ -1398,6 +1398,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
         const layout = this._getActiveDebugLodLayout();
         const chunkSize = this._getMainChunkSize();
+        const verticalLod = this.config.lod.vertical_lod;
         this._lodDebug.sync({
             chunkSize,
             amplitude: this.config.shaderMat.amplitude,
@@ -1405,6 +1406,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             midWindow: layout.midWindow,
             farWindow: layout.farWindow,
             heightOffset: this.config.lod.debug.height_offset,
+            verticalLod: verticalLod.enabled
+                ? {
+                    nearEndCells: verticalLod.near_end_cells,
+                    fitEndCells: verticalLod.fit_end_cells,
+                    farEndCells: verticalLod.far_end_cells,
+                }
+                : null,
         });
     }
 

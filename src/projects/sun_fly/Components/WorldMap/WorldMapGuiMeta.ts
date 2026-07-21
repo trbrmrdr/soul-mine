@@ -20,6 +20,16 @@ export const WORLD_MAP_COLORS = {
     surface: "#7fc9a2",
     zones: "#9fb7c9",
     records: "#c8d8e8",
+    // Единый источник осевых цветов карты: X красный, Y зелёный, Z жёлтый.
+    // Их используют панели документа (лейблы осей) и плоскости-перекрестия.
+    axisX: "#ff5a52",
+    axisY: "#36d66b",
+    axisZ: "#ffd84a",
+    // Document-driven превью слоёв (не тиры и не owner-accent GUI-групп).
+    previewIsland: "#6fc4e8",
+    previewTree: "#4f9e5f",
+    previewGrass: "#8fce6f",
+    dockOverlay: "#d9a9ff",
 } as const;
 
 export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
@@ -117,6 +127,8 @@ export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     { id: "map-surface", label: "Surface", description: "Morph height-проекция выбранной страницы.", color: WORLD_MAP_COLORS.surface, shape: "area" },
     { id: "map-zones", label: "Zones", description: "Контуры live-зон выбранного owner (красятся тирами).", color: WORLD_MAP_COLORS.zones, shape: "line" },
     { id: "map-records", label: "Records", description: "Box/schematic-прокси retained records (красятся тирами).", color: WORLD_MAP_COLORS.records, shape: "volume" },
+    { id: "map-axis", label: "Axis planes", description: "Полупрозрачные плоскости-перекрестия XYZ через выбранную страницу: видно разбиение документа по трём осям.", color: WORLD_MAP_COLORS.axisY, shape: "area" },
+    { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
 ];
 
 /** Каналы отображения карты: id легенды → boolean-флаг WorldMapConfig. */
@@ -127,6 +139,8 @@ const WORLD_MAP_DISPLAY_CHANNELS = {
     "map-surface": "show_surface",
     "map-zones": "show_zones",
     "map-records": "show_records",
+    "map-axis": "show_axis_planes",
+    "map-dock": "show_dock_overlay",
 } as const;
 
 export function createWorldMapRuntimeLegend(
@@ -186,6 +200,7 @@ export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "retained_records", label: "retained records" },
     { key: "shown_records", label: "shown proxies" },
     { key: "ring_culled", label: "ring dimmed" },
+    { key: "preview_proxies", label: "preview proxies" },
     { key: "surface_samples", label: "surface samples" },
     { key: "base_cell_size", label: "base cell", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "document_pages", label: "document pages" },

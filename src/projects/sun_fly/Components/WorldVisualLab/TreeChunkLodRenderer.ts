@@ -134,12 +134,14 @@ export function resolveTreeRuntimeScale(
     config: WorldVisualLabConfig["trees"],
 ) {
     const catalog = getTreeSpeciesCatalogItem(speciesId);
-    const metersPerUnit = Math.max(0.001, config.calibration.meters_per_world_unit);
+    // Production-путь — банальный прямой скейл: общий scale × множитель группы.
+    // Метрика лаборатории калибровки (meters_per_world_unit) сюда не течёт.
     if (!config.use_species_scale || !preset) {
-        return catalog.provider === "seedthree"
-            ? config.scale / metersPerUnit
-            : config.scale;
+        return config.scale * (catalog.provider === "seedthree"
+            ? config.scale_seedthree
+            : config.scale_soulmine);
     }
+    const metersPerUnit = Math.max(0.001, config.calibration.meters_per_world_unit);
     const normalizedScale = preset.target_height_m / metersPerUnit / Math.max(0.0001, catalog.nativeHeight);
     const variationK = stableSpawnRank(id, config.density_seed + 4021);
     const variation = preset.generation_scale_min
@@ -245,6 +247,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _verticalLod: SurfaceVerticalLod = "near";
     private _debugGeometryKey = "";
     private _cleared = true;
+    // Кадровое состояние пространственной каймы: непрерывный центр окна в field
+    // координатах (= -flowOffset) и ширина/край в чанках. Не входит в layout key.
+    private _frameCenterFieldX = 0;
+    private _frameCenterFieldZ = 0;
+    private _frameChunkSize = 1;
+    private _frameFadeBandCh = 0;
+    private _frameFarEdgeCh = 0.5;
+    private _lastRetainedEntryCount = 0;
 
     constructor() {
         super();
@@ -301,6 +311,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             this._worldOrigin.y,
             this._worldOrigin.z + this._fieldShift.z,
         );
+
+        // worldToFieldXZ(origin) == -getFieldShiftWorld(): непрерывный центр окна
+        // без ожидания дискретного rebuildChunkWindow.
+        this._frameChunkSize = Math.max(0.0001, world.getChunkWindowState(this._windowState).chunkSize);
+        this._frameCenterFieldX = -this._fieldShift.x;
+        this._frameCenterFieldZ = -this._fieldShift.z;
+        this._frameFarEdgeCh = config.far_chunks + 0.5;
+        this._frameFadeBandCh = Math.min(Math.max(0, config.fade_band_ch), this._frameFarEdgeCh);
 
         const desired = this._collectDesiredChunks(world, config);
         this.plannedCellCount = desired.size;
@@ -430,6 +448,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this._records.forEach(record => this._disposeRecord(record));
         this._records.clear();
         this._emptyRecordIds.clear();
+        this._lastRetainedEntryCount = 0;
         this._resetDebugGeometry();
         this._syncRuntimeEmpty();
     }
@@ -578,10 +597,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _syncPresentation(config: WorldVisualLabConfig["trees"]) {
         this._records.forEach(record => record.entries.forEach(entry => {
             const preset = config.species[entry.speciesId];
-            const catalog = getTreeSpeciesCatalogItem(entry.speciesId);
             entry.scale = this._getRuntimeScale(entry.id, entry.speciesId, preset, config);
             entry.rootOffset = config.root_offset + (
-                (config.use_species_scale || catalog.provider === "seedthree") && preset
+                config.use_species_scale && preset
                     ? preset.root_offset_m / Math.max(0.001, config.calibration.meters_per_world_unit)
                     : 0
             );
@@ -628,12 +646,43 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             .sort()
             .join("|");
         const chunkSize = world.getChunkWindowState(this._windowState).chunkSize;
+        const yOffset = Math.max(0.03, chunkSize * 0.0015)
+            + config.lod_debug_height_offset;
         this._chunkTrace.updateCells(true, cells, {
             stateKey,
-            yOffset: Math.max(0.03, chunkSize * 0.0015)
-                + config.lod_debug_height_offset,
+            yOffset,
             sampleHeight: (x, z) => world.sampleHeightField(x, z),
         });
+        // Объём vertical LOD теми же tier-токенами: рамки+перекрестия уровней
+        // над центром окна (канон «Единообразие owner-групп»).
+        const verticalLod = config.vertical_lod;
+        if (verticalLod.enabled && cells.length > 0) {
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let minZ = Infinity;
+            let maxZ = -Infinity;
+            cells.forEach((cell) => {
+                minX = Math.min(minX, cell.centerX);
+                maxX = Math.max(maxX, cell.centerX);
+                minZ = Math.min(minZ, cell.centerZ);
+                maxZ = Math.max(maxZ, cell.centerZ);
+            });
+            const centerX = (minX + maxX) * 0.5;
+            const centerZ = (minZ + maxZ) * 0.5;
+            this._chunkTrace.updateVerticalLevels(
+                [
+                    { id: "near_end", height: verticalLod.near_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, alpha: 0.85 },
+                    { id: "fit_end", height: verticalLod.fit_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, alpha: 0.6 },
+                    { id: "far_end", height: verticalLod.far_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, alpha: 0.4 },
+                ],
+                (config.far_chunks + 0.5) * chunkSize,
+                world.sampleHeightField(centerX, centerZ) + yOffset,
+                centerX,
+                centerZ,
+            );
+        } else {
+            this._chunkTrace.updateVerticalLevels([], 0, 0, 0, 0);
+        }
     }
 
     private _syncRecords(
@@ -679,6 +728,15 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             this.add(record.group);
             this._syncRecordRepresentation(record, config);
         });
+        let retainedEntryCount = 0;
+        this._records.forEach(record => {
+            if (record.retained) retainedEntryCount += record.entries.length;
+        });
+        // Бюджет освободился и не был разобран новыми клетками в этом же кадре:
+        // сбрасываем кэш «пустых по бюджету» клеток, иначе они остаются лысыми
+        // до выхода из окна, а весь лес скапливается позади полёта.
+        if (retainedEntryCount < this._lastRetainedEntryCount) this._emptyRecordIds.clear();
+        this._lastRetainedEntryCount = retainedEntryCount;
     }
 
     private _createRecord(
@@ -1022,33 +1080,58 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         });
     }
 
+    /**
+     * Пространственная кайма присутствия 0..1: полный размер до
+     * `far_edge - fade_band_ch`, линейный спад к нулю на внешнем краю Far.
+     * Считается от непрерывного центра окна, поэтому дерево на краю уже ≈0
+     * и выход чанка из окна не даёт хлопка.
+     */
+    private _entryEdgeFade(fieldX: number, fieldZ: number) {
+        const band = this._frameFadeBandCh;
+        if (band <= 0) return 1;
+        const distanceCh = Math.max(
+            Math.abs(fieldX - this._frameCenterFieldX),
+            Math.abs(fieldZ - this._frameCenterFieldZ),
+        ) / this._frameChunkSize;
+        if (distanceCh <= this._frameFarEdgeCh - band) return 1;
+        return Math.max(0, Math.min(1, (this._frameFarEdgeCh - distanceCh) / band));
+    }
+
     private _updateRecordVisuals(record: TreeChunkRecord, config: WorldVisualLabConfig["trees"]) {
         const fadeStrength = applyFadeCurve(record.fade, config.fade_curve);
         const fullStrength = applyFadeCurve(record.detailFade, config.fade_curve);
         {
             record.entries.forEach(entry => {
+                const edgeStrength = applyFadeCurve(
+                    this._entryEdgeFade(entry.fieldX, entry.fieldZ),
+                    config.fade_curve,
+                );
+                const presence = fadeStrength * edgeStrength;
                 const tree = entry.full;
                 if (tree) {
                     const assetStrength = applyFadeCurve(entry.assetFade, config.fade_curve);
-                    tree.visible = fadeStrength > 0.005 && fullStrength > 0.005 && assetStrength > 0.005;
+                    tree.visible = presence > 0.005 && fullStrength > 0.005 && assetStrength > 0.005;
                     tree.position.set(
                         entry.fieldX,
                         entry.localHeight - tree.oxy_three.y + entry.rootOffset,
                         entry.fieldZ,
                     );
-                    const scale = Math.max(0.0001, entry.scale * fadeStrength * fullStrength * assetStrength);
+                    const scale = Math.max(0.0001, entry.scale * presence * fullStrength * assetStrength);
                     tree.scene.scale.setScalar(scale);
                 }
                 const retiring = entry.retiringFull;
                 if (retiring) {
                     const retireStrength = applyFadeCurve(entry.retiringFade, config.fade_curve);
-                    retiring.visible = fadeStrength > 0.005 && fullStrength > 0.005 && retireStrength > 0.005;
+                    // Grow-through: уходящая LOD-модель держит полный масштаб, пока
+                    // входящая растёт, и исчезает по завершении crossfade — вместо
+                    // одновременного сжатия/роста («пинч» читался как моргание).
+                    retiring.visible = presence > 0.005 && fullStrength > 0.005 && retireStrength > 0.005;
                     retiring.position.set(
                         entry.fieldX,
                         entry.localHeight - retiring.oxy_three.y + entry.rootOffset,
                         entry.fieldZ,
                     );
-                    const scale = Math.max(0.0001, entry.scale * fadeStrength * fullStrength * retireStrength);
+                    const scale = Math.max(0.0001, entry.scale * presence * fullStrength);
                     retiring.scene.scale.setScalar(scale);
                 }
             });
@@ -1058,7 +1141,11 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const proxyStrength = applyFadeCurve(1 - record.detailFade, config.fade_curve);
         proxy.visible = fadeStrength > 0.005 && proxyStrength > 0.005;
         record.entries.forEach((entry, index) => {
-            const height = Math.max(0.0001, getTreeSpeciesCatalogItem(entry.speciesId).nativeHeight * entry.scale * fadeStrength * proxyStrength);
+            const edgeStrength = applyFadeCurve(
+                this._entryEdgeFade(entry.fieldX, entry.fieldZ),
+                config.fade_curve,
+            );
+            const height = Math.max(0.0001, getTreeSpeciesCatalogItem(entry.speciesId).nativeHeight * entry.scale * fadeStrength * edgeStrength * proxyStrength);
             const width = Math.max(0.0001, height * 0.42);
             this._position.set(entry.fieldX, entry.localHeight + entry.rootOffset, entry.fieldZ);
             this._quaternion.setFromAxisAngle(UP, entry.yaw);

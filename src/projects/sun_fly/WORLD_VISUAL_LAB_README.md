@@ -80,6 +80,18 @@
 - [x] Runtime получил optional `species scale`, выключенный по умолчанию для обратной совместимости старых пресетов.
 - [x] Исправлен independent animation root у tree clones и сохранён `speciesId`, чтобы общий scale больше не стирал калибровку вида.
 
+## Последняя реализация
+
+Дата: 2026-07-21
+
+- Tree scale slice (по запросу пользователя «банальный прямой скейл»):
+  - production-масштаб стал прямым: `scale × scale_soulmine` (нативные юниты GLTF) и `scale × scale_seedthree` (модели в метрах, дефолт 0.3);
+  - скрытое деление SeedThree на `meters_per_world_unit` (давало ×10) и seedthree-исключение метрического root offset удалены из `resolveTreeRuntimeScale`/`_resolveRootOffset`; метрика калибровки работает только при явном `species scale`;
+  - добавлена пространственная кайма `fade_band_ch` (чанки у внешнего края Far, от непрерывного центра окна `-flowOffset`): присутствие = временной fade × кайма, край больше не хлопает при входе/выходе чанков;
+  - LOD-crossfade переведён на grow-through: уходящая модель держит полный масштаб, пока входящая растёт (раньше обе скейлились одновременно — «пинч» читался как моргание);
+  - чанки, оставшиеся пустыми из-за исчерпанного бюджета `count`, пересеиваются при освобождении бюджета (сброс `_emptyRecordIds`), лес больше не скапливается позади полёта;
+  - GUI: `scale soulmine`/`scale seedthree` в Tree, `Edge Band, chunks` в Edge Transition (локально и в `Chunks`), help в GuiMeta.
+
 ## Текущий план
 
 - [x] Первый срез: базовая группа `WorldVisualLab`, GUI, cloud anchors и float dust.

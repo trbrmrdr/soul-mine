@@ -15,6 +15,16 @@ export type WorldMapEditorView = "schematic" | "mixed" | "production";
 export type WorldMapEditorViewCamera = "development" | "hero";
 export type WorldMapEditorInputOwner = "inspect" | "hero" | "none";
 
+/** Поза камеры режима: позиция + точка взгляда (мировые координаты). */
+export type WorldMapCameraPose = {
+    x: number;
+    y: number;
+    z: number;
+    tx: number;
+    ty: number;
+    tz: number;
+};
+
 export type WorldMapEditorConfig = {
     /** Host-level mode gate. WorldMapRuntime itself never captures input/camera. */
     enabled: boolean;
@@ -22,6 +32,12 @@ export type WorldMapEditorConfig = {
     view: WorldMapEditorView;
     view_camera: WorldMapEditorViewCamera;
     input_owner: WorldMapEditorInputOwner;
+    /**
+     * Сохранённая поза камеры карты; null — дефолт (над выбранной страницей).
+     * Пишется хостом при выходе из режима карты, восстанавливается при входе
+     * и после перезагрузки.
+     */
+    map_camera: WorldMapCameraPose | null;
 };
 
 export type WorldMapRuntimeOverlayConfig = {
@@ -44,6 +60,10 @@ export type WorldMapConfig = {
     show_zones: boolean;
     show_records: boolean;
     show_hero: boolean;
+    /** Плоскости-перекрестия XYZ через выбранную страницу (только editor mode). */
+    show_axis_planes: boolean;
+    /** Активная dock-карта проецируется overlay-плоскостью на 3D-карту. */
+    show_dock_overlay: boolean;
     show_disabled_layers: boolean;
     selected_layer: WorldMapLayerFilter;
     surface_resolution: number;
@@ -73,6 +93,7 @@ export function createWorldMapConfig(): WorldMapConfig {
             view: "schematic",
             view_camera: "development",
             input_owner: "inspect",
+            map_camera: null,
         },
         document: createWorldMapDocumentConfig(),
         runtime_overlay: {
@@ -88,6 +109,8 @@ export function createWorldMapConfig(): WorldMapConfig {
         show_zones: true,
         show_records: true,
         show_hero: true,
+        show_axis_planes: true,
+        show_dock_overlay: false,
         show_disabled_layers: false,
         selected_layer: "all",
         surface_resolution: 33,
@@ -112,6 +135,19 @@ const finite = (value: unknown, fallback: number) => {
 const int = (value: unknown, fallback: number, min: number, max: number) => (
     Math.max(min, Math.min(max, Math.round(finite(value, fallback))))
 );
+
+const normalizeCameraPose = (raw: unknown): WorldMapCameraPose | null => {
+    if (!isRecord(raw)) return null;
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    const z = Number(raw.z);
+    const tx = Number(raw.tx);
+    const ty = Number(raw.ty);
+    const tz = Number(raw.tz);
+    return [x, y, z, tx, ty, tz].every(Number.isFinite)
+        ? { x, y, z, tx, ty, tz }
+        : null;
+};
 
 function mergedSource(
     base: Readonly<WorldMapConfig>,
@@ -166,6 +202,7 @@ export function normalizeWorldMapConfig(
                 : "schematic",
             view_camera: viewCamera,
             input_owner: inputOwner,
+            map_camera: normalizeCameraPose(editor.map_camera),
         },
         document: {
             min_cell_x: int(document.min_cell_x, defaults.document.min_cell_x, -1048576, 1048576),
@@ -193,6 +230,8 @@ export function normalizeWorldMapConfig(
         show_zones: source.show_zones !== false,
         show_records: source.show_records !== false,
         show_hero: source.show_hero !== false,
+        show_axis_planes: source.show_axis_planes !== false,
+        show_dock_overlay: source.show_dock_overlay === true,
         show_disabled_layers: source.show_disabled_layers === true,
         selected_layer: typeof selected === "string" && selected.trim() !== ""
             ? selected

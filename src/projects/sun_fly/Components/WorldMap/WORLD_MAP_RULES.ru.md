@@ -118,3 +118,57 @@ Near/Mid/Far production residency и не должна менять base-cell а
 `hero + inspect` нормализуется в `none`. При возврате из Hero Camera восстанавливается
 Development Camera. Map runtime не пишет transform Hero; simulated Hero получает input
 через production router и обычный Hero lifecycle.
+
+## Осевые плоскости и решётка выбранной страницы
+
+- Канал `show_axis_planes` (легенда `Axis planes`) рисует три полупрозрачные
+  плоскости-перекрестия через центр выбранной страницы, растянутые на весь
+  документ. Цвета — единые осевые токены `WORLD_MAP_COLORS.axisX/axisY/axisZ`
+  (X красный, Y зелёный, Z жёлтый); те же токены красят подписи
+  `first cell / pages / selected` в панели документа. Видимы только в
+  `editor.enabled`.
+- Грани выбранной страницы разлинованы клетками (клетка = чанк) по канону
+  «плотная решётка только у выбранного»; остальные страницы — рамки.
+- Кнопка `Center document on start` сдвигает `first cell` так, чтобы
+  `hero_start` рецепта оказался в центре документа, и выбирает страницу
+  старта. Стартовая точка мира = `hero_start` рецепта; топология документа
+  не меняется.
+
+## Document-driven превью слоёв (W2.6)
+
+- `WorldMapRuntimeSources.previews` — детерминированные сэмплеры владельцев:
+  острова (`forEachIslandFieldPreviewVolume` — hash-генератор по мировому
+  AABB без residency), лес и трава (публичные density-сэмплеры по field XZ).
+  Карта рисует слои по ВСЕМУ документу; residency вокруг камеры остаётся
+  отдельным runtime-overlay.
+- Превью активны только в `editor.enabled` и `view != production`; пулы —
+  три отдельных `InstancedMesh` (эллипсоиды/конусы/тайлы) с цветами
+  `previewIsland/previewTree/previewGrass`, кап 4096 на пул, сетка проб
+  прореживается stride-ом под кап. Монитор — `preview proxies`.
+- Владельцы не меняются: App оборачивает их публичные чистые функции;
+  превью не создаёт records, физику и второй lifecycle.
+
+## Overlay Stack: dock-карты на 3D-карте
+
+- Канал `show_dock_overlay` (легенда `Dock overlay`) проецирует живой канвас
+  АКТИВНОЙ карты DebugMapDock полупрозрачной плоскостью на 3D-карту; область —
+  field-квадрат вьюпорта dock (`getActiveMapOverlaySnapshot`).
+- Выбор карты — компактные wrap-табы «Overlay Stack» в Quick Panel → `MAP`
+  (сегменты shortTitle из каталога карт; `Off` выключает канал). Активная
+  карта dock и есть активный слой стека — второй state не создаётся.
+- Текстура обновляется троттлингом (~4 Гц), выключенный канал не опрашивает
+  dock.
+
+## Переключатель карта⇄игра
+
+- Кнопка `MAP` в Quick Panel переключает `editor.enabled` через host
+  (`setMapEditorEnabled`): вход — анимированный перелёт камеры (~0.9 с,
+  smoothstep) в `editor.map_camera` (или дефолт над выбранной страницей),
+  выход — запись текущей позы в `editor.map_camera` (persist в
+  `world_map_config_v1`) и handoff камеры герою; мягкость выхода даёт
+  пружина hero-камеры, отдельная анимация не нужна.
+- После перезагрузки в режиме карты host восстанавливает сохранённую позу
+  без анимации. При `view_camera = hero` перелёт и запись позы не выполняются.
+- Владение камерой/инпутом синхронизируется с `editor.enabled` в
+  `_commitWorldMapConfig` (контекст `map_editor` координатора) — источник
+  изменения не важен (галка ⏻, Quick Panel, программный патч).

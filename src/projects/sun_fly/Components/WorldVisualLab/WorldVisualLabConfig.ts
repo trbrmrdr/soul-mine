@@ -148,6 +148,8 @@ export type WorldVisualLabConfig = {
         fade_out_s: number;
         lod_crossfade_s: number;
         fade_curve: TreeFadeCurve;
+        /** Пространственная кайма появления у внешнего края Far, в чанках; 0 = только временной fade. */
+        fade_band_ch: number;
         density_enabled: boolean;
         ground_mask_mode: "off" | "replace" | "multiply";
         density_seed: number;
@@ -164,6 +166,10 @@ export type WorldVisualLabConfig = {
         count: number;
         spread: number;
         scale: number;
+        /** Прямой множитель группы Soulmine поверх общего scale (нативные юниты GLTF). */
+        scale_soulmine: number;
+        /** Прямой множитель группы SeedThree поверх общего scale (модели запечены в метрах). */
+        scale_seedthree: number;
         root_offset: number;
         use_species_scale: boolean;
         species: Record<string, TreeSpeciesCalibration>;
@@ -308,6 +314,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             fade_out_s: 0.8,
             lod_crossfade_s: 0.65,
             fade_curve: "smootherstep",
+            fade_band_ch: 1.5,
             density_enabled: true,
             ground_mask_mode: "off",
             density_seed: 731,
@@ -323,6 +330,10 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             count: 20,
             spread: 1,
             scale: 1,
+            scale_soulmine: 1,
+            // SeedThree запечён в метрах и нативно в разы крупнее Soulmine-GLTF;
+            // 0.3 приводит крупные виды к высоте крупных Soulmine-деревьев.
+            scale_seedthree: 0.3,
             root_offset: 0,
             use_species_scale: false,
             species: createTreeSpeciesConfig(),
@@ -523,6 +534,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             fade_curve: trees.fade_curve === "linear" || trees.fade_curve === "smoothstep"
                 ? trees.fade_curve
                 : "smootherstep",
+            fade_band_ch: clampNumber(trees.fade_band_ch, defaults.trees.fade_band_ch, 0, 16),
             density_enabled: trees.density_enabled !== false,
             ground_mask_mode: trees.ground_mask_mode === "replace"
                 || trees.ground_mask_mode === "multiply"
@@ -546,6 +558,8 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             count: clampInt(trees.count, defaults.trees.count, 0, 1000),
             spread: clampNumber(trees.spread, defaults.trees.spread, 0.05, 1),
             scale: clampNumber(trees.scale, defaults.trees.scale, 0, 5),
+            scale_soulmine: clampNumber(trees.scale_soulmine, defaults.trees.scale_soulmine, 0, 5),
+            scale_seedthree: clampNumber(trees.scale_seedthree, defaults.trees.scale_seedthree, 0, 5),
             root_offset: clampNumber(trees.root_offset, defaults.trees.root_offset, -2, 2),
             use_species_scale: trees.use_species_scale === true,
             species: Object.fromEntries(TREE_SPECIES_CATALOG.map((item) => {

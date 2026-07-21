@@ -588,6 +588,7 @@ export class WorldVisualLab extends Group {
                         fade_in_s: defaults.fade_in_s,
                         fade_out_s: defaults.fade_out_s,
                         lod_crossfade_s: defaults.lod_crossfade_s,
+                        fade_band_ch: defaults.fade_band_ch,
                         lod_debug: defaults.lod_debug,
                         lod_debug_height_offset: defaults.lod_debug_height_offset,
                         count: defaults.count,
@@ -648,6 +649,7 @@ export class WorldVisualLab extends Group {
                                 fade_in_s: defaults.fade_in_s,
                                 fade_out_s: defaults.fade_out_s,
                                 lod_crossfade_s: defaults.lod_crossfade_s,
+                                fade_band_ch: defaults.fade_band_ch,
                             };
                         },
                         onReset: apply,
@@ -655,6 +657,7 @@ export class WorldVisualLab extends Group {
                     },
                     fields: [
                         { id: "fade_curve", label: "Fade Curve (Кривая)", model: trees as unknown as Record<string, any>, key: "fade_curve", kind: "select", options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" }, onChange: apply },
+                        { id: "fade_band", label: "Edge Band, chunks (Кайма края)", model: trees as unknown as Record<string, any>, key: "fade_band_ch", min: 0, max: 8, step: 0.25, onChange: apply, quick: true },
                         { id: "fade_in", label: "Appear, sec (Появление)", model: trees as unknown as Record<string, any>, key: "fade_in_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
                         { id: "fade_out", label: "Leave, sec (Исчезновение)", model: trees as unknown as Record<string, any>, key: "fade_out_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
                         { id: "lod_crossfade", label: "LOD Blend, sec (Смешивание)", model: trees as unknown as Record<string, any>, key: "lod_crossfade_s", min: 0.05, max: 10, step: 0.05, onChange: apply },
@@ -944,8 +947,11 @@ export class WorldVisualLab extends Group {
                     fade_in_s: defaults.fade_in_s,
                     fade_out_s: defaults.fade_out_s,
                     lod_crossfade_s: defaults.lod_crossfade_s,
+                    fade_band_ch: defaults.fade_band_ch,
                     count: defaults.count,
                     scale: defaults.scale,
+                    scale_soulmine: defaults.scale_soulmine,
+                    scale_seedthree: defaults.scale_seedthree,
                     root_offset: defaults.root_offset,
                     use_species_scale: defaults.use_species_scale,
                     species: defaults.species,
@@ -961,6 +967,8 @@ export class WorldVisualLab extends Group {
         });
         const treeCountBinding = treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "scale_soulmine", { label: "scale soulmine (Свои GLTF)", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "scale_seedthree", { label: "scale seedthree (Ассеты)", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
 

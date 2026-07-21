@@ -56,6 +56,8 @@ export type AddWorldMapGuiFolderOptions = Omit<BuildWorldMapGuiOptions, "folder"
     title?: string;
     expanded?: boolean;
     index?: number;
+    /** Центрирует документ на hero start рецепта (стартовая точка мира). */
+    onCenterOnStart?: () => void;
 };
 
 export type PlaceWorldMapGuiFolderOptions = {
@@ -76,6 +78,8 @@ const DISPLAY_DEFAULT_KEYS = [
     "show_grid",
     "show_origin",
     "show_hero",
+    "show_axis_planes",
+    "show_dock_overlay",
     "show_disabled_layers",
     "refresh_interval_s",
 ] as const;
@@ -315,7 +319,10 @@ export function buildWorldMapDocumentChunkPanel({
     config,
     monitors,
     onChange,
-}: Pick<BuildWorldMapGuiOptions, "folder" | "config" | "monitors" | "onChange">) {
+    onCenterOnStart,
+}: Pick<BuildWorldMapGuiOptions, "folder" | "config" | "monitors" | "onChange"> & {
+    onCenterOnStart?: () => void;
+}) {
     const commit = () => {
         applyWorldMapConfigInPlace(config, {});
         onChange(config);
@@ -366,9 +373,23 @@ export function buildWorldMapDocumentChunkPanel({
         originPad.xz.x = config.document.min_cell_x;
         originPad.xz.y = config.document.min_cell_z;
     });
+    if (onCenterOnStart) {
+        // Стартовая точка мира = hero start рецепта: документ центрируется
+        // на ней, выбранной становится страница старта.
+        (folder as any).addButton({ title: "Center document on start" }).on("click", () => {
+            onCenterOnStart();
+            originPad.xz.x = config.document.min_cell_x;
+            originPad.xz.y = config.document.min_cell_z;
+            refreshTweakpaneBindings(folder);
+        });
+    }
     // Осевые строки покрашены по осям: X красный, Y зелёный, Z жёлтый —
     // одна схема на first cell / pages / selected.
-    const AXIS_COLORS = { x: "#ff5a52", y: "#36d66b", z: "#ffd84a" } as const;
+    const AXIS_COLORS = {
+        x: WORLD_MAP_COLORS.axisX,
+        y: WORLD_MAP_COLORS.axisY,
+        z: WORLD_MAP_COLORS.axisZ,
+    } as const;
     const paintAxisLabel = (binding: any, axis: keyof typeof AXIS_COLORS) => {
         const labelEl = binding?.element?.querySelector?.(".tp-lblv_l") as HTMLElement | null;
         if (labelEl) labelEl.style.color = AXIS_COLORS[axis];
@@ -531,6 +552,7 @@ export function addWorldMapGuiFolder({
     title = "Map",
     expanded = false,
     index,
+    onCenterOnStart,
     ...options
 }: AddWorldMapGuiFolderOptions) {
     const folder = parentFolder.addFolder({ title, expanded, index });
@@ -545,6 +567,7 @@ export function addWorldMapGuiFolder({
             config: options.config,
             monitors: options.monitors,
             onChange: options.onChange,
+            onCenterOnStart,
         }),
     });
     return { ...root, chunkDrawer };

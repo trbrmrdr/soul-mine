@@ -81,7 +81,7 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 
 import "./SunFlyQuickControls.scss";
 
-export type QuickPanelId = "camera" | "physics" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
+export type QuickPanelId = "camera" | "map" | "physics" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "islands" | "grass" | "trees" | "chunks" | "effects" | "debug";
 export type SunFlyQuickControlsOptions = {
     /** Ограничивает проекцию существующими панелями, не создавая второй Quick UI. */
     panels?: readonly QuickPanelId[];
@@ -185,6 +185,7 @@ export class SunFlyQuickControls {
     private _renderToolbar(state: SunFlyFeatureSnapshot) {
         const buttons = [
             { id: "camera", icon: "◉", label: "CAM", title: "Hero Camera (Камера героя)" },
+            { id: "map", icon: "⊞", label: "MAP", title: "World Map Editor (Режим карты мира: клик — карта⇄игра с перелётом камеры)" },
             { id: "physics", icon: "Φ", label: "PHY", title: "World Physics (Физика мира)" },
             { id: "lights", icon: "☀", label: "LGT", title: "Scene & Hero Lights (Свет сцены и героя)" },
             { id: "spirit", icon: "✦", label: "SPR", title: "The Spirit (Дух)" },
@@ -314,6 +315,7 @@ export class SunFlyQuickControls {
 
     private _toggleSimple(id: string, state: SunFlyFeatureSnapshot) {
         if (id === "camera") this._registry.setCameraMode(state.cameraMode === "observer" ? "game" : "observer");
+        if (id === "map") this._registry.setMapEditorEnabled(!state.mapEditor.enabled);
         if (id === "physics") this._registry.setWorldPhysicsEnabled(!state.physics.enabled);
         if (id === "lights") this._registry.setLights(!state.lights);
         if (id === "spirit") this._registry.setSpirit(!state.spirit);
@@ -415,6 +417,37 @@ export class SunFlyQuickControls {
                 { label: "Падение / Dive", value: state.autoMotion.dive, onChange: (value) => this._registry.setAutoMotion({ dive: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDive },
                 { label: "Горизонталь", value: state.autoMotion.horizontal, onChange: (value) => this._registry.setAutoMotion({ horizontal: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionHorizontal },
             ]);
+        }
+        if (panelId === "map") {
+            this._addSectionLabel("World Map Editor");
+            this._addToggle(
+                "Режим карты",
+                state.mapEditor.enabled,
+                (enabled) => this._registry.setMapEditorEnabled(enabled),
+                {
+                    disabled: !state.mapEditor.available,
+                    title: "Вход — анимированный перелёт камеры в сохранённую позу карты; выход возвращает игровую камеру. Поза карты сохраняется между сессиями. Полные настройки: Visual World → Map.",
+                },
+            );
+            this._addSectionLabel("Overlay Stack (Dock → 3D-карта)");
+            const overlayTabs: Array<readonly [string, string]> = [
+                ["off", "Off"],
+                ...state.debugMaps.maps
+                    .filter((map) => map.available || map.enabled)
+                    .map((map) => [map.id, map.shortTitle] as const),
+            ];
+            this._addSegments<string>(
+                "Оверлей",
+                state.mapEditor.overlayEnabled ? state.debugMaps.active : "off",
+                overlayTabs,
+                (value) => this._registry.setMapDockOverlay(
+                    value === "off" ? null : (value as DebugMapDockActive),
+                ),
+                undefined,
+                !state.mapEditor.available,
+                "Проекция выбранной Debug-карты Dock полупрозрачным слоем на 3D-карту (работает в режиме карты).",
+                true,
+            );
         }
         if (panelId === "physics") {
             this._addSegments<FieldControllerMode>(
@@ -1580,6 +1613,7 @@ export class SunFlyQuickControls {
         }
         const enabled = {
             camera: state.cameraMode !== "observer",
+            map: state.mapEditor.enabled,
             physics: state.physics.enabled,
             spirit: state.spirit,
             sky: state.skyBox,
@@ -1598,6 +1632,7 @@ export class SunFlyQuickControls {
     private _getPanelSettingsTarget(panelId: QuickPanelId): SunFlyQuickControlTargetId | null {
         return {
             camera: SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
+            map: null,
             physics: SUNFLY_QUICK_CONTROL_TARGETS.worldPhysicsEnabled,
             lights: null,
             spirit: SUNFLY_QUICK_CONTROL_TARGETS.spiritEnabled,
@@ -1777,12 +1812,14 @@ export class SunFlyQuickControls {
         settingsTarget?: SunFlyQuickControlTargetId,
         disabled = false,
         title?: string,
+        wrap = false,
     ) {
         const row = this._makeRow(label, settingsTarget);
         if (title) row.title = title;
         row.classList.toggle("is-disabled", disabled);
         const group = document.createElement("div");
         group.className = "sunfly-quick-controls__segments";
+        group.classList.toggle("is-wrap", wrap);
         options.forEach(([option, optionLabel]) => {
             const button = document.createElement("button");
             button.type = "button";

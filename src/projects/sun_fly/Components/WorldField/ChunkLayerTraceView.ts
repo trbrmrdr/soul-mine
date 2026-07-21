@@ -134,6 +134,20 @@ export class ChunkLayerTraceView extends Group {
         );
     }
 
+    /**
+     * Публичный слой рёбер вертикальных тиров для владельцев, которые рисуют
+     * клетки через updateCells (не через update): тот же RGBA-слой и канон.
+     */
+    updateVerticalLevels(
+        levels: readonly ChunkLayerTraceVerticalLevel[],
+        halfExtent: number,
+        baseY: number,
+        centerX: number,
+        centerZ: number,
+    ) {
+        this._updateVerticalLevels(levels, halfExtent, baseY, centerX, centerZ);
+    }
+
     /** Рёбра вертикальных границ тиров: одна квадратная рамка на уровень. */
     private _updateVerticalLevels(
         levels: readonly ChunkLayerTraceVerticalLevel[],
@@ -170,8 +184,10 @@ export class ChunkLayerTraceView extends Group {
                 color.r, color.g, color.b, alpha,
             );
         };
+        let topY = baseY;
         levels.forEach((level) => {
             const yWorld = baseY + Math.max(0, Number(level.height) || 0);
+            if (yWorld > topY) topY = yWorld;
             const alpha = Math.max(0, Math.min(1, level.alpha ?? 1));
             scratchColor.set(level.color as string);
             const x0 = centerX - halfExtent;
@@ -182,7 +198,28 @@ export class ChunkLayerTraceView extends Group {
             pushEdge(x1, z0, x1, z1, yWorld, scratchColor, alpha);
             pushEdge(x1, z1, x0, z1, yWorld, scratchColor, alpha);
             pushEdge(x0, z1, x0, z0, yWorld, scratchColor, alpha);
+            // Перекрестие плоскости уровня: две диагонали читаются с любого
+            // ракурса и показывают высоту среза без заливки.
+            pushEdge(x0, z0, x1, z1, yWorld, scratchColor, alpha * 0.45);
+            pushEdge(x1, z0, x0, z1, yWorld, scratchColor, alpha * 0.45);
         });
+        // Угловые стойки от базовой плоскости до верхнего уровня — рамки
+        // связываются в объём (канон: только рёбра, без граней).
+        if (topY > baseY + 0.0001) {
+            scratchColor.set(levels[levels.length - 1].color as string);
+            const postAlpha = 0.35;
+            const x0 = centerX - halfExtent;
+            const x1 = centerX + halfExtent;
+            const z0 = centerZ - halfExtent;
+            const z1 = centerZ + halfExtent;
+            [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].forEach(([px, pz]) => {
+                positions.push(px, baseY, pz, px, topY, pz);
+                colors.push(
+                    scratchColor.r, scratchColor.g, scratchColor.b, postAlpha,
+                    scratchColor.r, scratchColor.g, scratchColor.b, postAlpha,
+                );
+            });
+        }
         const previousPosition = this._verticalGeometry.getAttribute("position");
         const previousColor = this._verticalGeometry.getAttribute("color");
         if (previousPosition instanceof BufferAttribute

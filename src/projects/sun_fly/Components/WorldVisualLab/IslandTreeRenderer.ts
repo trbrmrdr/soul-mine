@@ -20,7 +20,6 @@ import {
 import TreeObject from "../Three/Three";
 import type { WorldVolumeResidencyTier } from "../WorldWind/WorldVolumeGrid";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
-import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type {
     TreeAssetModel,
@@ -850,9 +849,10 @@ export class IslandTreeRenderer extends Group implements TreeIslandLayerSource {
 
     private _resolveRootOffset(speciesId: string, config: WorldVisualLabConfig["trees"]) {
         const preset = config.species[speciesId];
-        const physicalSeedThree = getTreeSpeciesCatalogItem(speciesId).provider === "seedthree";
+        // Как и наземный renderer: метрический root из лаборатории применяется
+        // только при явном use_species_scale, без seedthree-исключения.
         return config.root_offset + (
-            (config.use_species_scale || physicalSeedThree) && preset
+            config.use_species_scale && preset
                 ? preset.root_offset_m / Math.max(0.001, config.calibration.meters_per_world_unit)
                 : 0
         );

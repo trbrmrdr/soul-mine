@@ -946,6 +946,25 @@ export class DebugMapDock {
         }));
     }
 
+    /**
+     * Снимок активной карты для 3D-оверлея на карте мира: живой канвас и
+     * field-квадрат покрытия вьюпорта (центр + мировой размер). Read-only:
+     * dock ничего не знает о 3D-карте, проекцию делает host.
+     */
+    getActiveMapOverlaySnapshot() {
+        const record = this._panels.get(this.config.active);
+        const canvas = record?.canvas ?? null;
+        if (!canvas) return null;
+        return {
+            id: this.config.active,
+            title: record!.definition.title,
+            canvas,
+            centerFieldX: this._viewportCenterField.x,
+            centerFieldZ: this._viewportCenterField.y,
+            worldSize: this._viewportWorldSize,
+        };
+    }
+
     private _legacyConfigEnabled(id: DebugMapDockActive) {
         if (id === "world") return this.config.world_enabled;
         if (id === "ground") return this.config.ground_mask_enabled;
