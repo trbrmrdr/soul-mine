@@ -30,6 +30,7 @@ import {
     DEBUG_MAP_IDS,
     DEBUG_MAP_OWNER_COLORS,
     DEBUG_MAP_OWNER_TITLES,
+    isDebugMapWorldMapOverlayCompatible,
     type DebugMapDefinition,
     type DebugMapDockActive,
     type DebugMapWorldOverlayChannel,
@@ -935,6 +936,16 @@ export class DebugMapDock {
         return true;
     }
 
+    /**
+     * Выбирает карту именно для CanvasTexture-проекции World Map. Общий Dock
+     * по-прежнему может активировать GPU и screen-preview через activateMap().
+     */
+    activateWorldMapOverlay(id: DebugMapDockActive) {
+        const record = this._panels.get(id);
+        if (!record || !isDebugMapWorldMapOverlayCompatible(record.definition)) return false;
+        return this.activateMap(id) === true;
+    }
+
     getMapRuntimeStates() {
         return DEBUG_MAP_DEFINITIONS.map((definition) => ({
             definition,
@@ -953,12 +964,18 @@ export class DebugMapDock {
      */
     getActiveMapOverlaySnapshot() {
         const record = this._panels.get(this.config.active);
-        const canvas = record?.canvas ?? null;
-        if (!canvas) return null;
+        const state = this._mapStates.get(this.config.active);
+        if (!record
+            || !isDebugMapWorldMapOverlayCompatible(record.definition)
+            || state?.enabled !== true
+            || state.available !== true
+            || !record.canvas
+            || !record.ctx
+        ) return null;
         return {
             id: this.config.active,
-            title: record!.definition.title,
-            canvas,
+            title: record.definition.title,
+            canvas: record.canvas,
             centerFieldX: this._viewportCenterField.x,
             centerFieldZ: this._viewportCenterField.y,
             worldSize: this._viewportWorldSize,

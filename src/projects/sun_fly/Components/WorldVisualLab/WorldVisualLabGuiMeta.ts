@@ -144,13 +144,13 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
             "Mid — статичная полная модель как совместимый fallback до появления отдельной упрощённой геометрии вида.",
             "Far — статичная настоящая GLTF без анимации и динамической тени; cone proxy оставлен только как явный legacy diagnostic toggle.",
             "Preload невидим: заранее фиксирует candidate identities и готовность ассетов, но не рисует заглушку и не держит скрытые GLTF clones.",
-            "Радиус считается на одну сторону: 1 = окно 3×3, 2 = 5×5, 3 = 7×7. Near/Mid/Far доступны до 40; Preload добавляется поверх Far.",
+            "Радиус считается на одну сторону. Дефолты Near/Mid/Far = 3/7/10 дают окна 7×7/15×15/21×21; Preload добавляется поверх Far.",
             "Production Morph adapter только расширяет data window после commit; neutral world оставляет одну стабильную cell на плоскости y=0 и продолжает использовать TreeDensityField.",
         ],
     ),
-    fieldInfo("Near +cells/side", "Радиус Near", "Число ячеек от центра на каждую сторону: 1 показывает Near-окно 3×3."),
-    fieldInfo("Mid +cells/side", "Радиус Mid", "Внешний радиус статичных моделей: 2 показывает полное окно 5×5."),
-    fieldInfo("Far +cells/side", "Радиус Far", "Внешний радиус статичных настоящих деревьев: 3 показывает окно 7×7, 40 — окно 81×81. World data автоматически расширяется до требуемой нечётной ширины."),
+    fieldInfo("Near +cells/side", "Радиус Near", "Число ячеек от центра на каждую сторону: дефолт 3 показывает Near-окно 7×7."),
+    fieldInfo("Mid +cells/side", "Радиус Mid", "Внешний радиус статичных моделей: дефолт 7 показывает полное окно 15×15."),
+    fieldInfo("Far +cells/side", "Радиус Far", "Внешний радиус статичных настоящих деревьев: минимум 1 сохраняет нулевой spatial handoff, дефолт 10 показывает окно 21×21, максимум 40 — окно 81×81. World data автоматически расширяется до требуемой нечётной ширины."),
     fieldInfo("Preload", "Предзагрузка", "Дополнительная полностью невидимая кромка: раскладка уже стабильна, а модель берётся из pool при входе в Far."),
     fieldInfo("legacy cone proxy", "Legacy-заглушка", "Диагностический старый cone proxy. По умолчанию выключен, потому что его силуэт заметно подменяет настоящее дерево."),
     fieldInfo("Clear radius", "Чистая центральная зона", "Исключает деревья вокруг центра активного WorldField-окна; задаётся в долях чанка."),
@@ -200,6 +200,10 @@ export const WORLD_VISUAL_LAB_TREE_SOURCE_INFO: ConfigDescriptionItem[] = [
             "WorldWind speed приходит из канонического consumer Trees; отдельного локального wind owner здесь нет.",
         ],
     ),
+    fieldInfo("Soulmine trees", "Деревья Soulmine", "Включает встроенный production-набор GLTF. Источник использует общий Trees lifecycle, density field и LOD-бюджет."),
+    fieldInfo("SeedThree trees", "Деревья SeedThree", "Подключает внешний baked-набор видов. При выключении manifest, GLB и textures не загружаются, а ресурсы провайдера освобождаются."),
+    fieldInfo("link Morph biome", "Связь с биомом Morph", "В режиме Auto выбирает palette по biome из world-port; neutral world остаётся в режиме All."),
+    fieldInfo("biome filter", "Фильтр биома", "Ограничивает production palette выбранным биомом или оставляет автоматический выбор через world-port."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
@@ -208,28 +212,33 @@ export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = 
         "Качество surface-shell деревьев понижается при подъёме render-camera над sampled terrain, не создавая Y-чанки и не меняя XZ identity.",
         [
             "Near/Fit/Far/Off используют локальную политику деревьев со Schmitt hysteresis.",
+            "Owner-default 4/8/16 cells, hysteresis 1 cell и smoothing 0.9 s применяются без изменения общей политики других surface-владельцев.",
             "Effective tier всегда выбирает более дешёвый из горизонтального и вертикального LOD.",
             "Полёт по Y меняет GLTF tier, mixer и shadows, но не layout key и не density placement.",
         ],
     ),
+    fieldInfo("near end, cells", "Конец полного качества", "До этой высоты над sampled surface деревья используют полный разрешённый горизонтальным LOD GLTF-tier."),
+    fieldInfo("fit end, cells", "Конец среднего", "До этой высоты действует средний вертикальный tier; XZ identity и placement не меняются."),
+    fieldInfo("far end, cells", "Конец видимости", "Выше этой высоты вертикальная политика переводит surface trees в tier Off."),
+    fieldInfo("hysteresis, cells", "Мёртвая зона", "Запас у высотных границ против частого переключения tier при полёте рядом с порогом."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_FADE_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Появление дерева",
-        "Присутствие дерева = временной fade record × пространственная кайма края. Выбранная curve преобразует оба прогресса в реальный scale; fade не перестраивает чанк и не меняет identity дерева.",
+        "Видимое присутствие дерева = пространственная кайма края × готовность ассета. Выбранная curve преобразует прогресс в реальный scale; переход не перестраивает чанк и не меняет identity дерева.",
         [
             "edge band — кайма в чанках у внешнего края Far: дерево полноразмерно внутри, плавно уходит к нулю на краю и не хлопает при входе/выходе чанка из окна.",
-            "appear — время роста от scale 0 до полного размера при входе Preload → Far.",
-            "leave — время уменьшения при выходе; освобождение clone происходит только после scale 0.",
+            "asset reveal — время роста поздно готовой GLTF от scale 0; на границе окна вход уже задаёт spatial edge.",
+            "release grace — невидимая задержка возврата вышедшего clone в pool; дерево к моменту handoff уже имеет scale 0 из-за spatial edge.",
             "LOD blend — время смены представления одного record: уходящая модель держит полный масштаб, пока входящая растёт (grow-through, без сжатия обеих).",
-            "active fade показывает диапазон незавершённых переходов; idle означает, что все records стабилизировались.",
+            "active fade показывает незавершённый asset/LOD/release переход; idle означает, что records стабилизировались.",
         ],
     ),
-    fieldInfo("curve", "Функция плавности", "Linear равномерна; Smoothstep мягче на концах; Smootherstep имеет самый спокойный старт и остановку."),
-    fieldInfo("Edge Band, chunks", "Кайма края", "Ширина пространственного спада у внешнего края Far, в чанках. 0 выключает кайму и оставляет только временной fade."),
-    fieldInfo("appear, sec", "Время появления", "Длительность увеличения настоящего дерева на входной границе."),
-    fieldInfo("leave, sec", "Время исчезновения", "Длительность уменьшения дерева перед возвратом GLTF в pool."),
+    fieldInfo("Fade Curve", "Функция плавности", "Linear равномерна; Smoothstep мягче на концах; Smootherstep имеет самый спокойный старт и остановку."),
+    fieldInfo("Edge Band, chunks", "Кайма края", "Ширина пространственного спада у внешнего края Far, в чанках. 0 отключает защиту от pop на handoff."),
+    fieldInfo("Asset Reveal, sec", "Появление ассета", "Длительность увеличения поздно загруженной GLTF без изменения retained identity."),
+    fieldInfo("Release Grace, sec", "Задержка освобождения", "Сколько невидимый вышедший record сохраняет clones до возврата в pool."),
     fieldInfo("LOD blend, sec", "Переход LOD", "Время grow-through между разными представлениями одного record."),
 ];
 
@@ -246,7 +255,7 @@ export const WORLD_VISUAL_LAB_TREE_POPULATION_INFO: ConfigDescriptionItem[] = [
         "Бюджет",
         "Tree Budget ограничивает число стабильных ground roots после density-фильтра. Map показывает те же records дешёвыми proxy, а не загружает GLTF.",
     ),
-    fieldInfo("count", "Количество деревьев", "Общий предел наземных tree identities во всех активных чанках."),
+    fieldInfo("Tree Budget", "Количество деревьев", "Общий предел наземных tree identities во всех активных чанках."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_CHUNK_INFO: ConfigDescriptionItem[] = [
@@ -339,6 +348,7 @@ export const WORLD_VISUAL_LAB_CALIBRATION_INFO: ConfigDescriptionItem[] = [
             "Selected + neighbors — выбранный вид и соседние виды.",
             "Calibrated grid — только уже откалиброванные виды.",
             "All species grid — все доступные виды.",
+            "Поля вида влияют на production только при opt-in species scale; без него production использует прямые scale soulmine/seedthree.",
         ],
     ),
     fieldInfo("enable lab", "Включить лабораторию", "Показывает calibration preview в сцене."),
@@ -348,18 +358,18 @@ export const WORLD_VISUAL_LAB_CALIBRATION_INFO: ConfigDescriptionItem[] = [
 
 export const WORLD_VISUAL_LAB_SELECTED_TREE_INFO: ConfigDescriptionItem[] = [
     groupInfo("Назначение", "Физический размер и диапазон генерации выбранного вида дерева."),
-    fieldInfo("use species", "Использовать вид", "Разрешает этому виду участвовать в runtime-генерации."),
+    fieldInfo("use species", "Использовать вид", "Фильтрует автоматические сравнения preview. В production поле применяется только при включённом species scale."),
     fieldInfo("calibrated", "Калибровка завершена", "Помечает размер вида как проверенный в эталонной ячейке."),
-    fieldInfo("height m", "Целевая высота", "Физическая высота дерева в метрах."),
-    fieldInfo("individual", "Индивидуальный масштаб", "Поправка масштаба конкретной исходной GLTF-модели."),
-    fieldInfo("gen min", "Минимум генерации", "Нижняя граница случайного масштаба runtime-экземпляров."),
-    fieldInfo("gen max", "Максимум генерации", "Верхняя граница случайного масштаба runtime-экземпляров."),
-    fieldInfo("root m", "Сдвиг корня", "Вертикальная поправка корня модели в метрах."),
+    fieldInfo("height m", "Целевая высота", "Физическая высота для preview и opt-in species scale; прямой production-scale её не читает."),
+    fieldInfo("individual", "Индивидуальный масштаб", "Поправка конкретной GLTF для preview и opt-in species scale."),
+    fieldInfo("gen min", "Минимум генерации", "Нижняя граница случайного масштаба только в opt-in species scale режиме."),
+    fieldInfo("gen max", "Максимум генерации", "Верхняя граница случайного масштаба только в opt-in species scale режиме."),
+    fieldInfo("root m", "Сдвиг корня", "Метрическая поправка корня только для preview и opt-in species scale."),
 ];
 
 export const WORLD_VISUAL_LAB_REFERENCE_INFO: ConfigDescriptionItem[] = [
     groupInfo("Назначение", "Размер и оформление эталонных ячеек, в которых сравниваются разные виды деревьев."),
-    fieldInfo("m / unit", "Метров в world unit", "Физический масштаб мира: 0.1 означает 10 сантиметров на одну world unit."),
+    fieldInfo("m / unit", "Метров в world unit", "Метрическая шкала calibration preview и opt-in species scale: 0.1 означает 10 сантиметров на world unit. Прямой production-scale её не читает."),
     fieldInfo("box width m", "Ширина ячейки", "Физическая ширина эталонной ячейки в метрах."),
     fieldInfo("box height m", "Высота ячейки", "Физическая высота эталонной ячейки в метрах."),
     fieldInfo("box depth m", "Глубина ячейки", "Физическая глубина эталонной ячейки в метрах."),

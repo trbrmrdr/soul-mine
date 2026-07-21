@@ -70,6 +70,7 @@ export class CameraCoordinator {
     private _inputActive = false;
     private readonly _contextStack: Array<{
         id: string;
+        request: CameraContextRequest;
         snapshot: {
             viewCamera: CameraOwnershipView;
             inputOwner: CameraOwnershipInput;
@@ -230,6 +231,7 @@ export class CameraCoordinator {
         if (!entry) {
             entry = {
                 id,
+                request: { ...request },
                 snapshot: {
                     viewCamera: this.state.requestedViewCamera,
                     inputOwner: this.state.requestedInputOwner,
@@ -237,8 +239,20 @@ export class CameraCoordinator {
                 },
             };
             this._contextStack.push(entry);
+        } else {
+            entry.request = { ...request };
         }
-        if (request.followActor !== undefined) development.followActor = request.followActor;
+
+        // Вложенный (не верхний) контекст обновляет свой будущий запрос, но не
+        // перехватывает текущего owner-а. Он будет применён при pop верхнего.
+        if (this._contextStack[this._contextStack.length - 1] !== entry) return;
+        this._applyContextRequest(entry.request);
+    }
+
+    private _applyContextRequest(request: CameraContextRequest) {
+        if (request.followActor !== undefined) {
+            this._host.getDevelopmentConfig().followActor = request.followActor;
+        }
         if (
             this.state.requestedViewCamera !== request.viewCamera
             || this.state.requestedInputOwner !== request.inputOwner
@@ -251,8 +265,28 @@ export class CameraCoordinator {
         const index = this._contextStack.findIndex((item) => item.id === id);
         if (index === -1) return;
         const [entry] = this._contextStack.splice(index, 1);
+
+        // Удаление контекста из середины не должно сбрасывать верхнего owner-а.
+        // Его successor наследует исходный snapshot удалённого контекста, чтобы
+        // финальный pop вернул состояние до всей вложенной цепочки.
+        const successor = this._contextStack[index];
+        if (successor) {
+            successor.snapshot.viewCamera = entry.snapshot.viewCamera;
+            successor.snapshot.inputOwner = entry.snapshot.inputOwner;
+            if (entry.snapshot.followActor !== null) {
+                successor.snapshot.followActor = entry.snapshot.followActor;
+            }
+            return;
+        }
+
         if (entry.snapshot.followActor !== null) {
             this._host.getDevelopmentConfig().followActor = entry.snapshot.followActor;
+        }
+
+        const resumed = this._contextStack[this._contextStack.length - 1];
+        if (resumed) {
+            this._applyContextRequest(resumed.request);
+            return;
         }
         this.requestOwnership(entry.snapshot.viewCamera, entry.snapshot.inputOwner, { persist: false });
     }

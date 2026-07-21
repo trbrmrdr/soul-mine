@@ -75,7 +75,8 @@ export type WorldMapPreviewSources = {
             maxX: number,
             maxY: number,
             maxZ: number,
-            visitor: (volume: Readonly<WorldMapPreviewVolume>) => void,
+            /** true продолжает обход, false завершает его досрочно. */
+            visitor: (volume: Readonly<WorldMapPreviewVolume>) => boolean,
         ): void;
     } | null;
     /** Плотность леса 0..1 в мировой точке XZ. */
@@ -111,6 +112,7 @@ function disposeMaterial(material: Material | Material[]) {
 
 export class WorldMapRuntime extends Group {
     config: WorldMapConfig;
+    private readonly _configListeners = new Set<() => void>();
     readonly monitors = {
         providers: 0,
         available_layers: 0,
@@ -400,6 +402,11 @@ export class WorldMapRuntime extends Group {
             : this._externalRepresentationOwner === ownerId;
     }
 
+    subscribeConfig(listener: () => void) {
+        this._configListeners.add(listener);
+        return () => this._configListeners.delete(listener);
+    }
+
     applyConfig(config: WorldMapConfigPatch | Partial<WorldMapConfig>) {
         applyWorldMapConfigInPlace(this.config, config);
         this.visible = this.config.enabled;
@@ -426,6 +433,7 @@ export class WorldMapRuntime extends Group {
             this._replaceRecordMeshes(Math.max(1, this.config.record_limit));
         }
         this.invalidate();
+        this._configListeners.forEach(listener => listener());
     }
 
     invalidate() {
@@ -494,6 +502,7 @@ export class WorldMapRuntime extends Group {
         disposeMaterial(this._heroProxy.material);
         this._heroVectors.geometry.dispose();
         disposeMaterial(this._heroVectors.material);
+        this._configListeners.clear();
         this.clear();
     }
 
@@ -1185,7 +1194,7 @@ export class WorldMapRuntime extends Group {
                 bounds.maxY,
                 bounds.maxZ,
                 volume => {
-                    if (islandCount >= capacity) return;
+                    if (islandCount >= capacity) return false;
                     this._position.set(
                         volume.centerX,
                         pivotY + (volume.centerY - pivotY) * exaggeration,
@@ -1198,6 +1207,7 @@ export class WorldMapRuntime extends Group {
                     );
                     this._matrix.compose(this._position, this._identityRotation, this._scale);
                     this._previewIslands.setMatrixAt(islandCount++, this._matrix);
+                    return islandCount < capacity;
                 },
             );
         }

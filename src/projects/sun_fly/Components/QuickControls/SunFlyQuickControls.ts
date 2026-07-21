@@ -433,7 +433,11 @@ export class SunFlyQuickControls {
             const overlayTabs: Array<readonly [string, string]> = [
                 ["off", "Off"],
                 ...state.debugMaps.maps
-                    .filter((map) => map.available || map.enabled)
+                    .filter((map) => (
+                        map.worldMapOverlayCompatible
+                        && map.enabled
+                        && map.available
+                    ))
                     .map((map) => [map.id, map.shortTitle] as const),
             ];
             this._addSegments<string>(

@@ -34,8 +34,8 @@ const PREVIEW_MAX_CELL_VISITS = 250_000;
 /**
  * Детерминированное превью островов для карты: перечисляет острова hash-
  * генератора в мировом AABB БЕЗ residency и record-жизненного цикла. Те же
- * generation-функции, что у production, поэтому превью совпадает с миром
- * при текущем layout-сдвиге. Скан идёт сразу по spacing-кратным клеткам.
+ * generation-функции, что у production, но authored-root намеренно не следует
+ * за WORLD_SCROLL. Скан идёт сразу по spacing-кратным клеткам.
  */
 export function forEachIslandFieldPreviewVolume(
     source: IslandField,
@@ -45,13 +45,13 @@ export function forEachIslandFieldPreviewVolume(
     maxX: number,
     maxY: number,
     maxZ: number,
-    visitor: (volume: Readonly<typeof PREVIEW_VOLUME>) => void,
+    visitor: (volume: Readonly<typeof PREVIEW_VOLUME>) => boolean,
 ) {
     const config = source.config;
     if (config.enabled !== true) return;
     const cellSize = source.getCellSize();
     if (!(cellSize > 0)) return;
-    const root = source.getWorldRootPosition(PREVIEW_ROOT);
+    const root = source.getAuthoredWorldRootPosition(PREVIEW_ROOT);
     const generation = config.generation;
     const spacing = Math.max(1, Math.round(generation.spacing_cells));
     const alignedStart = (value: number) => Math.ceil(value / spacing) * spacing;
@@ -79,7 +79,7 @@ export function forEachIslandFieldPreviewVolume(
                 PREVIEW_VOLUME.sizeX = PREVIEW_BOUNDS.radiusX * 2;
                 PREVIEW_VOLUME.sizeY = Math.max(0.001, PREVIEW_BOUNDS.top - PREVIEW_BOUNDS.bottom);
                 PREVIEW_VOLUME.sizeZ = PREVIEW_BOUNDS.radiusZ * 2;
-                visitor(PREVIEW_VOLUME);
+                if (!visitor(PREVIEW_VOLUME)) return;
             }
         }
     }

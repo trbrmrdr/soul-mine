@@ -20,8 +20,9 @@ import type { TreeFadeCurve } from "./WorldVisualLabConfig";
 // Adapter не владеет config/apply/save и ничего не пишет в production state:
 // TreeChunkLodRenderer и IslandTreeRenderer остаются единственными носителями
 // retained records, а WorldVisualLab - единственным owner config.trees.
-// Наземный слой публикует свой реальный линейный fade как presence; island-слой
-// не создаёт второй lifecycle - его presence authority является IslandField.
+// Наземный слой публикует record lifecycle как presence; retained map-proxy
+// остаётся логическим, а per-entry edge/asset presence живёт в dense debug datum.
+// Island-слой не создаёт второй lifecycle - его presence authority является IslandField.
 //
 // WorldVisualLab вызывает ground.sync(...)/island.sync(...) один раз за кадр
 // после update своих renderer-ов и публично отдаёт providers. Регистрацию в
@@ -65,7 +66,7 @@ export type TreeGroundRecordSource = {
     readonly size: number;
     readonly revision: number;
     readonly band: "near" | "mid" | "far" | "preload";
-    /** Линейная обратимая фаза записи 0..1 (advanceFade без curve). */
+    /** Линейная release-grace фаза записи 0..1 (advanceFade без curve). */
     readonly fade: number;
     readonly targetFade: number;
     /** Независимый LOD crossfade 0..1. */
@@ -337,7 +338,11 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             }
             if (record.proxy?.visible) submittedClones += population;
             if (prepared) counts.preparedRecords++;
-            const phase = this._resolvePhase(record.fade, record.targetFade);
+            // Retained identity, включая невидимый Preload, логически resident.
+            // fade/target описывают только release grace уже вышедшей записи.
+            const phase = record.retained
+                ? "resident"
+                : this._resolvePhase(record.fade, record.targetFade);
             if (phase === "entering") counts.enteringRecords++;
             if (phase === "retiring") counts.retiringRecords++;
             if (phase === "resident") counts.residentInstances += population;

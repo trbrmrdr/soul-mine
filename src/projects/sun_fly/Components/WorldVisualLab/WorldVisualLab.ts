@@ -600,7 +600,7 @@ export class WorldVisualLab extends Group {
             bands: [
                 { band: "near", title: "Near (Ближняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.near_chunks), setOuterWindow: value => { trees.near_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
                 { band: "mid", title: "Mid (Средняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.mid_chunks), setOuterWindow: value => { trees.mid_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
-                { band: "far", title: "Far (Дальняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), setOuterWindow: value => { trees.far_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
+                { band: "far", title: "Far (Дальняя)", min: 3, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), setOuterWindow: value => { trees.far_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
             ],
             advancedBands: [
                 { band: "preload", title: "Preload (Предзагрузка)", min: 1, max: 97, getInnerWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks + trees.preload_chunks), setOuterWindow: value => { trees.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - trees.far_chunks); }, onChange: schedule },
@@ -634,7 +634,7 @@ export class WorldVisualLab extends Group {
                         tooltip: "Reset Tree population budget",
                     },
                     fields: [
-                        { id: "count", label: "Tree Budget (Количество)", model: trees as unknown as Record<string, any>, key: "count", min: 0, max: 1000, step: 1, onChange: schedule, quick: true },
+                        { id: "count", label: "Tree Budget", model: trees as unknown as Record<string, any>, key: "count", min: 0, max: 1000, step: 1, onChange: schedule, quick: true },
                     ],
                 },
                 {
@@ -656,11 +656,11 @@ export class WorldVisualLab extends Group {
                         tooltip: "Reset Tree edge transition",
                     },
                     fields: [
-                        { id: "fade_curve", label: "Fade Curve (Кривая)", model: trees as unknown as Record<string, any>, key: "fade_curve", kind: "select", options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" }, onChange: apply },
-                        { id: "fade_band", label: "Edge Band, chunks (Кайма края)", model: trees as unknown as Record<string, any>, key: "fade_band_ch", min: 0, max: 8, step: 0.25, onChange: apply, quick: true },
-                        { id: "fade_in", label: "Appear, sec (Появление)", model: trees as unknown as Record<string, any>, key: "fade_in_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
-                        { id: "fade_out", label: "Leave, sec (Исчезновение)", model: trees as unknown as Record<string, any>, key: "fade_out_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
-                        { id: "lod_crossfade", label: "LOD Blend, sec (Смешивание)", model: trees as unknown as Record<string, any>, key: "lod_crossfade_s", min: 0.05, max: 10, step: 0.05, onChange: apply },
+                        { id: "fade_curve", label: "Fade Curve", model: trees as unknown as Record<string, any>, key: "fade_curve", kind: "select", options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" }, onChange: apply },
+                        { id: "fade_band", label: "Edge Band, chunks", model: trees as unknown as Record<string, any>, key: "fade_band_ch", min: 0, max: 8, step: 0.25, onChange: apply, quick: true },
+                        { id: "fade_in", label: "Asset Reveal, sec", model: trees as unknown as Record<string, any>, key: "fade_in_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
+                        { id: "fade_out", label: "Release Grace, sec", model: trees as unknown as Record<string, any>, key: "fade_out_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
+                        { id: "lod_crossfade", label: "LOD Blend, sec", model: trees as unknown as Record<string, any>, key: "lod_crossfade_s", min: 0.05, max: 10, step: 0.05, onChange: apply },
                     ],
                 },
                 {
@@ -967,8 +967,8 @@ export class WorldVisualLab extends Group {
         });
         const treeCountBinding = treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
-        treeFolder.addInput(this.config.trees, "scale_soulmine", { label: "scale soulmine (Свои GLTF)", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
-        treeFolder.addInput(this.config.trees, "scale_seedthree", { label: "scale seedthree (Ассеты)", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "scale_soulmine", { label: "scale soulmine", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "scale_seedthree", { label: "scale seedthree", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
 
@@ -2145,7 +2145,8 @@ export class WorldVisualLab extends Group {
                 : "all"
             : configuredFilter;
         return TREE_SPECIES_CATALOG
-            .filter(item => this.config.trees.species[item.id]?.enabled !== false)
+            .filter(item => !this.config.trees.use_species_scale
+                || this.config.trees.species[item.id]?.enabled !== false)
             .filter(item => isTreeSpeciesAvailable(item, providers, biome))
             .map(item => item.id);
     }

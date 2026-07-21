@@ -644,16 +644,21 @@ Scatter-слой Surface Objects публикует отдельный descripto
   overlay и не сдвигает страницы.
 - Подгрузка карты выполняется страничным кольцом (реализовано:
   `page_ring_enabled` / `page_ring` в Map config, по умолчанию выключено):
-  внутри документа полные record-прокси отрисовываются только в выбранной
-  странице и кольце соседей, дальние страницы остаются рамками сетки; записи
+  внутри документа record-прокси выбранной страницы и кольца соседей рисуются
+  полностью, а дальние страницы остаются на карте приглушёнными; записи
   ВНЕ документа кольцо не трогает — runtime-overlay вокруг камеры/героя виден
-  всегда. Отсечённые записи считает монитор `ring culled`. Это render-detail
+  всегда. Исторически названный монитор `ring culled` считает приглушённые
+  записи. Это render-detail
   политика самой карты, а не production residency; полный chunk-lifecycle для
   карты не создаётся.
 - Schematic-содержимое страниц строится из `Representation`-стадий владельцев и
   дешёвых production-сэмплеров (height/density/hash) без создания production
   instances. Объект без реализованной schematic-стадии показывается своим
   record-proxy, а его переключатель стадии — disabled с причиной.
+- Чистый document-preview (authored height/density/hash без `WORLD_SCROLL`) не
+  считается generic `Representation` consumer-ом. Поэтому Grass, Trees и Surface
+  Objects сохраняют schematic host disabled с точной причиной, пока общий
+  schematic-point consumer действительно не подключён.
 
 ### Общий контракт слоя
 

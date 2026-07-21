@@ -8,9 +8,9 @@ export type TreeSpeciesCatalogItem = {
 };
 
 /**
- * Native model-space heights are measured from the checked-in GLTF accessors.
- * They are metadata only: runtime scale is still derived from the saved target
- * height and the project's meters-per-world-unit calibration.
+ * Нативные высоты измерены по accessor-ам проверенных GLTF.
+ * Это metadata лаборатории: production использует прямой provider-scale, пока
+ * владелец явно не включил opt-in `use_species_scale`.
  */
 export const TREE_SPECIES_CATALOG: readonly TreeSpeciesCatalogItem[] = [
     { id: "dreamweaver_tree-yellow", label: "Soulmine · Dreamweaver Yellow", nativeHeight: 12.241, provider: "soulmine", biomes: ["temperate", "desert"] },

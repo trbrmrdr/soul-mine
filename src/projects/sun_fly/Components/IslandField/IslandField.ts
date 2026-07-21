@@ -471,6 +471,15 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         );
     }
 
+    /**
+     * Неподвижный root authored-документа для чистых map-preview генераторов.
+     * Production records продолжают использовать getWorldRootPosition(),
+     * который следует за WORLD_SCROLL.
+     */
+    getAuthoredWorldRootPosition(out: Vector3) {
+        return out.copy(this._worldField.origin);
+    }
+
     /** Analytic gameplay query for resident production shells with established collision. */
     sampleSolidWorld(position: Vector3, out: IslandFieldSolidSample) {
         out.hit = false;

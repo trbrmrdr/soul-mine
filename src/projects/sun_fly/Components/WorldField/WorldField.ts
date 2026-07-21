@@ -581,6 +581,18 @@ export class WorldField {
     }
 
     /**
+     * Канонические координаты authored-документа. В отличие от runtime/layout
+     * преобразований они не наследуют ни procedural phase, ни WORLD_SCROLL:
+     * редакторская карта остаётся закреплена за сохранёнными клетками мира.
+     */
+    worldToAuthoredFieldXZ(worldX: number, worldZ: number, out: Vector2 = new Vector2()) {
+        return out.set(
+            worldX - this.origin.x,
+            worldZ - this.origin.z,
+        );
+    }
+
+    /**
      * Stable chunk-layout coordinates. Unlike sampling field-space this omits
      * autonomous `time * speed`, but preserves the unwrapped WORLD_SCROLL
      * displacement so debug cells stay attached to the world rather than to

@@ -55,6 +55,16 @@ export type DebugMapDefinition = {
     settingsTarget: SunFlyQuickControlTargetId;
 };
 
+/**
+ * World Map принимает только Canvas2D-карты в общем field XZ. GPU viewport и
+ * screen preview остаются самостоятельными видами DebugMapDock.
+ */
+export function isDebugMapWorldMapOverlayCompatible(
+    definition: Pick<DebugMapDefinition, "kind" | "coordinateSpace">,
+) {
+    return definition.kind === "cpu" && definition.coordinateSpace === "world-xz";
+}
+
 export const DEBUG_MAP_OWNER_TITLES: Readonly<Record<DebugMapOwnerId, string>> = {
     morph: "MorphMesh",
     "surface-objects": "Surface Objects",

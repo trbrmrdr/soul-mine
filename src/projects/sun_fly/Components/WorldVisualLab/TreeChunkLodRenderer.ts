@@ -217,7 +217,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
 
     private readonly _density = new TreeDensityField();
     private readonly _records = new Map<string, TreeChunkRecord>();
-    private readonly _emptyRecordIds = new Set<string>();
+    private readonly _densityEmptyRecordIds = new Set<string>();
+    private readonly _budgetDeferredRecordIds = new Set<string>();
+    private readonly _budgetDeferredEntries = new Map<string, TreeEntry[]>();
     private readonly _treePool = new Map<string, TreeObject[]>();
     private readonly _proxyGeometry = createLowPolyTreeGeometry();
     private readonly _debugRoot = new Group();
@@ -254,7 +256,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _frameChunkSize = 1;
     private _frameFadeBandCh = 0;
     private _frameFarEdgeCh = 0.5;
-    private _lastRetainedEntryCount = 0;
+    private _frameFadeCurve: WorldVisualLabConfig["trees"]["fade_curve"] = "smootherstep";
 
     constructor() {
         super();
@@ -317,14 +319,17 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this._frameChunkSize = Math.max(0.0001, world.getChunkWindowState(this._windowState).chunkSize);
         this._frameCenterFieldX = -this._fieldShift.x;
         this._frameCenterFieldZ = -this._fieldShift.z;
-        this._frameFarEdgeCh = config.far_chunks + 0.5;
+        this._frameFarEdgeCh = config.far_chunks >= 1 ? config.far_chunks : 0.5;
         this._frameFadeBandCh = Math.min(Math.max(0, config.fade_band_ch), this._frameFarEdgeCh);
+        this._frameFadeCurve = config.fade_curve;
 
         const desired = this._collectDesiredChunks(world, config);
         this.plannedCellCount = desired.size;
         this._syncPlannedChunkTrace(desired, world, config);
         if (!productionEnabled) {
-            if (this._records.size > 0 || this._emptyRecordIds.size > 0) {
+            if (this._records.size > 0
+                || this._densityEmptyRecordIds.size > 0
+                || this._budgetDeferredRecordIds.size > 0) {
                 this._clearProductionRecords();
             }
             this._syncRuntime(world, config);
@@ -388,13 +393,19 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
 
     forEachDebugPoint(visitor: (fieldX: number, fieldZ: number, band: TreeLodBand, fade: number, ready: boolean) => void) {
         this._records.forEach(record => {
-            record.entries.forEach(entry => visitor(
-                entry.fieldX,
-                entry.fieldZ,
-                this._getDebugBand(record),
-                record.fade * entry.assetFade,
-                entry.model != null,
-            ));
+            record.entries.forEach(entry => {
+                const presence = applyFadeCurve(
+                    this._entryLinearPresence(record, entry) * entry.assetFade,
+                    this._frameFadeCurve,
+                );
+                visitor(
+                    entry.fieldX,
+                    entry.fieldZ,
+                    this._getDebugBand(record),
+                    presence,
+                    entry.model != null,
+                );
+            });
         });
     }
 
@@ -447,8 +458,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         });
         this._records.forEach(record => this._disposeRecord(record));
         this._records.clear();
-        this._emptyRecordIds.clear();
-        this._lastRetainedEntryCount = 0;
+        this._densityEmptyRecordIds.clear();
+        this._budgetDeferredRecordIds.clear();
+        this._budgetDeferredEntries.clear();
         this._resetDebugGeometry();
         this._syncRuntimeEmpty();
     }
@@ -570,28 +582,33 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         if (key === this._paletteKey) return;
         this._paletteKey = key;
         this._speciesIds = uniqueIds;
-        this._emptyRecordIds.clear();
+        this._densityEmptyRecordIds.clear();
+        this._budgetDeferredRecordIds.clear();
+        this._budgetDeferredEntries.clear();
         if (!uniqueIds.length) {
             this._clearProductionRecords();
             return;
         }
-        this._records.forEach(record => record.entries.forEach(entry => {
-            const nextId = uniqueIds[Math.floor(
-                stableSpawnRank(entry.id, config.density_seed + 3761) * uniqueIds.length,
-            ) % uniqueIds.length];
-            if (nextId === entry.speciesId) return;
-            if (entry.full) this._releaseFullTree(entry.full);
-            if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
-            entry.full = null;
-            entry.fullAsset = null;
-            entry.fullTier = null;
-            entry.retiringFull = null;
-            entry.retiringFade = 0;
-            entry.model = null;
-            entry.assetFade = 0;
-            entry.speciesId = nextId;
-            entry.color = treeColor(nextId);
-        }));
+        this._records.forEach(record => {
+            this._budgetDeferredRecordIds.add(record.id);
+            record.entries.forEach(entry => {
+                const nextId = uniqueIds[Math.floor(
+                    stableSpawnRank(entry.id, config.density_seed + 3761) * uniqueIds.length,
+                ) % uniqueIds.length];
+                if (nextId === entry.speciesId) return;
+                if (entry.full) this._releaseFullTree(entry.full);
+                if (entry.retiringFull) this._releaseFullTree(entry.retiringFull);
+                entry.full = null;
+                entry.fullAsset = null;
+                entry.fullTier = null;
+                entry.retiringFull = null;
+                entry.retiringFade = 0;
+                entry.model = null;
+                entry.assetFade = 0;
+                entry.speciesId = nextId;
+                entry.color = treeColor(nextId);
+            });
+        });
     }
 
     private _syncPresentation(config: WorldVisualLabConfig["trees"]) {
@@ -690,65 +707,130 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
-        const newRecords: TreeChunkRecord[] = [];
-        this._emptyRecordIds.forEach(id => {
-            if (!desired.has(id)) this._emptyRecordIds.delete(id);
+        this._densityEmptyRecordIds.forEach(id => {
+            if (!desired.has(id)) this._densityEmptyRecordIds.delete(id);
+        });
+        this._budgetDeferredRecordIds.forEach(id => {
+            if (!desired.has(id) && !this._records.has(id)) {
+                this._budgetDeferredRecordIds.delete(id);
+                this._budgetDeferredEntries.delete(id);
+            }
         });
         this._records.forEach(record => {
             record.retained = false;
             record.targetFade = 0;
         });
+
+        // Сначала сохраняем пересечение старого и нового окна. Так освобождённый
+        // steady-state budget известен до генерации кандидатов, а уходящие records
+        // остаются только невидимой release-grace сверх этого бюджета.
         desired.forEach(({ chunk, band }, id) => {
-            let record = this._records.get(id);
-            if (!record) {
-                if (this._emptyRecordIds.has(id)) return;
-                record = this._createRecord(id, chunk, band, world, config);
-                if (record.entries.length === 0) {
-                    this._emptyRecordIds.add(id);
-                    return;
-                }
-                this._records.set(id, record);
-                newRecords.push(record);
-            } else if (record.band !== band) {
+            const record = this._records.get(id);
+            if (!record) return;
+            record.retained = true;
+            if (record.band !== band) {
                 record.band = band;
                 this._syncRecordRepresentation(record, config);
             }
-            record.retained = true;
-            // Preload prepares deterministic identities and assets but never draws
-            // a visible placeholder at the edge of the world.
-            record.targetFade = band === "preload" ? 0 : 1;
-        });
-        this._trimNewRecordsToBudget(newRecords, config.count);
-        newRecords.forEach(record => {
-            if (record.entries.length === 0) {
-                this._records.delete(record.id);
-                this._emptyRecordIds.add(record.id);
-                return;
+            if (band === "preload") {
+                record.targetFade = 0;
+            } else {
+                // Видимая Far-оболочка входит пространственной каймой и asset fade;
+                // отдельный temporal membership grow ей не нужен.
+                record.fade = 1;
+                record.targetFade = 1;
             }
-            this.add(record.group);
-            this._syncRecordRepresentation(record, config);
         });
+
         let retainedEntryCount = 0;
         this._records.forEach(record => {
             if (record.retained) retainedEntryCount += record.entries.length;
         });
-        // Бюджет освободился и не был разобран новыми клетками в этом же кадре:
-        // сбрасываем кэш «пустых по бюджету» клеток, иначе они остаются лысыми
-        // до выхода из окна, а весь лес скапливается позади полёта.
-        if (retainedEntryCount < this._lastRetainedEntryCount) this._emptyRecordIds.clear();
-        this._lastRetainedEntryCount = retainedEntryCount;
+        const available = Math.max(0, Math.floor(config.count) - retainedEntryCount);
+        const candidates: Array<{
+            id: string;
+            chunk: TreesWorldChunkView;
+            band: TreeLodBand;
+            entries: TreeEntry[];
+            record: TreeChunkRecord | null;
+        }> = [];
+
+        desired.forEach(({ chunk, band }, id) => {
+            const record = this._records.get(id) ?? null;
+            if (record && !this._budgetDeferredRecordIds.has(id)) return;
+            if (!record && this._densityEmptyRecordIds.has(id)) return;
+            if (!record) this._budgetDeferredRecordIds.add(id);
+            if (available <= 0) return;
+            let entries = this._budgetDeferredEntries.get(id);
+            if (!entries) {
+                const existingEntryIds = record
+                    ? new Set(record.entries.map(entry => entry.id))
+                    : null;
+                entries = this._createEntries(chunk, world, config)
+                    .filter(entry => !existingEntryIds?.has(entry.id));
+                if (entries.length > 0) this._budgetDeferredEntries.set(id, entries);
+            }
+            if (entries.length === 0) {
+                this._budgetDeferredRecordIds.delete(id);
+                this._budgetDeferredEntries.delete(id);
+                if (!record) this._densityEmptyRecordIds.add(id);
+                return;
+            }
+            candidates.push({ id, chunk, band, entries, record });
+        });
+
+        if (available <= 0 || candidates.length === 0) return;
+        const ranked = candidates
+            .flatMap(candidate => candidate.entries.map(entry => ({ candidate, entry })))
+            .sort((a, b) => a.entry.rank - b.entry.rank || a.entry.id - b.entry.id);
+        const keep = new Set(ranked.slice(0, available).map(item => item.entry));
+        candidates.forEach(candidate => {
+            const entries = candidate.entries.filter(entry => keep.has(entry));
+            const deferredEntries = candidate.entries.filter(entry => !keep.has(entry));
+            if (entries.length === 0) {
+                this._budgetDeferredEntries.set(candidate.id, deferredEntries);
+                return;
+            }
+            const record = candidate.record ?? this._createRecord(
+                    candidate.id,
+                    candidate.chunk,
+                    candidate.band,
+                    entries,
+                    config,
+                );
+            if (candidate.record) {
+                record.entries.push(...entries);
+                // InstancedMesh имеет фиксированную capacity; при дозаполнении
+                // budget-deferred записи proxy пересоздаётся ровно один раз.
+                if (record.proxy) {
+                    record.proxy.removeFromParent();
+                    (record.proxy.material as MeshBasicMaterial).dispose();
+                    record.proxy = null;
+                }
+            } else {
+                this._records.set(record.id, record);
+                this.add(record.group);
+            }
+            if (deferredEntries.length === 0) {
+                this._budgetDeferredRecordIds.delete(record.id);
+                this._budgetDeferredEntries.delete(record.id);
+            } else {
+                this._budgetDeferredRecordIds.add(record.id);
+                this._budgetDeferredEntries.set(record.id, deferredEntries);
+            }
+            this._syncRecordRepresentation(record, config);
+        });
     }
 
     private _createRecord(
         id: string,
         chunk: TreesWorldChunkView,
         band: TreeLodBand,
-        world: TreesWorldContext,
+        entries: TreeEntry[],
         config: WorldVisualLabConfig["trees"],
     ): TreeChunkRecord {
         const group = new Group();
         group.name = `tree_chunk_${chunk.key}`;
-        const entries = this._createEntries(chunk, world, config);
         const fullVisible = this._usesFullRepresentation(band, config);
         const record: TreeChunkRecord = {
             id,
@@ -763,7 +845,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             group,
             entries,
             proxy: null,
-            fade: 0,
+            fade: band === "preload" ? 0 : 1,
             targetFade: band === "preload" ? 0 : 1,
             detailFade: fullVisible ? 1 : 0,
             targetDetailFade: fullVisible ? 1 : 0,
@@ -851,22 +933,6 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         return ownDensity;
     }
 
-    private _trimNewRecordsToBudget(newRecords: TreeChunkRecord[], budget: number) {
-        const newSet = new Set(newRecords);
-        let retainedCount = 0;
-        this._records.forEach(record => {
-            if (record.retained && !newSet.has(record)) retainedCount += record.entries.length;
-        });
-        const allowedNew = Math.max(0, Math.floor(budget) - retainedCount);
-        const ranked = newRecords
-            .flatMap(record => record.entries.map(entry => ({ record, entry })))
-            .sort((a, b) => a.entry.rank - b.entry.rank);
-        const keep = new Set(ranked.slice(0, allowedNew).map(item => item.entry));
-        newRecords.forEach(record => {
-            record.entries = record.entries.filter(entry => keep.has(entry));
-        });
-    }
-
     private _getRuntimeScale(
         id: number,
         speciesId: string,
@@ -911,9 +977,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _syncRecordRepresentation(record: TreeChunkRecord, config: WorldVisualLabConfig["trees"]) {
         const fullVisible = this._usesFullRepresentation(record.band, config);
         // Preload owns stable identities and asset readiness, not scene clones.
-        // The real GLTF is acquired from the pool only when the record reaches Far,
-        // where record.fade is still zero and can reveal it without a pop.
-        const shouldCreateFull = fullVisible && record.band !== "preload";
+        // При входе в Far spatial edge равен нулю, а поздняя GLTF проявляется
+        // отдельным assetFade без изменения record identity.
+        const shouldCreateFull = record.retained && fullVisible && record.band !== "preload";
         const desiredTier = this._getEffectiveTier(record.band);
         record.targetDetailFade = fullVisible ? 1 : 0;
         if (shouldCreateFull) {
@@ -950,7 +1016,17 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 });
             });
         }
-        if (config.far_proxy_enabled && !record.proxy && record.entries.length > 0) {
+        const fullRepresentationReady = fullVisible
+            && record.detailFade >= 0.999
+            && record.entries.every(entry => entry.full != null && entry.assetFade >= 0.999);
+        const keepOutgoingProxy = record.proxy != null
+            && fullVisible
+            && !fullRepresentationReady;
+        const shouldHaveProxy = record.retained
+            && (config.far_proxy_enabled || keepOutgoingProxy)
+            && record.band !== "preload"
+            && record.entries.length > 0;
+        if (shouldHaveProxy && !record.proxy) {
             const material = new MeshBasicMaterial({
                 color: 0xffffff,
                 vertexColors: false,
@@ -963,12 +1039,11 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             record.proxy.receiveShadow = false;
             record.group.add(record.proxy);
         }
-        if (!config.far_proxy_enabled && record.proxy) {
+        if (!shouldHaveProxy && record.proxy) {
             record.proxy.removeFromParent();
             (record.proxy.material as MeshBasicMaterial).dispose();
             record.proxy = null;
         }
-        if (record.proxy) record.proxy.visible = record.detailFade < 0.995;
         this._updateRecordVisuals(record, config);
     }
 
@@ -1097,55 +1172,67 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         return Math.max(0, Math.min(1, (this._frameFarEdgeCh - distanceCh) / band));
     }
 
+    private _entryLinearPresence(record: TreeChunkRecord, entry: TreeEntry) {
+        if (!record.retained || record.band === "preload") return 0;
+        return Math.max(0, Math.min(
+            1,
+            record.fade * this._entryEdgeFade(entry.fieldX, entry.fieldZ),
+        ));
+    }
+
     private _updateRecordVisuals(record: TreeChunkRecord, config: WorldVisualLabConfig["trees"]) {
-        const fadeStrength = applyFadeCurve(record.fade, config.fade_curve);
-        const fullStrength = applyFadeCurve(record.detailFade, config.fade_curve);
-        {
-            record.entries.forEach(entry => {
-                const edgeStrength = applyFadeCurve(
-                    this._entryEdgeFade(entry.fieldX, entry.fieldZ),
+        record.entries.forEach(entry => {
+            const spatialPresence = this._entryLinearPresence(record, entry);
+            const fullIncomingProgress = record.targetDetailFade > 0.5
+                ? record.detailFade
+                : 1;
+            const tree = entry.full;
+            if (tree) {
+                const strength = applyFadeCurve(
+                    spatialPresence * entry.assetFade * fullIncomingProgress,
                     config.fade_curve,
                 );
-                const presence = fadeStrength * edgeStrength;
-                const tree = entry.full;
-                if (tree) {
-                    const assetStrength = applyFadeCurve(entry.assetFade, config.fade_curve);
-                    tree.visible = presence > 0.005 && fullStrength > 0.005 && assetStrength > 0.005;
-                    tree.position.set(
-                        entry.fieldX,
-                        entry.localHeight - tree.oxy_three.y + entry.rootOffset,
-                        entry.fieldZ,
-                    );
-                    const scale = Math.max(0.0001, entry.scale * presence * fullStrength * assetStrength);
-                    tree.scene.scale.setScalar(scale);
-                }
-                const retiring = entry.retiringFull;
-                if (retiring) {
-                    const retireStrength = applyFadeCurve(entry.retiringFade, config.fade_curve);
-                    // Grow-through: уходящая LOD-модель держит полный масштаб, пока
-                    // входящая растёт, и исчезает по завершении crossfade — вместо
-                    // одновременного сжатия/роста («пинч» читался как моргание).
-                    retiring.visible = presence > 0.005 && fullStrength > 0.005 && retireStrength > 0.005;
-                    retiring.position.set(
-                        entry.fieldX,
-                        entry.localHeight - retiring.oxy_three.y + entry.rootOffset,
-                        entry.fieldZ,
-                    );
-                    const scale = Math.max(0.0001, entry.scale * presence * fullStrength);
-                    retiring.scene.scale.setScalar(scale);
-                }
-            });
-        }
+                tree.visible = strength > 0.005;
+                tree.position.set(
+                    entry.fieldX,
+                    entry.localHeight - tree.oxy_three.y + entry.rootOffset,
+                    entry.fieldZ,
+                );
+                tree.scene.scale.setScalar(Math.max(0.0001, entry.scale * strength));
+            }
+            const retiring = entry.retiringFull;
+            if (retiring) {
+                const strength = applyFadeCurve(spatialPresence, config.fade_curve);
+                // Уходящая GLTF держит полный пространственный scale до готовности
+                // входящей; retiringFade управляет только моментом освобождения.
+                retiring.visible = strength > 0.005 && entry.retiringFade > 0.0001;
+                retiring.position.set(
+                    entry.fieldX,
+                    entry.localHeight - retiring.oxy_three.y + entry.rootOffset,
+                    entry.fieldZ,
+                );
+                retiring.scene.scale.setScalar(Math.max(0.0001, entry.scale * strength));
+            }
+        });
+
         const proxy = record.proxy;
         if (!proxy) return;
-        const proxyStrength = applyFadeCurve(1 - record.detailFade, config.fade_curve);
-        proxy.visible = fadeStrength > 0.005 && proxyStrength > 0.005;
+        const proxyIsIncoming = record.targetDetailFade < 0.5;
+        let proxyVisible = false;
         record.entries.forEach((entry, index) => {
-            const edgeStrength = applyFadeCurve(
-                this._entryEdgeFade(entry.fieldX, entry.fieldZ),
-                config.fade_curve,
+            const spatialPresence = this._entryLinearPresence(record, entry);
+            const incomingFullReady = entry.full != null
+                && record.detailFade >= 0.999
+                && entry.assetFade >= 0.999;
+            const proxyLinearPresence = proxyIsIncoming
+                ? spatialPresence * (1 - record.detailFade)
+                : incomingFullReady ? 0 : spatialPresence;
+            const proxyStrength = applyFadeCurve(proxyLinearPresence, config.fade_curve);
+            proxyVisible = proxyVisible || proxyStrength > 0.005;
+            const height = Math.max(
+                0.0001,
+                getTreeSpeciesCatalogItem(entry.speciesId).nativeHeight * entry.scale * proxyStrength,
             );
-            const height = Math.max(0.0001, getTreeSpeciesCatalogItem(entry.speciesId).nativeHeight * entry.scale * fadeStrength * edgeStrength * proxyStrength);
             const width = Math.max(0.0001, height * 0.42);
             this._position.set(entry.fieldX, entry.localHeight + entry.rootOffset, entry.fieldZ);
             this._quaternion.setFromAxisAngle(UP, entry.yaw);
@@ -1154,6 +1241,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             proxy.setMatrixAt(index, this._matrix);
             proxy.setColorAt(index, entry.color);
         });
+        proxy.visible = proxyVisible;
         proxy.instanceMatrix.needsUpdate = true;
         if (proxy.instanceColor) proxy.instanceColor.needsUpdate = true;
         proxy.computeBoundingSphere();
@@ -1189,8 +1277,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 const assetFade = record.entries.length > 0
                     ? record.entries.reduce((sum, entry) => sum + entry.assetFade, 0) / record.entries.length
                     : 1;
+                const presence = record.entries.length > 0
+                    ? record.entries.reduce((sum, entry) => sum + applyFadeCurve(
+                        this._entryLinearPresence(record, entry) * entry.assetFade,
+                        config.fade_curve,
+                    ), 0) / record.entries.length
+                    : 0;
                 const ready = record.entries.filter(entry => entry.model != null).length;
-                return `${record.id}:${this._getDebugBand(record)}:${record.entries.length}:${ready}:${Math.round(record.fade * 12)}:${Math.round(record.detailFade * 12)}:${Math.round(assetFade * 12)}`;
+                return `${record.id}:${this._getDebugBand(record)}:${record.entries.length}:${ready}:${Math.round(presence * 12)}:${Math.round(record.detailFade * 12)}:${Math.round(assetFade * 12)}`;
             })
             .sort()
             .join("|");
@@ -1207,7 +1301,10 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this._records.forEach(record => {
             const lift = Math.max(0.03, record.size * 0.0015);
             record.entries.forEach(entry => {
-                const entryStrength = applyFadeCurve(record.fade * entry.assetFade, config.fade_curve);
+                const entryStrength = applyFadeCurve(
+                    this._entryLinearPresence(record, entry) * entry.assetFade,
+                    config.fade_curve,
+                );
                 const entryColor = entry.model
                     ? TREE_DEBUG_COLORS[this._getDebugBand(record)].clone().multiplyScalar(0.12 + entryStrength * 0.88)
                     : new Color(WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid);

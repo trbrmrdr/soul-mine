@@ -26,7 +26,7 @@ production owner, не создаёт mirror config и не управляет r
   Near/Mid/Far windows не участвуют в вычислении документа;
 - default 5×5×5 страниц имеет реальную центральную страницу `(2, 2, 2)`;
 - document/page/selected-page рисуются volume outlines. Dense canonical cell grid
-  остаётся одной XZ-плоскостью на выбранном Y и не создаёт 3D boxes на cell;
+  рисуется только на гранях выбранной страницы и не создаёт 3D boxes на cell;
 - Morph height/density семплирует XZ выбранной страницы. Это первая surface
   projection, а не ограничение будущих Islands/Cloud/Wind/Space layers.
 - карта и production owners используют один `WorldFrame`: world origin,
@@ -34,8 +34,9 @@ production owner, не создаёт mirror config и не управляет r
   является агрегатом этих cells, а не второй системой координат;
 - Map Document фиксирован. Подвижные Hero focus и Near/Mid/Far owner windows
   рисуются поверх него только как runtime overlay;
-- Morph map sampler использует authored/static height+density domain без runtime
-  time phase и `WORLD_SCROLL`. Поэтому содержание выбранной страницы не плывёт при
+- Morph и document-preview samplers используют authored/static domain без runtime
+  time phase и `WORLD_SCROLL` (`WorldField.worldToAuthoredFieldXZ`, authored root
+  островов). Поэтому поверхность, острова, лес и трава не плывут по документу при
   движении мира; подвижными остаются только явно включённые runtime overlays.
 
 ## GUI-проекции
@@ -56,7 +57,7 @@ production owner, не создаёт mirror config и не управляет r
   центральные `Chunks` и второй projection-builder запрещены;
 - runtime chunk overlay остаётся в корневой Map Folder: это диагностика окон
   Morph/Grass/Trees, а не topology документа;
-- QuickPanel в первой итерации отсутствует;
+- Quick Panel имеет единый `MAP`-переключатель и совместимые Overlay Stack tabs;
 - у GUI есть локальные Info, Debug legend с отдельными Near/Mid/Far/Preload
   channels и Reset по смысловым границам.
 
@@ -144,20 +145,26 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 - Превью активны только в `editor.enabled` и `view != production`; пулы —
   три отдельных `InstancedMesh` (эллипсоиды/конусы/тайлы) с цветами
   `previewIsland/previewTree/previewGrass`, кап 4096 на пул, сетка проб
-  прореживается stride-ом под кап. Монитор — `preview proxies`.
+  прореживается stride-ом под кап. Island visitor завершает генератор сразу после
+  заполнения пула, а не продолжает скрытый обход. Монитор — `preview proxies`.
 - Владельцы не меняются: App оборачивает их публичные чистые функции;
   превью не создаёт records, физику и второй lifecycle.
 
 ## Overlay Stack: dock-карты на 3D-карте
 
 - Канал `show_dock_overlay` (легенда `Dock overlay`) проецирует живой канвас
-  АКТИВНОЙ карты DebugMapDock полупрозрачной плоскостью на 3D-карту; область —
-  field-квадрат вьюпорта dock (`getActiveMapOverlaySnapshot`).
+  АКТИВНОЙ карты DebugMapDock полупрозрачной плоскостью на 3D-карту; подходят
+  только включённые и доступные CPU-карты `world-xz`. GPU viewport и
+  `screen-preview` остаются самостоятельными видами Dock; область — field-квадрат
+  вьюпорта dock (`getActiveMapOverlaySnapshot`).
 - Выбор карты — компактные wrap-табы «Overlay Stack» в Quick Panel → `MAP`
-  (сегменты shortTitle из каталога карт; `Off` выключает канал). Активная
-  карта dock и есть активный слой стека — второй state не создаётся.
+  (сегменты совместимых shortTitle из каталога карт; `Off` выключает канал).
+  Неудачная активация не включает `show_dock_overlay`. Активная карта dock и
+  есть активный слой стека — второй state не создаётся.
 - Текстура обновляется троттлингом (~4 Гц), выключенный канал не опрашивает
-  dock.
+  dock. Canvas-контракт Dock (`+fieldZ` вверх, метка N) сохраняется на
+  горизонтальной plane: у выделенной CanvasTexture `flipY = false`, поэтому X/Z
+  overlay совпадают с мировыми координатами, а не зеркалятся по Z.
 
 ## Переключатель карта⇄игра
 
@@ -165,10 +172,25 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   (`setMapEditorEnabled`): вход — анимированный перелёт камеры (~0.9 с,
   smoothstep) в `editor.map_camera` (или дефолт над выбранной страницей),
   выход — запись текущей позы в `editor.map_camera` (persist в
-  `world_map_config_v1`) и handoff камеры герою; мягкость выхода даёт
-  пружина hero-камеры, отдельная анимация не нужна.
+  `world_map_config_v1`) и pop контекста. При входе из Development Camera host
+  восстанавливает её точную позицию, orientation, zoom и настоящий Orbit target;
+  при входе из Hero Camera действует штатный hero handoff.
 - После перезагрузки в режиме карты host восстанавливает сохранённую позу
   без анимации. При `view_camera = hero` перелёт и запись позы не выполняются.
-- Владение камерой/инпутом синхронизируется с `editor.enabled` в
-  `_commitWorldMapConfig` (контекст `map_editor` координатора) — источник
-  изменения не важен (галка ⏻, Quick Panel, программный патч).
+- Map-контекст всегда устанавливает `followActor = false` и восстанавливает прежний
+  follow при pop. Перелёт выполняется в `beforeMainSceneRender`, после keyboard/orbit
+  update, одновременно синхронизирует Orbit target и не попадает в Base camera save.
+- XR является верхним контекстом: при входе он фиксирует уже установленную map pose
+  и останавливает flight; после XR активная карта летит обратно к своей pose. Если
+  MAP выключен внутри XR, точный предыдущий Development-ракурс восстанавливается
+  только после XR pop. Pending flight без построенного layout не записывает ложную
+  игровую позу в `map_camera`.
+- Все host-effects карты используют один effective gate:
+  `editor.enabled && mapContextActive && !xrContext`. Поэтому MAP, включённый
+  внутри XR, не ставит simulation на паузу, не скрывает production owners, не
+  создаёт recipe gizmo и не тратит кадр на projection/overlay до XR pop. Если XR
+  временно переключил Orthographic Camera на Perspective, исходная projection
+  восстанавливается до возврата dev/map pose.
+- Владение камерой/инпутом синхронизируется с `editor.enabled` через единый
+  `map_editor`-контекст координатора как при commit, так и покадрово — источник
+  изменения не важен (галка ⏻, Quick Panel, Project Save/программный patch).

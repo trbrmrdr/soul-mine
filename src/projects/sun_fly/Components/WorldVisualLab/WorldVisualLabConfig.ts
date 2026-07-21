@@ -193,8 +193,8 @@ function createTreeSpeciesCalibration(nativeHeight: number, enabled = true, root
     return {
         enabled,
         calibrated: false,
-        // Until an artist calibrates a species, retain its authored numeric height
-        // as the physical-height starting point instead of silently flattening all trees.
+        // Нативная высота нужна лаборатории и становится production-поправкой
+        // только после явного включения use_species_scale.
         target_height_m: nativeHeight,
         individual_scale: 1,
         generation_scale_min: 0.9,
@@ -207,12 +207,23 @@ function createTreeSpeciesConfig() {
     return Object.fromEntries(
         TREE_SPECIES_CATALOG.map((item) => [
             item.id,
-            // Provider gates runtime demand. Keeping every species enabled here
-            // makes an opt-in source immediately inspectable without loading it
-            // while that provider is Off.
+            // Provider управляет demand ассетов. Вид остаётся доступен preview;
+            // production читает enabled только в opt-in species-scale режиме.
             createTreeSpeciesCalibration(item.nativeHeight, true, item.defaultRootOffsetM ?? 0),
         ])
     ) as Record<string, TreeSpeciesCalibration>;
+}
+
+function createTreeVerticalLodConfig(): SurfaceVerticalLodConfig {
+    return {
+        ...createSurfaceVerticalLodConfig(),
+        enabled: true,
+        near_end_cells: 4,
+        fit_end_cells: 8,
+        far_end_cells: 16,
+        hysteresis_cells: 1,
+        smoothing_s: 0.9,
+    };
 }
 
 export function createWorldVisualLabConfig(): WorldVisualLabConfig {
@@ -302,11 +313,11 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
                 biome_link_enabled: true,
                 biome_filter: "auto",
             },
-            vertical_lod: createSurfaceVerticalLodConfig(),
+            vertical_lod: createTreeVerticalLodConfig(),
             chunk_lod_enabled: true,
-            near_chunks: 1,
-            mid_chunks: 2,
-            far_chunks: 3,
+            near_chunks: 3,
+            mid_chunks: 7,
+            far_chunks: 10,
             preload_chunks: 1,
             clear_radius_ch: 0.35,
             far_proxy_enabled: false,
@@ -327,7 +338,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             density_debug: false,
             ch_size: 3,
             fade_ch_size: 2,
-            count: 20,
+            count: 180,
             spread: 1,
             scale: 1,
             scale_soulmine: 1,
@@ -373,24 +384,53 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const trees = (source.trees ?? {}) as any;
     const treeProviders = (trees.providers ?? {}) as any;
     const treeIslandSurface = (trees.island_surface ?? {}) as any;
-    const treeVerticalLod = normalizeSurfaceVerticalLodConfig(
-        trees.vertical_lod,
-        defaults.trees.vertical_lod,
-    );
+    const treeVerticalInput = trees.vertical_lod && typeof trees.vertical_lod === "object"
+        ? trees.vertical_lod as Record<string, unknown>
+        : {};
+    const legacyTreeVerticalNearEnd = Number(treeVerticalInput.near_end_cells);
+    // v01/v02 хранят 1.5, а предыдущий общий normalizer мог уже пересохранить 2.
+    const migrateLegacyTreeVerticalLod = (legacyTreeVerticalNearEnd === 1.5
+        || legacyTreeVerticalNearEnd === 2)
+        && Number(treeVerticalInput.fit_end_cells) === 4
+        && Number(treeVerticalInput.far_end_cells) === 12
+        && Number(treeVerticalInput.hysteresis_cells) === 0.35;
+    const treeVerticalLod = normalizeSurfaceVerticalLodConfig({
+        // Общий normalizer считает boolean только из source, поэтому owner-default
+        // накладывается здесь без изменения общей SurfaceVerticalLodPolicy.
+        ...defaults.trees.vertical_lod,
+        ...treeVerticalInput,
+        ...(migrateLegacyTreeVerticalLod ? {
+            near_end_cells: defaults.trees.vertical_lod.near_end_cells,
+            fit_end_cells: defaults.trees.vertical_lod.fit_end_cells,
+            far_end_cells: defaults.trees.vertical_lod.far_end_cells,
+            hysteresis_cells: defaults.trees.vertical_lod.hysteresis_cells,
+        } : {}),
+    }, defaults.trees.vertical_lod);
     const treeCalibration = (trees.calibration ?? {}) as any;
     const migrateOldTreeDefaults = Number(trees.near_chunks) === 0
         && Number(trees.mid_chunks) === 1
         && Number(trees.far_chunks) === 2
         && Number(trees.preload_chunks) === 1;
-    const treeNearSource = migrateOldTreeDefaults ? 1 : trees.near_chunks;
-    const treeMidSource = migrateOldTreeDefaults ? 2 : trees.mid_chunks;
-    const treeFarSource = migrateOldTreeDefaults ? 3 : trees.far_chunks;
+    const migrateLegacyProductionTreeTuple = Number(trees.near_chunks) === 3
+        && Number(trees.mid_chunks) === 7
+        && Number(trees.far_chunks) === 13
+        && Number(trees.count) === 30;
+    const treeNearSource = migrateLegacyProductionTreeTuple
+        ? defaults.trees.near_chunks
+        : migrateOldTreeDefaults ? 1 : trees.near_chunks;
+    const treeMidSource = migrateLegacyProductionTreeTuple
+        ? defaults.trees.mid_chunks
+        : migrateOldTreeDefaults ? 2 : trees.mid_chunks;
+    const treeFarSource = migrateLegacyProductionTreeTuple
+        ? defaults.trees.far_chunks
+        : migrateOldTreeDefaults ? 3 : trees.far_chunks;
+    const treeCountSource = migrateLegacyProductionTreeTuple ? defaults.trees.count : trees.count;
     const treeNearChunks = clampInt(treeNearSource, defaults.trees.near_chunks, 0, 40);
     const treeMidChunks = Math.max(treeNearChunks, clampInt(treeMidSource, Math.max(treeNearChunks, defaults.trees.mid_chunks), 0, 40));
     const treeFarChunks = Math.max(treeMidChunks, clampInt(
         treeFarSource,
         Math.max(treeMidChunks, defaults.trees.far_chunks),
-        0,
+        1,
         40,
     ));
     const legacyCloudMin = clouds.min_height ?? Math.max(0, Number(clouds.height ?? defaults.clouds.min_height) - Number(clouds.height_variation ?? 0));
@@ -555,7 +595,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             density_debug: trees.density_debug === true,
             ch_size: normalizeChSize(trees.ch_size, defaults.trees.ch_size),
             fade_ch_size: clampFadeChSize(trees.fade_ch_size, defaults.trees.fade_ch_size),
-            count: clampInt(trees.count, defaults.trees.count, 0, 1000),
+            count: clampInt(treeCountSource, defaults.trees.count, 0, 1000),
             spread: clampNumber(trees.spread, defaults.trees.spread, 0.05, 1),
             scale: clampNumber(trees.scale, defaults.trees.scale, 0, 5),
             scale_soulmine: clampNumber(trees.scale_soulmine, defaults.trees.scale_soulmine, 0, 5),

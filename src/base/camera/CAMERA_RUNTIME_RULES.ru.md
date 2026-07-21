@@ -51,6 +51,13 @@ hero-view и в контексте карты — no-op.
 - Контексты (map editor, XR, world-map pause и будущие) переключают камеру
   **только** через push/pop-запросы координатора и не пишут напрямую в чужие
   конфиги (`hero.confCamera.enable`, input mode и т.п.).
+- Контексты образуют настоящий стек: только верхний request применяется сразу;
+  обновление нижнего сохраняется до снятия верхнего. Удаление контекста из
+  середины не перехватывает view/input, а перебазирует snapshot следующего,
+  чтобы финальный pop вернул состояние до всей вложенной цепочки.
+- Временная смена projection mode контекстом (например, XR требует Perspective)
+  также обязана быть transient: исходный Perspective/Orthographic mode
+  восстанавливается до camera-pose handoff при pop.
 - Порядок кадра: input (orbit/keyboard) → обновление акторов
   (`beforeMainSceneRender`) → **follow по свежему anchor** → save → render.
   Follow до обновления актора (лаг на кадр) — регресс.

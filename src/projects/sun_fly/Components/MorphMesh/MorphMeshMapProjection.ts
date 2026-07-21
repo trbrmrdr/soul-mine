@@ -119,10 +119,7 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
         const field = this._source.getWorldField();
         // Map document coordinates are canonical layout coordinates. They must
         // not inherit the moving runtime phase or WORLD_SCROLL presentation.
-        this._field.set(
-            worldX - field.origin.x,
-            worldZ - field.origin.z,
-        );
+        field.worldToAuthoredFieldXZ(worldX, worldZ, this._field);
         target.worldX = worldX;
         target.worldY = field.origin.y
             + field.sampleStaticHeightField(this._field.x, this._field.y);

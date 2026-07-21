@@ -9,7 +9,11 @@ import {
     type CloudFieldVolumePalette,
 } from "../CloudField/CloudFieldConfig";
 import type { DebugMapDock, DebugMapDockActive, DebugMapDockConfig, DebugMapDockMode } from "../DebugMap/DebugMapDock";
-import type { DebugMapCoordinateSpace, DebugMapOwnerId } from "../DebugMap/DebugMapCatalog";
+import {
+    isDebugMapWorldMapOverlayCompatible,
+    type DebugMapCoordinateSpace,
+    type DebugMapOwnerId,
+} from "../DebugMap/DebugMapCatalog";
 import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
@@ -307,6 +311,7 @@ export type SunFlyFeatureSnapshot = {
             title: string;
             shortTitle: string;
             coordinateSpace: DebugMapCoordinateSpace;
+            worldMapOverlayCompatible: boolean;
             enabled: boolean;
             available: boolean;
             reason: string;
@@ -383,6 +388,7 @@ type SunFlyFeatureSources = {
         setEnabled: (enabled: boolean) => void;
         isOverlayEnabled?: () => boolean;
         setOverlayEnabled?: (enabled: boolean) => void;
+        subscribeConfig?: (listener: () => void) => () => void;
     };
 };
 
@@ -400,6 +406,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeWorldVisualLabConfig: () => void;
     private readonly _unsubscribeWorldWindConfig: () => void;
     private readonly _unsubscribeDebugMapConfig: () => void;
+    private readonly _unsubscribeMapEditorConfig: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
@@ -437,6 +444,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeDebugMapConfig = this._sources.debugMapDock()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribeMapEditorConfig = this._sources.mapEditor?.subscribeConfig?.(
+            () => this._emit(),
+        ) ?? (() => undefined);
     }
 
     subscribe(listener: () => void) {
@@ -456,6 +466,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeWorldVisualLabConfig();
         this._unsubscribeWorldWindConfig();
         this._unsubscribeDebugMapConfig();
+        this._unsubscribeMapEditorConfig();
         this._listeners.clear();
     }
 
@@ -760,6 +771,7 @@ export class SunFlyFeatureRegistry {
                     title: definition.title,
                     shortTitle: definition.shortTitle,
                     coordinateSpace: definition.coordinateSpace,
+                    worldMapOverlayCompatible: isDebugMapWorldMapOverlayCompatible(definition),
                     enabled: state.enabled,
                     available: state.available,
                     reason: state.reason,
@@ -813,7 +825,8 @@ export class SunFlyFeatureRegistry {
             mapEditor: {
                 available: this._sources.mapEditor != null,
                 enabled: this._sources.mapEditor?.isEnabled() === true,
-                overlayEnabled: this._sources.mapEditor?.isOverlayEnabled?.() === true,
+                overlayEnabled: this._sources.mapEditor?.isOverlayEnabled?.() === true
+                    && debugMapDock?.getActiveMapOverlaySnapshot() != null,
             },
         };
     }
@@ -833,7 +846,11 @@ export class SunFlyFeatureRegistry {
             this._changed();
             return;
         }
-        this._sources.debugMapDock()?.activateMap(id);
+        const dock = this._sources.debugMapDock();
+        if (!dock?.activateWorldMapOverlay(id)) {
+            this._changed();
+            return;
+        }
         mapEditor.setOverlayEnabled?.(true);
         this._changed();
     }
