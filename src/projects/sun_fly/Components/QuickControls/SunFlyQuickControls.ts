@@ -1466,6 +1466,11 @@ export class SunFlyQuickControls {
                 { label: "Aqua", value: state.effects.aqua, onChange: (value) => this._registry.setEffectEnabled("aqua", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectAqua },
                 { label: "Glitch", value: state.effects.glitch, onChange: (value) => this._registry.setEffectEnabled("glitch", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectGlitch },
             ]);
+            this._addSectionLabel("Tone / AA");
+            this._addToggleGrid([
+                { label: "Tone Mapping", value: state.effects.toneMapping, onChange: (value) => this._registry.setEffectEnabled("toneMapping", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectToneMapping },
+                { label: "SMAA", value: state.effects.smaa, onChange: (value) => this._registry.setEffectEnabled("smaa", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectSmaa },
+            ]);
         }
         if (panelId === "debug") {
             const debugMapState = (id: DebugMapDockActive) => state.debugMaps.maps.find(map => map.id === id);

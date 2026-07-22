@@ -354,6 +354,8 @@ export type SunFlyFeatureSnapshot = {
         recolor: boolean;
         recolorOpacity: number;
         glitch: boolean;
+        toneMapping: boolean;
+        smaa: boolean;
     };
     /** Режим редактора карты мира (host-переключение с перелётом камеры). */
     mapEditor: {
@@ -812,6 +814,8 @@ export class SunFlyFeatureRegistry {
                     effects.config.streak,
                     effects.config.recolor,
                     effects.config.glitch,
+                    effects.config.toneMapping,
+                    effects.config.smaa,
                 ].some((config) => config.enabled === true) : false,
                 bloom: effects?.config.bloom.enabled === true,
                 bloomStrength: effects?.config.bloom.strength ?? 0,
@@ -821,6 +825,8 @@ export class SunFlyFeatureRegistry {
                 recolor: effects?.config.recolor.enabled === true,
                 recolorOpacity: effects?.config.recolor.fill.opacity ?? 0,
                 glitch: effects?.config.glitch.enabled === true,
+                toneMapping: effects?.config.toneMapping.enabled === true,
+                smaa: effects?.config.smaa.enabled === true,
             },
             mapEditor: {
                 available: this._sources.mapEditor != null,
@@ -1398,7 +1404,7 @@ export class SunFlyFeatureRegistry {
         if (commit && id !== "islands") this._changed();
     }
 
-    setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch", enabled: boolean) {
+    setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch" | "toneMapping" | "smaa", enabled: boolean) {
         const effects = this._sources.effects();
         if (!effects) return;
         effects.config[name].enabled = enabled;

@@ -34,6 +34,18 @@ import {
     normalizeStreakConfigInPlace,
     StreakConfig,
 } from "./Streak/StreakConfig";
+import {
+    createToneMappingConfigDefaults,
+    normalizeToneMappingConfig,
+    normalizeToneMappingConfigInPlace,
+    ToneMappingConfig,
+} from "./ToneMapping/ToneMappingConfig";
+import {
+    createSmaaConfigDefaults,
+    normalizeSmaaConfig,
+    normalizeSmaaConfigInPlace,
+    SmaaConfig,
+} from "./Smaa/SmaaConfig";
 
 export const POST_EFFECTS_STORAGE_KEY = "post_effects_config";
 
@@ -44,6 +56,8 @@ export type PostEffectsConfig = {
     streak: StreakConfig;
     recolor: RecolorConfig;
     glitch: GlitchConfig;
+    toneMapping: ToneMappingConfig;
+    smaa: SmaaConfig;
 };
 
 export function createPostEffectsConfigDefaults(): PostEffectsConfig {
@@ -54,6 +68,8 @@ export function createPostEffectsConfigDefaults(): PostEffectsConfig {
         streak: createStreakConfigDefaults(),
         recolor: createRecolorConfigDefaults(),
         glitch: createGlitchConfigDefaults(),
+        toneMapping: createToneMappingConfigDefaults(),
+        smaa: createSmaaConfigDefaults(),
     };
 }
 
@@ -92,6 +108,8 @@ export function normalizePostEffectsConfig(input: Partial<PostEffectsConfig> | n
         streak: normalizeStreakConfig(input?.streak),
         recolor: normalizeRecolorConfig(input?.recolor),
         glitch: normalizeGlitchConfig(input?.glitch),
+        toneMapping: normalizeToneMappingConfig(input?.toneMapping),
+        smaa: normalizeSmaaConfig(input?.smaa),
     };
 }
 
@@ -102,5 +120,7 @@ export function normalizePostEffectsConfigInPlace(target: PostEffectsConfig) {
     normalizeStreakConfigInPlace(target.streak);
     normalizeRecolorConfigInPlace(target.recolor);
     normalizeGlitchConfigInPlace(target.glitch);
+    normalizeToneMappingConfigInPlace(target.toneMapping);
+    normalizeSmaaConfigInPlace(target.smaa);
     return target;
 }

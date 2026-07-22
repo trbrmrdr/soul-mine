@@ -30,9 +30,9 @@
 
 ## Владение dev-серверами и Dev Control
 
-- Долгоживущие dev-серверы запускает, останавливает и перезапускает пользователь.
+- Всеми dev-серверами, Dev Control, target-ами, watch/build-процессами и их перезапуском владеет пользователь. AI-агенты в обычном рабочем цикле только подключаются к уже запущенной сборке; подробный browser-процесс и изоляция профилей заданы в `AGENTS.md`.
 - Главная команда управления: `npm run dev:control`. Она поднимает панель на `http://127.0.0.1:3399/`, показывает доступные LAN-ссылки и не запускает target до команды пользователя в панели.
-- Панель читает `dev-targets.json`, запускает только зарегистрированные команды и показывает status, PID, порт, ссылки и последние stdout/stderr логи каждого target.
+- Панель читает effective Dev Control manifest: versioned `dev-targets.json` и optional ignored `dev-targets.local.json`. Она запускает только зарегистрированные там команды и показывает status, PID, порт, ссылки и последние stdout/stderr логи каждого target.
 - Панель также показывает release-bundle `missing / stale / fresh` для launcher и публикуемых проектов. Кнопки сборки запускают только whitelisted `build:launcher`, `build:sun-fly`, `build:corn-flight` и `build:projects`; одновременно разрешена одна одноразовая release-сборка.
 - Release-сборка из панели не останавливает и не перезапускает `dev:site` или другой target. Её журнал хранится в `.dev-control/logs/build-<action>.ndjson`; после успешной сборки freshness пересчитывается.
 - `Автосборка выбранной сцены сайта` в Dev Control — отдельный ручной режим incremental production-bundle (в коде `watch-build`). Она никогда не включается при старте контроллера; пользователь явно выбирает `SunFly` или `CornFlight` и нажимает запуск.
@@ -47,16 +47,12 @@
 - Dev Control и каждый webpack-dev-server слушают `0.0.0.0`, но в панели публикуются только фактические приватные IPv4-адреса компьютера. Ссылка target для текущего устройства использует тот же IP, через который открыта панель.
 - С другого устройства открывать показанный в панели адрес вида `http://192.168.x.x:3399/`. Устройство должно находиться в той же маршрутизируемой локальной сети; при двух роутерах нужен режим bridge/AP/mesh или настроенная маршрутизация между подсетями.
 - Dev Control предназначен только для доверенной локальной сети. Не настраивать port forwarding, UPnP-публикацию или внешний proxy для порта `3399` и dev-портов: любой пользователь, открывший панель в LAN, может запускать и останавливать зарегистрированные процессы.
-- Codex не запускает `npm run dev*`, `webpack serve` или Dev Control без прямого указания пользователя в текущем сообщении.
-- `AGENTS.md` автоматически применяется к новым чатам и дочерним агентам внутри репозитория; пользователю не нужно повторять это правило или отдельно упоминать `@AGENTS`. Делегирование агенту не даёт разрешения на автозапуск target.
+- Единственный подробный операционный контракт AI-агентов находится в `AGENTS.md`: общий пользовательский сервер, attach-only browser-проверка, отдельные contexts/profiles и формат сообщения о нужном перезапуске. Другие документы, команды и launch-конфигурации его не повторяют и не переопределяют.
 - Регистрация target в Dev Control не является автозапуском. Контроллер стартует без target; controlled-запуск не открывает вкладку сам, а direct `npm run dev:*` может открыть её только как действие пользователя.
-- Перед browser-проверкой Codex открывает URL из `dev-targets.json`. Если сервер недоступен, сообщает target, URL и команду запуска, не создаёт второй процесс и не выбирает альтернативный порт.
-- При диагностике gameplay и визуальных проблем сначала использовать существующие `D`/`DBG`-каналы, Debug Map, Tweakpane, browser console/network и журналы Dev Control.
-- Не создавать test harness, bot playtest, временные overlay, дополнительные серверы или production build без прямого запроса пользователя.
 - Ошибка одного target не должна завершать Dev Control или другие target.
 - `Остановить управляемые` завершает только процессы, запущенные текущим Dev Control.
 - `Освободить порт` и `Освободить порты Soulmine` сначала показывают PID/command и требуют подтверждения. Использовать их только для зарегистрированных портов проекта.
-- Dev Control принимает только зарегистрированные команды из `dev-targets.json`, разрешённые локальные Host/Origin и запросы с control token. Произвольные shell-команды из браузера запрещены.
+- Dev Control принимает только зарегистрированные команды effective manifest, разрешённые локальные Host/Origin и запросы с control token. Произвольные shell-команды из браузера запрещены.
 
 ## Rebuild без нежелательной перезагрузки страницы
 
@@ -67,18 +63,18 @@
 - Режим хранится в `sessionStorage` текущей вкладки и не входит в project JSON. Не возвращать `liveReload: true` и не создавать второй watcher ради ручного режима.
 - `dev:site` наблюдает только оболочку launcher и обозначается как `SITE LIVE`. Загруженный в неё release bundle сцены не входит в dependency graph этого watcher и всегда обозначается отдельно как `JS BUNDLE`, а не как `AUTO/LOCKED`.
 - Launcher проверяет ревизию активного project bundle через `HEAD`, пока вкладка видима. После успешной одноразовой сборки в Dev Control состояние меняется на `JS BUNDLE · NEW`; режим `APPLY` пересоздаёт только активную сцену под глобальным переходом, режим `HOLD` оставляет её работающей до ручного `Apply bundle`. Ошибка проверки обозначается как `JS BUNDLE · ERROR` и не уничтожает текущую сцену.
-- Пересоздание сцены не перезапускает `dev:site`, не перезагружает оболочку страницы и не запускает webpack. Если output проекта не собран, сначала выполнить его `build:*` в Dev Control.
+- Пересоздание сцены не перезапускает `dev:site`, не перезагружает оболочку страницы и не запускает webpack. Если output проекта не собран, агент сообщает пользователю, какой `build:*` требуется выполнить в Dev Control.
 - Пересборка самого launcher (`public/bundle.js`) также не требует рестарта `dev:site`, но уже открытая вкладка применяет новый shell только после `Reload now`/обычной перезагрузки.
 
 ## Реестр dev-target и уникальные порты
 
-- `dev-targets.json` является единственным реестром dev-проектов, лабораторий, entry, output, HTML, URL, port и команды запуска.
+- Effective Dev Control manifest является единственным runtime-реестром target-ов: versioned Soulmine target-ы лежат в `dev-targets.json`, а optional локальные external target-ы — в ignored `dev-targets.local.json`. Dev Control объединяет их с общей проверкой уникальности `id`, port и output.
 - Каждый отдельный dev-server обязан иметь уникальный постоянный порт. Нельзя автоматически подбирать следующий свободный порт.
 - Каждый webpack target обязан задавать `devServer.host: '0.0.0.0'`; `npm run dev:validate` проверяет этот контракт вместе с портом, entry и output.
 - Несколько URL-вариантов одного bundle/runtime используют один target и один порт.
 - Режимы одного приложения, использующие один source root, bundle и storage-owner, оформляются одним launcher project, одной кнопкой, одной manifest-записью и одним target. Переключатель режима живёт внутри проекта и просит launcher контролируемо пересоздать активную сцену; отдельный launcher project создаётся только для независимого runtime/output.
 - Перед добавлением target проверить отсутствие дублей `id`, `port`, `output` и runtime `BaseOptions.mainKey`.
-- Поле `storageKey` в `dev-targets.json` является декларацией реального `BaseOptions.mainKey` и у нового target обязано совпадать с ним. Legacy-ключи перечисляются отдельно в migration/aliases владельца и не выдаются за основной `storageKey`.
+- Поле `storageKey` target-а в manifest является декларацией реального `BaseOptions.mainKey` и обязано совпадать с ним. Legacy-ключи перечисляются отдельно в migration/aliases владельца и не выдаются за основной `storageKey`.
 - Проектный source root не импортирует исходники соседнего проекта. Общие зависимости импортируются из `src/base`, `src/helper` и других framework-папок без копирования.
 - Изменение общего framework ожидаемо пересобирает каждый запущенный target, который его импортирует.
 
@@ -93,10 +89,10 @@
 - Если проект или лаборатория публикуется отдельным bundle, добавить её output и профильные inputs в `scripts/dev-control/release-builds.json`; новая browser build-action требует отдельного расширения жёсткого whitelist в `scripts/dev-control/release-builds.js`.
 - HTML должен подключать только bundle своего target. Bundle одного target не должен перезаписывать output другого.
 - Standalone HTML проекта или лаборатории до своего bundle подключает `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`; `npm run dev:validate` проверяет этот контракт.
-- Если у target есть штатный save JSON, `BaseOptions` обязан задать одновременно `projectDefaultsLoader` и `projectSettingsFilePath`. Если файла нет, loader не выдумывать: после reset используются code defaults.
+- Если у target есть штатные save JSON, `BaseOptions` подключает локальный `ProjectSaveCatalog` через `projectSaveCatalogLoader`; каталог объявляет единственный default. `projectDefaultsLoader` и `projectSettingsFilePath` остаются только compatibility bridge старых target-ов. Если физических JSON нет, каталог использует виртуальный code default.
 - Лаборатория подключает production-классы проекта, но хранит lab runtime, seeds/defaults, GUI и debug в собственной папке.
-- У каждого нового проекта обязателен короткий `PROJECT_RULES.ru.md`: назначение, entry/runtime owner, target/URL/commands, `mainKey` и aliases, штатный JSON или code defaults, участие в release, loader queues и ссылки на профильные документы. Для сложной лаборатории нужен собственный rules/readme либо явная ссылка на общий lab-контракт проекта.
-- После добавления выполнить `npm run dev:validate`, standalone build и открытие URL через Dev Control.
+- У каждого нового проекта обязателен короткий `PROJECT_RULES.ru.md`: назначение, entry/runtime owner, стабильный target id, `mainKey` и aliases, штатный JSON или code defaults, участие в release, loader queues и ссылки на профильные документы. URL, port и command не дублируются: их читают из effective manifest. Для сложной лаборатории нужен собственный rules/readme либо явная ссылка на общий lab-контракт проекта.
+- После добавления выполнить конечную проверку `npm run dev:validate`. Если нужен standalone/release build или запуск target-а, агент сообщает пользователю точное действие, затем подключается к уже запущенному URL и проверяет результат через браузер.
 
 ## Стандарт нового сложного объекта и его GUI
 
@@ -193,7 +189,7 @@
 
 - `npm run release` сохраняет текущие ревизии asset-cache и settings, выполняет production build, обновляет версию и публикует Firebase Hosting.
 - `npm run release:reset-assets` дополнительно поднимает `assetCacheRevision`: браузер удаляет старые `soulmine-assets-*`, модели и текстуры загружаются заново.
-- `npm run release:reset-settings` дополнительно поднимает `settingsRevision`: при следующем старте каждый target один раз очищает свои namespace/character aliases и загружает штатный JSON через `projectDefaultsLoader`; без JSON использует code defaults.
+- `npm run release:reset-settings` дополнительно поднимает `settingsRevision`: при следующем старте каждый target один раз очищает свои namespace/character aliases и загружает default из своего Project Save Catalog; target без физических JSON использует code defaults. Legacy target до миграции может получать default через compatibility bridge.
 - `npm run release:reset-all` применяет оба сброса. Перед реальной публикацией проверять план через `npm run release:reset-all -- --dry-run`; локальная подготовка без Firebase выполняется с `-- --build-only`.
 - `settingsRevision v1` является безопасной baseline и только запоминается: само добавление механизма не должно стереть текущие настройки пользователя. Сброс начинается после явного повышения до `v2+`.
 - Standalone получает `window.__SOULMINE_RELEASE__` из раннего `/runtime/soulmine-loader.js`; launcher подключает `/runtime/soulmine-release-policy.js` до `bundle.js`. Bundle не должен стартовать до появления этой политики.

@@ -168,7 +168,7 @@ GUI должен использовать metadata, а не строковые �
 Если у группы есть preview/gizmo:
 - логика preview живёт в runtime/debug helper;
 - условие показа и описание живут в `GuiMeta`;
-- общие правила живут в [TWEAKPANE_INFO_RULES.md](/Users/trbrmrdr/Documents/Project/3d_tree.js_canvas_drawing/Soulmine/src/projects/sun_fly/TWEAKPANE_INFO_RULES.md)
+- общие правила живут в [TWEAKPANE_INFO_RULES.md](./TWEAKPANE_INFO_RULES.md)
 
 ## 8. Именование
 

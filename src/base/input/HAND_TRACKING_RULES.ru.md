@@ -23,7 +23,8 @@ consumer остаётся владельцем физики и camera rig.
 
 ## GUI
 
-Canonical панель находится в `Base / Camera / Hand Tracking`.
+Каноническая панель находится в отдельной папке `Base / Hand Tracking`. Это
+input-фича; она не вкладывается в camera-группу и не получает camera ownership.
 
 - `Tracking` явно запрашивает webcam permission и запускает inference.
 - `Debug overlay` не включает input: landmarks можно настраивать при полностью

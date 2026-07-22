@@ -335,7 +335,7 @@ Tweakpane остаётся редактором параметров, но ча�
 - будущие interaction-поля для воды/воздуха/космоса.
 
 Пример:
-- [`GrassInteractionField.update`](./Components/GrassInteractionField.ts#L288-L367)
+- [`GrassInteractionField.update`](./Components/Grass/GrassInteractionField.ts)
 
 Правило:
 - history-окно может быть больше видимого окна слоя;
@@ -443,8 +443,7 @@ Tweakpane остаётся редактором параметров, но ча�
 - history-окно не должно циклически повторяться, если это ломает физический смысл следа.
 
 Текущий пример:
-- [`GrassInteractionField.ts`](./Components/GrassInteractionField.ts#L93-L110)
-- [`GrassInteractionField.ts`](./Components/GrassInteractionField.ts#L339-L359)
+- [`GrassInteractionField.ts`](./Components/Grass/GrassInteractionField.ts)
 
 Правило:
 - если след ушёл за край history-окна, он пропадает;
@@ -461,15 +460,15 @@ Debug должен показывать правду о слое.
 - debug не должен рисовать "удобную картинку", если реальный слой читает другое пространство.
 
 Текущий пример:
-- [`GrassInteractionField._syncPreview`](./Components/GrassInteractionField.ts#L370-L387)
+- [`GrassInteractionField._syncPreview`](./Components/Grass/GrassInteractionField.ts)
 
 ## 9. Правила конфигурации
 
 Настройки должны жить рядом со слоем, который ими владеет.
 
 Пример для травы:
-- конфиг interaction: [`Grass.config.tree.interaction`](./Components/Grass.ts#L60-L74)
-- GUI interaction: [`Grass.initGUI`](./Components/Grass.ts#L296-L351)
+- конфиг interaction: [`Grass.config.tree.interaction`](./Components/Grass/Grass.ts)
+- GUI interaction: [`Grass.initGUI`](./Components/Grass/Grass.ts)
 
 Жёсткое правило:
 - если параметр описывает trail/debug/history/bending травы, он живёт в `Grass`;

@@ -6,17 +6,13 @@
 - Исходная сцена и gameplay переписаны на TypeScript и актуальный Three.js; старые `three.min.js`, `TweenMax.min.js` и глобальный animation loop не подключаются.
 - Production и lab используют один `CornFlightApp` и одни классы объектов.
 
-## Точки запуска
+## Runtime и target-ы
 
-- Главное приложение: `/?project=Полёт%20туда`; в launcher отображается одна кнопка проекта.
-- Изолированная разработка: `http://localhost:3336/labs/corn-flight/`, команда `npm run dev:corn-flight`.
+- Главное приложение имеет Dev Control id `corn-flight`; в launcher отображается одна кнопка проекта.
 - Один проект использует один target `corn-flight`, один bundle и одну кнопку launcher `Полёт туда`. Standalone deep-link `?variant=classic|planetary` является авторитетным для стартового варианта, но не создаёт второй target или launcher-проект.
-- Третья версия Corridor Lab: `http://localhost:3337/labs/corn-flight-corridor/`, команда пользователя `npm run dev:corn-flight-corridor`; V3 заморожен как reference-only.
-- Следующая итерация логики World Flow: `http://localhost:3338/labs/corn-flight-world-flow/`, команда пользователя `npm run dev:corn-flight-world-flow`.
-- Main bundle проекта: `public/projects/corn-flight/corn-flight.js`.
-- Lab bundle: `public/projects/corn-flight/corn-flight-lab.js`.
-- Corridor V3 bundle: `public/labs/corn-flight-corridor/corn-flight-corridor-lab.js`.
-- World Flow Movement Lab bundle: `public/labs/corn-flight-world-flow/corn-flight-world-flow-lab.js`.
+- Замороженная Corridor V3 имеет target id `corn-flight-corridor-lab` и используется только как reference.
+- Следующая итерация World Flow имеет target id `corn-flight-world-flow-lab`.
+- URL, port, command, entry и output каждого target-а принадлежат effective Dev Control manifest. Агент следует общему attach-only процессу `AGENTS.md`; запуск и пересборку выполняет пользователь.
 
 ## Архитектура
 
@@ -34,7 +30,7 @@
 - `Gameplay/CornFlightTransferController.ts` — cubic Bezier перелёт между планетами.
 - `CornFlightHud.ts` — DOM HUD, принадлежащий lifecycle приложения.
 - `Labs/FlightCorridorLab` — замороженная reference-only третья версия с собственными target, bundle и storage; новые механики в неё не добавляются.
-- Канонический игровой, маршрутный и камерный контракт третьей версии: `Labs/FlightCorridorLab/FLIGHT_CORRIDOR_GAME_RULES.ru.md`.
+- Исторический игровой, маршрутный и камерный reference замороженной третьей версии: `Labs/FlightCorridorLab/FLIGHT_CORRIDOR_GAME_RULES.ru.md`; он не является контрактом следующей итерации.
 - Текущий ход реализации и ручные проверки третьей версии: `Labs/FlightCorridorLab/WORK_LOG.ru.md`.
 - `Labs/WorldFlowMovementLab` — владелец следующей итерации логики движения, route editor, камеры и region/chunk flow; правила: `Labs/WorldFlowMovementLab/WORLD_FLOW_MOVEMENT_LAB_RULES.ru.md`.
 

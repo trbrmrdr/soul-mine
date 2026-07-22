@@ -485,7 +485,7 @@ static projectSaveCatalogLoader = () => createProjectSaveCatalog({
 - namespace лаборатории не должен начинаться с production namespace, иначе prefix-cleanup может затронуть соседнее приложение;
 - прямой `localStorage.clear()` для project action запрещён.
 
-### 6.1.5 Что считается Debug Contract
+### 6.1.6 Что считается Debug Contract
 
 `D + DebugLegendItem[]` обязателен для world-space линий, точек, областей, объёмов и frustum.
 
@@ -864,7 +864,7 @@ Debug считается дешёвым, если:
 - выносить descriptions и debug-metadata в отдельный `*GuiMeta.ts`;
 - хранить runtime-логику preview отдельно от метаданных;
 - docs по правилам хранить в отдельном `*_RULES.md`.
-- структуру `Config + GuiMeta` фиксировать в [CONFIG_META_RULES.md](/Users/trbrmrdr/Documents/Project/3d_tree.js_canvas_drawing/Soulmine/src/projects/sun_fly/CONFIG_META_RULES.md).
+- структуру `Config + GuiMeta` фиксировать в [CONFIG_META_RULES.md](./CONFIG_META_RULES.md).
 
 Неправильно:
 - держать десятки строк описаний прямо внутри основного runtime-класса;

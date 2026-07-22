@@ -34,7 +34,7 @@
 - Ключи сортируются детерминированно.
 - Не экспортируются и не импортируются `__release_settings_revision__`, `__tweakpane_ui_state__`, `__tweakpane_pane_width__` и character-scoped варианты Tweakpane state.
 - Target-specific prepare работает на клоне и одинаково применяется к Load/default и Copy/Save.
-- SunFly через один prepare удаляет `hero_spirit_config_v5`: fresh/reset baseline этой системы принадлежит `HeroSpiritConfig`.
+- SunFly через один prepare удаляет только устаревшие gameplay-ключи и служебные метаданные Pane/release. Если в старом варианте отсутствуют first-class owners `hero_spirit_config_v5`, `island_field_config_v1` или `world_map_config_v1`, prepare добавляет их актуальные code defaults.
 
 ## Изоляция и транзакция
 
@@ -64,5 +64,5 @@
 5. Искусственная ошибка записи выполняет rollback.
 6. Production namespace не затрагивает child/legacy lab namespace.
 7. Общий `↺` загружает default каталога, а не последний выбранный вариант.
-8. SunFly показывает слева текущий default-first каталог `01 = last`, `02 = variant.03`, `03 = variant`, затем `⧉`; справа остаются framework-actions. Active меняется только после успешного live-применения, а пустой каталог не показывает save-shortcut.
-9. Copy SunFly предлагает append-safe путь `src/projects/sun_fly/saves/variant.v04.json`, не перезаписывая ни один из трёх текущих файлов.
+8. SunFly показывает слева по одному shortcut на каждый физический save в вычисленном default-first порядке, затем `⧉`; справа остаются framework-actions. Active меняется только после успешного live-применения, а пустой каталог не показывает save-shortcut.
+9. Copy SunFly предлагает вычисленное из текущего каталога append-safe имя в `src/projects/sun_fly/saves/` и не перезаписывает существующие файлы.

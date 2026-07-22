@@ -9,8 +9,8 @@
 2. Прочитать этот файл.
 3. Открыть только профильные документы той системы, с которой идёт работа.
 4. Если задача меняет архитектуру системы, обновить её профильный md.
-5. Если задача временная или большая, вести work log рядом с системой и после завершения перенести итог в правила.
-6. Для запуска и URL использовать корневой `dev-targets.json`; сервером владеет пользователь через Soulmine Dev Control.
+5. Создавать work log рядом с системой только когда без него действительно теряется состояние задачи; после завершения переносить в правила лишь устойчивый итог.
+6. Dev target id проекта — `sun-fly`; URL и runtime-поля брать из effective Dev Control manifest. Всеми процессами и пересборкой владеет пользователь, агент только подключается к уже запущенной странице по `AGENTS.md`.
 
 ## Главная структура
 
@@ -88,7 +88,7 @@
 
 ## GUI, config и Tweakpane
 
-- SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order: сейчас `01 = v01.json` (default), `02 = variant.03.json`, `03 = variant.json`. Вложенный `archive` не входит в активный каталог. `hero_spirit_config_v5` является полноценным runtime owner Project Save; если ключ отсутствует в старом варианте, prepare подставляет `createHeroSpiritConfig()`. Выбор `01/02/03` всегда применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
+- SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order; фактический состав и номера shortcut вычисляются каталогом, поэтому в правилах не дублируются. Вложенные папки не входят в активный каталог. `hero_spirit_config_v5`, `island_field_config_v1` и `world_map_config_v1` являются полноценными runtime owners Project Save; если ключ отсутствует в старом варианте, prepare подставляет его актуальный code default. Выбор физического save применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
 
 - Общие `Loader & transitions`, source/reload control и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. В multisite loader/scene transition использует глобальный `SITE` config launcher, а `presetTransition` остаётся project config. Собственные или корневые копии запрещены.
 - Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — source-state, `FPS` и `↺`. Standalone показывает `AUTO/LOCKED`, multisite отдельно показывает `SITE LIVE` и `JS BUNDLE` с `APPLY/HOLD`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.

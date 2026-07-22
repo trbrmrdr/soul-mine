@@ -1,10 +1,10 @@
-# Runtime Sync Protocol v1 — замороженный SDL prototype
+# Runtime Sync Protocol v1 — reference-only SDL prototype
 
 Статус: этот контракт не подключён к `BaseApp`, Dev Control или Unreal и не является
 production sync-протоколом. Он сохранён только как проверенный transport/CAS
-эксперимент локального `.local-projects/soulmine-native`. Основной Unreal-порт
-использует единую планируемую линию `soulmine.config.v1`; см.
-`../SoulmineUnreal/Migration/PLAN.ru.md`.
+эксперимент локального `.local-projects/soulmine-native`. Будущая production-
+интеграция должна получить отдельный актуальный контракт; отсутствующий внешний
+migration-документ не считается частью правил этого репозитория.
 
 ## Назначение и граница
 

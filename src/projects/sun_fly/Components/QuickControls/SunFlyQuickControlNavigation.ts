@@ -239,6 +239,8 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     effectRecolor: "sunfly.effects.recolor",
     effectRecolorOpacity: "sunfly.effects.recolor.opacity",
     effectGlitch: "sunfly.effects.glitch",
+    effectToneMapping: "sunfly.effects.tone_mapping",
+    effectSmaa: "sunfly.effects.smaa",
     debugDockEnabled: "sunfly.debug.dock.enabled",
     debugWorld: "sunfly.debug.world",
     debugGround: "sunfly.debug.ground",

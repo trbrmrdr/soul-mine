@@ -22,12 +22,8 @@
 ## Target и runtime owner
 
 - Dev Control id: `corn-flight-world-flow-lab`.
-- URL: `http://localhost:3338/labs/corn-flight-world-flow/`.
-- Команда пользователя: `npm run dev:corn-flight-world-flow`.
-- Production build: `npm run build:corn-flight-world-flow`.
+- URL, port, dev/build commands и output читаются из effective Dev Control manifest и release registry; здесь они не дублируются.
 - Entry: `src/projects/CornFlight/Labs/WorldFlowMovementLab/index.ts`.
-- Bundle: `public/labs/corn-flight-world-flow/corn-flight-world-flow-lab.js`.
-- HTML: `public/labs/corn-flight-world-flow/index.html`.
 - Runtime и lifecycle принадлежат `WorldFlowMovementLabApp`; второй animation
   loop, renderer или input sampler запрещён.
 
@@ -88,4 +84,5 @@
 - Автотесты проверяют одинаковые числовые fixtures route/camera/world-flow без
   DOM и renderer; browser-проверка отдельно покрывает реальный input и canvas.
 - Dev-серверы и Git принадлежат пользователю. Регистрация target не разрешает
-  Codex запускать или перезапускать его самостоятельно.
+  ни одному AI-агенту запускать или перезапускать его самостоятельно; агент
+  подключается к уже запущенной странице по корневому `AGENTS.md`.

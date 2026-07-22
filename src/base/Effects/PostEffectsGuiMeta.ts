@@ -3,7 +3,7 @@ import { ConfigDescriptionItem } from "../tweakpane/TweakpaneTools";
 export const POST_EFFECTS_INFO: ConfigDescriptionItem[] = [
     {
         name: "order",
-        desc: "Scene → Streak → Bloom → Pencil → Aqua → Recolor → Glitch → Output. Отключённые проходы пропускаются composer.",
+        desc: "Scene → Streak → Bloom → Pencil → Aqua → Recolor → Glitch → Tone Mapping → SMAA → Output. Tone Mapping сжимает накопленный HDR, SMAA сглаживает почти финальный кадр, sRGB делает OutputPass. Отключённые проходы пропускаются composer.",
     },
     {
         name: "storage",

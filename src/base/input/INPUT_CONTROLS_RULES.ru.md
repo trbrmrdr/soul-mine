@@ -6,7 +6,7 @@
 
 Webcam tracking кистей, pose snapshot и виртуальный joystick описаны отдельно в
 `HAND_TRACKING_RULES.ru.md`; этот профиль обязателен при изменении файлов
-`src/base/input/hand/*` или панели `Base / Camera / Hand Tracking`.
+`src/base/input/hand/*` или панели `Base / Hand Tracking`.
 
 ## Владельцы
 

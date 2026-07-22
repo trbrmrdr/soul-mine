@@ -31,6 +31,10 @@ import { addRecolorGui } from "./Recolor/RecolorGui";
 import { RecolorPass } from "./Recolor/RecolorPass";
 import { addStreakGui } from "./Streak/StreakGui";
 import { StreakPass } from "./Streak/StreakPass";
+import { addToneMappingGui } from "./ToneMapping/ToneMappingGui";
+import { ToneMappingPass } from "./ToneMapping/ToneMappingPass";
+import { addSmaaGui } from "./Smaa/SmaaGui";
+import { SmaaPass } from "./Smaa/SmaaPass";
 
 type EffectsOptions = {
     gui: { addFolder: (params: { title: string; expanded?: boolean }) => FolderApi };
@@ -47,6 +51,8 @@ export class PostEffectsController {
     readonly streakPass: StreakPass;
     readonly recolorPass: RecolorPass;
     readonly glitchPass: GlitchPass;
+    readonly toneMappingPass: ToneMappingPass;
+    readonly smaaPass: SmaaPass;
     guiFolder: FolderApi | null = null;
     readonly effectGuiFolders = new Map<keyof PostEffectsConfig, FolderApi>();
 
@@ -66,6 +72,8 @@ export class PostEffectsController {
         this.aquaPass = new AquaPass({ sampleCount: this.config.aqua.sampleCount });
         this.recolorPass = new RecolorPass(scene, getCamera, this.config.recolor);
         this.glitchPass = new GlitchPass(this.config.glitch);
+        this.toneMappingPass = new ToneMappingPass(this.config.toneMapping);
+        this.smaaPass = new SmaaPass(this.config.smaa);
         this._syncPasses();
         this._options.Set(POST_EFFECTS_STORAGE_KEY, this.config);
     }
@@ -85,6 +93,12 @@ export class PostEffectsController {
         composer.insertPass(this.recolorPass, outputIndex >= 0 ? outputIndex : composer.passes.length);
         outputIndex = composer.passes.indexOf(outputPass);
         composer.insertPass(this.glitchPass, outputIndex >= 0 ? outputIndex : composer.passes.length);
+        // Tone mapping — предпоследний перед OutputPass (сжимает накопленный HDR),
+        // SMAA — последний эффект (сглаживает почти финальный кадр). OutputPass делает sRGB.
+        outputIndex = composer.passes.indexOf(outputPass);
+        composer.insertPass(this.toneMappingPass, outputIndex >= 0 ? outputIndex : composer.passes.length);
+        outputIndex = composer.passes.indexOf(outputPass);
+        composer.insertPass(this.smaaPass, outputIndex >= 0 ? outputIndex : composer.passes.length);
 
         const width = Math.max(1, composer.renderTarget1?.width ?? 1);
         const height = Math.max(1, composer.renderTarget1?.height ?? 1);
@@ -106,6 +120,8 @@ export class PostEffectsController {
             [addStreakGui({ parent: folder, config: this.config.streak, runtime: this.streakPass.runtime, onChange: changed }), this.config.streak, "Streak"],
             [addRecolorGui({ parent: folder, config: this.config.recolor, runtime: this.recolorPass.runtime, onChange: changed }), this.config.recolor, "Recolor"],
             [addGlitchGui({ parent: folder, config: this.config.glitch, runtime: this.glitchPass.runtime, onChange: changed }), this.config.glitch, "Glitch"],
+            [addToneMappingGui({ parent: folder, config: this.config.toneMapping, runtime: this.toneMappingPass.runtime, onChange: changed }), this.config.toneMapping, "Tone Mapping"],
+            [addSmaaGui({ parent: folder, config: this.config.smaa, runtime: this.smaaPass.runtime, onChange: changed }), this.config.smaa, "SMAA"],
         ] as const;
         this.effectGuiFolders.clear();
         this.effectGuiFolders.set("bloom", effectFolders[0][0]);
@@ -114,6 +130,8 @@ export class PostEffectsController {
         this.effectGuiFolders.set("streak", effectFolders[3][0]);
         this.effectGuiFolders.set("recolor", effectFolders[4][0]);
         this.effectGuiFolders.set("glitch", effectFolders[5][0]);
+        this.effectGuiFolders.set("toneMapping", effectFolders[6][0]);
+        this.effectGuiFolders.set("smaa", effectFolders[7][0]);
         effectFolders.forEach(([effectFolder, config, name]) => {
             addConfigEnableToggle({
                 folder: effectFolder,
@@ -162,6 +180,8 @@ export class PostEffectsController {
         if (effects.has("aqua")) this.aquaPass.setConfig(this.config.aqua);
         if (effects.has("recolor")) this.recolorPass.setConfig(this.config.recolor);
         if (effects.has("glitch")) this.glitchPass.setConfig(this.config.glitch);
+        if (effects.has("toneMapping")) this.toneMappingPass.setConfig(this.config.toneMapping);
+        if (effects.has("smaa")) this.smaaPass.setConfig(this.config.smaa);
     }
 
     getEnableState(): ConfigEnableState {
@@ -216,11 +236,13 @@ export class PostEffectsController {
             this.aquaPass,
             this.recolorPass,
             this.glitchPass,
+            this.toneMappingPass,
+            this.smaaPass,
         ];
     }
 
     private _effectNames(): Array<keyof PostEffectsConfig> {
-        return ["bloom", "pencil", "aqua", "streak", "recolor", "glitch"];
+        return ["bloom", "pencil", "aqua", "streak", "recolor", "glitch", "toneMapping", "smaa"];
     }
 
     private _effectConfigs() {
@@ -234,5 +256,7 @@ export class PostEffectsController {
         this.aquaPass.setConfig(this.config.aqua);
         this.recolorPass.setConfig(this.config.recolor);
         this.glitchPass.setConfig(this.config.glitch);
+        this.toneMappingPass.setConfig(this.config.toneMapping);
+        this.smaaPass.setConfig(this.config.smaa);
     }
 }

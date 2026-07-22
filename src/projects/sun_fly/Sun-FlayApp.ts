@@ -2237,7 +2237,7 @@ export default class SunFlyApp extends BaseApp {
 		if (!effects || !effectsRoot) return;
 		register(SUNFLY_QUICK_CONTROL_TARGETS.effectsRoot, [effectsRoot], effectsRoot);
 		const registerEffect = (
-			name: "bloom" | "aqua" | "streak" | "recolor" | "glitch",
+			name: "bloom" | "aqua" | "streak" | "recolor" | "glitch" | "toneMapping" | "smaa",
 			ids: SunFlyQuickControlTargetId[],
 		) => {
 			const folder = effects.effectGuiFolders.get(name);
@@ -2249,6 +2249,8 @@ export default class SunFlyApp extends BaseApp {
 		registerEffect("streak", [SUNFLY_QUICK_CONTROL_TARGETS.effectStreak, SUNFLY_QUICK_CONTROL_TARGETS.effectStreakIntensity]);
 		registerEffect("recolor", [SUNFLY_QUICK_CONTROL_TARGETS.effectRecolor, SUNFLY_QUICK_CONTROL_TARGETS.effectRecolorOpacity]);
 		registerEffect("glitch", [SUNFLY_QUICK_CONTROL_TARGETS.effectGlitch]);
+		registerEffect("toneMapping", [SUNFLY_QUICK_CONTROL_TARGETS.effectToneMapping]);
+		registerEffect("smaa", [SUNFLY_QUICK_CONTROL_TARGETS.effectSmaa]);
 	}
 
 	selectedObject: Object3D | null;

@@ -23,7 +23,7 @@ Multisite launcher не импортирует приложения напрям
 
 ## Добавление проекта
 
-1. Создать `src/projects/<project-id>/` и обязательный короткий `PROJECT_RULES.ru.md`: назначение, runtime owner/entry, target/URL/commands, storage, defaults, loader queues, release membership и ссылки на сложные системы.
+1. Создать `src/projects/<project-id>/` и обязательный короткий `PROJECT_RULES.ru.md`: назначение, runtime owner/entry, стабильный target id, storage, defaults, loader queues, release membership и ссылки на сложные системы. URL/port/command принадлежат manifest и в правилах проекта не дублируются.
 2. Создать project entry, который регистрирует constructor в `window.apps[projectName]`, и отдельный standalone entry.
 3. Создать standalone shell в `public/labs/<project-id>/index.html`. Он подключает общий ранний loader и только dev bundle своего target; lazy/release bundle проекта лежит отдельно в `public/projects/<project-id>/`.
 4. Добавить одну запись `id/name/bundleUrl/labUrl/loaderAccent/loaderAccentEnd` в корневой `project-manifest.json` для launcher; accent-пара задаёт цвет бесконечности на холодном старте проекта.
@@ -42,7 +42,7 @@ Multisite launcher не импортирует приложения напрям
 - `labUrl` — standalone URL;
 - `loaderAccent` / `loaderAccentEnd` — начало и конец gradient бесконечности холодного старта;
 
-Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `command` находятся только в `dev-targets.json`; webpack-конфигурации читают их через `webpack/dev-targets.js`.
+Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `command` versioned target-а находятся только в `dev-targets.json`; локальный external target объявляет их в ignored `dev-targets.local.json`. Dev Control объединяет оба manifest, а webpack-конфигурации versioned target-ов читают данные через `webpack/dev-targets.js`.
 
 `id`, `kind` и `projectId` являются техническими тегами, `name` — понятным названием для Dev Control. Причины существования target и сложные связи хранятся в project/profile rules; JSON-комментарии и фиктивные npm-команды для описания запрещены. При будущем расширении manifest поля `description/tags/docs` добавляются одновременно в validator и UI, а не как неиспользуемая мета.
 
@@ -68,7 +68,7 @@ Dev Control отдельно рассчитывает свежесть release o
 
 В multisite launcher заголовок одновременно показывает `SITE LIVE` для shell и `JS BUNDLE/FRESH/NEW/ERROR` для активной сцены. Для bundle используются `APPLY/HOLD`, потому что его исходники не наблюдаются `dev:site`. Глобальные loader/scene-transition settings принадлежат launcher runtime, отображаются в `Base → Loader & transitions · SITE`, не копируются в project JSON и переживают смену проекта. Project-specific `presetTransition`, reload gate standalone и `Tools` остаются у своих owner; project/lab GUI не создаёт зеркальное состояние.
 
-Регистрация target не даёт ему автозапуск. `npm run dev:control` поднимает только контроллер; пользователь запускает target кнопкой. Controlled-запуск не открывает лишнюю вкладку, а прямой `npm run dev:<id>` выполняется и может открыть браузер только по действию пользователя. Codex и его дочерние агенты наследуют `AGENTS.md` и без прямой команды текущего сообщения процессы не запускают.
+Регистрация target не даёт ему автозапуск. `npm run dev:control` поднимает только контроллер; пользователь запускает target кнопкой. Controlled-запуск не открывает лишнюю вкладку, а прямой `npm run dev:<id>` выполняется и может открыть браузер только по действию пользователя. Все AI-агенты наследуют процессный контракт `AGENTS.md`: подключаются к готовому target-у, а необходимость запуска или перезапуска сообщают пользователю.
 
 ## Добавление лаборатории
 
