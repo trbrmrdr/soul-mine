@@ -25,6 +25,14 @@ export type {
     TweakpanePaneHeaderActionTone,
 } from "./TweakpanePaneHeaderActions";
 
+export { registerTweakpaneProjectSaveOwner } from "./TweakpaneFolderClipboard";
+export type { TweakpaneProjectSaveOwnerOptions } from "./TweakpaneFolderClipboard";
+export { registerTweakpaneEditableGizmo } from "./TweakpaneEditableGizmo";
+export type {
+    TweakpaneEditableGizmoHandle,
+    TweakpaneEditableGizmoRegistration,
+} from "./TweakpaneEditableGizmo";
+
 export { addConfigFieldHelpFromDescriptions, addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
 export type {
     ConfigFieldHelpItem,
@@ -184,6 +192,7 @@ const INLINE_CHUNK_SERVICE_ORDER = 10;
 const INLINE_DESCRIPTION_SERVICE_ORDER = 20;
 const INLINE_DRAWER_CONTROLS = new WeakMap<object, TweakpaneInlineFolderDrawerControl>();
 const FOLDER_TOGGLE_CONTROLS = new WeakMap<object, TweakpaneCanonicalFolderToggleControl>();
+const FOLDER_TOGGLE_CONTROLS_BY_TARGET = new WeakMap<object, TweakpaneCanonicalFolderToggleControl>();
 let inlineDrawerId = 0;
 
 function ensureDescModuleStyle() {
@@ -951,6 +960,13 @@ function placeInlineServiceFolder({
         return !(child instanceof HTMLElement && child.classList.contains(INLINE_SERVICE_FOLDER_CLASS));
     }) ?? null;
     serviceElements.forEach((element) => contentEl.insertBefore(element, firstRegularElement));
+    const canonicalTarget = FOLDER_TOGGLE_CONTROLS.get(owner as any)?.target;
+    if (canonicalTarget) {
+        // Header-owned service folders may be added after the canonical chunk
+        // helper. They must never displace the hidden normal Folder from the
+        // first physical/rack position below the owner header.
+        placeTweakpaneFoldersInOrder(owner, [canonicalTarget], 0);
+    }
     return true;
 }
 
@@ -1122,6 +1138,7 @@ type DebugToggleBinding = {
     tooltip: string;
     legend: readonly DebugLegendItem[];
     showLegendPanel: boolean;
+    alwaysShowLegend: boolean;
     propagateToAncestors: boolean;
     onChange?: (enabled: boolean) => void;
     syncView?: () => void;
@@ -1433,7 +1450,8 @@ function collectActiveDebugLegendItems(
     const seen = new Set<string>();
     const items: DebugLegendItem[] = [];
     getUniqueDebugBindings(bindings).forEach((binding) => {
-        if (!binding.state.available || !isDebugBindingRequested(binding)) return;
+        const selected = isDebugBindingRequested(binding);
+        if ((!binding.state.available || !selected) && !binding.alwaysShowLegend) return;
         if (panelOnly && (binding.scope !== "folder" || !binding.showLegendPanel)) return;
         getVisibleDebugLegendItems(binding.legend).forEach((item) => {
             const color = resolveDebugLegendColor(item);
@@ -1469,6 +1487,9 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
         && !node.rootEl.classList.contains(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
     const hasVisibleLegend = exposesHeaderTools && hasDebug && visibleItems.length > 0;
     const canOpenLegend = exposesHeaderTools && panelItems.length > 0;
+    const legendInteractionAvailable = canOpenLegend && (
+        folderOwn?.alwaysShowLegend !== true || folderOwn.state.available
+    );
 
     node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, exposesHeaderTools && hasDebug);
     node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, exposesHeaderTools && ownEnabled);
@@ -1509,8 +1530,14 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
         : 0;
     node.rootEl.style.setProperty("--tp-debug-legend-width", `${headerLegendWidth}px`);
     headerLegendEl.style.width = `${headerLegendWidth}px`;
-    if (!hasVisibleLegend || !canOpenLegend) node.legendOpen = false;
+    if (!hasVisibleLegend || !legendInteractionAvailable) node.legendOpen = false;
     node.rootEl.classList.toggle(DEBUG_LEGEND_ACTIVE_CLASS, hasVisibleLegend);
+    headerLegendEl.disabled = !legendInteractionAvailable;
+    headerLegendEl.classList.toggle(
+        "tp-section-header-legend-muted",
+        folderOwn?.alwaysShowLegend === true && !ownEnabled,
+    );
+    headerLegendEl.setAttribute("aria-disabled", legendInteractionAvailable ? "false" : "true");
     headerLegendEl.classList.toggle(
         DEBUG_HEADER_LEGEND_OPEN_CLASS,
         hasVisibleLegend && node.legendOpen,
@@ -1525,7 +1552,13 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
             ? `Debug color legend: ${visibleItems.map((item) => item.label).join(", ")}`
             : "Debug color legend",
     );
-    headerLegendEl.title = canOpenLegend ? "Debug color legend" : "Debug colors";
+    const legendUnavailableReason = folderOwn?.alwaysShowLegend === true
+        && !folderOwn.state.available
+        ? folderOwn.state.unavailableReason
+        : "";
+    headerLegendEl.title = legendUnavailableReason
+        ? `Debug color legend · ${legendUnavailableReason}`
+        : canOpenLegend ? "Debug color legend" : "Debug colors";
     node.legendPanel?.setItems(panelItems);
     node.legendPanel?.setVisible(hasVisibleLegend && canOpenLegend && node.legendOpen);
     layoutFolderHeaderTools(node.rootEl);
@@ -1706,6 +1739,7 @@ function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
     });
 
     const toggleLegend = () => {
+        if (headerLegendEl.disabled) return;
         const panelItems = collectActiveDebugLegendItems(collectDebugBindings(node), true);
         if (panelItems.length === 0) return;
         node.legendOpen = !node.legendOpen;
@@ -1807,6 +1841,7 @@ function revealTweakpaneFolder(target: FolderApi, targetAncestors: readonly Fold
     const targetRootEl = getFolderRootElement(target);
     if (!targetRootEl) return false;
 
+    ensureTweakpaneCanonicalFoldersVisible([...targetAncestors, target]);
     targetAncestors.forEach((ancestor) => {
         ancestor.expanded = true;
     });
@@ -2055,25 +2090,46 @@ export type TweakpaneInlineFolderDrawerControl = {
 export type TweakpaneCanonicalFolderToggleControl = {
     readonly element: HTMLButtonElement;
     readonly target: FolderApi;
-    setExpanded(expanded: boolean): void;
+    setVisible(visible: boolean): void;
+    /** Compatibility alias: canonical chunk toggle now controls visibility, not fold navigation. */
+    setExpanded(visible: boolean): void;
     sync(): void;
     dispose(): void;
 };
 
 /**
- * Добавляет owner-кнопку `▦`, которая управляет fold/focus уже созданной обычной
- * Folder. Helper не переносит target в service drawer, не строит controls и не
- * создаёт второй config/UI projection.
+ * Делает видимыми только Folder, зарегистрированные canonical `▦` helper-ом.
+ * Generic `hidden` не трогается: mode/capability Folder остаются во владении своих
+ * runtime-систем.
+ */
+export function ensureTweakpaneCanonicalFoldersVisible(
+    folders: readonly (FolderApi | null | undefined)[],
+) {
+    let changed = false;
+    folders.forEach((candidate) => {
+        if (!candidate) return;
+        const control = FOLDER_TOGGLE_CONTROLS_BY_TARGET.get(candidate as any);
+        if (!control) return;
+        if (candidate.hidden === true) changed = true;
+        control.setVisible(true);
+    });
+    return changed;
+}
+
+/**
+ * Добавляет owner-кнопку `▦`, которая показывает и полностью скрывает одну уже
+ * созданную normal Folder. Target остаётся первым direct child владельца, не
+ * пересоздаётся и не используется как navigation/focus action.
  */
 export function addTweakpaneCanonicalFolderToggle({
     folder,
     target,
-    targetAncestors = [],
     label = "▦",
-    tooltip = "Показать настройки чанков",
+    tooltip = "Показать или скрыть настройки чанков",
 }: {
     folder: FolderApi;
     target: FolderApi;
+    /** @deprecated Visibility toggle intentionally ignores the ancestor chain. */
     targetAncestors?: readonly FolderApi[];
     label?: string;
     tooltip?: string;
@@ -2084,11 +2140,20 @@ export function addTweakpaneCanonicalFolderToggle({
     const ownerRootEl = getFolderRootElement(folder);
     const targetRootEl = getFolderRootElement(target);
     if (!ownerRootEl || !targetRootEl || !getFolderHeaderButton(folder)) return null;
+    const paneScrollRoots = Array.from(new Set([
+        ownerRootEl.closest(".soulmine-tp-resizable") as HTMLElement | null,
+        ownerRootEl.closest(".tp-rotv") as HTMLElement | null,
+    ].filter((root): root is HTMLElement => root != null)));
 
     FOLDER_TOGGLE_CONTROLS.get(folder as any)?.dispose();
     findDirectChildByClass<HTMLButtonElement>(ownerRootEl, FOLDER_TOGGLE_CLASS)?.remove();
     ownerRootEl.classList.add(FOLDER_TOGGLE_PARENT_CLASS);
     ownerRootEl.classList.add(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
+
+    // Одна и та же normal Folder создаётся заранее, остаётся первым child owner-а
+    // и до явного клика вообще не занимает места в Pane.
+    placeTweakpaneFoldersInOrder(folder, [target], 0);
+    target.hidden = true;
 
     const toggleEl = document.createElement("button");
     toggleEl.type = "button";
@@ -2098,26 +2163,70 @@ export function addTweakpaneCanonicalFolderToggle({
     toggleEl.setAttribute("aria-label", tooltip);
 
     let disposed = false;
-    const visibilityChain = [folder, ...targetAncestors, target].filter((candidate, index, items) => {
-        return items.indexOf(candidate) === index;
-    });
-    const isEffectivelyExpanded = () => {
-        return visibilityChain.every((candidate) => candidate.expanded === true);
+    let scrollPinRevision = 0;
+    let pinnedScrollStates: Array<{
+        root: HTMLElement;
+        scrollTop: number;
+        scrollLeft: number;
+        overflowAnchor: string;
+    }> | null = null;
+    const restorePinnedScroll = () => {
+        pinnedScrollStates?.forEach(({ root, scrollTop, scrollLeft }) => {
+            root.scrollLeft = scrollLeft;
+            root.scrollTop = scrollTop;
+        });
     };
+    const releasePinnedScroll = () => {
+        if (!pinnedScrollStates) return;
+        restorePinnedScroll();
+        pinnedScrollStates.forEach(({ root, overflowAnchor }) => {
+            root.style.overflowAnchor = overflowAnchor;
+        });
+        pinnedScrollStates = null;
+    };
+    const isVisible = () => target.hidden !== true;
     const sync = () => {
         if (disposed) return;
-        const expanded = isEffectivelyExpanded();
-        toggleEl.classList.toggle(FOLDER_TOGGLE_ACTIVE_CLASS, expanded);
-        toggleEl.setAttribute("aria-pressed", expanded ? "true" : "false");
+        const visible = isVisible();
+        toggleEl.classList.toggle(FOLDER_TOGGLE_ACTIVE_CLASS, visible);
+        toggleEl.setAttribute("aria-pressed", visible ? "true" : "false");
         layoutFolderHeaderTools(ownerRootEl);
     };
-    const setExpanded = (expanded: boolean) => {
+    const setVisible = (visible: boolean) => {
         if (disposed) return;
-        if (expanded) {
-            folder.expanded = true;
-            revealTweakpaneFolder(target, [folder, ...targetAncestors]);
+        const scrollPin = ++scrollPinRevision;
+        releasePinnedScroll();
+        pinnedScrollStates = paneScrollRoots.map((root) => ({
+            root,
+            scrollTop: root.scrollTop,
+            scrollLeft: root.scrollLeft,
+            overflowAnchor: root.style.overflowAnchor,
+        }));
+        pinnedScrollStates.forEach(({ root }) => {
+            root.style.overflowAnchor = "none";
+        });
+        if (visible) {
+            // Expand while display:none so Tweakpane does not animate a hidden
+            // 0-height panel underneath the stationary owner header. The same
+            // prebuilt Folder is then inserted fully expanded in one layout.
+            target.expanded = true;
+        }
+        target.hidden = !visible;
+        // Visibility changes must not become implicit navigation. Preserve both
+        // Soulmine's resizable wrapper and Tweakpane's own scroll root through
+        // the two layout frames that settle the hidden/display mutation.
+        restorePinnedScroll();
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() => {
+                if (disposed || scrollPin !== scrollPinRevision) return;
+                restorePinnedScroll();
+                requestAnimationFrame(() => {
+                    if (disposed || scrollPin !== scrollPinRevision) return;
+                    releasePinnedScroll();
+                });
+            });
         } else {
-            target.expanded = false;
+            releasePinnedScroll();
         }
         sync();
     };
@@ -2127,10 +2236,7 @@ export function addTweakpaneCanonicalFolderToggle({
     };
     const toggle = (event: Event) => {
         stopHeaderToggle(event);
-        // A target can retain `expanded = true` while its owner/ancestor is
-        // folded. In that case the first click must reveal the whole existing
-        // chain; only an already effectively visible target may be folded.
-        setExpanded(!isEffectivelyExpanded());
+        setVisible(!isVisible());
     };
     toggleEl.addEventListener("pointerdown", stopHeaderToggle);
     toggleEl.addEventListener("mousedown", stopHeaderToggle);
@@ -2140,28 +2246,35 @@ export function addTweakpaneCanonicalFolderToggle({
         if (event.key !== "Enter" && event.key !== " ") return;
         toggle(event);
     });
-    visibilityChain.forEach((candidate) => candidate.on("fold", sync));
     ownerRootEl.appendChild(toggleEl);
 
     const control: TweakpaneCanonicalFolderToggleControl = {
         element: toggleEl,
         target,
-        setExpanded,
+        setVisible,
+        setExpanded: setVisible,
         sync,
         dispose() {
             if (disposed) return;
             disposed = true;
+            scrollPinRevision += 1;
+            releasePinnedScroll();
+            target.hidden = false;
             toggleEl.remove();
             ownerRootEl.classList.remove(FOLDER_TOGGLE_PARENT_CLASS);
             ownerRootEl.classList.remove(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
             if (FOLDER_TOGGLE_CONTROLS.get(folder as any) === control) {
                 FOLDER_TOGGLE_CONTROLS.delete(folder as any);
             }
+            if (FOLDER_TOGGLE_CONTROLS_BY_TARGET.get(target as any) === control) {
+                FOLDER_TOGGLE_CONTROLS_BY_TARGET.delete(target as any);
+            }
             layoutFolderHeaderTools(ownerRootEl);
             syncAllDebugHierarchyNodes();
         },
     };
     FOLDER_TOGGLE_CONTROLS.set(folder as any, control);
+    FOLDER_TOGGLE_CONTROLS_BY_TARGET.set(target as any, control);
     sync();
     syncAllDebugHierarchyNodes();
     return control;
@@ -3001,6 +3114,7 @@ export function addConfigDebugToggle({
     tooltip = "Debug preview",
     legend = [],
     showLegendPanel = true,
+    alwaysShowLegend = false,
     propagateToAncestors = true,
     onChange,
 }: {
@@ -3011,6 +3125,8 @@ export function addConfigDebugToggle({
     tooltip?: string;
     legend?: readonly DebugLegendItem[];
     showLegendPanel?: boolean;
+    /** Map-only projection rule: keep legend visible/muted when requested D is Off. */
+    alwaysShowLegend?: boolean;
     propagateToAncestors?: boolean;
     onChange?: (enabled: boolean) => void;
 }): ConfigDebugToggleControl | null {
@@ -3043,6 +3159,7 @@ export function addConfigDebugToggle({
         tooltip,
         legend,
         showLegendPanel,
+        alwaysShowLegend,
         propagateToAncestors,
         onChange,
     });
@@ -3124,6 +3241,7 @@ export function addConfigDebugScope({
         tooltip,
         legend,
         showLegendPanel,
+        alwaysShowLegend: false,
         propagateToAncestors,
         onChange,
         syncView,

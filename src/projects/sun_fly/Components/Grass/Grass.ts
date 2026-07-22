@@ -14,7 +14,7 @@ import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneCanonicalFolderToggle, addTweakpaneFolderLink, linkTweakpaneNumberBindings, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneCanonicalFolderToggle, addTweakpaneFolderLink, linkTweakpaneNumberBindings, registerTweakpaneProjectSaveOwner, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -149,6 +149,7 @@ import {
 	resolveSurfaceVerticalLod,
 	type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const GRASS_LOD_CURVE_SAMPLES = 64;
 
@@ -308,7 +309,7 @@ export default class Grass extends Group {
 
 	saveConfig() {
 		this._normalizeConfig();
-		options.Set('gras_config', this.config);
+		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 	}
 
 	applyRuntimePresetConfig(changedPaths: string[]) {
@@ -447,7 +448,7 @@ export default class Grass extends Group {
 	constructor(worldInput: GrassWorldInput = null) {
 		super()
 		// this.saveConfig();
-		this.config = normalizeGrassConfig(options.Read('gras_config', createGrassConfigDefaults()));
+		this.config = normalizeGrassConfig(options.Read(SUN_FLY_STORAGE_KEYS.grass, createGrassConfigDefaults()));
 		this._normalizeConfig();
 		const initialWorld = resolveGrassWorldContext(worldInput);
 		if (initialWorld.worldField) {
@@ -456,7 +457,7 @@ export default class Grass extends Group {
 		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		// Persist normalized/back-filled per-chunk settings immediately. Раньше
 		// миграция жила только в памяти до первого ручного GUI change.
-		options.Set('gras_config', this.config);
+		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 		this._lodTransitionCurveTexture.minFilter = LinearFilter;
 		this._lodTransitionCurveTexture.magFilter = LinearFilter;
 		this._lodTransitionCurveTexture.generateMipmaps = false;
@@ -747,7 +748,7 @@ export default class Grass extends Group {
 		Object.assign(this.config.tree.wind, patch);
 		this._normalizeConfig();
 		if (!commit) return;
-		options.Set('gras_config', this.config);
+		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 		(this._windGuiFolder as any)?.refresh?.();
 	}
 
@@ -850,7 +851,7 @@ export default class Grass extends Group {
 		this._normalizeConfig();
 		if (sizeChanged) this.changeSizeWeed();
 		if (!commit) return;
-		options.Set('gras_config', this.config);
+		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 		(options.gui as any)?.refresh?.();
 	}
 
@@ -866,7 +867,7 @@ export default class Grass extends Group {
 		this._normalizeConfig();
 		if (!island.enabled) this._pulsePropagationField.reset();
 		if (!commit) return;
-		options.Set('gras_config', this.config);
+		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 		(options.gui as any)?.refresh?.();
 	}
 
@@ -1344,6 +1345,9 @@ export default class Grass extends Group {
 			title: GRASS_GUI.folder,
 			expanded: false
 		});
+		registerTweakpaneProjectSaveOwner(gui, {
+			storageKeys: SUN_FLY_STORAGE_KEYS.grass,
+		});
 		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
 		addConfigEnableToggle({
 			folder: gui,
@@ -1362,7 +1366,7 @@ export default class Grass extends Group {
 		addTweakpaneCanonicalFolderToggle({
 			folder: gui,
 			target: chunksFolder,
-			tooltip: "Открыть Chunks · Grass",
+			tooltip: "Показать или скрыть Chunks · Grass",
 		});
 		addConfigResetButton({
 			folder: gui,
@@ -2325,7 +2329,7 @@ export default class Grass extends Group {
 			tooltip: "Reset Grass Wind",
 			onReset: () => {
 				this._normalizeConfig();
-				options.Set('gras_config', this.config);
+				options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 				(windFolder as any).refresh?.();
 			},
 		});

@@ -9,7 +9,7 @@ import type { HeroWorldMotionContext } from "./HeroWorldContext";
 // FocusRail — "Follow Target" камеры: цепочка rawFocus -> anchor ->
 // visualFocus -> lookAtFocus, mode-машина (REST/ACTIVE/FLOW), stable sleep,
 // motion deadband и вертикальная lookAt-реакция. Вынесен из HeroCamera.ts
-// без изменения поведения (по паттерну HeroCameraTrace/HeroCameraDebugDraw).
+// без изменения поведения (по паттерну HeroCameraTrace/HeroCameraDebugRenderer).
 
 // Режим камеры решается первым, слои focus/reaction/grip подчиняются ему.
 // REST_*: focus зафиксирован, микрошум worldY игнорируется.
@@ -399,9 +399,7 @@ export class HeroCameraFocusRail {
         const inside = this._riderInside
             ? deadNorm <= 1.08
             : deadNorm < 0.92;
-        const legacyCollisionFreeze = this.conf.collision.strategy === "LEGACY_LIFT"
-            && this._cameraMode === "COLLISION_PROTECTED";
-        const frozen = inside || legacyCollisionFreeze;
+        const frozen = inside;
 
         let riderMode = 0;
         let softK = 0;

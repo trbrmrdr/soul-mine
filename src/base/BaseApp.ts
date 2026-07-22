@@ -63,7 +63,14 @@ import {
     DevelopmentCameraConfig,
     DevelopmentCameraController,
 } from "./camera/DevelopmentCameraController";
-import AppInputRouter from "./input/AppInputRouter";
+import {
+    CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+    type CameraActorInputControl,
+    type CameraActorInputSnapshot,
+    isCameraActorInputHotkey,
+} from "./camera/CameraActorInputControl";
+import { EditableTransformHost } from "./debug/EditableTransformHost";
+import AppInputRouter, { type AppInputSourceHandle } from "./input/AppInputRouter";
 import HandTrackingController from "./input/hand/HandTrackingController";
 import {
     DEFAULT_HAND_TRACKING_OVERLAY_CONFIG,
@@ -154,6 +161,7 @@ export class BaseApp {
 
     keyboard: Keyboard
     readonly inputRouter = new AppInputRouter()
+    readonly editableTransformHost: EditableTransformHost
     readonly touchControlsSettings: TouchControlsSettings
     sphere: THREE.Mesh | null;
     plane: THREE.Mesh | null;
@@ -227,6 +235,10 @@ export class BaseApp {
     private _resizeFrame = 0
     private readonly _developmentCamera = new DevelopmentCameraController()
     private readonly _developmentCameraOwnerMonitor = { owner: "gameplay" }
+    private readonly _editableTransformInputBlocker: AppInputSourceHandle
+    private _editableTransformGameplayInputBlocked = false
+    private _cameraActorInputControl: CameraActorInputControl | null = null
+    private _releaseCameraActorInputShortcut: (() => void) | null = null
     private _developmentWasEnabled = false
     private _developmentWasFollow = false
     private _handTracking: HandTrackingController | null = null
@@ -349,6 +361,29 @@ export class BaseApp {
         this.scene.add(this._worldGrid)
         this.syncWorldAxes()
 
+        this._editableTransformInputBlocker = this.inputRouter.registerSource(
+            "base.editable-transform",
+            {
+                active: false,
+                priority: 1000000,
+                exclusiveWhenActive: true,
+                releaseGraceMs: 0,
+            },
+        );
+        this.editableTransformHost = new EditableTransformHost({
+            owner: this.scene,
+            domElement: this.div_click,
+            helperName: "app_editable_transform_controls",
+            onInteractionChange: (state) => {
+                const blocked = state.dragging;
+                if (blocked === this._editableTransformGameplayInputBlocked) return;
+                this._editableTransformGameplayInputBlocked = blocked;
+                this._editableTransformInputBlocker.setActive(blocked);
+                this.keyboard?.setGameplayInputBlocked(blocked);
+                if (blocked) this.inputRouter.resetAll();
+            },
+        });
+
         this.renderer = param.render ?? new THREE.WebGLRenderer({
             antialias: param.antialias ?? true,
             alpha: param.alpha ?? false,
@@ -386,6 +421,17 @@ export class BaseApp {
         // this.scene.add(helper);
 
         this.keyboard = new Keyboard(this.div_click, this.options);
+        this._releaseCameraActorInputShortcut = this.keyboard.registerShortcut({
+            id: "base.camera.actor-input-toggle",
+            priority: 1000,
+            onKeyDown: (event) => {
+                if (!isCameraActorInputHotkey(event)) return false;
+                const snapshot = this.getCameraActorInputSnapshot();
+                if (!snapshot.available || snapshot.locked) return false;
+                if (!event.repeat) this.setCameraActorInputActive(!snapshot.active);
+                return true;
+            },
+        });
         this.keyboard.configureDevelopmentCameraDoubleClick({
             surface: this.canvas,
             onResetToActor: () => this.resetDevelopmentCameraFromDoubleClick(),
@@ -479,6 +525,8 @@ export class BaseApp {
         }
 
         this.disposeTransformControlsSafely();
+        this.editableTransformHost.dispose();
+        this._editableTransformInputBlocker.dispose();
 
         if (this.outputPass && this.composer) this.composer.removePass(this.outputPass);
         this.outputPass?.dispose?.();
@@ -489,6 +537,10 @@ export class BaseApp {
 
         this._handTracking?.dispose();
         this._handTracking = null;
+
+        this._releaseCameraActorInputShortcut?.();
+        this._releaseCameraActorInputShortcut = null;
+        this._cameraActorInputControl = null;
 
         this.scene.clear();
         this.scene.removeFromParent();
@@ -2238,7 +2290,8 @@ export class BaseApp {
 
     protected suppressDevelopmentCameraDoubleClick(_event: PointerEvent) {
         const transform = this.transformControls;
-        return transform?.dragging === true
+        return this.editableTransformHost.interacting
+            || transform?.dragging === true
             || transform?.axis != null;
     }
 
@@ -2255,6 +2308,37 @@ export class BaseApp {
     protected getDevelopmentCameraResetDistance() { return 10; }
 
     protected onDevelopmentCameraInputCaptureChange(_captured: boolean) { }
+
+    /** Registers the single runtime command port used by Base hotkey and HUD. */
+    protected registerCameraActorInputControl(control: CameraActorInputControl) {
+        if (this._cameraActorInputControl && this._cameraActorInputControl !== control) {
+            throw new Error("Base camera actor-input control is already registered");
+        }
+        this._cameraActorInputControl = control;
+        return () => {
+            if (this._cameraActorInputControl === control) {
+                this._cameraActorInputControl = null;
+            }
+        };
+    }
+
+    protected getCameraActorInputSnapshot(): CameraActorInputSnapshot {
+        return this._cameraActorInputControl?.getSnapshot() ?? {
+            available: false,
+            active: false,
+            locked: false,
+            reason: "This application has no registered character input capability",
+            hotkeyLabel: CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+        };
+    }
+
+    protected setCameraActorInputActive(active: boolean) {
+        return this._cameraActorInputControl?.setActive(active) === true;
+    }
+
+    protected subscribeCameraActorInput(listener: () => void) {
+        return this._cameraActorInputControl?.subscribe?.(listener) ?? (() => undefined);
+    }
 
     protected handoffDevelopmentCameraToGameplay(_camera: Camera, _orbitTarget: Vector3 | null) { return false; }
 
@@ -2277,7 +2361,8 @@ export class BaseApp {
             this.keyboard.controls?.target ?? null,
         );
         if (config.enabled) {
-            const suppressed = this.suppressDevelopmentCameraInput();
+            const suppressed = this.editableTransformHost.interacting
+                || this.suppressDevelopmentCameraInput();
             // Observe + Shift временно отдаёт pointer/wheel игровому camera-rig.
             // Внешний OrbitControls при этом не должен принять тот же drag
             // (Shift+LMB у него является pan) и сдвинуть observer camera.
@@ -2333,6 +2418,7 @@ export class BaseApp {
 
     private updateDevelopmentCameraFollow() {
         if (this.usesExternalDevelopmentCameraControl()) return;
+        if (this.editableTransformHost.interacting) return;
         const config = this.getDevelopmentCameraConfig();
         if (!config.enabled) return;
         this._developmentCamera.updateFollow(
@@ -2344,6 +2430,7 @@ export class BaseApp {
     }
 
     protected focusDevelopmentCameraActor() {
+        if (this.editableTransformHost.interacting) return false;
         this.keyboard.setCamera(this.camera);
         const focused = this._developmentCamera.focusActor(
             this.keyboard.controls?.target ?? null,
@@ -2358,6 +2445,7 @@ export class BaseApp {
 
     /** Общий action для lab toolbar/reset без копирования camera math. */
     protected resetDevelopmentCameraToActor() {
+        if (this.editableTransformHost.interacting) return false;
         this.keyboard.setCamera(this.camera);
         const reset = this._developmentCamera.resetToActor(
             this.camera,
@@ -2389,6 +2477,9 @@ export class BaseApp {
      * переопределяют hook, не дублируя BaseApp draw pipeline.
      */
     protected beforeMainSceneRender(_camera: Camera) { }
+
+    /** Фактическая camera основного render pass приложения. */
+    protected getEditableTransformFrameCamera(camera: Camera) { return camera; }
 
     _checkMakeTransform() {
         try {
@@ -2442,6 +2533,9 @@ export class BaseApp {
         this.updateDevelopmentCameraFollow();
         this.saveCamera();
         this.camera.updateMatrixWorld(true);
+        this.editableTransformHost.prepareRender(
+            this.getEditableTransformFrameCamera(this.camera),
+        );
         if (this.composer) {
             this.composer.render()
         } else {

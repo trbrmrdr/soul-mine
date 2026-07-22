@@ -1,0 +1,54 @@
+.tp-editable-gizmo-row > .tp-lblv_v {
+  position: relative;
+  box-sizing: border-box;
+}
+
+.tp-editable-gizmo-row .tp-txtv_i {
+  box-sizing: border-box;
+  padding-right: 15px;
+}
+
+.tp-editable-gizmo-row.tp-editable-gizmo-with-number-editor .tp-txtv_i {
+  padding-right: 29px !important;
+}
+
+.tp-editable-gizmo-trigger {
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tp-editable-gizmo-color) 55%, transparent);
+  border-radius: 2px;
+  color: color-mix(in srgb, var(--tp-editable-gizmo-color) 82%, var(--tp-label-foreground-color));
+  background: color-mix(in srgb, var(--tp-container-background-color) 86%, transparent);
+  cursor: pointer;
+  font: 800 9px/11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+
+.tp-editable-gizmo-with-number-editor .tp-editable-gizmo-trigger {
+  right: 17px;
+}
+
+.tp-editable-gizmo-trigger:hover,
+.tp-editable-gizmo-trigger:focus-visible,
+.tp-editable-gizmo-trigger-active {
+  color: var(--tp-button-foreground-color);
+  background: color-mix(in srgb, var(--tp-editable-gizmo-color) 62%, var(--tp-button-background-color));
+  outline: none;
+  opacity: 1;
+}
+
+.tp-editable-gizmo-trigger:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.75);
+  opacity: 0.24;
+}

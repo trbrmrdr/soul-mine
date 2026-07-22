@@ -71,6 +71,10 @@ export class HeroCameraActorVolumeResolver {
     private readonly _rotationEuler = new Euler(0, 0, 0, "XYZ");
     private readonly _rotationQuaternion = new Quaternion();
     private readonly _basisMatrix = new Matrix4();
+    private readonly _rebaseWorldCenter = new Vector3();
+    private readonly _rebaseWorldQuaternion = new Quaternion();
+    private readonly _rebaseInverseQuaternion = new Quaternion();
+    private readonly _rebaseLocalQuaternion = new Quaternion();
 
     constructor(private readonly _provider: HeroCameraActorFrameProvider | null) {}
 
@@ -155,6 +159,52 @@ export class HeroCameraActorVolumeResolver {
         outOrigin.copy(this._baseOrigin);
         outQuaternion.copy(this._baseQuaternion);
         return this.volume.source;
+    }
+
+    /**
+     * Сохраняет фактический world-transform формы при смене source-frame.
+     * Это важно при выборе второй кости: до полной пары authored offsets
+     * принадлежат Root, после выбора — midpoint/оси Start→End. Без rebase те
+     * же числа интерпретируются в другом frame и весь bound скачком уезжает.
+     */
+    rebaseAuthoredTransform(
+        config: HeroCameraActorExclusionConfig,
+        fromOrigin: Vector3,
+        fromQuaternion: Quaternion,
+        toOrigin: Vector3,
+        toQuaternion: Quaternion,
+    ) {
+        this._rebaseWorldCenter
+            .copy(config.center_offset)
+            .applyQuaternion(fromQuaternion)
+            .add(fromOrigin);
+        this._rotationEuler.set(
+            config.rotation_offset.x,
+            config.rotation_offset.y,
+            config.rotation_offset.z,
+            "XYZ",
+        );
+        this._rotationQuaternion.setFromEuler(this._rotationEuler);
+        this._rebaseWorldQuaternion
+            .copy(fromQuaternion)
+            .multiply(this._rotationQuaternion)
+            .normalize();
+
+        this._rebaseInverseQuaternion.copy(toQuaternion).invert();
+        config.center_offset
+            .copy(this._rebaseWorldCenter)
+            .sub(toOrigin)
+            .applyQuaternion(this._rebaseInverseQuaternion);
+        this._rebaseLocalQuaternion
+            .copy(this._rebaseInverseQuaternion)
+            .multiply(this._rebaseWorldQuaternion)
+            .normalize();
+        this._rotationEuler.setFromQuaternion(this._rebaseLocalQuaternion, "XYZ");
+        config.rotation_offset.set(
+            this._rotationEuler.x,
+            this._rotationEuler.y,
+            this._rotationEuler.z,
+        );
     }
 
     private _resolveRootFrame(fallbackOrigin: Vector3, fallbackQuaternion: Quaternion) {

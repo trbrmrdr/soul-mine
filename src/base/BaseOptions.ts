@@ -392,6 +392,7 @@ export default class BaseOptions {
             // during runtime must not redirect later writes to another namespace.
             read: () => SS.Get(TWEAKPANE_STATE_STORAGE_KEY, null, tweakpaneStateNamespace),
             write: (state) => SS.Set(TWEAKPANE_STATE_STORAGE_KEY, state, tweakpaneStateNamespace),
+            getProjectSaveSnapshot: () => this.getSaves(),
             initialPaneWidth: this.readProjectPaneWidth(),
             onPaneWidthChange: (width) => {
                 SS.Set(TWEAKPANE_PANE_WIDTH_STORAGE_KEY, width, this.mainKey);

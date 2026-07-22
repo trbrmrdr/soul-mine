@@ -167,7 +167,7 @@ export const BASE_ASSET_PRELOAD_FIELDS: Record<string, ConfigFieldHelpMeta> = {
 export const BASE_DEVELOPMENT_CAMERA_INFO: ConfigDescriptionItem[] = [
     {
         name: "Камера разработки",
-        desc: "Свободная камера сохраняет положение и может переноситься вместе с главным персонажем. Игровая камера при этом не изменяется и возвращается после выключения режима.",
+        desc: "Свободная камера сохраняет положение и может переноситься вместе с главным персонажем. В приложениях с actor capability клавиши ` / ~ / [ / ] / ' переключают управление Camera / Character без смены ракурса.",
     },
 ];
 
@@ -195,7 +195,7 @@ export const BASE_DEVELOPMENT_CAMERA_FIELDS: Record<string, ConfigFieldHelpMeta>
     boost: {
         name: "boost",
         label: "Ускорение Shift",
-        desc: "Множитель скорости при удержании Shift.",
+        desc: "Множитель скорости WASD и wheel zoom при удержании Shift, пока ввод принадлежит Development Camera.",
     },
     focusOnEnable: {
         name: "focusOnEnable",

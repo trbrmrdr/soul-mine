@@ -19,6 +19,7 @@ import {
     addTweakpaneCanonicalFolderToggle,
     addTweakpaneTextRow,
     decorateTweakpaneFolder,
+    registerTweakpaneProjectSaveOwner,
     type TweakpaneTextRowControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
@@ -627,6 +628,9 @@ export class CloudField extends Group {
             title: CLOUD_FIELD_GUI.folder,
             expanded: false,
         });
+        registerTweakpaneProjectSaveOwner(folder, {
+            storageKeys: CLOUD_FIELD_CONFIG_KEY,
+        });
         const onChange = () => this.applyGuiConfig();
         const cloudFolder = folder;
         // Основные режимы: world_clouds - игровой (сцена видна, облака композитятся поверх),
@@ -683,7 +687,7 @@ export class CloudField extends Group {
         addTweakpaneCanonicalFolderToggle({
             folder,
             target: cloudIntervals,
-            tooltip: "Открыть Cloud Intervals",
+            tooltip: "Показать или скрыть Cloud Intervals",
         });
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
@@ -2274,7 +2278,7 @@ export class CloudField extends Group {
             key: "screen_bounds_debug",
             tooltip: "CloudField Far and Shadow / LOD world bounds",
             legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
-            propagateToAncestors: false,
+            propagateToAncestors: true,
             onChange: () => this.applyGuiConfig(),
         });
         addConfigResetButton({

@@ -97,6 +97,13 @@ router-source и Hero state при blur, pagehide и hidden document. Проек
 успел перейти в input. Принятый gameplay `Space` отменяет browser default, чтобы
 старт не прокручивал страницу и не активировал оставшуюся в фокусе GUI-кнопку.
 
+Глобальные runtime-hotkey регистрируются через приоритетный consumable command
+того же framework `Keyboard`; второй `document/window keydown` запрещён. Команда
+actor input камеры использует aliases `` ` / ~ / [ / ] / ' ``, потребляет
+keydown/keyup только когда capability доступна, игнорирует repeat и текстовые
+поля. Если capability отсутствует, Hero view зафиксирован либо Map simulation
+на паузе, событие не перехватывается.
+
 ## Touch layout
 
 - `AUTO` показывает HUD при coarse pointer, `navigator.maxTouchPoints > 0` или
@@ -220,3 +227,6 @@ input.dispose();
   world-delta. Так observer сохраняет ручные orbit/radius, но едет за персонажем.
   Полностью свободный `Off` этот follow отключает. `AppInputRouter` переносит
   только composition delta и не знает actor anchor либо режим камеры.
+- При camera input общий `shift boost` применяется как к WASD-перемещению, так
+  и к wheel zoom `ControlCamera`. При actor input внешний observer этот boost не
+  применяет: Shift остаётся временным remote-control игрового camera rig.

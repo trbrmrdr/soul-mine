@@ -28,12 +28,33 @@
   останавливает только skeletal mixer и обязана автоматически сниматься при
   закрытии/dispose picker-а; пауза не персистится.
 - Редактор offset выбранного bone socket использует фактическую frame-camera и
-  один `TransformControls`, но не становится владельцем камеры. Во время
-  фактического drag он фиксирует render-camera и полную visual pose кости,
-  блокирует gameplay/development camera input, follow и double-click reset;
-  Camera Rig не обновляет пружины. На отпускании сохраняется один canonical
-  offset, затем пружины продолжают движение из прежнего state без snap. Сам
-  локальный `D` ничего не ставит на паузу.
+  общий `EditableTransformHost` с одним `TransformControls`, но не становится
+  владельцем камеры. Hover оси или drag блокируют gameplay/development camera
+  input, follow и double-click reset; только во время фактического drag он
+  дополнительно фиксирует render-camera и полную visual pose кости, а Camera Rig
+  не обновляет пружины. На отпускании сохраняется один canonical offset, затем
+  пружины продолжают движение из прежнего state без snap. Сам локальный `D`
+  ничего не ставит на паузу.
+
+### 1.1 Реализованный pilot EditableTransformHost
+
+`BaseApp.editableTransformHost` является единственным app/scene-scoped host
+нового editable contract. Он владеет одним lazy `TransformControls`, общим
+camera interaction gate и drag-only gameplay input gate. Hero, Hero Lab и World
+Map Lab получают этот же host через composition; `HeroCameraSocketEditor` только
+регистрирует camera adapter-ы и не создаёт локальный host/input owner.
+
+Hero Camera разделяет operation и значение: Socket/Actor Center —
+`move + framed-local-offset`, Actor Rotation — `rotate + local-euler`, Actor
+Radius — `scale + xyz-extents`. Frame выбранной кости только resolve-ится;
+редактируется proxy, а canonical offset восстанавливается inverse frame. Во
+время drag фиксируются main render-camera и полный visual root модели, но
+HeroMotion, world simulation и physics продолжают обновляться. Commit вызывает
+normalize/apply и одну запись `confCamera`; live input storage не трогает.
+
+Main frame может быть Perspective либо Orthographic. Дополнительный preview-pass
+временно передаёт свою camera host-у и после render возвращает main camera,
+чтобы следующий pointer event не использовал preview projection.
 
 ## 2. Пользовательские режимы
 
@@ -43,6 +64,7 @@
 | Developer Follow | Development Camera | Камера | за актором |
 | Developer Free | Development Camera | Камера | нет |
 | Observer / Observe & Play | Development Camera | Hero | за логическим actor anchor |
+| Free & Play | Development Camera | Hero | нет |
 
 Observe & Play — легитимный вспомогательный режим (смотреть со стороны, играя),
 но он не называется «Debug» и не подменяет Developer Follow.
@@ -57,10 +79,22 @@ observer camera не делает второй pan/rotate тем же pointer-с
 procedural pose не входят в его anchor. В Free (captureInput=true) Shift —
 ускорение зрителя (boost).
 
-Hotkey **`` ` `` (тильда)** — `CameraCoordinator.toggleActorInput()`: в
-developer-view переключает владельца gameplay-клавиш inspect ⇄ hero. Pointer
-остаётся у observer до зажатия Shift; Shift включает описанный выше remote
-camera control. В hero-view и в контексте карты — no-op.
+Camera view и input owner — независимые оси. `Game / Observer / Off` выбирает
+только ракурс (`hero / follow / free`), а runtime-команда actor input меняет
+только `inspect ⇄ hero`. Поэтому `Off + Hero` является полноценным `Free & Play`
+и не переименовывается в Observer.
+
+Глобальный hotkey actor input использует один Base `Keyboard` command и
+физические/layout aliases **`` ` / ~ / [ / ] / ' ``**. Он работает во всех
+`BaseApp`-приложениях, зарегистрировавших actor-input capability, не создаёт
+локальный `window.keydown` и не срабатывает в полях ввода. В hero-view команда
+заблокирована: игровой ракурс всегда принадлежит Hero. В Map Pause actor input
+runtime-запрещён; в Map Live команда меняет канонический `editor.input_owner`,
+не меняя view, follow или camera pose.
+
+При input owner `inspect` Shift умножает одной настройкой `shift boost` и
+клавиатурное перемещение, и wheel zoom Development Camera. В Observe & Play
+Shift сохраняет remote-control Hero Camera и не ускоряет внешний observer zoom.
 
 ## 3. Владение состоянием
 
@@ -101,6 +135,9 @@ camera control. В hero-view и в контексте карты — no-op.
   не вызывает. Pointer над UI и активный drag/axis любого TransformControls или
   project gizmo блокируют reset. Pointer capture на контейнере после первого
   клика сам по себе не отменяет уже начатый canvas-жест.
+- `Reset to actor` не меняет режим: в Observer он кадрирует актора и продолжает
+  follow, в Free кадрирует один раз и остаётся свободным. Скрытое включение
+  follow из reset-action запрещено.
 - Hand Tracking — input-фича, не владелец камеры: код живёт в `src/base/input/hand`,
   а её единственная GUI-проекция — отдельная папка `Base / Hand Tracking`, не
   внутри camera-группы.
@@ -113,6 +150,11 @@ camera control. В hero-view и в контексте карты — no-op.
 | Travel-слайдеры speed/boost в панели Map editor | `WorldMapGui.ts` | фаза 3a |
 | Персист runtime-режима в `confCamera` | снят 2026-07-20: capability и SunFly Quick CAM идут через координатор с `save:false`; Shift-перехват героя гейтится resolved input-owner (в inspect Shift ускоряет камеру) | — |
 | Мини-машина владения редактора карты | снята 2026-07-20: Map editor работает через `CameraCoordinator.pushContext/popContext("map_editor")` | — |
+
+Legacy `TransformControls` scene selector, World Map recipe start и Hero Lab
+studio lights пока остаются за compatibility boundary
+`DEBUG_GIZMO_RULES.ru.md` §8.2. Они не являются camera owner-ами и не входят в
+новый editable contract; второй `EditableTransformHost` для них запрещён.
 
 ## 6. Фазы миграции
 

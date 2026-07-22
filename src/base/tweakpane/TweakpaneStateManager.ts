@@ -53,6 +53,7 @@ type TweakpaneStateManagerConfig = {
     namespace: string;
     read: () => unknown;
     write: (state: TweakpaneStateStore | null) => void;
+    getProjectSaveSnapshot?: () => Readonly<Record<string, string>>;
     initialPaneWidth?: number | null;
     onPaneWidthChange?: (width: number) => void;
 };
@@ -112,7 +113,9 @@ export default class TweakpaneStateManager {
             path: this.rootPath,
         });
         this.numberIncrementEditor = new TweakpaneNumberIncrementEditor(pane);
-        this.folderClipboard = new TweakpaneFolderClipboard(config.namespace);
+        this.folderClipboard = new TweakpaneFolderClipboard(config.namespace, {
+            getProjectSaveSnapshot: config.getProjectSaveSnapshot,
+        });
         this.colorPickerDismiss = new TweakpaneColorPickerDismiss(pane.element);
         this.debugMaster = new TweakpaneDebugMaster(pane, config.namespace);
         this.folderClipboard.registerRoot(pane, this.rootPath);

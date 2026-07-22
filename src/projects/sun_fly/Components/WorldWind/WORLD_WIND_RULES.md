@@ -230,9 +230,11 @@ XYZ-подрешётку и поэтому не перенумеровывает
 
 - `Wind Particles` — единственный production Enable particle-owner-а, его rendering и
   appearance. В корне нет второго chunk-D или legend;
-- обычная вложенная Folder `Chunks · Wind` — без Enable. Корневой `▦` только
-  раскрывает/сворачивает и фокусирует эту уже созданную Folder, не создавая второй
-  drawer или builder. Header содержит `[legend][D][↺][ⓘ]`; тот же
+- обычная вложенная Folder `Chunks · Wind` — без Enable, создаётся один раз первой
+  и изначально полностью скрыта. Общий корневой `▦` показывает её раскрытой и
+  повторным нажатием полностью скрывает без scroll/focus/flash/navigation, второго
+  drawer или builder. Header содержит `[legend][D][↺][ⓘ]`, а второй `▦` и строка
+  `↗ Чанк` внутри запрещены; тот же
   `ChunkLayerControl` монтируется в центральную `Chunks → Wind` проекцию;
 - `Chunks · Wind / Debug Display` — единственная canonical debug-секция перед
   `Window Bands`; расширенные selector-ы Region Grid trace живут в

@@ -92,10 +92,6 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
         desc: "Независимое GPU-превью рассчитанной Hero Camera. Не переключает Game/Observer, не захватывает внешнюю camera и не включает world-debug геометрию.",
     },
     {
-        name: "preset",
-        desc: "Per-character пресет базового подвеса (small bird / big dragon / ship). Spring Rig настраивается отдельно; custom означает текущее ручное состояние.",
-    },
-    {
         name: "D",
         desc: "World preview финальной камеры, её осей и frustum. Геометрия создаётся только при включённом debug.",
         legend: HERO_CAMERA_DEBUG_ROOT_LEGEND,
@@ -120,7 +116,7 @@ export const HERO_CAMERA_SOCKET_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "focus_offset",
-        desc: "Локальное смещение единого raw socket. Для Object origin оно вращается устойчивым poseYaw; для выбранной кости постоянно следует за её фактическими осями, включая authored animation, surface-align и procedural yaw/pitch/bank. При Socket D точку можно двигать TransformControls; от одного socket независимо строятся Focus target и Operator target.",
+        desc: "Локальное смещение единого raw socket. Для Object origin оно вращается устойчивым poseYaw; для выбранной кости постоянно следует за её фактическими осями, включая authored animation, surface-align и procedural yaw/pitch/bank. При Socket D кнопка ⌖ рядом с числовым редактором включает TransformControls; от одного socket независимо строятся Focus target и Operator target.",
     },
     {
         name: "D",
@@ -275,10 +271,6 @@ export const HERO_CAMERA_LEGACY_INFO: ConfigDescriptionItem[] = [
         name: "return_curve / return_hold_t",
         desc: "Return curve перенесена в основной Motion Rig: она активна для Lift/Dive и не является Legacy.",
     },
-    {
-        name: "collision response / adopt",
-        desc: "Работают только при strategy=LEGACY_LIFT. RIDER_HYBRID использует stateless safety projection без adopt/recovery state.",
-    },
 ];
 
 export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
@@ -309,15 +301,15 @@ export const HERO_CAMERA_ACTOR_EXCLUSION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "rotation_offset",
-        desc: "Локальный XYZ-поворот объёма в радианах поверх source-frame. Две кости задают продольную Z-ось, authored start-bone сохраняет roll.",
+        desc: "Локальный XYZ-поворот объёма в радианах поверх source-frame. В Bone Volume две кости задают продольную Y-ось, а стабильный roll берётся от root-frame всей модели без вращения отдельной кости.",
     },
     {
         name: "radius_xyz",
-        desc: "Три независимых радиуса в world/model units: X — ширина, Y — высота, Z — длина. Старые scale/padding мигрируют сюда один раз и больше не сохраняются.",
+        desc: "Три независимых радиуса в world/model units. В Bone Volume Y идёт вдоль Start→End, X/Z задают поперечное сечение; расстояние между костями не масштабирует объём автоматически.",
     },
     {
-        name: "scene editor",
-        desc: "Off/Move/Rotate/Scale переключают один общий TransformControls. Редактор доступен только при D; camera/input и visual pose заморожены на время drag, save выполняется один раз на отпускании.",
+        name: "⌖ editable helper",
+        desc: "Кнопка ⌖ у center_offset, rotation_offset или radius_xyz выбирает ровно один режим общего TransformControls. Редактор доступен только при D; camera/input и visual pose заморожены на время drag, save выполняется один раз на отпускании.",
     },
     {
         name: "Bone Volume",
@@ -333,7 +325,7 @@ export const HERO_CAMERA_ACTOR_EXCLUSION_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_ACTOR_BONE_VOLUME_INFO: ConfigDescriptionItem[] = [
     {
         name: "bone follow",
-        desc: "Переключает source-frame единого Actor Volume с Root на midpoint и направление Start→End. Если пара неполна или кости временно недоступны, остаётся тот же Root-frame и тот же authored transform — отдельной fallback-формы нет.",
+        desc: "Переключает source-frame единого Actor Volume с Root на midpoint и продольную Y по Start→End. Сам toggle, выбор, замена и очистка любой кости сохраняют текущие world center/rotation и переводят их в offsets нового frame: bound не прыгает, затем следует обеим костям. Roll стабилен относительно root-frame модели.",
     },
 ];
 
@@ -572,7 +564,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "strategy",
-        desc: "Выбирает camera-only solver после Operator Spring. Rider Hybrid сначала сохраняет длину плеча подъёмом, затем сокращает его; Pull In только сокращает; Legacy Lift оставлен для сравнения.",
+        desc: "Выбирает camera-only solver после Operator Spring. Rider Hybrid сначала сохраняет длину плеча подъёмом, затем сокращает его; Pull In только сокращает плечо.",
     },
     {
         name: "surface_enable",
@@ -583,10 +575,6 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Проверка всего плеча focus->camera. Samples задаёт точность поиска первого пересечения; расчёт выполняется только при включённой collision.",
     },
     {
-        name: "debug_draw_mode",
-        desc: "Off не рисует world debug. Camera off рисует только при выключенной hero-camera. Always рисует всегда. Availability-monitor-ы показывают наличие поверхности и фактическую активность solver-а.",
-    },
-    {
         name: "margin",
         desc: "Радиус probe относительно локальной нормали heightfield. RIDER_HYBRID применяет его к endpoint и лучу фактический socket→camera.",
     },
@@ -595,7 +583,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Время восстановления исходной длины после Pull In. Вход в препятствие остаётся мгновенным; параметр не переписывает пользовательский radius.",
     },
     {
-        name: "world debug",
-        desc: "Desired, Lift, Pull, Safe, ground и ray samples отображаются только геометрией сцены через D и переключатели легенды TwinPeak.",
+        name: "D",
+        desc: "Единый debug-переключатель Collision. Desired, Lift, Pull, Safe, ground и ray samples отображаются геометрией сцены и подчиняются каналам легенды TwinPeak.",
     },
 ];

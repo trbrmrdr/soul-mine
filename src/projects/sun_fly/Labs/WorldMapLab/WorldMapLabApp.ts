@@ -3,6 +3,10 @@ import type { FolderApi } from "tweakpane";
 
 import { BaseApp } from "../../../../base/BaseApp";
 import {
+    CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+    type CameraActorInputControl,
+} from "../../../../base/camera/CameraActorInputControl";
+import {
     DebugGizmoHost,
     type DebugGizmoOwnerProvider,
 } from "../../../../base/debug/DebugGizmoHost";
@@ -27,7 +31,11 @@ import { initChunkControlPanel } from "../../Components/WorldField/ChunkGuiCoord
 import { WorldLayerSnapshotRegistry } from "../../Components/WorldField/WorldLayerSnapshotRegistry";
 import type { WorldLayerSnapshotProvider } from "../../Components/WorldField/WorldLayerSnapshot";
 import { WorldMapRuntime } from "../../Components/WorldMap/WorldMapRuntime";
-import { addWorldMapGuiFolder } from "../../Components/WorldMap/WorldMapGui";
+import {
+    addWorldMapGuiFolder,
+    type WorldMapOwnerNavigationTarget,
+} from "../../Components/WorldMap/WorldMapGui";
+import { WORLD_MAP_REPRESENTATION_LAYER_KEYS } from "../../Components/WorldMap/WorldMapConfig";
 import { WORLD_MAP_MONITORS } from "../../Components/WorldMap/WorldMapGuiMeta";
 import {
     createSunFlyWorldMapSchematicLayers,
@@ -131,7 +139,9 @@ export class WorldMapLabApp extends BaseApp {
             null,
             null,
             "disabled",
+            this.editableTransformHost,
         );
+        this.registerCameraActorInputControl(this._createCameraActorInputControl());
 
         this.mainGroup.add(
             this._morphMesh,
@@ -301,7 +311,7 @@ export class WorldMapLabApp extends BaseApp {
                 "Neutral context": "neutral",
             },
         }).on("change", () => this._applyConfig(true));
-        this._mountProductionGui(root);
+        mapGui.setOwnerNavigationTargets(this._mountProductionGui(root));
     }
 
     protected override getProjectRuntimeToolsExtensions() {
@@ -394,7 +404,7 @@ export class WorldMapLabApp extends BaseApp {
         this._syncRuntimeInfo();
     }
 
-    private _mountProductionGui(root: FolderApi) {
+    private _mountProductionGui(root: FolderApi): WorldMapOwnerNavigationTarget[] {
         const production = root.addFolder({ title: "Production owners", expanded: false });
         const worldScale = production.addFolder({ title: "World Scale", expanded: false });
         const surface = production.addFolder({ title: "Surface", expanded: false });
@@ -454,6 +464,32 @@ export class WorldMapLabApp extends BaseApp {
             treesChunkFolder,
             treesAncestors: [root, production, content],
         });
+        return [
+            ...(morphFolder ? [{
+                key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph,
+                target: morphFolder,
+                ancestors: [root, production, surface],
+                tooltip: "Open canonical Morph owner",
+            }] : []),
+            ...(surfaceObjectsFolder ? [{
+                key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
+                target: surfaceObjectsFolder,
+                ancestors: [root, production, content],
+                tooltip: "Open canonical Objects owner",
+            }] : []),
+            ...(grassFolder ? [{
+                key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.grass,
+                target: grassFolder,
+                ancestors: [root, production, content],
+                tooltip: "Open canonical Grass owner",
+            }] : []),
+            ...(treesFolder ? [{
+                key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
+                target: treesFolder,
+                ancestors: [root, production, content],
+                tooltip: "Open canonical Trees owner",
+            }] : []),
+        ];
     }
 
     private _registerProviders(providers: readonly WorldLayerSnapshotProvider[]) {
@@ -495,14 +531,50 @@ export class WorldMapLabApp extends BaseApp {
         }
     }
 
+    private _createCameraActorInputControl(): CameraActorInputControl {
+        return {
+            getSnapshot: () => {
+                const simulated = this._config.hero.representation === "simulated";
+                const live = this._config.map.editor.simulation === "live";
+                const heroView = this._resolvedViewCamera === "hero";
+                return {
+                    available: simulated && live,
+                    active: simulated && live && this._resolvedInputOwner === "hero",
+                    locked: heroView,
+                    reason: !simulated
+                        ? "Character input requires Simulated Hero representation"
+                        : !live
+                            ? "Map simulation is paused"
+                            : heroView
+                                ? "Hero camera view always routes input to the character"
+                                : "",
+                    hotkeyLabel: CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+                };
+            },
+            setActive: (active) => {
+                if (
+                    this._config.hero.representation !== "simulated"
+                    || this._config.map.editor.simulation !== "live"
+                    || this._resolvedViewCamera === "hero"
+                ) {
+                    return false;
+                }
+                this._config.map.editor.input_owner = active ? "hero" : "inspect";
+                this._applyConfig(true);
+                return this._resolvedInputOwner === (active ? "hero" : "inspect");
+            },
+        };
+    }
+
     private _applyCameraOwnership(saveBase: boolean) {
         const simulated = this._config.hero.representation === "simulated";
+        const live = this._config.map.editor.simulation === "live";
         const requestedView = this._config.map.editor.view_camera;
         const requestedInput = this._config.map.editor.input_owner;
         const viewCamera: WorldMapLabViewCamera = requestedView === "hero" && simulated
             ? "hero"
             : "development";
-        const inputOwner: WorldMapLabInputOwner | "none" = requestedInput === "hero" && simulated
+        const inputOwner: WorldMapLabInputOwner | "none" = requestedInput === "hero" && simulated && live
             ? "hero"
             : requestedInput === "inspect" && viewCamera === "development"
                 ? "inspect"

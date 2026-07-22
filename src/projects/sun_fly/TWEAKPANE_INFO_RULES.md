@@ -37,9 +37,13 @@
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 
 Копирование локальных настроек Folder также принадлежит framework:
-- правый клик по тексту заголовка любой Folder блокирует browser context menu; единственная команда Copy JSON выполняется сразу, а при появлении нескольких framework-команд открывается компактное menu у курсора;
+- правый клик по тексту заголовка любой Folder блокирует browser context menu и всегда открывает общее компактное menu у курсора, даже если доступно только одно действие; немедленное выполнение запрещено;
 - копирование работает одинаково для раскрытой и закрытой Folder и не меняет её fold-state;
-- payload использует технические config keys, сохраняет иерархию GUI и содержит `project`, полный путь `folder` и `settings`;
+- верхнее действие `Копировать для AI` доступно любой Folder: payload `soulmine.tweakpane-folder.v1` использует технические config keys, сохраняет иерархию GUI и содержит `project`, полный путь `folder` и `settings`;
+- нижняя строка `Копировать для Project Save` показывается у каждой Folder, но активна только у exact canonical owner Folder, явно зарегистрированной через `registerTweakpaneProjectSaveOwner(...)`. У non-owner Folder строка остаётся disabled и коротко сообщает, что сохранение доступно у корневой группы владельца; children не наследуют регистрацию, marker или действие родителя;
+- активная Project Save строка показывает storage key(s) вторичной подписью и копирует точный совместимый фрагмент `{ storageKey: rawJsonString }` из `ProjectSettingsManager.getCurrentProjectSaveSnapshot(...)`; она не сериализует GUI bindings повторно и не реконструирует Project Save из controls;
+- exact owner Folder получает в правой части header отдельный от disclosure chevron пассивный компактный marker. Marker не является кнопкой, использует единый theme-aware мягко-синий token для light/dark и tooltip с зарегистрированными storage key(s);
+- storage key берётся из общего owner/storage-key контракта. Строковый literal, отдельный mirror-key или попытка угадать owner по title запрещены;
 - кнопки `D`, `ⓘ`, `↺`, `⏻`, ссылки и preset/actions не запускают копирование Folder;
 - buttons, monitors, runtime-only debug output и оформление не входят в `settings`; регистрируются только редактируемые bindings;
 - общий clipboard-helper обязан при отказе Async Clipboard использовать Safari-совместимый синхронный fallback; наличие `navigator.clipboard` не считается гарантией разрешённой записи;
@@ -360,8 +364,9 @@ World preview нужен, если параметр относится к:
 - клик по legend-кнопке раскрывает/закрывает внутри группы компактную таблицу `цвет → label → description`;
 - описание каждого цвета живёт в самой debug-легенде и не дублируется в Group Info; Description swatch добавляется только по прямому запросу пользователя;
 - выключение `D` всегда скрывает header-маркеры и закрывает таблицу легенды;
-- единственное исключение — direct Section Blade внутри `Map`: его legend-кнопка
-  всегда остаётся слева от `D`. При `D Off` она видима, но приглушена; при unavailable
+- единственное исключение — Map-owned projection group (`Chunks · Map`, owner Folder
+  внутри `Representation` или `Runtime Diagnostics`): её legend-кнопка всегда
+  остаётся слева от `D`. При `D Off` она видима, но приглушена; при unavailable
   она disabled/muted и показывает ту же точную причину. Это только Map-визуализация:
   обычные owner/chunk легенды вне Map по-прежнему скрываются при `D Off`;
 - цвета нельзя дублировать отдельными HEX-литералами в renderer-е и `GuiMeta`: оба читают один общий color token;
@@ -418,15 +423,18 @@ addConfigResetButton({
 ### 6.1.3a Редактируемые world-helper-ы
 
 Если локальный `D` не только объясняет точку, но и позволяет двигать её в сцене:
-- editor создаётся отдельным owner-adapter-ом поверх `TransformControls`; read-only `DebugGizmoStage` остаётся только renderer-ом snapshot и никогда не пишет config;
+- lifecycle единственного `TransformControls` принадлежит общему `EditableTransformHost`; editor создаётся отдельным owner-adapter-ом. Read-only `DebugGizmoStage` остаётся только renderer-ом snapshot и никогда не пишет config;
+- numeric/Point2D/Point3D binding получает `⌖` только через явную `registerTweakpaneEditableGizmo(...)`. Кнопка располагается рядом с общим числовым `▾`, не создаёт второй input и управляет тем же owner-adapter;
+- metadata регистрации обязательна: `operation: move | rotate | scale`, поддерживаемый `valueKind: world-position | framed-local-offset | local-euler | uniform-radius | xyz-extents`, `space`, оси, фактические frame/anchor, `live: true`, `commit: drag-end`, локальный D-gate и color token из GuiMeta/debug colors. Поиск eligible-полей по имени, типу объекта или label запрещён;
+- правило применяется автором owner GUI автоматически при создании нового подходящего параметра: каноническая точка, offset, rotation, radius/extents или редактируемый конец отрезка обязаны получить adapter и `⌖`. Вычисленные direction/velocity/force/normal, runtime snapshot и стрелка только для наблюдения остаются read-only; attach `TransformControls` к самой debug-геометрии запрещён;
 - source bone, skin, mesh и simulation transform не изменяются: helper двигает proxy, а owner переводит его world-позицию обратно в канонический local offset;
 - для bone socket канонический offset измеряется от origin в локальных осях фактического bone world-frame; helper показывает world-позицию `boneFrame * localOffset`, а commit применяет обратный quaternion, поэтому global/local значения не смешиваются;
 - numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён;
 - если выбор source выполняется custom picker-ом без list/input binding, единственный persistent id регистрируется у Folder Clipboard через `registerTweakpaneSerializableValue(...)`; второй mirror-input запрещён, но Folder JSON обязан переносить source id вместе с offset;
 - live-фаза применяет значение в памяти без storage, commit-фаза нормализует и сохраняет ровно один раз на `pointerup`/завершении drag;
 - используется фактическая frame-camera текущего render-pass; отдельная editor-camera и новый input-owner запрещены;
-- активные `dragging` или `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Render-camera и, для bone socket, полная визуальная pose фиксируются до отпускания, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
-- `D` сам по себе не ставит мир или анимацию на паузу. Блокировка начинается только при фактическом drag; при `D Off` нет создания, sampling и per-frame update helper-а;
+- активные `dragging` или hover `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Мир, physics и simulation продолжают работать. Render-camera и, для bone socket, полная визуальная pose фиксируются только на время drag, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
+- `D` сам по себе не ставит мир или анимацию на паузу. Camera guard начинается только при фактическом hover оси или drag, а фиксация visual pose — только при drag; при `D Off` нет создания, sampling и per-frame update helper-а;
 - Folder обязана иметь обычные `D`, общие color tokens/легенду, локальный `↺` и `ⓘ`; состояние editor-а не хранится отдельным mirror-config.
 
 ### 6.1.4 Header Enable Contract
@@ -648,7 +656,12 @@ addLabeledSectionBlade({
 - Folder нельзя заменять несколькими последовательными Section Blade ради визуальной компактности: это создаёт длинное нескладываемое полотно;
 - обратное тоже запрещено: не создавать отдельную Folder для каждого соседнего блока; связанные `Shape`, `Motion`, `Morph` или `Memory` нужно собирать в одну большую Folder и разделять внутри подписанными Section Blade;
 - для обычного component GUI поддерживать не более одного уровня вложенных Folder; второй уровень допускается только для самостоятельного subsystem с режимной изоляцией, а не ради визуального заголовка;
-- `Map` — явное исключение из числового порога Folder: все её соседние обзорные блоки оформляются direct `addConfigSectionBlade(...)` внутри единственной Folder `Map`, даже если блок содержит больше четырёх строк. Вложенные `Map → Morph Overview` и `Map → owner → Representation` Folder запрещены; они создают лишний fold-state и скрывают обзор карты. Локальные actions блока остаются в header blade;
+- `Map` — явное структурное исключение: после первой скрытой normal Folder
+  `Chunks · Map` она содержит открытые direct sections `Editor Mode` и
+  `Map Display`, затем одну collapsed Folder `Representation` и одну collapsed
+  Folder `Runtime Diagnostics`. Внутри `Representation` разрешён ровно один
+  уровень collapsed owner Folder, динамически построенных из descriptor registry;
+  дробить соседние controls на произвольные локальные Folder по-прежнему запрещено;
 - `Presets` из нескольких обычных кнопок не требует отдельной Folder, если пользователь должен видеть эти действия сразу: использовать подписанный Section Blade и кнопки непосредственно под ним;
 - явно запрошенный graph/monitor размещать в локальном `ⓘ` через `addConfigDescriptionList({ model, monitors })`, если пользователь не указал отдельный debug-блок;
 - read-only status/evidence в основном содержимом оформлять monitor-строкой с явной
@@ -716,22 +729,23 @@ mirror-config.
   агрегирующий Enable. Центральная проекция `Chunks → <Owner>` также не дублирует
   Enable и показывает production-state только read-only строкой `Layer Status`;
 - корневой header chunk-aware владельца следует порядку `[⏻][▦][ⓘ][↺]`.
-  `▦` — fold/focus action уже созданной локальной canonical Folder: он раскрывает
-  или сворачивает её, при раскрытии прокручивает и кратко подсвечивает, но не
-  создаёт drawer, service Folder, новый builder, config, debug-state или вторую
-  GUI-проекцию. Toggle оценивает effective visibility всей цепочки
-  `owner → ancestors → target`: если закрыт хотя бы один элемент, один клик раскрывает
-  всю цепочку и target; target сворачивается только когда вся цепочка уже фактически
-  видима. Старый `addTweakpaneInlineFolderDrawer(...)` для chunk capability
-  не используется; chunk-настройки создаются обычным `folder.addFolder(...)`;
+  `▦` — visibility-toggle одной заранее созданной локальной canonical Folder. Он
+  не является ссылкой, не прокручивает Pane, не вызывает focus, flash или navigation
+  и не меняет fold-state родителей. Target физически является первым child owner-а,
+  при старте полностью скрыт и не занимает место; первый клик делает его видимым и
+  раскрытым, повторный полностью скрывает. Folder не уничтожается и не перестраивается,
+  а `▦` остаётся active, пока она видима. Старый
+  `addTweakpaneInlineFolderDrawer(...)`, service Folder, новый builder, config,
+  debug-state или вторая GUI-проекция запрещены; используется общий
+  `addTweakpaneCanonicalFolderToggle(...)` и обычный `folder.addFolder(...)`;
 - в header каждой chunk Folder инструменты идут строго как
   `[legend][D][↺][ⓘ]`. Они строятся из единственных owner-owned debug
   config, legend, defaults и callbacks. Строка `D · trace` и отдельные checkbox-копии
   каналов внутри содержимого запрещены;
-- локальная Folder начинается компактной строкой `↗ Чанк · <Owner>`, созданной
-  через общий navigation helper с `placement: "first"`. Она выбирает точную
-  центральную страницу, раскрывает родителей, прокручивает и подсвечивает target,
-  но не меняет enable, LOD, debug или runtime;
+- локальная Folder не получает автоматически добавленную строку
+  `↗ Чанк · <Owner>` и вторую кнопку `▦`. Переходы центральной проекции остаются
+  отдельной навигационной возможностью coordinator-а и не входят в содержимое
+  скрываемой canonical Folder;
 - центральная проекция строится тем же builder-ом. Её header-ссылка `↗` возвращает
   к корневой Folder владельца; coordinator создаёт только Folder/tab/navigation и
   не повторяет labels, ranges, callbacks или `addInput(...)`;
@@ -757,33 +771,38 @@ mirror-config.
   navigation handles освобождаются вместе с GUI owner-а;
 - новая owner-кнопка `CHK` в QuickPanel ради навигации запрещена. Существующий
   общий Quick `CHK` остаётся короткой проекцией того же snapshot/actions;
-- `Map` является исключением по владению runtime и компоновке: это одна Folder,
-  а `Map Document` и остальные обзорные блоки являются её direct Section Blade,
-  не имеют Enable и не создают `Chunks / Map`, второй config или второй lifecycle.
-  Header blade следует `[legend][D][↺][ⓘ]`, а `D` управляет только authored
+- `Map` является исключением по владению runtime: её корневой header получает
+  `▦` того же общего helper-а, который показывает единственную заранее созданную,
+  первую и изначально скрытую normal Folder `Chunks · Map`. В ней находятся
+  document/page topology, trace и связанные monitors; production Enable, переход
+  в центральные `Chunks`, второй config/runtime/lifecycle запрещены. Header
+  `Chunks · Map` следует `[legend][D][↺][ⓘ]`, а `D` управляет только authored
   document/page trace;
 - `CloudField` остаётся `fullscreen_field`: локальная Folder `Cloud Intervals`
   показывает demand/visibility/quality/Representation без выдуманных
   Near/Mid/Far и без центральной production chunk-вкладки. Корневой `▦`
-  раскрывает эту уже существующую Folder, а её header имеет обязательный порядок
+  показывает/полностью скрывает эту уже существующую normal Folder, а её header имеет обязательный порядок
   `[legend][D][↺][ⓘ]`: легенда описывает существующий `screen_bounds_debug` и
   находится слева от `D`, отдельная fake residency/LOD palette не создаётся;
 - две ручные версии controls, перенос DOM/`FolderApi` между родителями и отдельный
   coordinator-config запрещены.
 
-World Map использует тот же визуальный язык для direct Section Blade
-`Map Document / Morph Overview / Grass / Objects / Trees / Wind / Islands / Cloud /
- Runtime Diagnostics`: каждая имеет `[legend][D][↺][ⓘ]`. Для Map это намеренное
- исключение поведения легенды: она остаётся видимой слева от `D`, при `D Off`
- приглушается, а при unavailable становится disabled/muted с точной причиной.
- Map `D` является только
-master отображения authored map-слоя этой группы и не читает/не меняет production
-Enable или owner `D`. Названия каналов, цвета и описания переиспользуются из
-owner metadata, но master-state Map хранится независимо. Availability никогда не
-записывает `false` в этот master-state: она меняет только effective visibility и
-disabled-состояние.
+После скрытой `Chunks · Map` World Map имеет компактный фиксированный каркас:
+открытые direct sections `Editor Mode` и `Map Display`, collapsed Folder
+`Representation` и collapsed Folder `Runtime Diagnostics`. `Representation`
+создаёт collapsed owner Folder для каждого зарегистрированного descriptor-а, включая
+будущих owners, без ручного whitelist. Owner Folder и `Runtime Diagnostics` используют
+`[legend][D][↺][ⓘ]`; title/header owner-а выполняет штатный переход к canonical owner,
+а channels и Representation/evidence находятся только внутри раскрытой Folder.
+Для Map это намеренное исключение поведения легенды: она остаётся видимой слева от
+`D`, при `D Off` приглушается, а при unavailable становится disabled/muted с точной
+причиной. Map `D` является только master отображения authored map-слоя этой группы и
+не читает/не меняет production Enable или owner `D`. Названия каналов, цвета и
+описания переиспользуются из owner metadata, но master-state Map хранится независимо.
+Availability никогда не записывает `false` в этот master-state: она меняет только
+effective visibility и disabled-состояние.
 
-Каждый owner-blade Map получает legend channels из нейтрального authored-source,
+Каждая owner Folder Map получает legend channels из нейтрального authored-source,
 а не из второй Map-таблицы цветов/описаний. Map хранит плоскую маску по стабильному
 `ownerId/layerId/channelId`; строка legend и renderer читают один binding. Section
 `D` является master и не стирает маску при Off/unavailable. Недоступный channel
@@ -795,8 +814,8 @@ disabled-состояние.
 он не выключает уже выбранную Map geometry. Map/Production view, Section D Off и
 channel Off обязаны прекращать source enumeration/sampling независимо от fold-state.
 
-Строки `Representation` карты располагаются непосредственно в соответствующем
-owner-blade без вложенной Folder, читают provider snapshot live и не создают
+Строки `Representation` карты располагаются только внутри соответствующей collapsed
+owner Folder в `Map → Representation`, читают provider snapshot live и не создают
 production Enable. Названия Folder/Section/полей следуют `English primary` из
 раздела 2.1; русский используется для пояснения сложного смысла и точной причины
 недоступности, но не заменяет технические labels. Обновление выполняется по owner/map
@@ -813,25 +832,20 @@ disabled с точной причиной и не заменяется fake geom
 ```ts
 const localChunks = visualFolder.addFolder({
     title: "Chunks · Morph",
-    expanded: false,
+    expanded: true,
 });
 owner.addChunkLayoutGui(localChunks);
+
+addTweakpaneCanonicalFolderToggle({
+    folder: visualFolder,
+    target: localChunks,
+});
 
 const centralChunks = morphPage.addFolder({
     title: "Chunks · Morph",
     expanded: true,
 });
 owner.addChunkLayoutGui(centralChunks);
-
-addTweakpaneFolderNavigationButton({
-    folder: localChunks,
-    target: centralChunks,
-    targetAncestors: [chunksRoot],
-    beforeReveal: () => { morphPage.selected = true; },
-    title: "↗ Чанк · Morph",
-    placement: "first",
-    compact: true,
-});
 
 addTweakpaneFolderLink({
     folder: centralChunks,

@@ -130,9 +130,11 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     Schematic — выборка `GrassDensityField` без blade assets. World Map читает этот
     же asset-free source через owner descriptor; отдельный sampler-loop не создаётся.
 38. Локальная chunk-проекция — обычная вложенная Folder `Chunks · Grass`.
-    Production Enable живёт только в корне Grass; соседний `▦` только раскрывает/
-    сворачивает и фокусирует эту существующую Folder, не создавая drawer или builder.
-    Folder содержит `[legend][D][↺][ⓘ]` и generic Representation без selector:
+    Production Enable живёт только в корне Grass. Folder создаётся один раз первой,
+    изначально полностью скрыта, а общий соседний `▦` показывает её раскрытой и
+    повторным нажатием полностью скрывает без scroll/focus/flash/navigation, drawer
+    или второго builder. Folder содержит `[legend][D][↺][ⓘ]`, не содержит второй
+    `▦`/строку `↗ Чанк` и показывает generic Representation без selector:
     у Grass нет apply/save capability для force/preview-режима. Локальная и центральная
     проекции монтируют один `ChunkLayerControl` и никогда не создают второй config/runtime.
     Header Reset покрывает все показанные chunk-настройки, включая Vertical LOD,

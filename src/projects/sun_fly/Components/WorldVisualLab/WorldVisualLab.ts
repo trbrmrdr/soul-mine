@@ -895,7 +895,7 @@ export class WorldVisualLab extends Group {
         addTweakpaneCanonicalFolderToggle({
             folder: treeFolder,
             target: treeChunkFolder,
-            tooltip: "Открыть Chunks · Trees",
+            tooltip: "Показать или скрыть Chunks · Trees",
         });
         addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
         addConfigResetButton({

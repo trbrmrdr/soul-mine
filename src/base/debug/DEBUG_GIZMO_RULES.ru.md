@@ -102,12 +102,19 @@ coverage ledger. Ключи не переименовываются; новый 
   никогда не читают его обратно. Результаты композиции (`env`, `effective`,
   `total velocity`, итоговая позиция) не публикуются как «применённые силы» —
   правило границы Hero ↔ Space Field сохраняется.
-- **Editable helper не является stage-renderer-ом.** Если пользователь должен
-  двигать debug-точку, отдельный owner-adapter с `TransformControls` изменяет
-  только канонический config через live/commit contract. `DebugGizmoStage`, его
-  snapshot и renderer остаются read-only; source bone/mesh/simulation не
-  мутируются. Такой helper всё равно подчиняется локальному `D`, общей легенде
-  и правилу нулевой стоимости при `D Off`.
+- **Editable helper не является stage-renderer-ом.** Lifecycle единственного
+  `TransformControls` нового контракта принадлежит app/scene-scoped
+  `EditableTransformHost`, созданному в `BaseApp`; component не создаёт второй
+  host. Владелец регистрирует adapter с frame-математикой и изменяет только
+  канонический config через live/commit contract. Eligible
+  numeric/Point2D/Point3D binding регистрируется явно и получает `⌖` с metadata
+  `operation/valueKind/space/axes/frame/anchor`, локальным D-gate и общим color
+  token. `DebugGizmoStage`, его snapshot и
+  renderer остаются read-only; source bone/mesh/simulation не мутируются.
+  Hover оси и drag блокируют camera input/follow/reset, но не simulation; visual
+  pose фиксируется только на время drag. Live-значение не пишет storage, один
+  commit выполняется при завершении drag. При `D Off` helper не создаётся и не
+  обновляется.
 - **`D` Off — строго ноль.** При выключенном debug владельца не выполняются
   sampling, update снапшота, обход истории и создание объектов; скрытый gizmo не
   обновляется (инварианты `DebugDrawGizmos.ts` и `FieldDebugSystem.update`).
@@ -312,6 +319,59 @@ host.unregisterProvider("owner_id"); // в dispose владельца
 там же снимает их до dispose владельцев. Компоненты не регистрируют себя сами.
 Space Field и лаборатории подключаются последующими owner-adapter задачами через
 тот же путь.
+
+## 8.2 Editable transform host
+
+`EditableTransformHost` — отдельный write-contract поверх canonical config, а не
+расширение read-only `DebugGizmoHost`. `BaseApp` создаёт один host на свою scene;
+его единственный `TransformControls` появляется лениво только при первом
+разрешённом `activate`. В выключенном локальном `D` host не создаёт controls, не
+resolve-ит owner frame и не обновляет proxy.
+
+Контракт разделяет две независимые классификации:
+
+- `operation: move / rotate / scale` выбирает режим `TransformControls`;
+- `valueKind: world-position / framed-local-offset / local-euler /
+  uniform-radius / xyz-extents` задаёт смысл канонического значения и обратное
+  преобразование;
+- `axes` вместе с ориентированным local frame ограничивает одну ось, XY/XZ/YZ
+  либо произвольную плоскость. Отдельный 2D-helper запрещён.
+
+Общие codecs находятся в `EditableTransformCodecs.ts`. `world-position` пишет и
+читает мировую точку; `framed-local-offset` использует `frame * offset` и
+обратный quaternion; `local-euler` хранит XYZ Euler относительно frame;
+`uniform-radius` нормализует scale к одному числу; `xyz-extents` хранит три
+полуразмера. Owner может менять только proxy и canonical value. Bone, skin,
+render mesh, physics transform и read-only debug snapshot не являются attach-
+целью.
+
+Автоматичность GUI означает обязательство автора GUI, а не runtime-поиск. Если
+canonical numeric/Point2D/Point3D параметр семантически является редактируемой
+world-точкой, offset, rotation, radius или extents и у owner есть однозначный
+world frame плюс локальный `D`, агент обязан явно зарегистрировать metadata,
+adapter и `⌖` через `registerTweakpaneEditableGizmo(...)`. Поиск по имени, label
+или форме объекта запрещён. Read-only debug vectors, derived values, physics
+output и значения без однозначного обратного преобразования не регистрируются.
+
+Host централизованно блокирует development camera input/follow/reset при hover
+оси или drag. Только drag включает app-level gameplay input gate; simulation и
+physics продолжают кадр. Owner bone socket дополнительно фиксирует render-camera
+и полную visual pose на время drag. `prepareRender(frameCamera)` принимает
+фактическую Perspective либо Orthographic camera каждого pass; после временного
+preview-pass interaction camera возвращается к main pass.
+
+### Compatibility boundary
+
+До отдельных миграций вне нового contract остаются только:
+
+- legacy scene selector `BaseApp.transformControls` /
+  `Sun-FlayApp.makeTransformKontrol()`;
+- World Map recipe start gizmo `Sun-FlayApp._recipeGizmo`;
+- studio light editor `HeroLabApp._lightTransform`.
+
+Они не регистрируются в `EditableTransformHost` и не дают права создавать второй
+host. Hero Camera уже использует app host; World Map recipe, legacy selector и
+HeroLab Lights в этой пилотной миграции не меняются.
 
 ## 9. Автосборка GUI-контракта из metadata
 

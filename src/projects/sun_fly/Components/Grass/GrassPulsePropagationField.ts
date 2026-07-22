@@ -281,7 +281,10 @@ export class GrassPulsePropagationField {
         const passable = this._mask[index] > 0 ? 1 : 0;
         if (!passable) return 0;
         const seed = this._seedUntil && this._seedUntil[index] > this._lastElapsed ? 1 : 0;
-        const frontier = this._queuedEpoch[index] > this._epoch[index] ? 1 : 0;
+        const frontier = this._queuedEpoch[index] > 0
+            && this._queuedArrival[index] > this._lastElapsed + EPS
+            ? 1
+            : 0;
         const reachable = this._debugReachable && this._debugReachable[index] > 0 ? 1 : 0;
         const output = this._cellOutput(index, this._lastElapsed);
         const activeByte = Math.max(0, Math.min(255, Math.round(output * 255)));
@@ -593,19 +596,72 @@ export class GrassPulsePropagationField {
         [this._arrival, this._scratchArrival] = [this._scratchArrival, this._arrival];
         [this._distance, this._scratchDistance] = [this._scratchDistance, this._distance];
         [this._strength, this._scratchStrength] = [this._scratchStrength, this._strength];
+        this._shiftQueuedState(shiftX, shiftZ);
+        this._remapHeapForGridShift(shiftX, shiftZ);
         this._windowCenterX = centerX;
         this._windowCenterZ = centerZ;
         this._maskCoverage = passable / Math.max(1, this._mask.length);
         this.debugState.spread_mask_coverage = this._maskCoverage;
-        this._queuedEpoch.fill(0);
-        this._queuedArrival.fill(Infinity);
         this._sourceMark.fill(0);
         if (this._seedUntil) this._seedUntil.fill(-Infinity);
         this._debugReachable?.fill(0);
-        this._clearHeap();
         this._rewriteTextureData();
         this._rebuildFrontier(input.config);
         if (this._texture instanceof DataTexture) this._texture.needsUpdate = true;
+    }
+
+    private _shiftQueuedState(shiftX: number, shiftZ: number) {
+        // Visible state has already swapped with these scratch buffers, so the
+        // same allocations can carry traversal ownership without a second set.
+        this._scratchEpoch.fill(0);
+        this._scratchArrival.fill(Infinity);
+        for (let z = 0; z < this._resolution; z++) {
+            const oldZ = z + shiftZ;
+            if (oldZ < 0 || oldZ >= this._resolution) continue;
+            for (let x = 0; x < this._resolution; x++) {
+                const oldX = x + shiftX;
+                if (oldX < 0 || oldX >= this._resolution) continue;
+                const nextIndex = z * this._resolution + x;
+                const oldIndex = oldZ * this._resolution + oldX;
+                this._scratchEpoch[nextIndex] = this._queuedEpoch[oldIndex];
+                this._scratchArrival[nextIndex] = this._queuedArrival[oldIndex];
+            }
+        }
+        [this._queuedEpoch, this._scratchEpoch] = [this._scratchEpoch, this._queuedEpoch];
+        [this._queuedArrival, this._scratchArrival] = [this._scratchArrival, this._queuedArrival];
+    }
+
+    private _remapHeapForGridShift(shiftX: number, shiftZ: number) {
+        let write = 0;
+        for (let read = 0; read < this._heapSize; read++) {
+            const oldIndex = this._heapIndex[read];
+            const oldX = oldIndex % this._resolution;
+            const oldZ = Math.floor(oldIndex / this._resolution);
+            const x = oldX - shiftX;
+            const z = oldZ - shiftZ;
+            if (x < 0 || x >= this._resolution || z < 0 || z >= this._resolution) continue;
+            const index = z * this._resolution + x;
+            const epoch = this._heapEpoch[read];
+            const arrival = this._heapArrival[read];
+            if (this._mask[index] === 0
+                || this._queuedEpoch[index] !== epoch
+                || arrival > this._queuedArrival[index] + EPS) {
+                continue;
+            }
+            this._heapIndex[write] = index;
+            this._heapArrival[write] = arrival;
+            this._heapDistance[write] = this._heapDistance[read];
+            this._heapEpoch[write] = epoch;
+            this._heapStrength[write] = this._heapStrength[read];
+            write++;
+        }
+        this._heapSize = write;
+        this._heapIndex.length = write;
+        this._heapArrival.length = write;
+        this._heapDistance.length = write;
+        this._heapEpoch.length = write;
+        this._heapStrength.length = write;
+        this._heapify();
     }
 
     private _clearWaveState() {
@@ -871,19 +927,25 @@ export class GrassPulsePropagationField {
             const epoch = this._poppedEpoch;
             const strength = this._poppedStrength;
             if (this._mask[index] === 0 || distance > maxDistance + EPS) continue;
-            if (this._epoch[index] > epoch) continue;
-            if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) continue;
+            // queued* owns traversal. A newer contact session may cross a cell
+            // whose visible envelope still belongs to an older session.
+            if (this._queuedEpoch[index] !== epoch
+                || arrival > this._queuedArrival[index] + EPS) {
+                continue;
+            }
 
-            this._epoch[index] = epoch;
-            this._arrival[index] = arrival;
-            this._distance[index] = distance;
-            this._strength[index] = strength;
-            const textureOffset = index * 4;
-            this._textureData[textureOffset] = arrival;
-            this._textureData[textureOffset + 1] = strength;
-            this._textureData[textureOffset + 2] = distance;
-            this._textureData[textureOffset + 3] = 1;
-            changed = true;
+            if (this._shouldReplaceVisibleState(index, arrival)) {
+                this._epoch[index] = epoch;
+                this._arrival[index] = arrival;
+                this._distance[index] = distance;
+                this._strength[index] = strength;
+                const textureOffset = index * 4;
+                this._textureData[textureOffset] = arrival;
+                this._textureData[textureOffset + 1] = strength;
+                this._textureData[textureOffset + 2] = distance;
+                this._textureData[textureOffset + 3] = 1;
+                changed = true;
+            }
 
             this._queuePropagationNeighbors(
                 index,
@@ -896,6 +958,23 @@ export class GrassPulsePropagationField {
             );
         }
         return changed;
+    }
+
+    private _shouldReplaceVisibleState(index: number, arrival: number) {
+        const currentArrival = this._arrival[index];
+        if (this._epoch[index] === 0 || currentArrival < 0 || this._strength[index] <= EPS) {
+            return true;
+        }
+        const visibleUntil = currentArrival
+            + Math.max(this._lastTravelTime, this._lastFadeInTime)
+            + this._lastReleaseTime;
+        if (this._lastElapsed > visibleUntil + EPS) return true;
+
+        // Before either front becomes visible, the earlier arrival may win.
+        // Once the incumbent is active, changing arrival would restart fade and
+        // create the dark flash seen when two contact sessions overlap.
+        return currentArrival > this._lastElapsed + EPS
+            && arrival + EPS < currentArrival;
     }
 
     private _rebuildFrontier(config: GrassInteractionIslandSpreadConfig) {
@@ -956,8 +1035,6 @@ export class GrassPulsePropagationField {
     ) {
         if (index < 0 || index >= this._mask.length || this._mask[index] === 0) return;
         if (distance > maxDistance + EPS) return;
-        if (this._epoch[index] > epoch) return;
-        if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) return;
         if (this._queuedEpoch[index] > epoch) return;
         if (this._queuedEpoch[index] === epoch && this._queuedArrival[index] <= arrival + EPS) return;
         this._queuedEpoch[index] = epoch;
@@ -1019,6 +1096,37 @@ export class GrassPulsePropagationField {
         this._heapStrength[to] = this._heapStrength[from];
     }
 
+    private _heapify() {
+        for (let cursor = (this._heapSize >> 1) - 1; cursor >= 0; cursor--) {
+            this._siftHeapDown(cursor);
+        }
+    }
+
+    private _siftHeapDown(cursor: number) {
+        const index = this._heapIndex[cursor];
+        const arrival = this._heapArrival[cursor];
+        const distance = this._heapDistance[cursor];
+        const epoch = this._heapEpoch[cursor];
+        const strength = this._heapStrength[cursor];
+        while (true) {
+            const left = cursor * 2 + 1;
+            if (left >= this._heapSize) break;
+            const right = left + 1;
+            const child = right < this._heapSize
+                && this._heapArrival[right] < this._heapArrival[left]
+                ? right
+                : left;
+            if (this._heapArrival[child] >= arrival) break;
+            this._copyHeapSlot(child, cursor);
+            cursor = child;
+        }
+        this._heapIndex[cursor] = index;
+        this._heapArrival[cursor] = arrival;
+        this._heapDistance[cursor] = distance;
+        this._heapEpoch[cursor] = epoch;
+        this._heapStrength[cursor] = strength;
+    }
+
     private _clearHeap() {
         this._heapSize = 0;
         this._heapIndex.length = 0;
@@ -1071,7 +1179,10 @@ export class GrassPulsePropagationField {
         let frontierCells = 0;
         let maxOutput = 0;
         for (let index = 0; index < this._mask.length; index++) {
-            if (this._queuedEpoch[index] > this._epoch[index]) frontierCells++;
+            if (this._queuedEpoch[index] > 0
+                && this._queuedArrival[index] > this._lastElapsed + EPS) {
+                frontierCells++;
+            }
             const output = this._cellOutput(index, this._lastElapsed);
             if (output <= EPS) continue;
             activeCells++;

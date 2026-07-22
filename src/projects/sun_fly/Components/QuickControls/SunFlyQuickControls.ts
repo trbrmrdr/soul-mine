@@ -95,18 +95,18 @@ const QUICK_PANEL_LONG_PRESS_MOVE_PX = 9;
 /**
  * Активный режим камеры показываем цветом иконки/кода кнопки CAM. Код «CAM»
  * остаётся стабильным (§3 SUNFLY_QUICK_CONTROLS_RULES); состояние — цветом (§3.1).
- * Активное управление героем (Observe / тильда) переопределяет цвет на magenta.
+ * Активное управление героем в development-view переопределяет цвет на magenta.
  */
 const SUNFLY_CAMERA_MODE_COLOR: Record<SunFlyQuickCameraMode, string> = {
     game: "#36d66b",
-    observe: "#c34bff",
+    observe: "#55bfe8",
     off: "#9aa0a8",
 };
 const SUNFLY_CAMERA_HERO_CONTROL_COLOR = "#c34bff";
 const SUNFLY_CAMERA_MODE_TITLE: Record<SunFlyQuickCameraMode, string> = {
     game: "Game — игровая камера, управляем героем",
-    observe: "Observer — камера-наблюдатель следует за героем; Shift управляет только камерой героя",
-    off: "Off — свободная камера (Shift — ускорение)",
+    observe: "Observer — Development Camera следует за героем",
+    off: "Off — свободная Development Camera",
 };
 type QuickToggleDefinition = {
     label: string;
@@ -269,9 +269,15 @@ export class SunFlyQuickControls {
                     const camColor = state.cameraHeroControl
                         ? SUNFLY_CAMERA_HERO_CONTROL_COLOR
                         : SUNFLY_CAMERA_MODE_COLOR[state.cameraMode];
+                    const inputLabel = state.cameraActorInput.active ? "Character" : "Camera";
                     icon.style.color = camColor;
                     code.style.color = camColor;
-                    main.title = `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}\nClick: On/Off · Right click or hold: все режимы`;
+                    group.dataset.cameraInput = state.cameraActorInput.active ? "character" : "camera";
+                    main.title = `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}\nInput: ${inputLabel} · ${state.cameraActorInput.hotkeyLabel}\nClick: On/Off · Right click or hold: все режимы`;
+                    main.setAttribute(
+                        "aria-label",
+                        `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}. Input: ${inputLabel}. Hotkey: ${state.cameraActorInput.hotkeyLabel}.`,
+                    );
                 }
                 main.append(icon, code);
                 this._bindToolbarButton(main, item.id, state);
@@ -445,6 +451,15 @@ export class SunFlyQuickControls {
             this._addSegments<SunFlyQuickCameraMode>("View", state.cameraMode, [
                 ["game", "Game"], ["observe", "Observer"], ["off", "Off"],
             ], (value) => this._registry.setCameraMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel);
+            this._addSegments<"camera" | "character">(
+                `Input · ${state.cameraActorInput.hotkeyLabel}`,
+                state.cameraActorInput.active ? "character" : "camera",
+                [["camera", "Camera"], ["character", "Character"]],
+                (value) => this._registry.setCameraActorInput(value === "character"),
+                undefined,
+                !state.cameraActorInput.available || state.cameraActorInput.locked,
+                state.cameraActorInput.reason || "Runtime-only input owner; camera view and follow do not change",
+            );
             this._addToggleRow("Debug Display", [
                 {
                     label: "GPU Preview",

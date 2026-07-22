@@ -129,12 +129,14 @@
    builder/config → обычная вложенная `Chunks · <Owner>` без Enable → центральная
    проекция `Chunks` тем же builder-ом → Representation evidence → navigation
    targets/dispose. Единственный production `⏻` остаётся в owner root; header chunk
-   Folder содержит `[legend][D][↺][ⓘ]`, а первая строка —
-   `↗ Чанк · <Owner>`. Новый owner-level `CHK` не создаётся; уже существующий общий
+   Folder содержит `[legend][D][↺][ⓘ]`; автоматическая строка
+   `↗ Чанк · <Owner>` внутри неё запрещена. Новый owner-level `CHK` не создаётся; уже существующий общий
    Quick `CHK` остаётся только короткой проекцией того же config. Force/preview LOD
    допустим только как реальная owner capability с apply/save path, не из самого LOD count.
-   Корневой owner получает `▦`, который только раскрывает/сворачивает и фокусирует
-   уже созданную локальную chunk Folder; второй drawer/config/builder запрещён.
+   Корневой owner получает `▦` через общий helper: он показывает и полностью скрывает
+   одну заранее созданную, физически первую normal Folder, изначально скрытую без
+   занятого места. Первый показ раскрывает Folder; scroll/focus/flash/navigation,
+   второй drawer/config/builder и локальные реализации toggle запрещены.
    Production owner дополнительно публикует `WorldLayerSnapshot`; retained-record
    слой использует `ChunkPresenceLifecycle`, не смешивая его с LOD/frustum/spawn.
 5. Если нужна карта, выполнить checklist `DEBUG_MAP_DOCK.md`: production provider/records → owner flag → availability → Dock → точная кнопка и ссылка в `DBG`. 2D/GPU map и 3D trace остаются независимыми.

@@ -36,7 +36,7 @@ import type { WorldMapConfig } from "./WorldMapConfig";
 import type { WorldMapBounds, WorldMapDocumentLayout } from "./WorldMapDocument";
 import { localizeWorldMapReason } from "./WorldMapRepresentationText";
 
-export const WORLD_MAP_OWNER_GROUP_ORDER = [
+export const WORLD_MAP_OWNER_GROUP_ORDER: readonly string[] = [
     "morph",
     "grass",
     "objects",
@@ -46,7 +46,8 @@ export const WORLD_MAP_OWNER_GROUP_ORDER = [
     "cloud",
 ] as const;
 
-export type WorldMapOwnerGroupId = (typeof WORLD_MAP_OWNER_GROUP_ORDER)[number];
+/** Descriptor-defined GUI grouping; known ids only provide presentation defaults. */
+export type WorldMapOwnerGroupId = string;
 
 /** Composition descriptor: owner source remains neutral and never imports Map. */
 export type WorldMapSchematicLayerDescriptor = {

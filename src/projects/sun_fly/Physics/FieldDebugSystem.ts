@@ -243,7 +243,7 @@ export class FieldDebugSystem extends Group {
         return this._chunkLayoutGuiFolder;
     }
 
-    /** Локальная диагностическая Folder; App передаёт её coordinator-у для `↗ Чанк · Field`. */
+    /** Локальная canonical Folder legacy-диагностики; config/builder общие с central projection. */
     get localChunkLayoutGuiFolder(): FolderApi | null {
         return this._localChunkLayoutGuiFolder;
     }
@@ -268,7 +268,7 @@ export class FieldDebugSystem extends Group {
             title: "D",
             tooltip: "Все отображения Space Field diagnostics",
             legend: displayLegend,
-            propagateToAncestors: false,
+            propagateToAncestors: true,
         });
         addConfigResetButton({
             folder,
@@ -366,7 +366,7 @@ export class FieldDebugSystem extends Group {
         addTweakpaneCanonicalFolderToggle({
             folder,
             target: legacyDiagnostic,
-            tooltip: "Открыть Field · Legacy Diagnostic",
+            tooltip: "Показать или скрыть Field · Legacy Diagnostic",
         });
 
         return folder;

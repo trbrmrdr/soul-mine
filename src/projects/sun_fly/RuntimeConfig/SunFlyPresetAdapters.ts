@@ -49,6 +49,10 @@ import {
     SUNFLY_WORLD_VISUAL_PRESET_CAPABILITIES,
     SUNFLY_WORLD_WIND_PRESET_CAPABILITIES,
 } from "./SunFlyPresetCapabilities";
+import {
+    getSunFlyCharacterStorageKey,
+    SUN_FLY_STORAGE_KEYS,
+} from "./SunFlyStorageKeys";
 import { overlayDefinedProjectSaveConfig } from "./SunFlyProjectSaveOverlay";
 
 export type SunFlyPresetAdapterOwners = {
@@ -89,7 +93,7 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
 
     release.push(owners.register({
         id: "sunfly.grass",
-        storageKey: "gras_config",
+        storageKey: SUN_FLY_STORAGE_KEYS.grass,
         target: grassTarget,
         priority: 10,
         capabilities: SUNFLY_GRASS_PRESET_CAPABILITIES,
@@ -119,7 +123,7 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
 
     release.push(owners.register({
         id: "sunfly.hero-camera",
-        storageKey: `character-${characterId}-confCamera`,
+        storageKey: getSunFlyCharacterStorageKey(characterId, "confCamera"),
         target: cameraTarget,
         priority: 30,
         capabilities: SUNFLY_CAMERA_PRESET_CAPABILITIES,

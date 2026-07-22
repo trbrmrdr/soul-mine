@@ -2,7 +2,11 @@ import { Camera, Group, MathUtils, PerspectiveCamera, Quaternion, Vector2, Vecto
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
-import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    CustomBezierControl,
+    registerTweakpaneProjectSaveOwner,
+} from "../../../../base/tweakpane/TweakpaneTools";
+import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
 import type { HeroInputMode } from "./BaseHero";
 import {
@@ -133,6 +137,10 @@ export class HeroCamera {
     private readonly _pullInRigSafeTarget = new Vector3();
     private readonly _lastCameraFocus = new Vector3();
     private readonly _actorFallbackQuaternion = new Quaternion();
+    private readonly _actorFrameBeforeOrigin = new Vector3();
+    private readonly _actorFrameBeforeQuaternion = new Quaternion();
+    private readonly _actorFrameAfterOrigin = new Vector3();
+    private readonly _actorFrameAfterQuaternion = new Quaternion();
     private readonly _actorVolumeResolver: HeroCameraActorVolumeResolver;
     readonly actorExclusionRuntime = {
         source: "ROOT" as "ROOT" | "BONES",
@@ -140,6 +148,9 @@ export class HeroCamera {
     };
     readonly actorExclusionEditor = {
         mode: "OFF" as HeroCameraActorEditorMode,
+    };
+    readonly socketEditor = {
+        active: true,
     };
     private readonly _controlForward = new Vector3(0, 0, 1);
     private readonly _controlRight = new Vector3(-1, 0, 0);
@@ -227,6 +238,7 @@ export class HeroCamera {
     private _syncActorExclusionGui: (() => void) | null = null;
     private _syncWorldDebugGui: (() => void) | null = null;
     private _socketEditDragging = false;
+    private _socketEditInteracting = false;
     private _wasCollisionTargetConstrained = false;
     private _pullInCollisionActive = false;
     private _pullInArmLength = 0;
@@ -337,6 +349,7 @@ export class HeroCamera {
             ).collision.actor_exclusion,
             actorExclusionRuntime: this.actorExclusionRuntime,
             actorExclusionEditor: this.actorExclusionEditor,
+            socketEditor: this.socketEditor,
             bonePicker: context.bonePicker,
             onCameraChange: () => {
                 // refresh сам нормализует конфиг перед сохранением
@@ -349,9 +362,21 @@ export class HeroCamera {
             onActorEditorModeChange: (mode) => {
                 this.setActorExclusionEditorMode(mode);
             },
+            onActorBoneFollowChange: (enabled) => {
+                this.setActorExclusionBoneFollow(enabled);
+            },
+            onSocketEditorActiveChange: (active) => {
+                this.setSocketEditorActive(active);
+            },
             onCameraFold: () => {
                 this.setDebugVisible(this._rootDebugVisible);
             },
+        });
+        registerTweakpaneProjectSaveOwner(handles.cameraFolder, {
+            storageKeys: () => getSunFlyCharacterStorageKey(
+                options.getCharacterConfigId("bird"),
+                "confCamera",
+            ),
         });
         this._followFolder = handles.followFolder;
         this._collisionFolder = handles.collisionFolder;
@@ -430,14 +455,19 @@ export class HeroCamera {
         const z = Number(offset.z);
         if (![x, y, z].every(Number.isFinite)) return;
         this.conf.focus_offset.set(x, y, z);
+        this._resetCollisionState();
         this._syncSocketOffsetGui?.();
-        if (save) this._saveConfig();
+        if (save) {
+            this._normalizeConfig();
+            this._saveConfig();
+        }
     }
 
     setSocketEditDragging(active: boolean) {
         const next = active === true;
         if (this._socketEditDragging === next) return;
         this._socketEditDragging = next;
+        if (next) this.setSocketEditInteracting(true);
         if (!next) return;
 
         // Один pointer-owner: монтаж socket отменяет camera orbit/composition,
@@ -451,6 +481,16 @@ export class HeroCamera {
         return this._socketEditDragging;
     }
 
+    setSocketEditInteracting(active: boolean) {
+        const next = active === true;
+        if (this._socketEditInteracting === next) return;
+        this._socketEditInteracting = next;
+        if (!next) return;
+        this._endCameraDrag(false);
+        this._compositionIsDragging = false;
+        this._orbitDeltaInputActive = false;
+    }
+
     setActorExclusionEditorMode(mode: HeroCameraActorEditorMode) {
         const next: HeroCameraActorEditorMode = (
             mode === "MOVE" || mode === "ROTATE" || mode === "SCALE"
@@ -460,21 +500,42 @@ export class HeroCamera {
         this._syncActorExclusionGui?.();
     }
 
+    setSocketEditorActive(active: boolean) {
+        const next = active === true;
+        const actorWasActive = this.actorExclusionEditor.mode !== "OFF";
+        if (this.socketEditor.active === next && (!next || !actorWasActive)) return;
+        this.socketEditor.active = next;
+        if (next && actorWasActive) this.actorExclusionEditor.mode = "OFF";
+        this._syncSocketOffsetGui?.();
+        this._syncActorExclusionGui?.();
+    }
+
     setActorExclusionBone(kind: "start" | "end", id: string) {
         const next = typeof id === "string" ? id.trim() : "";
-        const boneVolume = this.conf.collision.actor_exclusion.bone_volume;
+        const actorExclusion = this.conf.collision.actor_exclusion;
+        const boneVolume = actorExclusion.bone_volume;
         const key = kind === "start" ? "start_bone" : "end_bone";
         if (boneVolume[key] === next) {
             this._syncBonePickerGui?.();
             this._syncActorExclusionGui?.();
             return;
         }
-        boneVolume[key] = next;
-        this._normalizeConfig();
-        this._resetCollisionState();
-        this._saveConfig();
-        this._syncBonePickerGui?.();
-        this._syncActorExclusionGui?.();
+        this._applyActorExclusionFrameChange(() => {
+            boneVolume[key] = next;
+        });
+    }
+
+    setActorExclusionBoneFollow(enabled: boolean) {
+        const next = enabled === true;
+        const boneVolume = this.conf.collision.actor_exclusion.bone_volume;
+        if (boneVolume.enable === next) {
+            this._syncBonePickerGui?.();
+            this._syncActorExclusionGui?.();
+            return;
+        }
+        this._applyActorExclusionFrameChange(() => {
+            boneVolume.enable = next;
+        });
     }
 
     /** Live authored transform; persist выполняется только на pointerup. */
@@ -495,8 +556,12 @@ export class HeroCamera {
             Math.max(0.001, y),
             Math.max(0.001, z),
         );
+        this._resetCollisionState();
         this._syncActorExclusionGui?.();
-        if (save) this._saveConfig();
+        if (save) {
+            this._normalizeConfig();
+            this._saveConfig();
+        }
     }
 
     /**
@@ -542,6 +607,42 @@ export class HeroCamera {
             outOrigin,
             outQuaternion,
         );
+    }
+
+    /**
+     * Любая смена Root/Bones frame обязана сохранять фактический world-bound.
+     * Иначе те же authored offsets мгновенно начинают читаться относительно
+     * другого origin/quaternion и форма прыгает к одной из выбранных костей.
+     */
+    private _applyActorExclusionFrameChange(applyChange: () => void) {
+        const actorExclusion = this.conf.collision.actor_exclusion;
+        this._actorVolumeResolver.resolveBaseFrame(
+            actorExclusion,
+            this._lastCameraFocus,
+            this._actorFallbackQuaternion,
+            this._actorFrameBeforeOrigin,
+            this._actorFrameBeforeQuaternion,
+        );
+        applyChange();
+        this._actorVolumeResolver.resolveBaseFrame(
+            actorExclusion,
+            this._lastCameraFocus,
+            this._actorFallbackQuaternion,
+            this._actorFrameAfterOrigin,
+            this._actorFrameAfterQuaternion,
+        );
+        this._actorVolumeResolver.rebaseAuthoredTransform(
+            actorExclusion,
+            this._actorFrameBeforeOrigin,
+            this._actorFrameBeforeQuaternion,
+            this._actorFrameAfterOrigin,
+            this._actorFrameAfterQuaternion,
+        );
+        this._normalizeConfig();
+        this._resetCollisionState();
+        this._saveConfig();
+        this._syncBonePickerGui?.();
+        this._syncActorExclusionGui?.();
     }
 
     private _resolveActorExclusionVolume(
@@ -747,7 +848,7 @@ export class HeroCamera {
     }
 
     setRemoteControlEnabled(enabled: boolean, point: Vector2 | null = null, pointerDown = false) {
-        const next = !!enabled && !this.conf.enable && !this._socketEditDragging;
+        const next = !!enabled && !this.conf.enable && !this._socketEditInteracting;
         const wasRemote = this._remoteControlEnabled;
         this._remoteControlEnabled = next;
 
@@ -822,15 +923,13 @@ export class HeroCamera {
             Math.max(this.confConst.pitchMin, this.conf.param.pitch)
         );
         this._applyCameraConfigGuides();
-        if (this._springArm.isOrbitInputSmoothingActive()) {
-            this._resetCollisionAdoptState();
-        } else {
+        if (!this._springArm.isOrbitInputSmoothingActive()) {
             this._springArm.syncAnchorFromConfig();
         }
     }
 
     applyOrbitDelta(yawDelta: number, pitchDelta: number, save = false) {
-        if (this._socketEditDragging) return;
+        if (this._socketEditInteracting) return;
         const safeYaw = Number(yawDelta);
         const safePitch = Number(pitchDelta);
         if (!Number.isFinite(safeYaw) && !Number.isFinite(safePitch)) return;
@@ -843,12 +942,9 @@ export class HeroCamera {
             Math.max(this.confConst.pitchMin, this.conf.param.pitch)
         );
         this._applyCameraConfigGuides();
-        if (this._springArm.isOrbitInputSmoothingActive()) {
-            this._resetCollisionAdoptState();
-        } else {
+        if (!this._springArm.isOrbitInputSmoothingActive()) {
             this._springArm.syncAnchorFromConfig();
         }
-        this._resetCollisionAdoptState();
 
         if (save) {
             this.refresh({ save: true, resetCollision: false });
@@ -856,7 +952,7 @@ export class HeroCamera {
     }
 
     applyCompositionPanDelta(xDelta: number, yDelta: number) {
-        if (!this.conf.enable || this._socketEditDragging) return;
+        if (!this.conf.enable || this._socketEditInteracting) return;
         const x = Number(xDelta);
         const y = Number(yDelta);
         if (!Number.isFinite(x) && !Number.isFinite(y)) return;
@@ -879,10 +975,9 @@ export class HeroCamera {
     }
 
     beginOrbitDeltaInput() {
-        if (this._socketEditDragging || this._orbitDeltaInputActive) return;
+        if (this._socketEditInteracting || this._orbitDeltaInputActive) return;
         this._syncConfigFromEffectiveCamera();
         this._orbitDeltaInputActive = true;
-        this._resetCollisionAdoptState();
     }
 
     endOrbitDeltaInput(save = true) {
@@ -919,7 +1014,6 @@ export class HeroCamera {
         this._syncConfigFromEffectiveCamera();
         this._cameraDragStartYaw = this._springArm.anchorYaw;
         this._cameraDragStartPitch = this._springArm.anchorPitch;
-        this._resetCollisionAdoptState();
     }
 
     private _endCameraDrag(save: boolean) {
@@ -931,7 +1025,7 @@ export class HeroCamera {
     }
 
     private _canUseInput() {
-        return !this._socketEditDragging
+        return !this._socketEditInteracting
             && this._inputEnabled
             && (this.conf.enable || this._remoteControlEnabled);
     }
@@ -1058,10 +1152,9 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
-        // На время редактирования socket сцена и camera-rig полностью
-        // заморожены. TransformControls отдельно удерживает render-camera pose;
-        // после отпускания пружины продолжают путь из прежнего состояния.
-        if (this._socketEditDragging) return;
+        // Hover axis блокирует follow/input, а фактический drag дополнительно
+        // удерживает render-camera и visual pose через owner-adapter.
+        if (this._socketEditInteracting) return;
         // teleported из контракта: spawn/загрузка профиля — смена системы
         // координат, а не движение; вся цепочка снапается, не интерполирует.
         const snapRuntime = this._runtimeSnapPending || motionState?.teleported === true;
@@ -1251,14 +1344,6 @@ export class HeroCamera {
             // orbitPosPhys — часть канонического camera state, а не raw intent.
             // Она не должна оставаться под поверхностью за safe render-point.
             this.orbitPosPhys.copy(baseOrbitTarget);
-        } else if (collisionLayerEnabled) {
-            baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired, focus);
-            baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
-            if (!this.orbitPosPhys) {
-                this.orbitPosPhys = baseOrbitTarget.clone();
-            }
-            this.orbitPosPhys.copy(baseOrbitTarget);
-            this._applyCollisionToOrbitState(mesh, cameraFocus, this.orbitPosPhys, focus);
         } else {
             baseOrbitTarget = baseOrbitDesired;
             if (!this.orbitPosPhys) {
@@ -1270,9 +1355,7 @@ export class HeroCamera {
         if (!this.posPhys) {
             this.posPhys = baseOrbitTarget.clone();
         }
-        const orbitTarget = this._tmpOrbitTarget.copy(
-            pullInCollision || riderHybridCollision ? baseOrbitTarget : this.orbitPosPhys,
-        );
+        const orbitTarget = this._tmpOrbitTarget.copy(baseOrbitTarget);
 
         let groundMinY: number | null = null;
         let hasGroundClamp = false;
@@ -1304,10 +1387,6 @@ export class HeroCamera {
                     this._pullInRigSafeTarget.copy(this.posPhys).add(this._verticalRig.offset),
                 )
                 : null;
-            this._resetCollisionResponseState();
-            this._resetCollisionAdoptState();
-            this._collisionConstraintHoldT = 0;
-            this._wasCollisionConstrained = this._pullInCollisionActive;
             this._wasCollisionTargetConstrained = baseOrbitConstrained;
         } else if (riderHybridCollision) {
             this._resetPullInCollisionState();
@@ -1333,77 +1412,17 @@ export class HeroCamera {
                     this._pullInRigSafeTarget.copy(this.posPhys).add(this._verticalRig.offset),
                 )
                 : null;
-            this._resetCollisionResponseState();
-            this._resetCollisionAdoptState();
-            this._collisionConstraintHoldT = 0;
-            this._wasCollisionConstrained = collisionConstrained;
             this._wasCollisionTargetConstrained = collisionConstrained;
-        } else if (collisionLayerEnabled) {
-            this._resetPullInCollisionState();
-            this._resetCollisionRayDebug();
-            const groundTarget = this._tmpGroundCamera.copy(orbitTarget);
-            if (this.conf.collision.surface_enable) {
-                hasGroundClamp = this._resolveGroundCollisionTarget(mesh, cameraFocus, orbitTarget, groundTarget, focus);
-            }
-            camera1 = groundTarget;
-
-            const desiredCollisionTarget = this._tmpCollisionDesired.copy(groundTarget);
-            const collisionTarget = this._tmpCollisionTarget.copy(groundTarget);
-            if (this.conf.collision.ray_enable) {
-                const rayResult = this._resolveRayCollisionTarget(
-                    mesh,
-                    cameraFocus,
-                    desiredCollisionTarget,
-                    collisionTarget,
-                    collisionDebugExpanded,
-                    focus,
-                );
-                hasRayCollision = rayResult.hasCollision;
-                rayLiftCamera = rayResult.hasLift ? this._collisionSolver.getRayLiftCamera() : null;
-            }
-            this._tmpRayCameraRaw.copy(collisionTarget);
-            rayRawCamera = this._tmpRayCameraRaw;
-            this._clampCameraRadius(cameraFocus, collisionTarget);
-            if (this.conf.collision.surface_enable) {
-                hasGroundClamp = this._resolveGroundCollisionTarget(mesh, cameraFocus, collisionTarget, collisionTarget, focus) || hasGroundClamp;
-            }
-            const solverConstrained = baseOrbitConstrained || hasGroundClamp || hasRayCollision;
-            const constrained = this._applyCollisionConstraintHold(solverConstrained, delta);
-            collisionConstrained = constrained;
-            this._smoothCollisionTarget(mesh, cameraFocus, collisionTarget, constrained, delta, focus);
-            camera2 = collisionTarget;
-
-            groundMinY = this._getGroundMinY(mesh, collisionTarget);
-            orbitTarget.copy(collisionTarget);
-            // Adopt по умолчанию OFF: collision не переписывает orbit anchor
-            // вовсе (raw→safe→final). ORIENTATION — Legacy-режим, адоптирует
-            // только yaw/pitch (радиус штанги неприкосновенен).
-            if (constrained && this.conf.collision.adopt_mode === "ORIENTATION") {
-                const adoptFrom = baseOrbitConstrained ? baseOrbitDesired : this.orbitPosPhys;
-                const adoptTarget = baseOrbitConstrained
-                    ? baseOrbitTarget
-                    : this._tmpCollisionAdoptTarget.copy(collisionTarget);
-                this._adoptCollisionOrbitState(mesh, cameraFocus, adoptFrom, adoptTarget, delta, focus);
-            } else {
-                this._resetCollisionAdoptState();
-            }
-            this._stabilizeFinalCameraVelocityOnCollisionRelease(collisionTarget, constrained);
-            this.posPhys = this._springArm.applyFinalCameraFlow(this.posPhys, collisionTarget, this._getFinalCameraFollowTime(), delta);
-            groundMinY = this._getGroundMinY(mesh, collisionTarget);
-            this._wasCollisionConstrained = constrained || this.posPhys.distanceToSquared(collisionTarget) > 0.000001;
-            this._wasCollisionTargetConstrained = constrained;
         } else {
             this._collisionSolver.samples.length = 0;
             this._resetCollisionRayDebug();
-            this._resetCollisionResponseState();
-            this._resetCollisionAdoptState();
             this._resetPullInCollisionState();
             const riderBody = !useSpringRig && this.conf.rider_anchor.enable;
             const followTime = useSpringRig
                 ? 0
                 : riderBody
                 ? this._getBodyFollowTime()
-                : this._getFinalCameraFollowTime();
+                : this._getBaseCameraFollowTime();
             this.posPhys = this._springArm.applyFinalCameraFlow(
                 this.posPhys,
                 orbitTarget,
@@ -1411,7 +1430,6 @@ export class HeroCamera {
                 delta,
                 riderBody ? this._getBodyMaxLag() : 0,
             );
-            this._wasCollisionConstrained = false;
             this._wasCollisionTargetConstrained = false;
         }
 
@@ -1635,14 +1653,6 @@ export class HeroCamera {
         ) {
             return false;
         }
-
-        const debugDrawMode = this.conf.collision.debug_draw_mode as HeroCameraDebugDrawMode;
-        if (debugDrawMode === "PANEL_ONLY") {
-            return false;
-        }
-        if (debugDrawMode === "WORLD_WHEN_CAMERA_OFF" && this.conf.enable) {
-            return false;
-        }
         return true;
     }
 
@@ -1668,18 +1678,6 @@ export class HeroCamera {
         return this._collisionSolver.getRadiusMax();
     }
 
-    private _clampCameraRadius(focus: Vector3, cameraPos: Vector3) {
-        return this._collisionSolver.clampCameraRadius(focus, cameraPos);
-    }
-
-    private _applyCollisionToOrbit(mesh: HeroWorldMotionContext, focus: Vector3, desiredCameraPos: Vector3, heightReference: Vector3) {
-        return this._collisionSolver.applyCollisionToOrbit(mesh, focus, desiredCameraPos, heightReference);
-    }
-
-    private _applyCollisionToOrbitState(mesh: HeroWorldMotionContext, focus: Vector3, orbitPos: Vector3, heightReference: Vector3) {
-        this._collisionSolver.applyCollisionToOrbitState(mesh, focus, orbitPos, heightReference);
-    }
-
     private _adoptSceneCamera(camera: PerspectiveCamera, focus: Vector3) {
         const toCamera = camera.position.clone().sub(focus);
         const radius = this._clampRadiusValue(toCamera.length());
@@ -1703,70 +1701,6 @@ export class HeroCamera {
 
     private _getGroundMinY(mesh: HeroWorldMotionContext, cameraPos: Vector3) {
         return this._collisionSolver.getGroundMinY(mesh, cameraPos);
-    }
-
-    private _smoothCollisionTarget(
-        mesh: HeroWorldMotionContext,
-        focus: Vector3,
-        collisionTarget: Vector3,
-        constrained: boolean,
-        delta: number,
-        heightReference: Vector3,
-    ) {
-        if (!constrained && !this._collisionResponseActive) {
-            return collisionTarget;
-        }
-
-        if (!this._collisionResponseActive) {
-            this._collisionResponseActive = true;
-            this._collisionResponseIdleT = this._getCollisionResponseIdleDuration();
-            this._collisionResponseOffset
-                .copy(this.posPhys ?? collisionTarget)
-                .sub(focus);
-        }
-
-        this._tmpCollisionResponseTargetOffset
-            .copy(collisionTarget)
-            .sub(focus);
-        this._stabilizeCollisionResponseVelocityOnCollisionRelease(
-            this._tmpCollisionResponseTargetOffset,
-            constrained,
-        );
-        const responseTime = this._getCollisionResponseTime();
-        if (responseTime <= 0.000001) {
-            this._collisionResponseOffset.copy(this._tmpCollisionResponseTargetOffset);
-            this._collisionResponseVelocity.set(0, 0, 0);
-        } else {
-            smoothDampVector3(
-                this._collisionResponseOffset,
-                this._tmpCollisionResponseTargetOffset,
-                this._collisionResponseVelocity,
-                responseTime,
-                delta,
-            );
-        }
-        this._collisionResponsePos.copy(focus).add(this._collisionResponseOffset);
-        this._tmpCollisionResponseProjected.copy(this._collisionResponsePos);
-        this._clampCameraRadius(focus, this._collisionResponsePos);
-        if (this.conf.collision.surface_enable) {
-            this._resolveGroundCollisionTarget(mesh, focus, this._collisionResponsePos, this._collisionResponsePos, heightReference);
-        }
-        if (this._collisionResponsePos.distanceToSquared(this._tmpCollisionResponseProjected) > 0.00000001) {
-            this._collisionResponseVelocity.set(0, 0, 0);
-        }
-        this._collisionResponseOffset.copy(this._collisionResponsePos).sub(focus);
-        const responseDone = !constrained && this._collisionResponsePos.distanceToSquared(collisionTarget) <= 0.000001;
-
-        collisionTarget.copy(this._collisionResponsePos);
-        if (constrained || !responseDone) {
-            this._collisionResponseIdleT = this._getCollisionResponseIdleDuration();
-        } else {
-            this._collisionResponseIdleT = Math.max(0, this._collisionResponseIdleT - Math.max(0, delta));
-        }
-        if (responseDone && this._collisionResponseIdleT <= 0.000001) {
-            this._resetCollisionResponseState();
-        }
-        return collisionTarget;
     }
 
     // Отдельного сглаживания lookAt здесь нет: exp-lerp с собственным
@@ -1798,21 +1732,6 @@ export class HeroCamera {
         this._collisionDiag.look_target_step = 0;
         this._collisionDiag.look_step = 0;
         this._collisionDiag.look_dist = 0;
-    }
-
-    private _getFinalCameraFollowTime() {
-        let followTime = this._getBaseCameraFollowTime();
-        if (!this.conf.collision.enable || (!this._collisionResponseActive && !this._wasCollisionTargetConstrained)) {
-            return followTime;
-        }
-
-        const responseTime = this._getCollisionResponseTime();
-        if (responseTime <= 0.000001) {
-            return followTime;
-        }
-
-        const collisionFollowFloor = MathUtils.clamp(responseTime * 0.5, 0.08, 0.24);
-        return Math.max(followTime, collisionFollowFloor);
     }
 
     private _getBaseCameraFollowTime() {
@@ -1893,156 +1812,13 @@ export class HeroCamera {
         this._pullInArmLength = 0;
     }
 
-    private _stabilizeCollisionResponseVelocityOnCollisionRelease(targetOffset: Vector3, constrained: boolean) {
-        if (!this._collisionResponseActive || !this._wasCollisionTargetConstrained || constrained) return;
-
-        const targetDeltaY = targetOffset.y - this._collisionResponseOffset.y;
-        const velocityY = this._collisionResponseVelocity.y;
-        if (Math.abs(targetDeltaY) <= 0.000001 || Math.abs(velocityY) <= 0.000001) return;
-
-        if (Math.sign(targetDeltaY) === Math.sign(velocityY)) {
-            this._collisionResponseVelocity.y = 0;
-        }
-    }
-
-    private _stabilizeFinalCameraVelocityOnCollisionRelease(target: Vector3, constrained: boolean) {
-        if (!this.posPhys || !this._wasCollisionTargetConstrained || constrained) return;
-
-        const targetDeltaY = target.y - this.posPhys.y;
-        const velocityY = this._springArm.finalCameraVelocity.y;
-        if (Math.abs(targetDeltaY) <= 0.000001 || Math.abs(velocityY) <= 0.000001) return;
-
-        if (Math.sign(targetDeltaY) === Math.sign(velocityY)) {
-            this._springArm.finalCameraVelocity.y = 0;
-        }
-    }
-
-    private _getCollisionResponseTime() {
-        return Math.max(0, this._readNumber(this.conf.collision.collision_response_t, 0));
-    }
-
-    private _getCollisionResponseIdleDuration() {
-        const responseTime = this._getCollisionResponseTime();
-        return MathUtils.clamp(Math.max(0.05, responseTime * 0.75), 0.05, 0.35);
-    }
-
-    private _resetCollisionResponseState() {
-        this._collisionResponseActive = false;
-        this._collisionResponseIdleT = 0;
-        this._collisionResponseVelocity.set(0, 0, 0);
-    }
-
-    private _adoptCollisionOrbitState(
-        mesh: HeroWorldMotionContext,
-        focus: Vector3,
-        adoptFromSource: Vector3,
-        adoptTargetSource: Vector3,
-        delta: number,
-        heightReference: Vector3,
-    ) {
-        if (!this.orbitPosPhys) {
-            return;
-        }
-
-        const adoptTarget = this._tmpCollisionAdoptTarget
-            .copy(adoptTargetSource);
-        this._clampCameraRadius(focus, adoptTarget);
-        if (this.conf.collision.surface_enable) {
-            this._resolveGroundCollisionTarget(mesh, focus, adoptTarget, adoptTarget, heightReference);
-        }
-
-        const adoptPhase = this._getCollisionAdoptPhase(delta, focus, adoptFromSource);
-        const adoptFromWorld = this._tmpCollisionAdoptFromWorld
-            .copy(focus)
-            .add(this._collisionAdoptFrom);
-        this._tmpCollisionAdoptPos
-            .copy(adoptFromWorld)
-            .lerp(adoptTarget, adoptPhase);
-        this.orbitPosPhys.copy(this._tmpCollisionAdoptPos);
-        this._clampCameraRadius(focus, this.orbitPosPhys);
-        this._springArm.setAnchorOrientationFromPosition(focus, this.orbitPosPhys);
-    }
-
-    private _getCollisionAdoptPhase(delta: number, focus: Vector3, adoptFromSource: Vector3) {
-        const adoptTime = Math.max(0, this._readNumber(this.conf.collision.collision_adopt_t, 0));
-        if (adoptTime <= 0.000001) {
-            if (!this._collisionAdoptActive) {
-                this._collisionAdoptFrom.copy(adoptFromSource).sub(focus);
-            }
-            this._collisionAdoptActive = true;
-            this._collisionAdoptElapsed = adoptTime;
-            return 1;
-        }
-
-        if (!this._collisionAdoptActive) {
-            this._collisionAdoptActive = true;
-            this._collisionAdoptElapsed = 0;
-            this._collisionAdoptFrom.copy(adoptFromSource).sub(focus);
-        }
-
-        this._collisionAdoptElapsed = Math.min(adoptTime, this._collisionAdoptElapsed + Math.max(0, delta));
-        return clamp01(this._collisionAdoptElapsed / adoptTime);
-    }
-
-    private _resetCollisionAdoptState() {
-        this._collisionAdoptActive = false;
-        this._collisionAdoptElapsed = 0;
-    }
-
-    private _resolveGroundCollisionTarget(
-        mesh: HeroWorldMotionContext,
-        focus: Vector3,
-        desiredCameraPos: Vector3,
-        out: Vector3,
-        heightReference: Vector3,
-    ) {
-        return this._collisionSolver.resolveGroundCollisionTarget(mesh, focus, desiredCameraPos, out, heightReference);
-    }
-
-    private _resolveRayCollisionTarget(
-        mesh: HeroWorldMotionContext,
-        focus: Vector3,
-        desiredCameraPos: Vector3,
-        out: Vector3,
-        captureSamples: boolean,
-        cameraHeightReference: Vector3,
-    ): HeroCameraRayResolveResult {
-        const result = this._collisionSolver.resolveRayCollisionTarget(
-            mesh,
-            focus,
-            desiredCameraPos,
-            out,
-            captureSamples,
-            cameraHeightReference,
-        );
-        return result;
-    }
-
     private _resetCollisionRayDebug() {
         this._collisionSolver.resetRayDebug();
     }
 
     private _resetCollisionState() {
-        this._resetCollisionResponseState();
-        this._resetCollisionAdoptState();
         this._resetPullInCollisionState();
-        this._collisionConstraintHoldT = 0;
         this._wasCollisionTargetConstrained = false;
-    }
-
-    private _applyCollisionConstraintHold(solverConstrained: boolean, delta: number) {
-        if (solverConstrained) {
-            this._collisionConstraintHoldT = this._getCollisionConstraintHoldDuration();
-            return true;
-        }
-
-        this._collisionConstraintHoldT = Math.max(0, this._collisionConstraintHoldT - Math.max(0, delta));
-        return this._collisionConstraintHoldT > 0.000001;
-    }
-
-    private _getCollisionConstraintHoldDuration() {
-        const responseTime = Math.max(0, this._readNumber(this.conf.collision.collision_response_t, 0.18));
-        return MathUtils.clamp(Math.max(0.06, responseTime * 0.5), 0.06, 0.18);
     }
 
     private _roundDiag(value: number) {

@@ -1,6 +1,9 @@
 import type { FolderApi } from "tweakpane";
 
-import { resolveConfigEnableTargetElement } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    ensureTweakpaneCanonicalFoldersVisible,
+    resolveConfigEnableTargetElement,
+} from "../../../../base/tweakpane/TweakpaneTools";
 import { GRASS_GUI_TARGETS } from "../Grass/GrassGuiNavigation";
 
 export const SUNFLY_QUICK_CONTROL_TARGETS = {
@@ -332,6 +335,10 @@ export function revealSunFlyQuickControlTarget(
     if (mode === "focus") {
         collapseUnrelatedFolders(entry.root, new Set(entry.ancestors));
     }
+    ensureTweakpaneCanonicalFoldersVisible([
+        ...entry.ancestors,
+        asFolder(entry.target),
+    ]);
     entry.pages?.forEach((page) => {
         page.selected = true;
     });

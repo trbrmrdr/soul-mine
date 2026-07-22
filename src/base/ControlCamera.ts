@@ -14,6 +14,8 @@ type OrbitSnapshot = ControlCameraState & {
 
 export type ControlCameraStateCache = Partial<Record<OrbitCameraMode, ControlCameraState>>;
 
+const CONTROL_CAMERA_ZOOM_SPEED = 0.1;
+
 export class ControlCamera extends OrbitControls {
     private options: any;
     private _stateByMode: ControlCameraStateCache = {};
@@ -31,8 +33,13 @@ export class ControlCamera extends OrbitControls {
     ) {
         super(camera, domElement);
         this.options = options;
+        this.zoomSpeed = CONTROL_CAMERA_ZOOM_SPEED;
         this.importStateCache(stateCache);
         this.applyOrbitState(initialState ?? this.getInitialOrbitState(camera));
+    }
+
+    setZoomSpeedMultiplier(multiplier: number) {
+        this.zoomSpeed = CONTROL_CAMERA_ZOOM_SPEED * Math.max(1, Number(multiplier) || 1);
     }
 
     exportStateCache(): ControlCameraStateCache {
@@ -53,7 +60,7 @@ export class ControlCamera extends OrbitControls {
     }
 
     initPos(position: Vector3 | null = null, target: Vector3 | null = null, zoom: number | null = null) {
-        this.zoomSpeed = 0.1;
+        this.zoomSpeed = CONTROL_CAMERA_ZOOM_SPEED;
 
         const baseState = this.getInitialOrbitState(this.object as Camera);
         if (position) baseState.position.copy(position);

@@ -13,9 +13,20 @@ import {
     SphereGeometry,
     Vector3,
 } from "three";
-import { TransformControls } from "three/examples/jsm/controls/TransformControls";
 
+import {
+    createEditableTransformFrame,
+    createFramedLocalOffsetCodec,
+    createLocalEulerCodec,
+    createXyzExtentsCodec,
+} from "../../../../base/debug/EditableTransformCodecs";
+import {
+    EditableTransformHost,
+    type EditableTransformAdapter,
+    type EditableTransformMetadata,
+} from "../../../../base/debug/EditableTransformHost";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+import { HERO_CAMERA_EDITABLE_TRANSFORMS } from "./HeroCameraEditableTransforms";
 
 export type HeroCameraTransformEditorMode =
     | "OFF"
@@ -25,10 +36,11 @@ export type HeroCameraTransformEditorMode =
     | "ACTOR_SCALE";
 
 type ActorTransformKind = "center" | "rotation" | "radius";
+type EditableKind = ActorTransformKind | "socket";
 
 type HeroCameraTransformEditorOptions = {
     owner: Group;
-    domElement: HTMLElement;
+    host: EditableTransformHost;
     getMode: () => HeroCameraTransformEditorMode;
     getSocketOffset: () => Vector3;
     resolveSocketFrame: (outOrigin: Vector3, outQuaternion: Quaternion) => void;
@@ -41,12 +53,19 @@ type HeroCameraTransformEditorOptions = {
     onActorTransformInput: (kind: ActorTransformKind, value: Vector3) => void;
     onActorTransformCommit: (kind: ActorTransformKind, value: Vector3) => void;
     onDraggingChange: (dragging: boolean) => void;
+    onInteractionChange: (interacting: boolean) => void;
 };
 
+const OWN_ADAPTER_IDS = new Set<string>([
+    HERO_CAMERA_EDITABLE_TRANSFORMS.socket.id,
+    HERO_CAMERA_EDITABLE_TRANSFORMS.actorCenter.id,
+    HERO_CAMERA_EDITABLE_TRANSFORMS.actorRotation.id,
+    HERO_CAMERA_EDITABLE_TRANSFORMS.actorRadius.id,
+]);
+
 /**
- * Единственный editable-owner камеры героя. Один TransformControls по режиму
- * редактирует либо Socket, либо proxy Actor Volume; bone/skin не мутируются.
- * Live drag пишет canonical local config, persist выполняется один раз.
+ * Первый owner-adapter общего editable contract. Он редактирует только proxy и
+ * переводит его transform обратно в canonical camera config.
  */
 export class HeroCameraSocketEditor {
     private _root: Group | null = null;
@@ -56,39 +75,51 @@ export class HeroCameraSocketEditor {
     private _socketPoint: Mesh | null = null;
     private _actorShell: Mesh | null = null;
     private _offsetLine: Line | null = null;
-    private _controls: TransformControls | null = null;
+    private readonly _host: EditableTransformHost;
+    private readonly _adapters = new Map<HeroCameraTransformEditorMode, EditableTransformAdapter>();
+    private readonly _releaseAdapters: Array<() => void> = [];
+    private readonly _releaseInteraction: () => void;
     private _activeCamera: Camera | null = null;
-    private _frozenCamera: Camera | null = null;
     private _mode: HeroCameraTransformEditorMode = "OFF";
-    private _dragging = false;
-    private _changedDuringDrag = false;
-    private _activeKind: ActorTransformKind | "socket" = "socket";
+    private _ownInteraction = false;
 
-    private readonly _frameOrigin = new Vector3();
-    private readonly _frameQuaternion = new Quaternion();
-    private readonly _inverseFrameQuaternion = new Quaternion();
-    private readonly _targetWorld = new Vector3();
+    private readonly _frame = createEditableTransformFrame();
+    private readonly _baseFrame = createEditableTransformFrame();
+    private readonly _offsetCodec = createFramedLocalOffsetCodec();
+    private readonly _rotationCodec = createLocalEulerCodec();
+    private readonly _extentsCodec = createXyzExtentsCodec();
     private readonly _rootLocalOrigin = new Vector3();
     private readonly _rootLocalTarget = new Vector3();
-    private readonly _rootWorldQuaternion = new Quaternion();
-    private readonly _proxyLocalQuaternion = new Quaternion();
-    private readonly _proxyWorldQuaternion = new Quaternion();
-    private readonly _rotationQuaternion = new Quaternion();
+    private readonly _proxyWorldPosition = new Vector3();
+    private readonly _shellRotation = new Quaternion();
     private readonly _rotationEuler = new Euler(0, 0, 0, "XYZ");
     private readonly _value = new Vector3();
     private readonly _frozenCameraPosition = new Vector3();
     private readonly _frozenCameraQuaternion = new Quaternion();
     private readonly _frozenCameraUp = new Vector3();
     private _frozenCameraZoom = 1;
+    private _hasFrozenCamera = false;
 
-    constructor(private readonly _options: HeroCameraTransformEditorOptions) {}
+    constructor(private readonly _options: HeroCameraTransformEditorOptions) {
+        this._host = _options.host;
+        this._releaseInteraction = this._host.subscribeInteraction((state) => {
+            const interacting = state.interacting
+                && state.activeId !== null
+                && OWN_ADAPTER_IDS.has(state.activeId);
+            if (interacting === this._ownInteraction) return;
+            this._ownInteraction = interacting;
+            this._options.onInteractionChange(interacting);
+        });
+    }
 
     get dragging() {
-        return this._dragging;
+        return this._host.dragging
+            && this._host.activeId !== null
+            && OWN_ADAPTER_IDS.has(this._host.activeId);
     }
 
     get interacting() {
-        return this._dragging || this._controls?.axis != null;
+        return this._ownInteraction;
     }
 
     get visible() {
@@ -102,10 +133,10 @@ export class HeroCameraSocketEditor {
             return;
         }
 
-        this._ensureObjects(camera);
+        this._ensureObjects();
         this._setCamera(camera);
         this._setMode(mode);
-        if (this._dragging) {
+        if (this.dragging) {
             this.holdCamera(camera);
             return;
         }
@@ -114,7 +145,7 @@ export class HeroCameraSocketEditor {
 
     /** Последний writer непосредственно перед render. */
     holdCamera(camera: Camera) {
-        if (!this._dragging || this._frozenCamera !== camera) return false;
+        if (!this.dragging || !this._hasFrozenCamera) return false;
         camera.position.copy(this._frozenCameraPosition);
         camera.quaternion.copy(this._frozenCameraQuaternion);
         camera.up.copy(this._frozenCameraUp);
@@ -127,19 +158,11 @@ export class HeroCameraSocketEditor {
     }
 
     dispose() {
-        if (this._dragging) this._finishDrag(true);
-
-        const controls = this._controls;
-        if (controls) {
-            controls.removeEventListener("dragging-changed", this._onDraggingChanged);
-            controls.removeEventListener("objectChange", this._onObjectChange);
-            const helper = controls.getHelper();
-            controls.detach();
-            (controls as any).disconnect?.();
-            this._disposeObjectTree(helper);
-            helper.removeFromParent();
+        if (this._host.activeId && OWN_ADAPTER_IDS.has(this._host.activeId)) {
+            this._host.deactivate(this._host.activeId, true);
         }
-        this._controls = null;
+        this._releaseAdapters.splice(0).forEach((release) => release());
+        this._releaseInteraction();
 
         if (this._root) {
             this._disposeObjectTree(this._root);
@@ -152,13 +175,15 @@ export class HeroCameraSocketEditor {
         this._socketPoint = null;
         this._actorShell = null;
         this._offsetLine = null;
+        this._adapters.clear();
         this._activeCamera = null;
-        this._frozenCamera = null;
         this._mode = "OFF";
+        this._ownInteraction = false;
+        this._hasFrozenCamera = false;
     }
 
-    private _ensureObjects(camera: Camera) {
-        if (this._controls) return;
+    private _ensureObjects() {
+        if (this._root) return;
 
         const colors = HERO_CAMERA_DEBUG_COLORS;
         const root = new Group();
@@ -232,18 +257,6 @@ export class HeroCameraSocketEditor {
         root.add(originPoint, offsetLine, socketProxy, actorProxy);
         this._options.owner.add(root);
 
-        const controls = new TransformControls(camera, this._options.domElement);
-        controls.setSize(0.62);
-        controls.setSpace("local");
-        controls.addEventListener("dragging-changed", this._onDraggingChanged);
-        controls.addEventListener("objectChange", this._onObjectChange);
-        const helper = controls.getHelper();
-        helper.name = "hero_camera_transform_controls";
-        helper.traverse((child) => {
-            child.renderOrder = 10003;
-        });
-        this._options.owner.add(helper);
-
         this._root = root;
         this._socketProxy = socketProxy;
         this._actorProxy = actorProxy;
@@ -251,239 +264,210 @@ export class HeroCameraSocketEditor {
         this._socketPoint = socketPoint;
         this._actorShell = actorShell;
         this._offsetLine = offsetLine;
-        this._controls = controls;
-        this._activeCamera = camera;
+        this._registerAdapter("SOCKET", socketProxy, HERO_CAMERA_EDITABLE_TRANSFORMS.socket, "socket");
+        this._registerAdapter("ACTOR_MOVE", actorProxy, HERO_CAMERA_EDITABLE_TRANSFORMS.actorCenter, "center");
+        this._registerAdapter("ACTOR_ROTATE", actorProxy, HERO_CAMERA_EDITABLE_TRANSFORMS.actorRotation, "rotation");
+        this._registerAdapter("ACTOR_SCALE", actorProxy, HERO_CAMERA_EDITABLE_TRANSFORMS.actorRadius, "radius");
         root.visible = false;
         socketProxy.visible = false;
         actorProxy.visible = false;
-        controls.enabled = false;
-        helper.visible = false;
         this._mode = "OFF";
     }
 
-    private _setMode(mode: HeroCameraTransformEditorMode) {
-        if (!this._root || !this._controls || !this._socketProxy || !this._actorProxy) return;
-        if (this._mode === mode) return;
-        if (this._dragging) this._finishDrag(true);
+    private _registerAdapter(
+        mode: Exclude<HeroCameraTransformEditorMode, "OFF">,
+        object: Object3D,
+        metadata: EditableTransformMetadata,
+        kind: EditableKind,
+    ) {
+        const adapter: EditableTransformAdapter = {
+            metadata,
+            object,
+            onBegin: () => this._beginDrag(kind),
+            onInput: (axis) => this._applyDragInput(kind, axis),
+            onCommit: () => this._commitDrag(kind),
+            onEnd: () => this._endDrag(),
+        };
+        this._adapters.set(mode, adapter);
+        this._releaseAdapters.push(this._host.registerAdapter(adapter));
+    }
 
+    private _setMode(mode: HeroCameraTransformEditorMode) {
+        if (!this._root || !this._socketProxy || !this._actorProxy || !this._activeCamera) return;
+        const adapter = mode === "OFF" ? null : this._adapters.get(mode) ?? null;
+        const alreadyActive = this._mode === mode
+            && (adapter === null || this._host.activeId === adapter.metadata.id);
+        if (alreadyActive) return;
+
+        const previous = this._adapters.get(this._mode);
         this._mode = mode;
         const enabled = mode !== "OFF";
         const socketMode = mode === "SOCKET";
         this._root.visible = enabled;
         this._socketProxy.visible = socketMode;
         this._actorProxy.visible = enabled && !socketMode;
-        this._controls.enabled = enabled;
-        this._controls.detach();
-
-        const helper = this._controls.getHelper();
-        helper.visible = enabled;
-        if (!enabled) return;
-
-        const proxy = socketMode ? this._socketProxy : this._actorProxy;
-        const controlMode = mode === "ACTOR_ROTATE"
-            ? "rotate"
-            : mode === "ACTOR_SCALE"
-                ? "scale"
-                : "translate";
-        this._controls.setMode(controlMode);
-        this._controls.setSpace("local");
-        this._controls.attach(proxy);
+        if (!enabled) {
+            if (previous) this._host.deactivate(previous.metadata.id, true);
+            return;
+        }
+        if (!adapter) return;
         this._syncFromConfig();
+        this._host.activate(adapter.metadata.id, this._activeCamera);
     }
 
     private _setCamera(camera: Camera) {
-        if (!this._controls || this._activeCamera === camera) return;
         this._activeCamera = camera;
-        this._controls.camera = camera;
+        this._host.prepareRender(camera);
     }
 
     private _syncFromConfig() {
-        if (this._mode === "SOCKET") this._syncSocketFromConfig();
-        else if (this._mode !== "OFF") this._syncActorFromConfig();
-    }
+        const proxy = this._mode === "SOCKET" ? this._socketProxy : this._actorProxy;
+        if (!proxy || this._mode === "OFF") return;
+        this._resolveFrame(this._kindForMode(this._mode));
 
-    private _syncSocketFromConfig() {
-        const root = this._root;
-        const proxy = this._socketProxy;
-        if (!root || !proxy) return;
-        this._options.resolveSocketFrame(this._frameOrigin, this._frameQuaternion);
-        this._targetWorld
-            .copy(this._options.getSocketOffset())
-            .applyQuaternion(this._frameQuaternion)
-            .add(this._frameOrigin);
-        this._writeProxyFromWorldFrame(proxy, this._targetWorld, this._frameQuaternion, null);
-    }
-
-    private _syncActorFromConfig() {
-        const root = this._root;
-        const proxy = this._actorProxy;
-        if (!root || !proxy) return;
-        this._options.resolveActorFrame(this._frameOrigin, this._frameQuaternion);
-        this._targetWorld
-            .copy(this._options.getActorCenterOffset())
-            .applyQuaternion(this._frameQuaternion)
-            .add(this._frameOrigin);
-        this._rotationEuler.set(
-            this._options.getActorRotationOffset().x,
-            this._options.getActorRotationOffset().y,
-            this._options.getActorRotationOffset().z,
-            "XYZ",
-        );
-        this._rotationQuaternion
-            .setFromEuler(this._rotationEuler)
-            .premultiply(this._frameQuaternion);
-        this._writeProxyFromWorldFrame(
-            proxy,
-            this._targetWorld,
-            this._rotationQuaternion,
-            this._options.getActorRadius(),
-        );
-    }
-
-    private _writeProxyFromWorldFrame(
-        proxy: Group,
-        worldPosition: Vector3,
-        worldQuaternion: Quaternion,
-        scale: Vector3 | null,
-    ) {
-        const root = this._root!;
-        root.updateWorldMatrix(true, false);
-        this._rootLocalOrigin.copy(this._frameOrigin);
-        root.worldToLocal(this._rootLocalOrigin);
-        this._rootLocalTarget.copy(worldPosition);
-        root.worldToLocal(this._rootLocalTarget);
-        root.getWorldQuaternion(this._rootWorldQuaternion);
-        this._proxyLocalQuaternion
-            .copy(this._rootWorldQuaternion)
-            .invert()
-            .multiply(worldQuaternion);
-
-        this._originPoint!.position.copy(this._rootLocalOrigin);
-        proxy.position.copy(this._rootLocalTarget);
-        proxy.quaternion.copy(this._proxyLocalQuaternion);
-        if (scale) {
-            proxy.scale.set(
-                Math.max(0.001, scale.x),
-                Math.max(0.001, scale.y),
-                Math.max(0.001, scale.z),
-            );
+        if (this._mode === "SOCKET") {
+            this._offsetCodec.write(proxy, this._frame, this._options.getSocketOffset());
+        } else if (this._mode === "ACTOR_MOVE") {
+            this._offsetCodec.write(proxy, this._frame, this._options.getActorCenterOffset());
+            this._syncActorShellForMove();
+        } else if (this._mode === "ACTOR_ROTATE") {
+            this._rotationCodec.write(proxy, this._frame, this._options.getActorRotationOffset());
+            this._syncActorShellForRotation();
         } else {
-            proxy.scale.set(1, 1, 1);
+            this._extentsCodec.write(proxy, this._frame, this._options.getActorRadius());
+            this._syncActorShellForScale();
         }
-        proxy.updateMatrixWorld(true);
+        this._syncOriginAndLine(proxy);
+    }
+
+    private _resolveFrame(kind: EditableKind) {
+        if (kind === "socket") {
+            this._options.resolveSocketFrame(this._baseFrame.origin, this._baseFrame.quaternion);
+        } else {
+            this._options.resolveActorFrame(this._baseFrame.origin, this._baseFrame.quaternion);
+        }
+        this._frame.origin.copy(this._baseFrame.origin);
+        this._frame.quaternion.copy(this._baseFrame.quaternion);
+        if (kind === "socket" || kind === "center") return;
+
+        this._frame.origin
+            .add(this._value.copy(this._options.getActorCenterOffset())
+                .applyQuaternion(this._baseFrame.quaternion));
+        if (kind === "radius") {
+            this._rotationEuler.set(
+                this._options.getActorRotationOffset().x,
+                this._options.getActorRotationOffset().y,
+                this._options.getActorRotationOffset().z,
+                "XYZ",
+            );
+            this._frame.quaternion
+                .multiply(this._shellRotation.setFromEuler(this._rotationEuler))
+                .normalize();
+        }
+    }
+
+    private _syncActorShellForMove() {
+        if (!this._actorShell) return;
+        const rotation = this._options.getActorRotationOffset();
+        this._rotationEuler.set(rotation.x, rotation.y, rotation.z, "XYZ");
+        this._actorShell.quaternion.setFromEuler(this._rotationEuler);
+        this._actorShell.scale.copy(this._options.getActorRadius());
+    }
+
+    private _syncActorShellForRotation() {
+        if (!this._actorShell) return;
+        this._actorShell.quaternion.identity();
+        this._actorShell.scale.copy(this._options.getActorRadius());
+    }
+
+    private _syncActorShellForScale() {
+        if (!this._actorShell) return;
+        this._actorShell.quaternion.identity();
+        this._actorShell.scale.set(1, 1, 1);
+    }
+
+    private _syncOriginAndLine(proxy: Object3D) {
+        const root = this._root;
+        if (!root || !this._originPoint) return;
+        root.updateWorldMatrix(true, false);
+        this._rootLocalOrigin.copy(this._baseFrame.origin);
+        root.worldToLocal(this._rootLocalOrigin);
+        proxy.getWorldPosition(this._proxyWorldPosition);
+        this._rootLocalTarget.copy(this._proxyWorldPosition);
+        root.worldToLocal(this._rootLocalTarget);
+        this._originPoint.position.copy(this._rootLocalOrigin);
         this._syncLine(this._rootLocalOrigin, this._rootLocalTarget);
     }
 
-    private readonly _onDraggingChanged = (event: { value?: unknown }) => {
-        const dragging = event.value === true;
-        if (dragging === this._dragging) return;
-        if (dragging) this._beginDrag();
-        else this._finishDrag(true);
-    };
-
-    private readonly _onObjectChange = () => {
-        if (!this._dragging) return;
-        this._changedDuringDrag = true;
+    private _applyDragInput(kind: EditableKind, axis: string | null) {
+        const proxy = this._getProxy(kind);
+        if (!proxy) return;
         if (this._activeCamera) this.holdCamera(this._activeCamera);
-        this._readActiveValue(this._value);
-        if (this._activeKind === "socket") {
+        this._readActiveValue(kind, proxy, axis);
+        if (kind === "socket") {
             this._options.onSocketOffsetInput(this._value);
         } else {
-            this._options.onActorTransformInput(this._activeKind, this._value);
+            this._options.onActorTransformInput(kind, this._value);
         }
-
-        const proxy = this._getActiveProxy();
-        if (proxy && this._root) {
-            proxy.getWorldPosition(this._targetWorld);
-            this._rootLocalTarget.copy(this._targetWorld);
-            this._root.worldToLocal(this._rootLocalTarget);
-            this._syncLine(this._rootLocalOrigin, this._rootLocalTarget);
+        if (kind === "radius") {
+            this._extentsCodec.write(proxy, this._frame, this._value);
         }
-    };
+        this._syncOriginAndLine(proxy);
+    }
 
-    private _beginDrag() {
-        const proxy = this._getActiveProxy();
+    private _beginDrag(kind: EditableKind) {
+        const proxy = this._getProxy(kind);
         if (!this._activeCamera || !proxy || this._mode === "OFF") return;
-        this._dragging = true;
-        this._changedDuringDrag = false;
-        this._activeKind = this._mode === "SOCKET"
-            ? "socket"
-            : this._mode === "ACTOR_ROTATE"
-                ? "rotation"
-                : this._mode === "ACTOR_SCALE"
-                    ? "radius"
-                    : "center";
         this._options.onDraggingChange(true);
-        // Callback заморозил visual pose; frame фиксируется на весь drag.
-        if (this._activeKind === "socket") {
-            this._options.resolveSocketFrame(this._frameOrigin, this._frameQuaternion);
-        } else {
-            this._options.resolveActorFrame(this._frameOrigin, this._frameQuaternion);
-        }
-        this._inverseFrameQuaternion.copy(this._frameQuaternion).invert();
+        // Callback фиксирует visual pose; frame после него остаётся неизменным весь drag.
+        this._resolveFrame(kind);
         this._captureCamera(this._activeCamera);
-        this._readActiveValue(this._value);
     }
 
-    private _finishDrag(commit: boolean) {
-        if (!this._dragging) return;
-        if (this._changedDuringDrag) this._readActiveValue(this._value);
-        if (this._frozenCamera ?? this._activeCamera) {
-            this.holdCamera((this._frozenCamera ?? this._activeCamera)!);
+    private _commitDrag(kind: EditableKind) {
+        const proxy = this._getProxy(kind);
+        if (!proxy) return;
+        this._readActiveValue(kind, proxy, this._host.axis);
+        if (this._activeCamera) this.holdCamera(this._activeCamera);
+        if (kind === "socket") {
+            this._options.onSocketOffsetCommit(this._value);
+        } else {
+            this._options.onActorTransformCommit(kind, this._value);
         }
-        this._dragging = false;
-        if (commit && this._changedDuringDrag) {
-            if (this._activeKind === "socket") {
-                this._options.onSocketOffsetCommit(this._value);
-            } else {
-                this._options.onActorTransformCommit(this._activeKind, this._value);
-            }
-        }
-        this._changedDuringDrag = false;
+    }
+
+    private _endDrag() {
         this._options.onDraggingChange(false);
-        this._frozenCamera = null;
+        this._hasFrozenCamera = false;
     }
 
-    private _readActiveValue(out: Vector3) {
-        const proxy = this._getActiveProxy();
-        if (!proxy) return out.set(0, 0, 0);
-        if (this._activeKind === "radius") {
-            return out.set(
-                Math.max(0.001, proxy.scale.x),
-                Math.max(0.001, proxy.scale.y),
-                Math.max(0.001, proxy.scale.z),
-            );
+    private _readActiveValue(kind: EditableKind, proxy: Object3D, axis: string | null) {
+        if (kind === "rotation") {
+            return this._rotationCodec.read(proxy, this._frame, this._value, axis);
         }
-        if (this._activeKind === "rotation") {
-            proxy.getWorldQuaternion(this._proxyWorldQuaternion);
-            this._rotationQuaternion
-                .copy(this._inverseFrameQuaternion)
-                .multiply(this._proxyWorldQuaternion)
-                .normalize();
-            this._rotationEuler.setFromQuaternion(this._rotationQuaternion, "XYZ");
-            return out.set(
-                this._rotationEuler.x,
-                this._rotationEuler.y,
-                this._rotationEuler.z,
-            );
+        if (kind === "radius") {
+            return this._extentsCodec.read(proxy, this._frame, this._value, axis);
         }
-        proxy.getWorldPosition(this._targetWorld);
-        return out
-            .copy(this._targetWorld)
-            .sub(this._frameOrigin)
-            .applyQuaternion(this._inverseFrameQuaternion);
+        return this._offsetCodec.read(proxy, this._frame, this._value, axis);
     }
 
-    private _getActiveProxy() {
-        return this._mode === "SOCKET" ? this._socketProxy : this._actorProxy;
+    private _kindForMode(mode: Exclude<HeroCameraTransformEditorMode, "OFF">): EditableKind {
+        if (mode === "SOCKET") return "socket";
+        if (mode === "ACTOR_ROTATE") return "rotation";
+        if (mode === "ACTOR_SCALE") return "radius";
+        return "center";
+    }
+
+    private _getProxy(kind: EditableKind) {
+        return kind === "socket" ? this._socketProxy : this._actorProxy;
     }
 
     private _captureCamera(camera: Camera) {
-        this._frozenCamera = camera;
         this._frozenCameraPosition.copy(camera.position);
         this._frozenCameraQuaternion.copy(camera.quaternion);
         this._frozenCameraUp.copy(camera.up);
         this._frozenCameraZoom = Number((camera as any).zoom) || 1;
+        this._hasFrozenCamera = true;
     }
 
     private _syncLine(from: Vector3, to: Vector3) {

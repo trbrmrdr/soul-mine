@@ -607,7 +607,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         addTweakpaneCanonicalFolderToggle({
             folder,
             target: this._localIslandLayoutGuiFolder,
-            tooltip: "Открыть Chunks · Islands",
+            tooltip: "Показать или скрыть Chunks · Islands",
         });
         // Корневой Reset остаётся owner-wide и намеренно не совпадает с
         // локальным Reset чанков: он включает appearance и production Enable.

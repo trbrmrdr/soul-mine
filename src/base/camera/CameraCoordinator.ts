@@ -70,6 +70,8 @@ export class CameraCoordinator {
     private _capability: ActorCameraCapability | null = null;
     private _viewActive = false;
     private _inputActive = false;
+    private readonly _listeners = new Set<() => void>();
+    private _lastStateSignature = "";
     private readonly _contextStack: Array<{
         id: string;
         request: CameraContextRequest;
@@ -83,6 +85,11 @@ export class CameraCoordinator {
     constructor(private readonly _host: CameraCoordinatorHost) {}
 
     get capability() { return this._capability; }
+
+    subscribe(listener: () => void) {
+        this._listeners.add(listener);
+        return () => this._listeners.delete(listener);
+    }
 
     /**
      * Регистрация gameplay-камеры актора; null снимает регистрацию.
@@ -125,7 +132,7 @@ export class CameraCoordinator {
         this.applyRequest({ persist });
     }
 
-    /** Пользовательские режимы поверх requestOwnership + followActor. */
+    /** Legacy presets поверх независимых requestOwnership + followActor axes. */
     setMode(mode: CameraCoordinatorMode, { persist = true }: { persist?: boolean } = {}) {
         if (mode === "hero") {
             this.requestOwnership("hero", "hero", { persist });
@@ -226,6 +233,7 @@ export class CameraCoordinator {
         if (inputOwner !== "inspect") this._host.onInspectInputReleased?.();
         this._setViewActive(viewCamera === "hero");
         this._setInputActive(inputOwner === "hero");
+        this._notifyIfChanged(development.followActor);
     }
 
     /**
@@ -327,10 +335,11 @@ export class CameraCoordinator {
         }
         this._host.onExternalActorViewChange?.(actorViewActive);
         this._host.persistDevelopmentConfig();
+        this.syncResolved();
     }
 
     /**
-     * Горячее переключение владельца ввода в developer-view (hotkey `~`):
+     * Переключение владельца ввода в developer-view (Base hotkey command):
      * inspect ⇄ hero (Observe & Play). Камера остаётся development-view;
      * в режиме hero-view ввод и так у актора — переключать нечего.
      */
@@ -359,5 +368,22 @@ export class CameraCoordinator {
         if (this._inputActive === active) return;
         this._inputActive = active;
         this._capability?.setInputActive(active);
+    }
+
+    private _notifyIfChanged(followActor: boolean) {
+        const state = this.state;
+        const signature = [
+            state.requestedViewCamera,
+            state.requestedInputOwner,
+            state.viewCamera,
+            state.inputOwner,
+            state.heroAvailable ? "1" : "0",
+            followActor ? "1" : "0",
+            state.controlMode,
+            state.reason,
+        ].join("|");
+        if (signature === this._lastStateSignature) return;
+        this._lastStateSignature = signature;
+        this._listeners.forEach((listener) => listener());
     }
 }

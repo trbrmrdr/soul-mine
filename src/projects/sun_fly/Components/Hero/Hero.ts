@@ -1,9 +1,10 @@
-import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Sphere, SphereGeometry, Vector3 } from "three";
+import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Quaternion, Sphere, SphereGeometry, Vector3 } from "three";
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
 import { objV3Get } from "../../../../helper/ThreeHelper";
+import type { EditableTransformHost } from "../../../../base/debug/EditableTransformHost";
 
 import type { WorldField } from "../WorldField/WorldField";
 import { FieldProfile } from "../../Physics/FieldSample";
@@ -134,6 +135,11 @@ export class Hero extends BaseHero {
     private _cameraSocketEditor: HeroCameraSocketEditor | null = null;
     private _cameraSocketPoseLocked = false;
     private _cameraSocketAnimationWasPaused = false;
+    private readonly _cameraSocketVisualPosition = new Vector3();
+    private readonly _cameraSocketVisualQuaternion = new Quaternion();
+    private readonly _cameraSocketVisualScale = new Vector3(1, 1, 1);
+    private readonly _cameraSocketVisualParentQuaternion = new Quaternion();
+    private readonly _cameraSocketVisualParentScale = new Vector3(1, 1, 1);
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private _representationMode: HeroRepresentationMode = "simulated";
@@ -280,7 +286,7 @@ export class Hero extends BaseHero {
         gameHud: GameHudRoot | null = null,
         touchControlsSettings: TouchControlsSettings | null = null,
         inputMode: HeroInputMode = "interactive",
-        cameraSocketInteractionTarget: HTMLElement = canvas,
+        editableTransformHost: EditableTransformHost | null = null,
     ) {
         this.parent = group;
         this.initInput(canvas, camera, inputRouter, keyboard, inputMode);
@@ -356,12 +362,9 @@ export class Hero extends BaseHero {
                 onStateChange: () => this._heroCamera.syncBonePickerGui(),
             })
             : null;
-        this._cameraSocketEditor = new HeroCameraSocketEditor({
+        this._cameraSocketEditor = editableTransformHost ? new HeroCameraSocketEditor({
             owner: group,
-            // TransformControls должен слушать тот же interaction surface,
-            // что и host camera controls. Canvas остаётся projection source
-            // для bone picker, но pointer capture принадлежит app root.
-            domElement: cameraSocketInteractionTarget,
+            host: editableTransformHost,
             getMode: () => this._getCameraTransformEditorMode(),
             getSocketOffset: () => this.confCamera.focus_offset,
             resolveSocketFrame: (outOrigin, outQuaternion) => {
@@ -392,7 +395,10 @@ export class Hero extends BaseHero {
                 this._heroCamera.setActorExclusionTransform(kind, value, true);
             },
             onDraggingChange: (dragging) => this._setCameraSocketEditorDragging(dragging),
-        });
+            onInteractionChange: (interacting) => {
+                this._heroCamera.setSocketEditInteracting(interacting);
+            },
+        }) : null;
         this._heroCamera.init(inputMode);
         this._initLight();
         return this;
@@ -617,6 +623,7 @@ export class Hero extends BaseHero {
     private _setCameraSocketEditorDragging(dragging: boolean) {
         if (dragging) {
             if (this._cameraSocketPoseLocked) return;
+            this._captureCameraSocketVisualPose();
             this._cameraSocketAnimationWasPaused = this._heroModel.isAnimationPaused();
             this._cameraSocketPoseLocked = true;
             this._heroModel.setAnimationPaused(true);
@@ -626,8 +633,38 @@ export class Hero extends BaseHero {
             if (!this._cameraSocketPoseLocked) return;
             this._cameraSocketPoseLocked = false;
             this._heroModel.setAnimationPaused(this._cameraSocketAnimationWasPaused);
+            this._surfaceAlignRoot.position.set(0, 0, 0);
+            this._surfaceAlignRoot.scale.set(1, 1, 1);
         }
         this._heroCamera.syncBonePickerGui();
+    }
+
+    private _captureCameraSocketVisualPose() {
+        this._surfaceAlignRoot.updateWorldMatrix(true, true);
+        this._surfaceAlignRoot.getWorldPosition(this._cameraSocketVisualPosition);
+        this._surfaceAlignRoot.getWorldQuaternion(this._cameraSocketVisualQuaternion);
+        this._surfaceAlignRoot.getWorldScale(this._cameraSocketVisualScale);
+    }
+
+    private _holdCameraSocketVisualPose() {
+        const parent = this._surfaceAlignRoot.parent;
+        if (!parent) return;
+        parent.updateWorldMatrix(true, false);
+        this._surfaceAlignRoot.position.copy(this._cameraSocketVisualPosition);
+        parent.worldToLocal(this._surfaceAlignRoot.position);
+        parent.getWorldQuaternion(this._cameraSocketVisualParentQuaternion);
+        this._surfaceAlignRoot.quaternion
+            .copy(this._cameraSocketVisualParentQuaternion)
+            .invert()
+            .multiply(this._cameraSocketVisualQuaternion)
+            .normalize();
+        parent.getWorldScale(this._cameraSocketVisualParentScale);
+        this._surfaceAlignRoot.scale.set(
+            this._cameraSocketVisualScale.x / Math.max(0.0000001, this._cameraSocketVisualParentScale.x),
+            this._cameraSocketVisualScale.y / Math.max(0.0000001, this._cameraSocketVisualParentScale.y),
+            this._cameraSocketVisualScale.z / Math.max(0.0000001, this._cameraSocketVisualParentScale.z),
+        );
+        this._surfaceAlignRoot.updateMatrixWorld(true);
     }
 
     private _clearSurfaceDebug() {
@@ -1593,7 +1630,10 @@ export class Hero extends BaseHero {
             if (actorMode === "SCALE") return "ACTOR_SCALE";
             return "ACTOR_MOVE";
         }
-        return this.confCamera.debug.socket === true ? "SOCKET" : "OFF";
+        return this.confCamera.debug.socket === true
+            && this._heroCamera.socketEditor.active
+            ? "SOCKET"
+            : "OFF";
     }
 
     holdCameraSocketEditorCamera(camera: Camera) {
@@ -1689,7 +1729,9 @@ export class Hero extends BaseHero {
         );
 
         const modelPose = this._heroMotion.modelPose;
-        if (!this._cameraSocketPoseLocked) {
+        if (this._cameraSocketPoseLocked) {
+            this._holdCameraSocketVisualPose();
+        } else {
             this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
             this._heroModel.setMotionYaw(modelPose.yaw);
             this._heroModel.setMotionBank(modelPose.bank);
@@ -1697,6 +1739,9 @@ export class Hero extends BaseHero {
         }
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
+        this._heroCamera.setSocketEditInteracting(
+            this._cameraSocketEditor?.interacting === true,
+        );
         this._heroCamera.update(
             world,
             camera,
@@ -1706,7 +1751,15 @@ export class Hero extends BaseHero {
             true,
         );
         this._cameraBonePicker?.update(camera);
-        this._cameraSocketEditor?.update(camera);
+        if (
+            this._cameraSocketEditor
+            && (
+                this._cameraSocketEditor.visible
+                || this._getCameraTransformEditorMode() !== "OFF"
+            )
+        ) {
+            this._cameraSocketEditor.update(camera);
+        }
 
         const cameraPhys = this._heroCamera.posPhys;
         if (cameraPhys) {

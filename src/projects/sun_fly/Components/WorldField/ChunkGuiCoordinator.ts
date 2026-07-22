@@ -4,7 +4,6 @@ import type { FieldDebugSystem } from "../../Physics/FieldDebugSystem";
 import {
     addTweakpaneFolderCapabilityAction,
     addTweakpaneFolderLink,
-    addTweakpaneFolderNavigationButton,
     decorateTweakpaneFolder,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import type Grass from "../Grass/Grass";
@@ -42,16 +41,6 @@ export type ChunkGuiOwnerId =
     | "wind"
     | "islands"
     | "field";
-
-const CHUNK_NAVIGATION_LABELS: Record<ChunkGuiOwnerId, string> = {
-    morph: "Morph",
-    grass: "Grass",
-    objects: "Objects",
-    trees: "Trees",
-    wind: "Wind",
-    islands: "Islands",
-    field: "Field",
-};
 
 /**
  * Дополнительная navigation-only команда уже существующего production owner-а.
@@ -99,11 +88,8 @@ export type ChunkGuiInput = {
 };
 
 function linkObjectToChunkPage({
-    chunksRoot,
-    page,
     layout,
     objectFolder,
-    localChunkFolder = null,
     objectAncestors = [],
     ownerId,
     accent,
@@ -111,11 +97,8 @@ function linkObjectToChunkPage({
     ownerHeaderCapabilities,
     navigationDisposers,
 }: {
-    chunksRoot: FolderApi;
-    page: { selected: boolean };
     layout: FolderApi;
     objectFolder: FolderApi | null | undefined;
-    localChunkFolder?: FolderApi | null;
     objectAncestors?: FolderApi[];
     ownerId: ChunkGuiOwnerId;
     accent: string;
@@ -126,18 +109,6 @@ function linkObjectToChunkPage({
     decorateTweakpaneFolder(layout, accent);
     if (!objectFolder) return;
     decorateTweakpaneFolder(objectFolder, accent);
-    if (localChunkFolder) {
-        const chunkLink = addTweakpaneFolderNavigationButton({
-            folder: localChunkFolder,
-            target: layout,
-            targetAncestors: [chunksRoot],
-            beforeReveal: () => { page.selected = true; },
-            title: `↗ Чанк · ${CHUNK_NAVIGATION_LABELS[ownerId]}`,
-            placement: "first",
-            compact: true,
-        });
-        navigationDisposers.push(() => chunkLink.dispose());
-    }
 
     ownerHeaderCapabilities.forEach((capability) => {
         if (capability.ownerId !== ownerId || capability.id.trim().length === 0) return;
@@ -165,11 +136,9 @@ export function initChunkControlPanel({
     folder,
     morphMesh,
     morphFolder,
-    morphChunkFolder = null,
     morphAncestors = [],
     grass,
     grassFolder,
-    grassChunkFolder = null,
     grassAncestors = [],
     surfaceObjectsFolder = null,
     surfaceObjectsChunkFolder = null,
@@ -180,15 +149,12 @@ export function initChunkControlPanel({
     treesAncestors = [],
     worldWind = null,
     windParticlesFolder = null,
-    windChunkFolder = null,
     windParticlesAncestors = [],
     islandField = null,
     islandFolder = null,
-    islandChunkFolder = null,
     islandAncestors = [],
     fieldDebug = null,
     fieldFolder = null,
-    fieldChunkFolder = null,
     fieldAncestors = [],
     ownerHeaderCapabilities = [],
 }: ChunkGuiInput) {
@@ -228,11 +194,8 @@ export function initChunkControlPanel({
             target: layout,
         });
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: morphPage,
             layout,
             objectFolder: morphFolder,
-            localChunkFolder: morphChunkFolder,
             objectAncestors: morphAncestors,
             ownerId: "morph",
             accent: CHUNK_GUI_COLORS.morph,
@@ -278,11 +241,8 @@ export function initChunkControlPanel({
             target: layout,
         });
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: grassPage,
             layout,
             objectFolder: grassFolder,
-            localChunkFolder: grassChunkFolder,
             objectAncestors: grassAncestors,
             ownerId: "grass",
             accent: CHUNK_GUI_COLORS.grass,
@@ -302,11 +262,8 @@ export function initChunkControlPanel({
             target: layout,
         });
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: objectsPage,
             layout,
             objectFolder: surfaceObjectsFolder,
-            localChunkFolder: surfaceObjectsChunkFolder,
             objectAncestors: surfaceObjectsAncestors,
             // Только GUI navigation-id; runtime owner scatter остаётся `morph_mesh`.
             ownerId: "objects",
@@ -339,11 +296,8 @@ export function initChunkControlPanel({
             target: layout,
         });
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: treesPage,
             layout,
             objectFolder: treesFolder,
-            localChunkFolder: treesChunkFolder,
             objectAncestors: treesAncestors,
             ownerId: "trees",
             accent: CHUNK_GUI_COLORS.trees,
@@ -374,11 +328,8 @@ export function initChunkControlPanel({
             target: layout,
         });
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: windPage,
             layout,
             objectFolder: windParticlesFolder,
-            localChunkFolder: windChunkFolder,
             objectAncestors: windParticlesAncestors,
             ownerId: "wind",
             accent: CHUNK_GUI_COLORS.wind,
@@ -440,11 +391,8 @@ export function initChunkControlPanel({
             islandControl.getMountedFieldTarget(fieldId, layout),
         ));
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: islandsPage,
             layout,
             objectFolder: islandFolder ?? islandField.guiFolder,
-            localChunkFolder: islandChunkFolder,
             objectAncestors: islandAncestors,
             ownerId: "islands",
             accent: CHUNK_GUI_COLORS.islands,
@@ -458,11 +406,8 @@ export function initChunkControlPanel({
         const layout = fieldPage.addFolder({ title: "Field · Legacy Diagnostic", expanded: true });
         fieldDebug.addChunkLayoutGui(layout);
         linkObjectToChunkPage({
-            chunksRoot: folder,
-            page: fieldPage,
             layout,
             objectFolder: fieldFolder,
-            localChunkFolder: fieldChunkFolder,
             objectAncestors: fieldAncestors,
             ownerId: "field",
             accent: CHUNK_GUI_COLORS.field,

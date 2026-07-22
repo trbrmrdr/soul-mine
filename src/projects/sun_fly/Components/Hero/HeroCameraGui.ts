@@ -8,6 +8,7 @@ import {
     addCustomBezierControl,
     addLabeledSectionBlade,
     CustomBezierControl,
+    registerTweakpaneEditableGizmo,
     type DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { registerTweakpaneSerializableValue } from "../../../../base/tweakpane/TweakpaneFolderClipboard";
@@ -58,6 +59,7 @@ import {
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
 import type { HeroCameraBonePicker } from "./HeroCameraBonePicker";
 import type { HeroCameraActorEditorMode } from "./HeroCameraActorExclusion";
+import { HERO_CAMERA_EDITABLE_TRANSFORMS } from "./HeroCameraEditableTransforms";
 
 const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
@@ -100,9 +102,12 @@ export function initHeroCameraGui({
     actorExclusionDefaults,
     actorExclusionRuntime,
     actorExclusionEditor,
+    socketEditor,
     bonePicker,
     onCameraChange,
     onActorEditorModeChange,
+    onActorBoneFollowChange,
+    onSocketEditorActiveChange,
     onCameraFold,
 }: {
     rootFolder: FolderApi;
@@ -128,9 +133,14 @@ export function initHeroCameraGui({
     actorExclusionEditor: {
         mode: HeroCameraActorEditorMode;
     };
+    socketEditor: {
+        active: boolean;
+    };
     bonePicker: HeroCameraBonePicker | null;
     onCameraChange: () => void;
     onActorEditorModeChange: (mode: HeroCameraActorEditorMode) => void;
+    onActorBoneFollowChange: (enabled: boolean) => void;
+    onSocketEditorActiveChange: (active: boolean) => void;
     onCameraFold: () => void;
 }): HeroCameraGuiHandles {
     let syncLegacyVisibility = () => {};
@@ -198,6 +208,13 @@ export function initHeroCameraGui({
         label: "focus_offset",
         step: 0.01,
     }).on("change", onCameraChange);
+    const socketGizmo = registerTweakpaneEditableGizmo({
+        input: socketOffsetBinding,
+        metadata: HERO_CAMERA_EDITABLE_TRANSFORMS.socket,
+        isActive: () => socketEditor.active && actorExclusionEditor.mode === "OFF",
+        isAvailable: () => conf.debug.socket === true,
+        setActive: onSocketEditorActiveChange,
+    });
     addConfigDebugToggle({
         folder: socketFolder,
         model: conf.debug as unknown as Record<string, any>,
@@ -1109,25 +1126,46 @@ export function initHeroCameraGui({
         max: 10,
         step: 0.001,
     }).on("change", onCameraChange);
-    const actorEditorModeBinding = actorExclusionFolder.addInput(actorExclusionEditor, "mode", {
-        label: "scene editor",
-        options: {
-            Off: "OFF",
-            Move: "MOVE",
-            Rotate: "ROTATE",
-            Scale: "SCALE",
-        },
-    }).on("change", (event) => {
-        onActorEditorModeChange(event.value as HeroCameraActorEditorMode);
+    const actorCenterGizmo = registerTweakpaneEditableGizmo({
+        input: actorCenterBinding,
+        metadata: HERO_CAMERA_EDITABLE_TRANSFORMS.actorCenter,
+        isActive: () => actorExclusionEditor.mode === "MOVE",
+        isAvailable: () => actorExclusion.enable && actorExclusion.debug,
+        setActive: (active) => onActorEditorModeChange(active ? "MOVE" : "OFF"),
+    });
+    const actorRotationGizmo = registerTweakpaneEditableGizmo({
+        input: actorRotationBinding,
+        metadata: HERO_CAMERA_EDITABLE_TRANSFORMS.actorRotation,
+        isActive: () => actorExclusionEditor.mode === "ROTATE",
+        isAvailable: () => actorExclusion.enable && actorExclusion.debug,
+        setActive: (active) => onActorEditorModeChange(active ? "ROTATE" : "OFF"),
+    });
+    const actorRadiusGizmo = registerTweakpaneEditableGizmo({
+        input: actorRadiusBinding,
+        metadata: HERO_CAMERA_EDITABLE_TRANSFORMS.actorRadius,
+        isActive: () => actorExclusionEditor.mode === "SCALE",
+        isAvailable: () => actorExclusion.enable && actorExclusion.debug,
+        setActive: (active) => onActorEditorModeChange(active ? "SCALE" : "OFF"),
     });
 
     const actorBoneFolder = actorExclusionFolder.addFolder({
         title: "Bone Volume",
         expanded: false,
     });
-    actorBoneFolder.addInput(actorExclusion.bone_volume, "enable", {
+    // Controlled accessor, а не mirror-config: Tweakpane читает каноническое
+    // значение, но запись всегда проходит через HeroCamera frame transition.
+    // Прямая binding-мутация теряла старый Root/Bones frame до rebase.
+    const actorBoneFollowControl = {
+        get enable() {
+            return actorExclusion.bone_volume.enable;
+        },
+        set enable(enabled: boolean) {
+            onActorBoneFollowChange(enabled === true);
+        },
+    };
+    const actorBoneFollowBinding = actorBoneFolder.addInput(actorBoneFollowControl, "enable", {
         label: "bone follow",
-    }).on("change", onCameraChange);
+    });
     registerTweakpaneSerializableValue(
         actorBoneFolder,
         actorExclusion.bone_volume as unknown as Record<string, any>,
@@ -1229,7 +1267,12 @@ export function initHeroCameraGui({
                 // noop
             }
         });
-        [actorCenterBinding, actorRotationBinding, actorRadiusBinding, actorEditorModeBinding].forEach((binding) => {
+        [
+            actorCenterBinding,
+            actorRotationBinding,
+            actorRadiusBinding,
+            actorBoneFollowBinding,
+        ].forEach((binding) => {
             try {
                 (binding as any)?.refresh?.();
             } catch (_) {
@@ -1237,7 +1280,7 @@ export function initHeroCameraGui({
             }
         });
 
-        actorEditorModeBinding.disabled = !actorExclusion.enable || !actorExclusion.debug;
+        socketGizmo.sync();
         actorStartMainButton.disabled = !available;
         actorStartAllButton.disabled = !available;
         actorEndMainButton.disabled = !available;
@@ -1271,6 +1314,9 @@ export function initHeroCameraGui({
         actorCenterBinding.disabled = !actorExclusion.enable;
         actorRotationBinding.disabled = !actorExclusion.enable;
         actorRadiusBinding.disabled = !actorExclusion.enable;
+        actorCenterGizmo.sync();
+        actorRotationGizmo.sync();
+        actorRadiusGizmo.sync();
     };
     syncActorExclusion();
 
@@ -1551,6 +1597,7 @@ export function initHeroCameraGui({
             } catch (_) {
                 // noop
             }
+            socketGizmo.sync();
         },
         syncRadiusRange: () => {
             radiusRangeModel.limits.min = conf.radius_min;

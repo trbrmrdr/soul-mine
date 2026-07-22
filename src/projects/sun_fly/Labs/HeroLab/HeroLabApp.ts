@@ -8,6 +8,7 @@ import {
     CameraCoordinator,
     type ActorCameraCapability,
 } from "../../../../base/camera/CameraCoordinator";
+import { createCameraCoordinatorActorInputControl } from "../../../../base/camera/CameraActorInputControl";
 import { DebugGizmoHost } from "../../../../base/debug/DebugGizmoHost";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import options from "../../options";
@@ -248,6 +249,9 @@ export class HeroLabApp extends BaseApp {
             options.gui?.refresh?.();
         },
     });
+    private readonly _coordinatorActorInputControl = createCameraCoordinatorActorInputControl(
+        this._cameraCoordinator,
+    );
     private readonly _cameraOwnership = this._cameraCoordinator.state;
     private readonly _motionControlBindings: Array<{ disabled: boolean; }> = [];
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
@@ -311,6 +315,8 @@ export class HeroLabApp extends BaseApp {
             antialias: true,
             alpha: false,
         });
+
+        this.registerCameraActorInputControl(this._coordinatorActorInputControl);
 
         this._canvas = canvas;
         this._info = info;
@@ -950,14 +956,17 @@ export class HeroLabApp extends BaseApp {
             cameraMode: {
                 get: () => {
                     if (this._motionHero !== hero) return "off";
-                    const mode = this._cameraCoordinator.getMode();
-                    if (mode === "hero") return "game";
-                    if (mode === "free") return "off";
-                    return "observe";
+                    if (this._cameraCoordinator.state.viewCamera === "hero") return "game";
+                    return this.getDevelopmentCameraConfig().followActor ? "observe" : "off";
                 },
                 set: (mode) => this._applyQuickCameraMode(hero, mode),
                 heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
                     && this._cameraCoordinator.state.viewCamera === "development",
+            },
+            cameraActorInput: {
+                getSnapshot: () => this.getCameraActorInputSnapshot(),
+                setActive: (active) => this.setCameraActorInputActive(active),
+                subscribe: (listener) => this.subscribeCameraActorInput(listener),
             },
             lights: () => null,
             spirit: () => null,
@@ -2485,6 +2494,7 @@ export class HeroLabApp extends BaseApp {
             null,
             null,
             "disabled",
+            this.editableTransformHost,
         ));
         // Hero Lab двигает actor над единой настраиваемой аналитической плоскостью.
         // Production world config и чанки лаборатория не меняет.

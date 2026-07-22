@@ -18,6 +18,10 @@ production owner, не создаёт mirror config и не управляет r
   в `inspect` для Development view и в `hero` для Hero view. Внутренний resolved
   `none` допустим только как непоказываемый compatibility/unavailable fallback и
   не записывается как пользовательский выбор;
+- при `simulation=paused` resolved input принудительно `inspect`, поэтому Hero не
+  накапливает команды в остановленном кадре. В `simulation=live` общий Base
+  hotkey `` ` / ~ / [ / ] / ' `` меняет тот же `editor.input_owner`, сохраняя
+  development-view, свободную map pose и `followActor=false`;
 - `enabled` остаётся локальной видимостью map projection внутри уже активного режима.
 - normalize/reset/load/save применяют config in-place и сохраняют identity как минимум
   для `map.editor`, `map.document`, `map.document_trace`, `map.runtime_overlay` и
@@ -62,33 +66,45 @@ production owner, не создаёт mirror config и не управляет r
   схлопываются. Ручной whitelist owners в GUI и normalize запрещён. Сохранённый
   адрес незарегистрированного слоя остаётся видимым (`Saved: …`), а не
   переписывается молча;
-- `Map` хранит единственный существующий Map Editor `⏻`; настройки документа и
-  соседние обзорные блоки живут как direct Section Blade единственной Folder Map.
-  `Map Document` использует `[legend][D][↺][ⓘ]` без вложенной Folder;
-- второй drawer, вложенная Map Folder, повторный Enable и строка `D · trace`
-  запрещены. Section `D` использует тот же map debug config, скрывает trace целиком, но не
-  стирает выбранные legend channels;
-- Section редактирует `document` того же `WorldMapConfig`, показывает read-only
+- `Map` хранит единственный существующий Map Editor `⏻`; рядом находится root `▦`,
+  подключённый тем же общим `addTweakpaneCanonicalFolderToggle(...)`, что у
+  chunk-aware owners. Он показывает единственную заранее созданную normal Folder
+  `Chunks · Map`, физически первую внутри Map и изначально полностью скрытую без
+  занятого места. Первый клик показывает её раскрытой, повторный полностью скрывает;
+  кнопка active только пока Folder видима. Прокрутка, focus, flash, navigation и
+  пересоздание Folder запрещены;
+- `Chunks · Map` использует normal header `[legend][D][↺][ⓘ]`, не имеет Enable,
+  второй `▦`, строки `↗ Чанк` или headerless drawer. Внутри находятся `First Cell
+  X/Y/Z`, `Page cells X/Y/Z`, `Pages X/Y/Z`, `Selected Page X/Y/Z`, `Detail Page
+  Ring`, document/page trace, document monitors и связанные topology-настройки;
+- Folder редактирует `document` того же `WorldMapConfig`, показывает read-only
   base-cell, World Scale, размер документа, page address и выбранную страницу;
-- локальный Reset section сбрасывает только document/page и собственные trace-поля:
+- локальный Reset `Chunks · Map` сбрасывает только document/page и собственные trace-поля:
   он не выключает Map Editor, не меняет owner runtime и не сбрасывает весь Map;
-- Map Document не является production owner, поэтому `Chunks / Map`, переход в
-  центральные `Chunks` и второй projection-builder запрещены;
+- `Chunks · Map` является только topology документа, а не production owner: вкладка
+  Map в центральных `Chunks`, переход туда, второй projection-builder/config/runtime
+  и второй lifecycle запрещены;
 - document trace показывает document bounds, page grid, selected page, page ring,
   page address и canonical base cells; XZ не подменяет реальную Y/page-height;
 - runtime zones/records вынесены в явно отдельную диагностику owners и по умолчанию
   выключены: это не topology документа и не authored preview;
 - Quick Panel имеет единый `MAP`-переключатель и совместимые Overlay Stack tabs;
-- у каждого смыслового Section Blade есть локальные Info, точная legend и Reset по его
-  собственным границам ответственности.
+- после скрытой `Chunks · Map` структура компактна и фиксирована: открытые direct
+  sections `Editor Mode` и `Map Display`, одна collapsed Folder `Representation` и
+  одна collapsed Folder `Runtime Diagnostics`. Длинные evidence-строки в корне Map
+  запрещены; все controls и объяснения runtime diagnostics живут только внутри своей
+  default-off Folder.
 
-Канонический порядок direct Map Section Blade: `Map Document → Morph Overview →
-Grass → Objects → Trees → Wind → Islands → Cloud → Runtime Diagnostics`.
-Каждая группа использует header `[legend][D][↺][ⓘ]`. Map `D` управляет только
-authored/schematic отображением соответствующего Map-слоя; это не production Enable
-и не owner runtime `D`. Owner `D` показывает локальное runtime-окно, Map `D` —
-фиксированный authored-документ. Названия каналов, цвета и описания переиспользуются
-из owner metadata, но master-состояния независимы.
+`Representation` строит список из descriptor registry, а не из ручного whitelist.
+Для каждого зарегистрированного Map owner создаётся collapsed Folder (`Morph`,
+`Grass`, `Objects`, `Trees`, `Wind`, `Islands`, `Cloud` и будущие descriptor-based
+owners). Её header использует `[legend][D][↺][ⓘ]`, title/header выполняет штатный
+переход к canonical owner, а channel-настройки и Representation/evidence находятся
+только внутри раскрытой Folder. Map `D` управляет только authored/schematic
+отображением соответствующего Map-слоя; это не production Enable и не owner runtime
+`D`. Owner `D` показывает локальное runtime-окно, Map `D` — фиксированный
+authored-документ. Названия каналов, цвета и описания переиспользуются из owner
+metadata, но master-состояния независимы.
 Для Map действует намеренное исключение: legend всегда находится слева от `D` и
 остаётся видимой muted при `D Off`; при unavailable она disabled/muted и показывает
 причину. Availability управляет только effective visibility и disabled-состоянием:
@@ -272,10 +288,10 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 
 ### Representation и выключенные production owners
 
-- Каждый owner-blade карты содержит строки `Representation` непосредственно в своём
-  блоке; вложенная Folder и общая отдельная свалка Representation запрещены. Строки
-  читают существующий provider snapshot live, не создают production Enable и не
-  меняют owner config.
+- Общая collapsed Folder `Representation` содержит по одной collapsed owner Folder,
+  динамически созданной из descriptor registry. Строки читают существующий provider
+  snapshot live, не создают production Enable и не меняют owner config. В корне Map
+  evidence не дублируется;
 - Folder/Section/field labels сохраняют English/technical primary. Русское
   напоминание добавляется только для сложного смысла, а русское описание и точная
   unavailable reason не подменяют технические ids/evidence.
@@ -285,7 +301,7 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   revision/evidence либо не чаще `map.refresh_interval_s`; при выключенной Map или
   закрытой Folder DOM не обновляется. Закрытая группа не хранит stale GUI snapshot
   как источник истины.
-- Header `D` каждого owner-blade — только Map-master этой authored-проекции.
+- Header `D` каждой owner Folder — только Map-master этой authored-проекции.
   `Production / Simplified / Schematic` доступны только по реальным стадиям provider.
 - `Show disabled layers = Off` скрывает authored-слой выключенного production-owner.
   При `On` слой показывается muted, только если deterministic schematic source

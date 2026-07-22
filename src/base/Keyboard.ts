@@ -19,6 +19,12 @@ export type KeyboardInputListener = {
     onReset?: () => void;
 };
 
+export type KeyboardShortcut = {
+    id: string;
+    priority?: number;
+    onKeyDown: (event: KeyboardEvent) => boolean;
+};
+
 type KeyboardPressState = {
     pressId: number;
     pressedAt: number;
@@ -72,18 +78,35 @@ export class Keyboard {
         this.domElement.removeEventListener("pointercancel", this._onPanPointerEnd, { capture: true });
         this.resetInputState();
         this._inputListeners.clear();
+        this._shortcuts.clear();
+        this._consumedShortcutCodes.clear();
         this.controls?.dispose();
     }
 
     _keys = new Set<string>();
     private readonly _pressState = new Map<string, KeyboardPressState>();
     private readonly _inputListeners = new Set<KeyboardInputListener>();
+    private readonly _shortcuts = new Map<string, KeyboardShortcut>();
+    private readonly _consumedShortcutCodes = new Set<string>();
     private _controlStateCache: ControlCameraStateCache = {};
+    private _gameplayInputBlocked = false;
     static hasShift = false;
 
     subscribeInput(listener: KeyboardInputListener) {
         this._inputListeners.add(listener);
         return () => this._inputListeners.delete(listener);
+    }
+
+    registerShortcut(shortcut: KeyboardShortcut) {
+        if (this._shortcuts.has(shortcut.id)) {
+            throw new Error(`Keyboard shortcut already registered: ${shortcut.id}`);
+        }
+        this._shortcuts.set(shortcut.id, shortcut);
+        return () => {
+            if (this._shortcuts.get(shortcut.id) === shortcut) {
+                this._shortcuts.delete(shortcut.id);
+            }
+        };
     }
 
     getKeySnapshot(code: string): KeyboardKeySnapshot {
@@ -114,14 +137,35 @@ export class Keyboard {
     resetInputState = () => {
         this._keys.clear();
         this._pressState.clear();
+        this._consumedShortcutCodes.clear();
         Keyboard.hasShift = false;
         this.stopMove();
         this.forceUpdate = true;
         this._inputListeners.forEach((listener) => listener.onReset?.());
     }
 
+    setGameplayInputBlocked(blocked: boolean) {
+        const next = blocked === true;
+        if (this._gameplayInputBlocked === next) return;
+        this._gameplayInputBlocked = next;
+        if (next) this.resetInputState();
+    }
+
     onKeyDown = (event: KeyboardEvent) => {
         if (this._shouldIgnoreKeyEvent(event.target)) return;
+        if (this._gameplayInputBlocked) {
+            if (event.code === "Space" && event.cancelable) event.preventDefault();
+            return;
+        }
+        const shortcuts = Array.from(this._shortcuts.values())
+            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+        for (const shortcut of shortcuts) {
+            if (!shortcut.onKeyDown(event)) continue;
+            this._consumedShortcutCodes.add(event.code);
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
         if (event.code === 'Space' && event.cancelable) event.preventDefault();
         if (!event.repeat) {
             const previous = this._pressState.get(event.code);
@@ -202,6 +246,14 @@ export class Keyboard {
 
     }
     onKeyUp = (event: KeyboardEvent) => {
+        if (this._gameplayInputBlocked) return;
+        if (this._consumedShortcutCodes.delete(event.code)) {
+            this._keys.delete(event.code);
+            this._pressState.delete(event.code);
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
         switch (event.code) {
             case 'ArrowUp':
             case 'KeyW':
@@ -515,6 +567,7 @@ export class Keyboard {
         // Зум зрителя выключаем, когда ввод отдан актору (Observe): OrbitControls
         // не глотает wheel-событие, и колесо доходит до камеры героя.
         this.controls.enableZoom = this.zoomEnabled;
+        this.controls.setZoomSpeedMultiplier(Keyboard.hasShift ? boost : 1);
         this.controls.update();
 
         const configuredSpeed = this.options.base.developmentCamera?.speed ?? this.options.base.speed;

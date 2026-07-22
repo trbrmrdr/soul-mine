@@ -79,14 +79,18 @@ Operator target и collision ray.
 `Object origin` остаётся отдельным стабильным fallback и не получает эти
 визуальные наклоны.
 
-Локальный `Socket D` лениво создаёт origin/socket/link и `TransformControls`.
-Helper двигает proxy и пересчитывает только `focus_offset`; bone/skin не
-изменяются. Во время drag skeletal mixer и procedural pose фиксированы, а
-render-camera и внутреннее состояние Camera Rig удерживаются в прежнем кадре.
-Значение применяется live, но сохраняется один раз на отпускании; после этого
-Focus/Operator springs мягко идут к новой точке без runtime snap. Выключенный
-`D` не создаёт и не обновляет editor, а один только включённый `D` не ставит
-анимацию или мир на паузу.
+Локальный `Socket D` лениво регистрирует adapter в единственном
+`BaseApp.editableTransformHost`; `HeroCameraSocketEditor` не создаёт свой host
+или input owner. Кнопка `⌖` возле `focus_offset` включает
+`move + framed-local-offset`: общий codec двигает proxy и пересчитывает только
+`focus_offset`; bone/skin не изменяются. При наведении на ось блокируются input,
+follow и reset камеры. Только во время drag блокируется gameplay input,
+фиксируются полный visual root модели и render-camera, но HeroMotion, physics и
+world simulation продолжают кадр. Значение нормализуется и применяется live без
+storage, затем сохраняется один раз на отпускании; Focus/Operator springs
+продолжают прежний runtime state без snap. Выключенный `D` не создаёт
+`TransformControls`, не resolve-ит frame и не обновляет editor, а один только
+включённый `D` ничего не ставит на паузу.
 
 При spawn, загрузке профиля или `teleported=true` весь runtime state снапается.
 Обычное движение всегда проходит через пружины.
@@ -117,15 +121,27 @@ Actor Volume, orbit, focus или operator.
 
 При `bone_volume.enable=false` authored transform считается в root-frame
 модели. При включении `start_bone/end_bone` midpoint двух костей становится
-origin, направление Start→End — локальной Z-осью, а roll берётся из фактической
-pose start-bone. Если кость ещё не загрузилась или выбор неполон, та же форма
-остаётся на root-frame: отдельного fallback-конфига и второй collision-ветки нет.
+origin, направление Start→End — локальной Y-осью. Недостающий roll берётся из
+root-frame всей модели: authored twist отдельной кости не скручивает объём.
+Радиусы остаются ручными и не меняются от расстояния между костями. Если кость
+ещё не загрузилась или выбор неполон, та же форма остаётся на root-frame:
+отдельного fallback-конфига и второй collision-ветки нет.
 
-`scene editor` переключает один общий camera `TransformControls`: Socket,
-Actor Move, Rotate или Scale не могут владеть pointer одновременно. Proxy
-пересчитывается обратно в local source-frame; skeletal/model source не
-мутируется. Во время drag блокируются обе камеры и input, visual pose фиксируется,
-live-значение не сохраняется, а commit выполняется один раз на pointerup.
+При включении/выключении `bone follow`, выборе, замене или очистке любой кости
+текущие world center/rotation формы сначала фиксируются, а затем пересчитываются
+в локальные offsets нового Root/Bones frame. Поэтому уже настроенный bound не
+телепортируется при переключении и после него следует обеим костям.
+
+Кнопки `⌖` возле `center_offset`, `rotation_offset` и `radius_xyz` подключают к
+одному app-scoped `TransformControls` соответственно
+`move + framed-local-offset`, `rotate + local-euler` и
+`scale + xyz-extents`. Одновременно активен только один adapter, включая Socket.
+Proxy пересчитывается обратно в local source-frame; skeletal/model source не
+мутируется. Оси Move совпадают с canonical base-frame, Rotate работает в
+локальном rotation-frame, Scale — в итоговом ориентированном frame объёма. При
+hover оси блокируются camera input/follow/reset; во время drag дополнительно
+блокируется gameplay input и фиксируется visual pose. Значение меняется live без
+записи в storage, а commit выполняется один раз на pointerup.
 
 ## Две bounded spring
 
@@ -220,6 +236,12 @@ procedural pose и внутренние пружины Hero Camera в её actor
 keyboard listeners и второй DevelopmentCameraController запрещены.
 HeroCameraDebugRenderer никогда не пишет transform внешней scene-camera: у неё
 остаётся один владелец.
+
+`Game / Observer / Off` определяет только view (`hero / follow / free`). Отдельная
+runtime-команда `Camera / Character` (`` ` / ~ / [ / ] / ' ``) выбирает input
+owner в development-view. Поэтому свободный ракурс с управляемым Hero остаётся
+`Off + Character`, а не превращается визуально в Observer. В Hero Play input
+всегда зафиксирован на Hero.
 
 ### Lab ownership и input
 
@@ -324,7 +346,6 @@ Collision выполняется после Operator Spring. `collision.strategy
    сокращает плечо до ближайшей безопасной точки; затем применяет safety.
 2. `PULL_IN`: сохраняет направление focus->camera и только сокращает плечо.
    Вход в препятствие мгновенный, выход восстанавливается через `pull_out_t`.
-3. `LEGACY_LIFT`: старый pitch/lift pipeline для сравнения и rollback.
 
 Луч начинается в фактическом raw socket текущего кадра, endpoint берётся после
 Operator Spring. Пользовательский `radius_min` ограничивает zoom, но не мешает
@@ -452,7 +473,9 @@ Save v8 и старше один раз переводит Actor Exclusion из
 центр bounds — в `center_offset` root-frame. Удалённые Actor-поля больше не
 записываются. Остальные Legacy camera-слои сохраняются: выключение
 `spring_rig.enable` возвращает прежний путь для сравнения. Объекты вложенного
-config обновляются in-place.
+config обновляются in-place. Старые `LEGACY_LIFT`, `collision_response_t`,
+`adopt_mode`, `collision_adopt_t` и `debug_draw_mode` больше не входят в
+runtime-конфиг; номер схемы из-за этой чистки не повышается.
 
 ## Рабочий GUI
 
@@ -470,7 +493,7 @@ Camera
   Collision
     Actor Exclusion
       center / rotation / radius
-      scene editor: Off / Move / Rotate / Scale
+      ⌖ возле center / rotation / radius: Move / Rotate / Scale
       Bone Volume: Start / End picker
 ```
 

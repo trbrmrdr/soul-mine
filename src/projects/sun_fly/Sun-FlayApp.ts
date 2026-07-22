@@ -63,6 +63,7 @@ import {
 import { SUN_FLY_WORLD_LANDMARKS } from './Components/WorldMap/WorldLandmark';
 import {
 	createWorldMapConfig,
+	WORLD_MAP_REPRESENTATION_LAYER_KEYS,
 	WORLD_MAP_CONFIG_STORAGE_KEY,
 } from './Components/WorldMap/WorldMapConfig';
 import {
@@ -121,6 +122,10 @@ import {
 import WorldWind, { type WorldWindResolvedState } from './Components/WorldWind/WorldWind';
 import GameHudRoot from '../../base/input/GameHudRoot';
 import { CameraCoordinator } from '../../base/camera/CameraCoordinator';
+import {
+	createCameraCoordinatorActorInputControl,
+	type CameraActorInputSnapshot,
+} from '../../base/camera/CameraActorInputControl';
 import { registerSunFlyPresetAdapters } from './RuntimeConfig/SunFlyPresetAdapters';
 import {
 	startSunFlyUnrealBridgeRuntime,
@@ -169,6 +174,9 @@ export default class SunFlyApp extends BaseApp {
 		persistDevelopmentConfig: () => this.options.saveBase(),
 		resetDevelopmentCameraToActor: () => this.resetDevelopmentCameraToActor(),
 	});
+	private readonly _defaultCameraActorInputControl = createCameraCoordinatorActorInputControl(
+		this._cameraCoordinator,
+	);
 	private _worldMapPauseStartedAt: number | null = null;
 	private _worldMapPauseOffset = 0;
 	private _worldMapFrozenElapsed = 0;
@@ -295,6 +303,11 @@ export default class SunFlyApp extends BaseApp {
 			options: options.init(),
 			processLoader: loaderCb || (() => { }),
 		});
+		this.registerCameraActorInputControl({
+			getSnapshot: () => this._getCameraActorInputSnapshot(),
+			setActive: (active) => this._setCameraActorInputActive(active),
+			subscribe: (listener) => this._cameraCoordinator.subscribe(listener),
+		});
 		this._gameHudRoot = new GameHudRoot({
 			className: "sunfly-game-hud",
 			ariaLabel: "SunFly controls (Управление SunFly)",
@@ -409,7 +422,7 @@ export default class SunFlyApp extends BaseApp {
 				this._gameHudRoot,
 				this.touchControlsSettings,
 				"interactive",
-				this.div_click,
+				this.editableTransformHost,
 				));
 			this.heroSpirit && this.mainGroup.add(this.heroSpirit);
 			this._energyFlowParticles && this.mainGroup.add(this._energyFlowParticles);
@@ -594,14 +607,17 @@ export default class SunFlyApp extends BaseApp {
 			hero: () => this.hero,
 			cameraMode: {
 				get: () => {
-					const mode = this._cameraCoordinator.getMode();
-					if (mode === "hero") return "game";
-					if (mode === "free") return "off";
-					return "observe";
+					if (this._cameraCoordinator.state.viewCamera === "hero") return "game";
+					return this.getDevelopmentCameraConfig().followActor ? "observe" : "off";
 				},
 				set: (mode) => this._applyQuickCameraRuntimeMode(mode),
 				heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
 					&& this._cameraCoordinator.state.viewCamera === "development",
+			},
+			cameraActorInput: {
+				getSnapshot: () => this.getCameraActorInputSnapshot(),
+				setActive: (active) => this.setCameraActorInputActive(active),
+				subscribe: (listener) => this.subscribeCameraActorInput(listener),
 			},
 			lights: () => this.lights ?? null,
 			spirit: () => this.heroSpirit,
@@ -1116,31 +1132,51 @@ export default class SunFlyApp extends BaseApp {
 		});
 	}
 
-	private _cameraInputToggleBound = false;
-	/**
-	 * Тильда (`) переключает владельца ввода в developer-view: клавиши, Shift
-	 * и мышь целиком уходят герою (Observe & Play) или возвращаются камере.
-	 * Замена старого Shift-гибрида — Shift теперь ускоряет камеру.
-	 */
-	private readonly _onCameraInputToggleKey = (event: KeyboardEvent) => {
-		if (event.code !== "Backquote" || event.repeat) return;
-		const target = event.target as HTMLElement | null;
-		if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-		if (this._cameraCoordinator.hasContext("map_editor")) return;
-		this._cameraCoordinator.toggleActorInput();
-		// Обновляем баннер «управление героем» над QuickControls сразу по тильде.
-		this._featureRegistry?.refresh();
-	};
+	private _getCameraActorInputSnapshot(): CameraActorInputSnapshot {
+		const map = this._worldMap;
+		if (!map || !this._cameraCoordinator.hasContext("map_editor")) {
+			return this._defaultCameraActorInputControl.getSnapshot();
+		}
+		const editor = map.config.editor;
+		if (editor.simulation !== "live") {
+			return {
+				...this._defaultCameraActorInputControl.getSnapshot(),
+				available: false,
+				active: false,
+				locked: false,
+				reason: "Map simulation is paused",
+			};
+		}
+		if (editor.view_camera === "hero") {
+			const snapshot = this._defaultCameraActorInputControl.getSnapshot();
+			return {
+				...snapshot,
+				locked: true,
+				reason: snapshot.available
+					? "Hero camera view always routes input to the character"
+					: snapshot.reason,
+			};
+		}
+		return this._defaultCameraActorInputControl.getSnapshot();
+	}
+
+	private _setCameraActorInputActive(active: boolean) {
+		const map = this._worldMap;
+		if (!map || !this._cameraCoordinator.hasContext("map_editor")) {
+			return this._defaultCameraActorInputControl.setActive(active);
+		}
+		const editor = map.config.editor;
+		if (editor.simulation !== "live" || editor.view_camera === "hero") return false;
+		editor.input_owner = active ? "hero" : "inspect";
+		this._commitWorldMapConfig();
+		return this._cameraCoordinator.state.inputOwner === (active ? "hero" : "inspect");
+	}
 
 	/** Ленивая регистрация production Hero в координаторе с runtime-снапшотом. */
 	private _ensureCameraCoordinatorActor() {
 		const hero = this.hero;
 		const capability = hero?.cameraOwnershipCapability ?? null;
 		if (!capability) return;
-		if (!this._cameraInputToggleBound) {
-			this._cameraInputToggleBound = true;
-			window.addEventListener("keydown", this._onCameraInputToggleKey);
-		}
 		if (this._cameraCoordinator.capability === capability) return;
 		const runtimeGame = hero.getCameraRuntimeMode() === "game";
 		this._cameraCoordinator.state.requestedViewCamera = runtimeGame ? "hero" : "development";
@@ -1257,7 +1293,9 @@ export default class SunFlyApp extends BaseApp {
 
 		this._cameraCoordinator.pushContext("map_editor", {
 			viewCamera: nextView,
-			inputOwner: editor.input_owner === "hero" ? "hero" : "inspect",
+			inputOwner: editor.simulation === "live" && editor.input_owner === "hero"
+				? "hero"
+				: "inspect",
 			followActor: false,
 		});
 		this._worldMapContextActive = true;
@@ -1640,10 +1678,6 @@ export default class SunFlyApp extends BaseApp {
 		this._dockOverlayTexture?.dispose();
 		this._dockOverlayTexture = null;
 		this._dockOverlayCanvas = null;
-		if (this._cameraInputToggleBound) {
-			this._cameraInputToggleBound = false;
-			window.removeEventListener("keydown", this._onCameraInputToggleKey);
-		}
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
 		this._energyFlowGui?.dispose();
@@ -1795,9 +1829,10 @@ export default class SunFlyApp extends BaseApp {
 			title: "World Scale",
 			expanded: false,
 		});
+		let worldMapGui: ReturnType<typeof addWorldMapGuiFolder> | null = null;
 		let worldMapGuiFolder: FolderApi | null = null;
 		if (this._worldMap) {
-			const worldMapGui = addWorldMapGuiFolder({
+			worldMapGui = addWorldMapGuiFolder({
 				parentFolder: visualWorldFolder,
 				title: "🗺 Map",
 				expanded: false,
@@ -1987,7 +2022,7 @@ export default class SunFlyApp extends BaseApp {
 			});
 		}
 		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
-		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
+			if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
 			linkTweakpaneFolders({
 				canonical: cloudSkyTimeFolder,
 				canonicalAncestors: [visualWorldFolder, cloudFolder],
@@ -1996,9 +2031,53 @@ export default class SunFlyApp extends BaseApp {
 				accent: "#f4b860",
 				canonicalTooltip: "Open World Shadows",
 				mirrorTooltip: "Open CloudField SkyTime (sun owner)",
-			});
-		}
-		this.worldField?.initGUI(chunksFolder);
+				});
+			}
+			worldMapGui?.setOwnerNavigationTargets([
+				...(morphFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph,
+					target: morphFolder,
+					ancestors: [visualWorldFolder, worldSurfaceFolder],
+					tooltip: "Open canonical Morph owner",
+				}] : []),
+				...(surfaceObjectsFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
+					target: surfaceObjectsFolder,
+					ancestors: [visualWorldFolder, surfaceContentFolder],
+					tooltip: "Open canonical Objects owner",
+				}] : []),
+				...(grassFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.grass,
+					target: grassFolder,
+					ancestors: [visualWorldFolder, surfaceContentFolder],
+					tooltip: "Open canonical Grass owner",
+				}] : []),
+				...(treesFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
+					target: treesFolder,
+					ancestors: [visualWorldFolder, surfaceContentFolder],
+					tooltip: "Open canonical Trees owner",
+				}] : []),
+				...(worldWindGui ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.wind,
+					target: worldWindGui.folder,
+					ancestors: [visualWorldFolder, worldSurfaceFolder],
+					tooltip: "Open canonical Wind owner",
+				}] : []),
+				...(islandFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.islands,
+					target: islandFolder,
+					ancestors: [visualWorldFolder, worldSurfaceFolder],
+					tooltip: "Open canonical Islands owner",
+				}] : []),
+				...(cloudFolder ? [{
+					key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud,
+					target: cloudFolder,
+					ancestors: [visualWorldFolder],
+					tooltip: "Open canonical Cloud owner",
+				}] : []),
+			]);
+			this.worldField?.initGUI(chunksFolder);
 		// World Recipe is a sibling of Map. It is mounted after owner folders exist
 		// so its `↗` actions can target their canonical GUI homes.
 		if (this._worldRecipe && worldMapGuiFolder && this._worldMap) {
@@ -2381,6 +2460,10 @@ export default class SunFlyApp extends BaseApp {
 	// Base Development Camera — единственный внешний camera/input owner.
 	// SunFly передаёт ему только actor capability и стабильный posHero anchor.
 	protected override usesExternalDevelopmentCameraControl() { return false; }
+
+	protected override getEditableTransformFrameCamera(camera: THREE.Camera) {
+		return this._debugGizmoFrameCamera ?? camera;
+	}
 
 	protected override beforeMainSceneRender(camera: THREE.Camera) {
 		const map = this._worldMap;
@@ -2796,6 +2879,7 @@ export default class SunFlyApp extends BaseApp {
 		// Тот же кадровый снапшот перепроецируется для preview-камеры;
 		// провайдеры повторно не опрашиваются (beginFrame уже был в draw()).
 		this.debugGizmoHost?.prepareRender(previewCamera);
+		this.editableTransformHost.prepareRender(previewCamera);
 
 		const prevAutoClear = renderer.autoClear;
 		renderer.autoClear = true;
@@ -2807,5 +2891,7 @@ export default class SunFlyApp extends BaseApp {
 		renderer.setViewport(0, 0, fullW, fullH);
 		renderer.setScissor(0, 0, fullW, fullH);
 		renderer.autoClear = prevAutoClear;
+		// Pointer interaction после preview снова использует main frame-camera.
+		this.editableTransformHost.prepareRender(this.camera);
 	}
 }

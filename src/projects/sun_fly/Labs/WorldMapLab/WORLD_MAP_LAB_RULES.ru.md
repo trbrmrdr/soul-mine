@@ -15,9 +15,15 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
 - GUI карты монтируется ровно одним вызовом общего `addWorldMapGuiFolder`:
   лаборатория не создаёт собственные Map Enable, D, legend, Reset или копии
   контролов документа;
-- `Map Document` остаётся direct Section Blade единственной Folder общего Map GUI с
-  header `[legend][D][↺][ⓘ]`,
-  не попадает в production `Chunks` и не получает отдельный Enable;
+- общий Map GUI заранее создаёт `Chunks · Map` как первую normal Folder: при старте
+  она полностью скрыта, корневая `▦` показывает её раскрытой и повторным кликом
+  полностью скрывает без navigation/focus/scroll. Folder содержит document/page
+  topology и header `[legend][D][↺][ⓘ]`, не попадает в production `Chunks` и не
+  получает отдельный Enable;
+- после скрытой `Chunks · Map` остаются только открытые direct sections `Editor Mode`
+  и `Map Display`, затем collapsed `Representation` и `Runtime Diagnostics`;
+  owner Folder внутри `Representation` строятся из descriptor registry, а не из
+  отдельного Lab whitelist;
 - central `Chunks` и local Morph/Grass/Trees folders монтируют один и тот же
   `ChunkLayerControl`; это GUI-проекции, а не mirror config.
 

@@ -29,13 +29,16 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
 ## Tweakpane-контракт Cloud Intervals
 
 - Корневая Folder `CloudField` остаётся единственным production owner и содержит
-  единственный `⏻`; header имеет `[⏻][▦][ⓘ][↺]`, где `▦` только раскрывает/
-  сворачивает и фокусирует уже созданную `Cloud Intervals`. `CloudField` сохраняет
+  единственный `⏻`; header имеет `[⏻][▦][ⓘ][↺]`. Общий `▦` показывает раскрытой
+  и полностью скрывает повторным нажатием одну заранее созданную, физически первую
+  и изначально полностью скрытую normal Folder `Cloud Intervals`; scroll/focus/
+  flash/navigation и локальная реализация toggle запрещены. `CloudField` сохраняет
   `spatialType = fullscreen_field`: fake chunks и Near/Mid/Far окна запрещены.
 - Обычная вложенная Folder `Cloud Intervals` имеет в header
   `[legend][D][↺][ⓘ]`. Легенда слева от `D` описывает настоящий
   `screen_bounds_debug`; fake residency/LOD palette не создаётся. `D` управляет
-  только этим каналом; внутренней строки `D · trace`, второго drawer и Enable нет.
+  только этим каналом; внутренней строки `D · trace`, второго `▦`, строки
+  `↗ Чанк`, второго drawer и Enable нет.
 - Содержимое `Cloud Intervals` идёт в порядке `Upper / Island demand`, `Camera
   visibility`, `Quality`, `Representation`. Representation читает
   `CloudFieldChunkRepresentationAdapter`, показывает точную недоступность стадии

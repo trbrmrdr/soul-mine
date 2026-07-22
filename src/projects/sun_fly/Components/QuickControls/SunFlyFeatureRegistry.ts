@@ -1,4 +1,9 @@
 import type { Lights } from "../../../../base/Lights";
+import {
+    CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+    type CameraActorInputControl,
+    type CameraActorInputSnapshot,
+} from "../../../../base/camera/CameraActorInputControl";
 import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "../../../../base/tweakpane/TweakpaneTools";
 import type { PostEffectsController } from "../../../../base/Effects/PostEffectsController";
 import type { CloudField } from "../CloudField/CloudField";
@@ -79,6 +84,7 @@ export type SunFlyFeatureSnapshot = {
     cameraMode: SunFlyQuickCameraMode;
     /** Ввод отдан герою при виде зрителя (тильда / Observe) — «управление героем». */
     cameraHeroControl: boolean;
+    cameraActorInput: CameraActorInputSnapshot;
     /** World-space helper camera rig; GPU preview хранится в debugMaps.heroCamera. */
     cameraWorldDebug: boolean;
     flightControlMode: HeroFlightControlMode;
@@ -375,9 +381,11 @@ type SunFlyFeatureSources = {
     cameraMode?: {
         get: () => SunFlyQuickCameraMode;
         set: (mode: SunFlyQuickCameraMode) => void;
-        /** true — ввод у героя при виде зрителя (тильда/Observe): режим управления героем. */
+        /** Compatibility readout; canonical runtime state is cameraActorInput. */
         heroControlActive?: () => boolean;
     };
+    /** Runtime-only Base camera command; never mirrors character config. */
+    cameraActorInput?: CameraActorInputControl;
     lights: () => Lights | null;
     spirit: () => HeroSpirit | null;
     skyBox: () => SkyBox | null;
@@ -414,6 +422,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeWorldWindConfig: () => void;
     private readonly _unsubscribeDebugMapConfig: () => void;
     private readonly _unsubscribeMapEditorConfig: () => void;
+    private readonly _unsubscribeCameraActorInput: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
@@ -454,6 +463,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeMapEditorConfig = this._sources.mapEditor?.subscribeConfig?.(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribeCameraActorInput = this._sources.cameraActorInput?.subscribe?.(
+            () => this._emit(),
+        ) ?? (() => undefined);
     }
 
     subscribe(listener: () => void) {
@@ -474,6 +486,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeWorldWindConfig();
         this._unsubscribeDebugMapConfig();
         this._unsubscribeMapEditorConfig();
+        this._unsubscribeCameraActorInput();
         this._listeners.clear();
     }
 
@@ -493,7 +506,14 @@ export class SunFlyFeatureRegistry {
         const skyVolume = skyBox?.config.sky.volume;
         const cameraMode = this._sources.cameraMode?.get()
             ?? (hero?.getCameraRuntimeMode() === "game" ? "game" : "off");
-        const cameraHeroControl = this._sources.cameraMode?.heroControlActive?.() ?? false;
+        const cameraActorInput = this._sources.cameraActorInput?.getSnapshot() ?? {
+            available: false,
+            active: this._sources.cameraMode?.heroControlActive?.() ?? false,
+            locked: cameraMode === "game",
+            reason: "Camera actor-input runtime action is not registered",
+            hotkeyLabel: CAMERA_ACTOR_INPUT_HOTKEY_LABEL,
+        };
+        const cameraHeroControl = cameraActorInput.active && cameraMode !== "game";
         const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
@@ -534,6 +554,7 @@ export class SunFlyFeatureRegistry {
         return {
             cameraMode,
             cameraHeroControl,
+            cameraActorInput,
             cameraWorldDebug: hero?.confCamera.debug.camera === true,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
             poseHeadingMode: hero?.getPoseHeadingMode() ?? "INTENT",
@@ -876,6 +897,11 @@ export class SunFlyFeatureRegistry {
             // игровой камерой, Observer/Off только освобождают scene-camera.
             this._sources.hero()?.setCameraRuntimeMode(mode === "game" ? "game" : "observer");
         }
+        this._changed();
+    }
+
+    setCameraActorInput(active: boolean) {
+        this._sources.cameraActorInput?.setActive(active);
         this._changed();
     }
 

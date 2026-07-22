@@ -44,11 +44,19 @@ export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
         fieldHelp: false,
         bullets: [
             "Morph Height / Ground Height Mask / Combined используют весь документ и detail выбранной page/ring без PBR.",
-            "Map Document — direct Section Blade внутри единственной Folder Map; её D не управляет production residency.",
+            "Chunks · Map — скрываемая normal Folder topology документа; её D не управляет production residency.",
             "Near/Mid/Far/Preload — отдельная default-off runtime diagnostic, а не границы документа.",
             "Карта не создаёт chunks, physics, textures, models или второй owner lifecycle.",
             "Owner schematic layers читают существующие provider snapshots и реальные source descriptors.",
         ],
+    },
+];
+
+export const WORLD_MAP_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Representation",
+        desc: "Authored-слои Map строятся из descriptor registry. Каждая collapsed owner Folder содержит собственные channels, availability и live evidence, не включая production runtime.",
+        fieldHelp: false,
     },
 ];
 
@@ -80,7 +88,7 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
     { name: "min_cell_x", label: "First cell X", desc: "Canonical индекс первой cell документа по X.", showInInfo: false },
     { name: "min_cell_y", label: "First cell Y", desc: "Canonical индекс первой cell документа по Y.", showInInfo: false },
     { name: "min_cell_z", label: "First cell Z", desc: "Canonical индекс первой cell документа по Z.", showInInfo: false },
-    { name: "page_cells", label: "Page cells XZ", desc: "Размер страницы по X/Z в canonical cells.", showInInfo: false },
+    { name: "page_cells", label: "Page cells X / Z", desc: "Общий размер страницы по X и Z в canonical cells.", showInInfo: false },
     { name: "page_cells_y", label: "Page cells Y", desc: "Высота volume-page в canonical cells.", showInInfo: false },
     { name: "pages_x", label: "Pages X", desc: "Число страниц документа по X.", showInInfo: false },
     { name: "pages_y", label: "Pages Y", desc: "Число страниц документа по Y.", showInInfo: false },
@@ -95,14 +103,14 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
 export const WORLD_MAP_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
         name: "Morph Overview",
-        desc: "Read-only authored Morph projection over one fixed document extent, with additional detail for the selected page and ring. Channel names, colors and descriptions come from the owner source.",
+        desc: "Read-only authored-проекция Morph охватывает весь фиксированный документ и добавляет detail для selected page/ring. Имена, цвета и описания channels приходят от owner source.",
         fieldHelp: false,
     },
-    { name: "surface_mode", label: "Mode", desc: "Selects the Morph overview composition without creating another Morph runtime.", showInInfo: false },
-    { name: "surface_resolution", label: "Overview resolution", desc: "Low-resolution samples per side for the whole authored document.", showInInfo: false },
-    { name: "surface_detail_resolution", label: "Detail resolution", desc: "Samples per side for the selected page and its detail ring.", showInInfo: false },
-    { name: "surface_opacity", label: "Opacity", desc: "Opacity of the Map-owned schematic surface only.", showInInfo: false },
-    { name: "height_exaggeration", label: "Height scale", desc: "Presentation-only Y scale relative to the canonical World origin.", showInInfo: false },
+    { name: "surface_mode", label: "Mode", desc: "Выбирает композицию Morph overview без создания второго Morph runtime.", showInInfo: false },
+    { name: "surface_resolution", label: "Overview resolution", desc: "Число low-resolution samples по стороне для всего authored-документа.", showInInfo: false },
+    { name: "surface_detail_resolution", label: "Detail resolution", desc: "Число samples по стороне для selected page и её detail ring.", showInInfo: false },
+    { name: "surface_opacity", label: "Opacity", desc: "Прозрачность только Map-owned schematic surface.", showInInfo: false },
+    { name: "height_exaggeration", label: "Height scale", desc: "Presentation-only масштаб Y относительно canonical World origin.", showInInfo: false },
 ];
 
 export type WorldMapOwnerGroupMeta = {
@@ -124,10 +132,10 @@ const ownerInfo = (
     fieldHelp: false,
 }];
 
-export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, WorldMapOwnerGroupMeta>> = {
+export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<string, WorldMapOwnerGroupMeta>> = {
     morph: {
         id: "morph",
-        title: "Morph Overview",
+        title: "Morph",
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph,
         info: WORLD_MAP_SURFACE_INFO,
         defaultDebugEnabled: true,
@@ -138,7 +146,7 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.grass,
         info: ownerInfo(
             "Grass · Map schematic",
-            "The Map reads the owner's bounded authored source. Its renderer, production configuration and owner D remain independent.",
+            "Map читает bounded authored source владельца. Renderer, production config и owner D остаются независимыми.",
         ),
         defaultDebugEnabled: true,
     },
@@ -148,8 +156,8 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
         info: ownerInfo(
             "Objects · Map schematic",
-            "The Map reads bounded authored Object channels without creating a second record renderer.",
-            ["The canonical 2D Surface Objects records view remains in DebugMapDock."],
+            "Map читает bounded authored channels Objects без второго record renderer.",
+            ["Canonical 2D view записей Surface Objects остаётся в DebugMapDock."],
         ),
         defaultDebugEnabled: true,
     },
@@ -159,8 +167,8 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
         info: ownerInfo(
             "Trees · Map schematic",
-            "The Map reads the bounded authored Tree source without loading GLTF, textures or another lifecycle.",
-            ["The canonical 2D Tree records view remains in DebugMapDock."],
+            "Map читает bounded authored source Trees без загрузки GLTF, textures и второго lifecycle.",
+            ["Canonical 2D view записей Trees остаётся в DebugMapDock."],
         ),
         defaultDebugEnabled: true,
     },
@@ -170,7 +178,7 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.wind,
         info: ownerInfo(
             "Wind · Map schematic",
-            "The authored source publishes fixed Ground, Mid and Sky region bounds plus an optional deterministic vector channel. Runtime residency fragments and Legacy Slab are not Map channels.",
+            "Authored source публикует фиксированные bounds регионов Ground, Mid и Sky и опциональный deterministic vector channel. Runtime residency fragments и Legacy Slab не являются Map channels.",
         ),
         defaultDebugEnabled: true,
     },
@@ -180,7 +188,7 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.islands,
         info: ownerInfo(
             "Islands · Map schematic",
-            "The Map reads deterministic authored Island volumes. It does not create islands or control their production residency.",
+            "Map читает deterministic authored volumes Islands, не создаёт острова и не управляет их production residency.",
         ),
         defaultDebugEnabled: true,
     },
@@ -190,7 +198,7 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, W
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud,
         info: ownerInfo(
             "Cloud · Map schematic",
-            "CloudField remains fullscreen_field. Until it publishes a bounded authored source, Map D stays unavailable with the source's exact reason and no fake geometry.",
+            "CloudField остаётся fullscreen_field. Пока bounded authored source не опубликован, Map D disabled с точной причиной; fake geometry не создаётся.",
         ),
         defaultDebugEnabled: false,
     },
@@ -255,17 +263,17 @@ export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
 export const WORLD_MAP_DISPLAY_INFO: ConfigDescriptionItem[] = [
     {
         name: "Display",
-        desc: "Map-only visibility and presentation of authored layers. These controls never enable or reconfigure a production owner.",
+        desc: "Map-only visibility и presentation authored-слоёв. Эти controls никогда не включают и не перенастраивают production owner.",
         fieldHelp: false,
         bullets: [
-            "Show disabled layers reveals an available deterministic source in a muted style; it never bypasses unavailable sources.",
-            "Layer lift applies to every effective Map channel. Layer spacing only separates effective surface channels.",
+            "Show disabled layers показывает доступный deterministic source в muted-виде и не обходит unavailable source.",
+            "Layer lift применяется ко всем effective Map channels; Layer spacing разделяет только effective surface channels.",
         ],
     },
-    { name: "layer_stack_enabled", label: "Layer stack", desc: "Enables compact presentation spacing for effective surface channels.", showInInfo: false },
-    { name: "layer_lift_cells", label: "Layer lift", desc: "Global authored layer lift measured in canonical base cells.", showInInfo: false },
-    { name: "layer_spacing_cells", label: "Layer spacing", desc: "Distance between effective surface slots measured in canonical base cells.", showInInfo: false },
-    { name: "refresh_interval_s", label: "Refresh", desc: "Interval for bounded read-only resampling. The Hero proxy may update separately.", showInInfo: false },
+    { name: "layer_stack_enabled", label: "Layer stack", desc: "Включает компактный presentation spacing для effective surface channels.", showInInfo: false },
+    { name: "layer_lift_cells", label: "Layer lift", desc: "Общий подъём authored-слоёв в canonical base cells.", showInInfo: false },
+    { name: "layer_spacing_cells", label: "Layer spacing", desc: "Расстояние между effective surface slots в canonical base cells.", showInInfo: false },
+    { name: "refresh_interval_s", label: "Refresh", desc: "Интервал bounded read-only resampling; Hero proxy может обновляться отдельно.", showInInfo: false },
 ];
 
 export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [

@@ -2,12 +2,17 @@ export const SUN_FLY_STORAGE_KEYS = {
     cloudField: "cloud_field_config",
     debugMapDock: "debug_map_dock_config",
     energyFlow: "energy_flow_config",
+    grass: "gras_config",
     heroSpirit: "hero_spirit_config",
     islandField: "island_field_config",
     worldMap: "world_map_config",
     worldRecipe: "world_recipe",
     worldWind: "world_wind_config",
 } as const;
+
+export function getSunFlyCharacterStorageKey(characterId: string, key: string) {
+    return `character-${String(characterId || "").trim()}-${String(key || "").trim()}`;
+}
 
 type SunFlyStorageKeyMigration = {
     key: string;

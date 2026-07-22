@@ -21,6 +21,7 @@
   --tp-monitor-background-color: hsla(230, 15%, 30%, 0.1);
   --tp-monitor-foreground-color: hsla(230, 10%, 30%, 0.5);
   --soulmine-tp-help-foreground-color: hsla(230, 12%, 20%, 0.92);
+  --soulmine-tp-project-save-accent: hsl(204, 72%, 42%);
   --soulmine-site-accent: #078bb8;
   --soulmine-site-accent-foreground: #01445e;
 }
@@ -49,9 +50,34 @@
     --tp-monitor-background-color: hsla(0, 0%, 0%, 0.3);
     --tp-monitor-foreground-color: hsla(0, 0%, 100%, 0.3);
     --soulmine-tp-help-foreground-color: hsla(0, 0%, 100%, 0.78);
+    --soulmine-tp-project-save-accent: hsl(198, 82%, 68%);
     --soulmine-site-accent: #55d6ff;
     --soulmine-site-accent-foreground: #dff8ff;
   }
+}
+
+.soulmine-tp-project-save-owner-marker {
+  position: relative;
+  float: right;
+  width: 16px;
+  height: 24px;
+  margin-right: 2px;
+  margin-left: 6px;
+  pointer-events: auto;
+}
+
+.soulmine-tp-project-save-owner-marker::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border: 1px solid color-mix(in srgb, var(--soulmine-tp-project-save-accent) 82%, transparent);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--soulmine-tp-project-save-accent) 54%, transparent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--soulmine-tp-project-save-accent) 24%, transparent);
+  content: "";
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .soulmine-launcher-runtime-site,

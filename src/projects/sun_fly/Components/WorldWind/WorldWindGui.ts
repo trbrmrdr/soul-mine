@@ -913,7 +913,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     addTweakpaneCanonicalFolderToggle({
         folder: visualizationFolder,
         target: particleChunkFolder,
-        tooltip: "Открыть Chunks · Wind",
+        tooltip: "Показать или скрыть Chunks · Wind",
     });
     const visualizationAnchorBinding = addBinding(
         visualizationFolder,

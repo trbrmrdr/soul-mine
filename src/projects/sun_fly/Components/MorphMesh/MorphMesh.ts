@@ -2736,7 +2736,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         addTweakpaneCanonicalFolderToggle({
             folder: folderWaver,
             target: surfaceChunkFolder,
-            tooltip: "Открыть Chunks · Morph",
+            tooltip: "Показать или скрыть Chunks · Morph",
         });
         addConfigResetButton({
             folder: folderWaver,
@@ -3055,7 +3055,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         addTweakpaneCanonicalFolderToggle({
             folder: scatterFolder,
             target: surfaceObjectChunkFolder,
-            tooltip: "Открыть Chunks · Objects",
+            tooltip: "Показать или скрыть Chunks · Objects",
         });
         addConfigResetButton({
             folder: scatterFolder,

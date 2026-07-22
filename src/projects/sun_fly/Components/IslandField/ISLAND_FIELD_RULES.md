@@ -203,9 +203,11 @@
 Tweakpane-контракт владельца:
 
 - `IslandField` хранит единственный production Enable, owner Info и owner-wide Reset.
-- `Chunks · Islands` — обычная вложенная Folder без Enable. Корневой `▦` только
-  раскрывает/сворачивает и фокусирует эту уже созданную Folder, не создавая второй
-  drawer или builder. Её header содержит `[legend][D][↺][ⓘ]`; локальная и
+- `Chunks · Islands` — обычная вложенная Folder без Enable, создаётся один раз первой
+  и изначально полностью скрыта. Общий корневой `▦` показывает её раскрытой и
+  повторным нажатием полностью скрывает без scroll/focus/flash/navigation, второго
+  drawer или builder. Её header содержит `[legend][D][↺][ⓘ]`; второй `▦` и строка
+  `↗ Чанк` внутри запрещены; локальная и
   центральная проекции монтируют один `ChunkLayerControl` поверх того же config/runtime.
 - Chunk Reset сбрасывает только generation/shape/residency/transition/debug и не
   меняет `enabled`, `appearance` или `physics`. Physics имеет собственный section
