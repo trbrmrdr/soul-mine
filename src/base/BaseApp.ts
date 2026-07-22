@@ -386,6 +386,11 @@ export class BaseApp {
         // this.scene.add(helper);
 
         this.keyboard = new Keyboard(this.div_click, this.options);
+        this.keyboard.configureDevelopmentCameraDoubleClick({
+            surface: this.canvas,
+            onResetToActor: () => this.resetDevelopmentCameraFromDoubleClick(),
+            isBlocked: (event) => this.suppressDevelopmentCameraDoubleClick(event),
+        });
         //from override initcamera()+++!!!
         this.initCamera();
         //----!!!!
@@ -2229,6 +2234,19 @@ export class BaseApp {
 
     /** Transient-подавление dev-ввода (drag гизмо, composition-pan и т.п.). */
     protected suppressDevelopmentCameraInput() { return false; }
+
+    protected suppressDevelopmentCameraDoubleClick(_event: PointerEvent) {
+        const transform = this.transformControls;
+        return this.suppressDevelopmentCameraInput()
+            || transform?.dragging === true
+            || transform?.axis != null;
+    }
+
+    /** Gesture вызывает тот же канонический Reset to actor, что Base GUI. */
+    protected resetDevelopmentCameraFromDoubleClick() {
+        if (!this.isDevelopmentCameraActive()) return false;
+        return this.resetDevelopmentCameraToActor();
+    }
 
     protected getDevelopmentCameraAnchor(_out: Vector3) { return false; }
 

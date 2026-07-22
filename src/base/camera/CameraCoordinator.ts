@@ -40,6 +40,8 @@ export type CameraCoordinatorHost = {
     getDevelopmentConfig: () => DevelopmentCameraConfig;
     /** Персист base-конфига (options.saveBase). */
     persistDevelopmentConfig: () => void;
+    /** Делегат канонического BaseApp Reset to actor без собственной математики. */
+    resetDevelopmentCameraToActor: () => boolean;
     /** input ушёл от inspect-камеры — хост сбрасывает свои keyboard-состояния. */
     onInspectInputReleased?: () => void;
     /** Запрос применён; хост может перекадрировать при возврате к development. */
@@ -137,6 +139,14 @@ export class CameraCoordinator {
         if (this.state.viewCamera === "hero") return "hero";
         if (this.state.inputOwner === "hero") return "observe";
         return this._host.getDevelopmentConfig().followActor ? "follow" : "free";
+    }
+
+    /** Reset разрешён только фактическому development-view. */
+    resetDevelopmentCameraToActor() {
+        this.syncResolved();
+        if (this.state.viewCamera !== "development") return false;
+        if (this._host.getDevelopmentConfig().enabled !== true) return false;
+        return this._host.resetDevelopmentCameraToActor();
     }
 
     /** Применить requested-состояние к Development Camera и capability. */

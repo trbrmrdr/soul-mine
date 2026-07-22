@@ -8,6 +8,7 @@ import {
 import TweakpaneFolderClipboard from "./TweakpaneFolderClipboard";
 import TweakpaneColorPickerDismiss from "./TweakpaneColorPickerDismiss";
 import TweakpaneDebugMaster from "./TweakpaneDebugMaster";
+import { resolveTweakpaneSegmentedInputParams } from "./TweakpaneSegmentedInput";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -315,7 +316,8 @@ export default class TweakpaneStateManager {
             const localKey = this.makeInputKey(key);
             const path = this.makeChildPath(container, localKey);
             const parentPath = this.meta.get(container)?.path ?? this.rootPath;
-            const input = originalAddInput(model, key as any, params as any);
+            const resolvedParams = resolveTweakpaneSegmentedInputParams(model, key, params, path);
+            const input = originalAddInput(model, key as any, resolvedParams as any);
             this.meta.set(input, { localKey, path });
             this.folderClipboard.registerInput(input, model, key, path, parentPath);
             this.addDisposeCallback(input, () => this.folderClipboard.unregister(path));

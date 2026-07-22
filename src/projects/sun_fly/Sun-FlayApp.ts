@@ -189,6 +189,7 @@ export default class SunFlyApp extends BaseApp {
 	private readonly _cameraCoordinator = new CameraCoordinator({
 		getDevelopmentConfig: () => this.getDevelopmentCameraConfig(),
 		persistDevelopmentConfig: () => this.options.saveBase(),
+		resetDevelopmentCameraToActor: () => this.resetDevelopmentCameraToActor(),
 	});
 	private _worldMapPauseStartedAt: number | null = null;
 	private _worldMapPauseOffset = 0;
@@ -2534,6 +2535,18 @@ export default class SunFlyApp extends BaseApp {
 	protected override suppressDevelopmentCameraInput() {
 		if (this._helperDragEnabled()) return true;
 		return this.hero?.hasExternalInput === true;
+	}
+
+	protected override suppressDevelopmentCameraDoubleClick(event: PointerEvent) {
+		const recipeGizmo = this._recipeGizmo;
+		return super.suppressDevelopmentCameraDoubleClick(event)
+			|| this._recipeGizmoDragging
+			|| recipeGizmo?.dragging === true
+			|| recipeGizmo?.axis != null;
+	}
+
+	protected override resetDevelopmentCameraFromDoubleClick() {
+		return this._cameraCoordinator.resetDevelopmentCameraToActor();
 	}
 
 	// TODO(camera-coordinator): временное external-owner исключение (фаза 3).

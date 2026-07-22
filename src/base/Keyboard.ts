@@ -25,6 +25,16 @@ type KeyboardPressState = {
     shiftKey: boolean;
 };
 
+type DevelopmentCameraDoubleClickConfig = {
+    surface: HTMLElement;
+    onResetToActor: () => boolean;
+    isBlocked?: (event: PointerEvent) => boolean;
+};
+
+const DOUBLE_CLICK_WINDOW_MS = 340;
+const DOUBLE_CLICK_TAP_SLOP_PX = 12;
+const DOUBLE_CLICK_PAN_SLOP_PX = 6;
+
 export class Keyboard {
 
     reload = false;
@@ -51,6 +61,7 @@ export class Keyboard {
     }
 
     dispose() {
+        this.configureDevelopmentCameraDoubleClick(null);
         document.removeEventListener('keydown', this.onKeyDown);
         document.removeEventListener('keyup', this.onKeyUp);
         document.removeEventListener("mousemove", this.mouseMove);
@@ -299,8 +310,11 @@ export class Keyboard {
     }
 
     private _panPointerId: number | null = null;
+    private _panStartX = 0;
+    private _panStartY = 0;
     private _panLastX = 0;
     private _panLastY = 0;
+    private _panMoved = false;
     private _lastTapAt = -Infinity;
     private _lastTapX = 0;
     private _lastTapY = 0;
@@ -308,21 +322,54 @@ export class Keyboard {
     private _tapStartX = 0;
     private _tapStartY = 0;
     private _tapMoved = false;
+    private _developmentCameraDoubleClick: DevelopmentCameraDoubleClickConfig | null = null;
     private readonly _panRight = new Vector3();
     private readonly _panUp = new Vector3();
 
+    configureDevelopmentCameraDoubleClick(config: DevelopmentCameraDoubleClickConfig | null) {
+        this._developmentCameraDoubleClick = config;
+        this._resetDoubleClickGesture();
+    }
+
+    private _resetDoubleClickGesture() {
+        if (this._panPointerId !== null) {
+            try {
+                (this.domElement as any).releasePointerCapture?.(this._panPointerId);
+            } catch (_e) { /* capture мог не установиться */ }
+        }
+        this._panPointerId = null;
+        this._panMoved = false;
+        this._lastTapAt = -Infinity;
+        this._tapCandidateId = null;
+        this._tapMoved = false;
+    }
+
+    private _isDevelopmentCameraDoubleClickBlocked(event: PointerEvent) {
+        const config = this._developmentCameraDoubleClick;
+        if (!config || event.target !== config.surface) return true;
+        return config.isBlocked?.(event) === true;
+    }
+
     private readonly _onPanPointerDown = (event: PointerEvent) => {
-        if (!this.controlEnabled || !this.controls) return;
-        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (!this.controlEnabled || !this.controls
+            || (event.pointerType === "mouse" && event.button !== 0)
+            || this._isDevelopmentCameraDoubleClickBlocked(event)) {
+            this._lastTapAt = -Infinity;
+            this._tapCandidateId = null;
+            return;
+        }
         const now = performance.now();
-        const isSecondTap = now - this._lastTapAt <= 340
-            && Math.abs(event.clientX - this._lastTapX) <= 12
-            && Math.abs(event.clientY - this._lastTapY) <= 12;
+        const isSecondTap = now - this._lastTapAt <= DOUBLE_CLICK_WINDOW_MS
+            && Math.abs(event.clientX - this._lastTapX) <= DOUBLE_CLICK_TAP_SLOP_PX
+            && Math.abs(event.clientY - this._lastTapY) <= DOUBLE_CLICK_TAP_SLOP_PX;
         this._lastTapAt = -Infinity;
         if (isSecondTap && this._panPointerId === null) {
             this._panPointerId = event.pointerId;
+            this._panStartX = event.clientX;
+            this._panStartY = event.clientY;
             this._panLastX = event.clientX;
             this._panLastY = event.clientY;
+            this._panMoved = false;
             try {
                 (this.domElement as any).setPointerCapture?.(event.pointerId);
             } catch (_e) { /* synthetic/exotic pointerId — capture необязателен */ }
@@ -340,33 +387,54 @@ export class Keyboard {
         if (this._panPointerId === event.pointerId) {
             const dx = event.clientX - this._panLastX;
             const dy = event.clientY - this._panLastY;
+            if (!this._panMoved) {
+                const totalX = event.clientX - this._panStartX;
+                const totalY = event.clientY - this._panStartY;
+                if (totalX * totalX + totalY * totalY
+                    <= DOUBLE_CLICK_PAN_SLOP_PX * DOUBLE_CLICK_PAN_SLOP_PX) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    return;
+                }
+                this._panMoved = true;
+                this._applyPanDelta(totalX, totalY);
+            } else {
+                this._applyPanDelta(dx, dy);
+            }
             this._panLastX = event.clientX;
             this._panLastY = event.clientY;
-            this._applyPanDelta(dx, dy);
             event.preventDefault();
             event.stopImmediatePropagation();
             return;
         }
         if (this._tapCandidateId === event.pointerId
-            && (Math.abs(event.clientX - this._tapStartX) > 12
-                || Math.abs(event.clientY - this._tapStartY) > 12)) {
+            && (Math.abs(event.clientX - this._tapStartX) > DOUBLE_CLICK_TAP_SLOP_PX
+                || Math.abs(event.clientY - this._tapStartY) > DOUBLE_CLICK_TAP_SLOP_PX)) {
             this._tapMoved = true;
         }
     };
 
     private readonly _onPanPointerEnd = (event: PointerEvent) => {
         if (this._panPointerId === event.pointerId) {
+            const shouldReset = event.type === "pointerup"
+                && !this._panMoved
+                && this._developmentCameraDoubleClick !== null
+                && this._developmentCameraDoubleClick.isBlocked?.(event) !== true;
             this._panPointerId = null;
+            this._panMoved = false;
             try {
                 (this.domElement as any).releasePointerCapture?.(event.pointerId);
             } catch (_e) { /* capture мог не установиться */ }
+            if (shouldReset) this._developmentCameraDoubleClick?.onResetToActor();
             event.preventDefault();
             event.stopImmediatePropagation();
             return;
         }
         if (this._tapCandidateId === event.pointerId) {
             this._tapCandidateId = null;
-            if (!this._tapMoved && event.type === "pointerup") {
+            if (!this._tapMoved
+                && event.type === "pointerup"
+                && !this._isDevelopmentCameraDoubleClickBlocked(event)) {
                 this._lastTapAt = performance.now();
                 this._lastTapX = event.clientX;
                 this._lastTapY = event.clientY;

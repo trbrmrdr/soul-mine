@@ -225,6 +225,7 @@ export class HeroLabApp extends BaseApp {
     private readonly _cameraCoordinator = new CameraCoordinator({
         getDevelopmentConfig: () => this.getDevelopmentCameraConfig(),
         persistDevelopmentConfig: () => options.saveBase(),
+        resetDevelopmentCameraToActor: () => this.resetDevelopmentCameraToActor(),
         onInspectInputReleased: () => this._resetLightKeyboardInput(),
         onOwnershipApplied: (previousView) => {
             if (
@@ -2128,6 +2129,17 @@ export class HeroLabApp extends BaseApp {
         this._camera.updateProjectionMatrix();
         this._motionDevelopmentFrameDeferred = false;
         return true;
+    }
+
+    protected override suppressDevelopmentCameraDoubleClick(event: PointerEvent) {
+        const lightTransform = this._lightTransform;
+        return super.suppressDevelopmentCameraDoubleClick(event)
+            || lightTransform?.dragging === true
+            || lightTransform?.axis != null;
+    }
+
+    protected override resetDevelopmentCameraFromDoubleClick() {
+        return this._cameraCoordinator.resetDevelopmentCameraToActor();
     }
 
     protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {

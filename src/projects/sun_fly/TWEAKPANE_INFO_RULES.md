@@ -499,6 +499,24 @@ static projectSaveCatalogLoader = () => createProjectSaveCatalog({
 
 Такие режимы остаются обычным input и получают `Info`, но не ложную цветовую legend world-debug.
 
+### 6.1.7 Компактный выбор одного режима
+
+Общий `TweakpaneStateManager` автоматически заменяет короткий статический
+`addInput(..., { options })` на однострочный segmented-control:
+
+- автоматически подходят 2–4 коротких варианта со значениями `string`, `number`
+  или `boolean`, если текущее значение присутствует в списке;
+- model, config key, `on("change")`, refresh, disabled/hidden и сохранение остаются
+  у исходного `addInput`; меняется только view;
+- длинные подписи, динамические списки, пять и более вариантов и custom `view`
+  остаются обычным dropdown;
+- `segmented: false` явно запрещает автозамену для конкретного input;
+- `segmented: true` принудительно разрешает ряд из 2–6 вариантов, когда владелец
+  осознанно проверил его читаемость;
+- project/lab не создаёт локальный radio/segment-компонент и не переписывает
+  обработчики каждого поля; общая реализация живёт в
+  `TweakpaneSegmentedInput.ts`, а стили — в общем `styles/style.scss`.
+
 ## 6.2 Interval и MotionCurve
 
 Проект сейчас использует `tweakpane ^3.1.2`, поэтому для input bindings применяется API `addInput(...)`.
