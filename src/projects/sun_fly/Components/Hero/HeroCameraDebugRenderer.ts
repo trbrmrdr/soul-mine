@@ -7,6 +7,7 @@ import {
     MeshBasicMaterial,
     Object3D,
     PerspectiveCamera,
+    Quaternion,
     SphereGeometry,
     Vector3,
 } from "three";
@@ -17,6 +18,7 @@ import {
 } from "./HeroCameraConfig";
 import { HeroCameraCollisionDebugSample } from "./HeroCameraCollision";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+import type { HeroCameraResolvedActorVolume } from "./HeroCameraActorExclusion";
 
 const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
@@ -64,9 +66,7 @@ export type HeroCameraDebugState = {
     riderMode: number;
     riderInside: boolean;
     heroYaw: number;
-    actorCenter: Vector3 | null;
-    actorRadiusXZ: number;
-    actorRadiusY: number;
+    actorVolume: HeroCameraResolvedActorVolume | null;
     springRig: {
         focusTarget: Vector3;
         focusPoint: Vector3;
@@ -99,6 +99,9 @@ export class HeroCameraDebugRenderer {
     private readonly _poolUnitY = new Vector3(0, 1, 0);
     private readonly _poolLineDirection = new Vector3();
     private readonly _poolLineMid = new Vector3();
+    private readonly _actorAxisX = new Vector3();
+    private readonly _actorAxisY = new Vector3();
+    private readonly _actorAxisZ = new Vector3();
     private readonly _linePool: Object3D[] = [];
     private readonly _spherePool: Object3D[] = [];
     private readonly _shellPool: Mesh[] = [];
@@ -284,17 +287,43 @@ export class HeroCameraDebugRenderer {
         if (
             conf.collision.actor_exclusion.debug === true
             && this._channel(conf, "actor_exclusion")
-            && state.actorCenter
-            && state.actorRadiusXZ > 0.0001
-            && state.actorRadiusY > 0.0001
+            && state.actorVolume
         ) {
+            const volume = state.actorVolume;
             this.group.add(this._makeRadiusShell(
-                state.actorCenter,
-                state.actorRadiusXZ,
+                volume.center,
+                volume.radius.x,
                 COLORS.springArm.actorExclusion,
                 0.32,
-                state.actorRadiusY,
+                volume.radius.y,
+                volume.radius.z,
+                volume.quaternion,
             ));
+            if (volume.hasBoneEndpoints) {
+                this.group.add(this._debugFactory.makeSphere(
+                    volume.startPoint,
+                    0.014,
+                    COLORS.socket.boneOrigin,
+                ));
+                this.group.add(this._debugFactory.makeSphere(
+                    volume.endPoint,
+                    0.014,
+                    COLORS.socket.point,
+                ));
+                this.group.add(this._debugFactory.makeLine(
+                    volume.startPoint,
+                    volume.endPoint,
+                    COLORS.socket.offsetLink,
+                    0.003,
+                ));
+            }
+            const axisScale = Math.max(volume.radius.x, volume.radius.y, volume.radius.z) * 1.15;
+            this._actorAxisX.set(axisScale, 0, 0).applyQuaternion(volume.quaternion).add(volume.center);
+            this._actorAxisY.set(0, axisScale, 0).applyQuaternion(volume.quaternion).add(volume.center);
+            this._actorAxisZ.set(0, 0, axisScale).applyQuaternion(volume.quaternion).add(volume.center);
+            this.group.add(this._debugFactory.makeLine(volume.center, this._actorAxisX, COLORS.frustum.right, 0.0025));
+            this.group.add(this._debugFactory.makeLine(volume.center, this._actorAxisY, COLORS.frustum.up, 0.0025));
+            this.group.add(this._debugFactory.makeLine(volume.center, this._actorAxisZ, COLORS.frustum.forward, 0.0025));
         }
 
         if (showCollision) {
@@ -568,6 +597,8 @@ export class HeroCameraDebugRenderer {
         color: string,
         opacity: number,
         radiusY = radius,
+        radiusZ = radius,
+        quaternion: Quaternion | null = null,
     ) {
         let shell = this._shellPool[this._shellCursor++];
         if (!shell) {
@@ -589,10 +620,12 @@ export class HeroCameraDebugRenderer {
         material.color.set(color);
         material.opacity = opacity;
         shell.position.copy(focus);
+        if (quaternion) shell.quaternion.copy(quaternion);
+        else shell.quaternion.identity();
         shell.scale.set(
             Math.max(0.001, radius),
             Math.max(0.001, radiusY),
-            Math.max(0.001, radius),
+            Math.max(0.001, radiusZ),
         );
         shell.renderOrder = 1000;
         shell.visible = true;

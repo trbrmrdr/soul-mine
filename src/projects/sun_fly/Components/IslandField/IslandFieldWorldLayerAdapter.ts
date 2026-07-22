@@ -17,6 +17,7 @@ import type { IslandField, IslandFieldRecordView } from "./IslandField";
 import {
     createIslandFieldRecordShape,
     getIslandFieldSurfaceBounds,
+    islandFieldRecordKey,
     shouldGenerateIslandFieldRecord,
     type IslandFieldSurfaceBounds,
 } from "./IslandFieldGenerator";
@@ -27,9 +28,74 @@ type MutableSnapshot = {
 
 const PREVIEW_ROOT = new Vector3();
 const PREVIEW_BOUNDS: IslandFieldSurfaceBounds = { radiusX: 0, radiusZ: 0, top: 0, bottom: 0 };
-const PREVIEW_VOLUME = { centerX: 0, centerY: 0, centerZ: 0, sizeX: 0, sizeY: 0, sizeZ: 0 };
+export type IslandFieldPreviewVolume = {
+    id: string;
+    cellX: number;
+    cellY: number;
+    cellZ: number;
+    centerX: number;
+    centerY: number;
+    centerZ: number;
+    sizeX: number;
+    sizeY: number;
+    sizeZ: number;
+};
+
+const PREVIEW_VOLUME: IslandFieldPreviewVolume = {
+    id: "",
+    cellX: 0,
+    cellY: 0,
+    cellZ: 0,
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    sizeX: 0,
+    sizeY: 0,
+    sizeZ: 0,
+};
 /** Страховка от гигантских AABB: превью-скан не длиннее этого числа клеток. */
 const PREVIEW_MAX_CELL_VISITS = 250_000;
+
+const resolvePreviewScanPadding = (source: IslandField) => {
+    const generation = source.config.generation;
+    const shape = source.config.shape;
+    const typeRadiusScale = generation.island_type === "plateau"
+        ? 1.16
+        : generation.island_type === "spire" ? 0.88 : 1;
+    const typeReliefScale = generation.island_type === "plateau"
+        ? 0.58
+        : generation.island_type === "spire" ? 0.82 : 1;
+    const typeDepthScale = generation.island_type === "plateau"
+        ? 0.72
+        : generation.island_type === "spire" ? 1.65 : 1;
+    const smoothness = Math.max(0, Math.min(1, shape.boundary_smoothness));
+    const lowFrequency = 1 - smoothness * 0.28;
+    const highFrequency = 1 - smoothness * 0.92;
+    const maximumIrregularity = Math.abs(shape.boundary_irregularity) * 1.3;
+    const boundaryMaximum = Math.max(
+        0.55,
+        1 + maximumIrregularity * (lowFrequency + 0.42 * highFrequency),
+    );
+    // createIslandFieldRecordShape uses aspect 0.72..1.28. This hypotenuse
+    // conservatively contains the rotated local XZ rectangle at any angle.
+    const aspectMinimum = 0.72;
+    const rotatedAspectMaximum = Math.sqrt(
+        aspectMinimum * aspectMinimum + 1 / (aspectMinimum * aspectMinimum),
+    );
+    const horizontal = shape.radius_max_cells
+        * typeRadiusScale
+        * boundaryMaximum
+        * rotatedAspectMaximum
+        + generation.horizontal_jitter_cells;
+    const topReliefMaximum = shape.top_relief_cells * typeReliefScale * 1.28;
+    const coreDepthMaximum = shape.core_depth_cells * typeDepthScale * 1.28;
+    const top = topReliefMaximum * 1.14 + generation.vertical_jitter_cells;
+    const bottom = topReliefMaximum * 0.14
+        + shape.edge_depth_cells
+        + coreDepthMaximum * (generation.island_type === "spire" ? 1.45 : 1)
+        + generation.vertical_jitter_cells;
+    return { horizontal, top, bottom };
+};
 
 /**
  * Детерминированное превью островов для карты: перечисляет острова hash-
@@ -45,25 +111,35 @@ export function forEachIslandFieldPreviewVolume(
     maxX: number,
     maxY: number,
     maxZ: number,
-    visitor: (volume: Readonly<typeof PREVIEW_VOLUME>) => boolean,
+    visitor: (volume: Readonly<IslandFieldPreviewVolume>) => boolean,
 ) {
+    if (
+        ![minX, minY, minZ, maxX, maxY, maxZ].every(Number.isFinite)
+        || maxX < minX
+        || maxY < minY
+        || maxZ < minZ
+    ) return;
     const config = source.config;
-    if (config.enabled !== true) return;
     const cellSize = source.getCellSize();
-    if (!(cellSize > 0)) return;
+    if (!(cellSize > 0) || !Number.isFinite(cellSize)) return;
     const root = source.getAuthoredWorldRootPosition(PREVIEW_ROOT);
+    if (![root.x, root.y, root.z].every(Number.isFinite)) return;
     const generation = config.generation;
     const spacing = Math.max(1, Math.round(generation.spacing_cells));
+    const padding = resolvePreviewScanPadding(source);
     const alignedStart = (value: number) => Math.ceil(value / spacing) * spacing;
-    const minCellX = alignedStart(Math.floor((minX - root.x) / cellSize) - 1);
-    const maxCellX = Math.ceil((maxX - root.x) / cellSize) + 1;
+    const minCellX = alignedStart(Math.floor((minX - root.x) / cellSize - padding.horizontal));
+    const maxCellX = Math.ceil((maxX - root.x) / cellSize + padding.horizontal);
     const minCellY = alignedStart(Math.max(
         generation.min_cell_y,
-        Math.floor((minY - root.y) / cellSize) - 1,
+        Math.floor((minY - root.y) / cellSize - padding.top),
     ));
-    const maxCellY = Math.min(generation.max_cell_y, Math.ceil((maxY - root.y) / cellSize) + 1);
-    const minCellZ = alignedStart(Math.floor((minZ - root.z) / cellSize) - 1);
-    const maxCellZ = Math.ceil((maxZ - root.z) / cellSize) + 1;
+    const maxCellY = Math.min(
+        generation.max_cell_y,
+        Math.ceil((maxY - root.y) / cellSize + padding.bottom),
+    );
+    const minCellZ = alignedStart(Math.floor((minZ - root.z) / cellSize - padding.horizontal));
+    const maxCellZ = Math.ceil((maxZ - root.z) / cellSize + padding.horizontal);
     let visits = 0;
     for (let cellY = minCellY; cellY <= maxCellY; cellY += spacing) {
         for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ += spacing) {
@@ -72,13 +148,30 @@ export function forEachIslandFieldPreviewVolume(
                 if (!shouldGenerateIslandFieldRecord(cellX, cellY, cellZ, config)) continue;
                 const shape = createIslandFieldRecordShape(cellX, cellY, cellZ, config);
                 getIslandFieldSurfaceBounds(shape, cellSize, PREVIEW_BOUNDS);
+                const cos = Math.abs(Math.cos(shape.rotation));
+                const sin = Math.abs(Math.sin(shape.rotation));
+                const halfWorldX = cos * PREVIEW_BOUNDS.radiusX + sin * PREVIEW_BOUNDS.radiusZ;
+                const halfWorldZ = sin * PREVIEW_BOUNDS.radiusX + cos * PREVIEW_BOUNDS.radiusZ;
+                PREVIEW_VOLUME.id = islandFieldRecordKey(cellX, cellY, cellZ);
+                PREVIEW_VOLUME.cellX = cellX;
+                PREVIEW_VOLUME.cellY = cellY;
+                PREVIEW_VOLUME.cellZ = cellZ;
                 PREVIEW_VOLUME.centerX = root.x + (cellX + shape.offsetXCells) * cellSize;
                 PREVIEW_VOLUME.centerY = root.y + (cellY + shape.offsetYCells) * cellSize
                     + (PREVIEW_BOUNDS.top + PREVIEW_BOUNDS.bottom) * 0.5;
                 PREVIEW_VOLUME.centerZ = root.z + (cellZ + shape.offsetZCells) * cellSize;
-                PREVIEW_VOLUME.sizeX = PREVIEW_BOUNDS.radiusX * 2;
+                PREVIEW_VOLUME.sizeX = halfWorldX * 2;
                 PREVIEW_VOLUME.sizeY = Math.max(0.001, PREVIEW_BOUNDS.top - PREVIEW_BOUNDS.bottom);
-                PREVIEW_VOLUME.sizeZ = PREVIEW_BOUNDS.radiusZ * 2;
+                PREVIEW_VOLUME.sizeZ = halfWorldZ * 2;
+                const halfY = PREVIEW_VOLUME.sizeY * 0.5;
+                if (
+                    PREVIEW_VOLUME.centerX + halfWorldX < minX
+                    || PREVIEW_VOLUME.centerX - halfWorldX > maxX
+                    || PREVIEW_VOLUME.centerY + halfY < minY
+                    || PREVIEW_VOLUME.centerY - halfY > maxY
+                    || PREVIEW_VOLUME.centerZ + halfWorldZ < minZ
+                    || PREVIEW_VOLUME.centerZ - halfWorldZ > maxZ
+                ) continue;
                 if (!visitor(PREVIEW_VOLUME)) return;
             }
         }

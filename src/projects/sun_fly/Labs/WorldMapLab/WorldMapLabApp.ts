@@ -36,6 +36,7 @@ import {
 import { SUN_FLY_WORLD_LANDMARKS } from "../../Components/WorldMap/WorldLandmark";
 import { WorldVisualLab } from "../../Components/WorldVisualLab/WorldVisualLab";
 import {
+    captureWorldMapLabConfig,
     createWorldMapLabDefaults,
     normalizeWorldMapLabConfig,
     normalizeWorldMapLabConfigInPlace,
@@ -44,7 +45,6 @@ import {
     type WorldMapLabViewCamera,
 } from "./WorldMapLabConfig";
 import {
-    WORLD_MAP_LAB_ACCENT,
     WORLD_MAP_LAB_HERO_INFO,
     WORLD_MAP_LAB_INFO,
     WORLD_MAP_LAB_RUNTIME_MONITORS,
@@ -88,10 +88,12 @@ export class WorldMapLabApp extends BaseApp {
     private _heroAssetPromise: Promise<unknown> | null = null;
     private _heroAssetReady = false;
     private _disposeChunkControlPanel: (() => void) | null = null;
+    private _refreshMapGuiLive: (() => void) | null = null;
+    private _releaseRuntimeConfigAdapter: (() => void) | null = null;
     private _heroViewActive = false;
     private _heroInputActive = false;
     private _resolvedViewCamera: WorldMapLabViewCamera = "development";
-    private _resolvedInputOwner: WorldMapLabInputOwner = "inspect";
+    private _resolvedInputOwner: WorldMapLabInputOwner | "none" = "inspect";
 
     constructor(canvas: HTMLCanvasElement, info: HTMLElement | null = null) {
         super({
@@ -177,6 +179,22 @@ export class WorldMapLabApp extends BaseApp {
         this.mainGroup.add(this._map);
         setSunFlyWorldMapSchematicHostAvailability(mapOwnerSources, true);
 
+        this._releaseRuntimeConfigAdapter = this.registerRuntimeConfigAdapter({
+            id: "sunfly.world-map-lab",
+            storageKey: CONFIG_KEY,
+            target: this._config as unknown as Record<string, any>,
+            capabilities: { "**": "discrete" },
+            defaultCapability: "discrete",
+            capture: () => captureWorldMapLabConfig(this._config),
+            normalize: (value) => normalizeWorldMapLabConfig(
+                value as Partial<WorldMapLabConfig> | null | undefined,
+            ),
+            serialize: () => captureWorldMapLabConfig(this._config),
+            apply: () => this._applyConfig(false),
+            rollback: () => this._applyConfig(false),
+            refreshGui: () => (options.gui as any)?.refresh?.(),
+        });
+
         this._applyConfig(false);
         options.Set(CONFIG_KEY, this._config);
     }
@@ -192,6 +210,9 @@ export class WorldMapLabApp extends BaseApp {
         this._debugProviderDisposers.splice(0).forEach(dispose => dispose());
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = null;
+        this._refreshMapGuiLive = null;
+        this._releaseRuntimeConfigAdapter?.();
+        this._releaseRuntimeConfigAdapter = null;
         setSunFlyWorldMapSchematicHostAvailability({
             worldField: this._worldField,
             morph: this._morphMesh,
@@ -238,9 +259,9 @@ export class WorldMapLabApp extends BaseApp {
             onReset: () => this._applyConfig(true),
         });
         // World Map Lab mounts the canonical Map owner GUI exactly once. The
-        // shared builder owns Map Enable/D/Info/Reset and its nested Document /
-        // Page Chunks folder; the lab must not mirror those controls.
-        addWorldMapGuiFolder({
+        // shared builder owns Map Enable and all direct Section Blades; the lab
+        // must not mirror camera, input, simulation or document controls.
+        const mapGui = addWorldMapGuiFolder({
             parentFolder: root,
             config: this._config.map,
             monitors: this._map.monitors,
@@ -249,12 +270,13 @@ export class WorldMapLabApp extends BaseApp {
             onChange: () => this._applyConfig(true),
             expanded: true,
         });
+        this._refreshMapGuiLive = mapGui.refreshLive;
         root.addInput(this._config, "show_production_visuals", { label: "production visuals" })
             .on("change", () => this._applyConfig(true));
 
         addConfigSectionBlade({
             folder: root,
-            title: "Hero representation & ownership",
+            title: "Hero Representation",
             accent: "#fff27a",
             info: { items: WORLD_MAP_LAB_HERO_INFO },
             reset: {
@@ -279,22 +301,6 @@ export class WorldMapLabApp extends BaseApp {
                 "Neutral context": "neutral",
             },
         }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.hero, "view_camera", {
-            label: "view camera",
-            options: {
-                Development: "development",
-                Hero: "hero",
-            },
-        }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.hero, "input_owner", {
-            label: "input owner",
-            options: {
-                Inspect: "inspect",
-                Hero: "hero",
-                None: "none",
-            },
-        }).on("change", () => this._applyConfig(true));
-
         this._mountProductionGui(root);
     }
 
@@ -339,47 +345,50 @@ export class WorldMapLabApp extends BaseApp {
 
     protected override beforeMainSceneRender(camera: THREE.Camera) {
         const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
-        this._elapsed += delta;
         this._applyCameraOwnership(false);
+        const productionLive = this._config.map.editor.simulation === "live";
+        if (productionLive) {
+            this._elapsed += delta;
+            this._morphMesh.prepareFieldState(this._elapsed, delta);
+            const simulated = this._config.hero.representation === "simulated";
+            const world = this._getHeroWorldContext();
+            if (simulated) {
+                this._hero.prepareFrame(world, camera, delta);
+                this._hero.finishFrame(world, camera, delta);
+                camera.updateMatrixWorld(true);
+            }
 
-        this._morphMesh.prepareFieldState(this._elapsed, delta);
-        const simulated = this._config.hero.representation === "simulated";
-        const world = this._getHeroWorldContext();
-        if (simulated) {
-            this._hero.prepareFrame(world, camera, delta);
-            this._hero.finishFrame(world, camera, delta);
-            camera.updateMatrixWorld(true);
+            this._morphMesh.draw(this.webGLRenderer, this._elapsed, this._hero, camera);
+            const grassInteraction = simulated
+                ? this._hero.getGrassInteractionState(this._worldField)
+                : null;
+            // Лаборатория без WorldWind: wind-порт остаётся заглушкой «без ветра».
+            this._grass.update(
+                this.webGLRenderer,
+                delta,
+                this._elapsed,
+                this._grassWorld,
+                grassInteraction,
+                camera,
+                null,
+                null,
+            );
+            const heroVelocity = simulated
+                ? this._hero.getSkyMotionVelocity(this._heroVelocity)
+                : this._heroVelocity.set(0, 0, 0);
+            this._worldVisualLab.update(
+                delta,
+                this._elapsed,
+                this._hero.posHero,
+                heroVelocity,
+                camera,
+                null,
+                null,
+            );
         }
-
-        this._morphMesh.draw(this.webGLRenderer, this._elapsed, this._hero, camera);
-        const grassInteraction = simulated
-            ? this._hero.getGrassInteractionState(this._worldField)
-            : null;
-        // Лаборатория без WorldWind: wind-порт остаётся заглушкой «без ветра».
-        this._grass.update(
-            this.webGLRenderer,
-            delta,
-            this._elapsed,
-            this._grassWorld,
-            grassInteraction,
-            camera,
-            null,
-            null,
-        );
-        const heroVelocity = simulated
-            ? this._hero.getSkyMotionVelocity(this._heroVelocity)
-            : this._heroVelocity.set(0, 0, 0);
-        this._worldVisualLab.update(
-            delta,
-            this._elapsed,
-            this._hero.posHero,
-            heroVelocity,
-            camera,
-            null,
-            null,
-        );
         this._syncProductionVisibility();
         this._map.update(this._elapsed);
+        this._refreshMapGuiLive?.();
         this._debugHost.beginFrame();
         this._debugHost.prepareRender(camera);
         this._syncRuntimeInfo();
@@ -488,12 +497,12 @@ export class WorldMapLabApp extends BaseApp {
 
     private _applyCameraOwnership(saveBase: boolean) {
         const simulated = this._config.hero.representation === "simulated";
-        const requestedView = this._config.hero.view_camera;
-        const requestedInput = this._config.hero.input_owner;
+        const requestedView = this._config.map.editor.view_camera;
+        const requestedInput = this._config.map.editor.input_owner;
         const viewCamera: WorldMapLabViewCamera = requestedView === "hero" && simulated
             ? "hero"
             : "development";
-        const inputOwner: WorldMapLabInputOwner = requestedInput === "hero" && simulated
+        const inputOwner: WorldMapLabInputOwner | "none" = requestedInput === "hero" && simulated
             ? "hero"
             : requestedInput === "inspect" && viewCamera === "development"
                 ? "inspect"
@@ -563,10 +572,10 @@ export class WorldMapLabApp extends BaseApp {
     private _syncRuntimeInfo() {
         const world = this._getHeroWorldContext();
         const reasons: string[] = [];
-        if (this._config.hero.view_camera === "hero" && this._resolvedViewCamera !== "hero") {
+        if (this._config.map.editor.view_camera === "hero" && this._resolvedViewCamera !== "hero") {
             reasons.push("Hero Camera requires simulated representation");
         }
-        if (this._config.hero.input_owner === "hero" && this._resolvedInputOwner !== "hero") {
+        if (this._config.map.editor.input_owner === "hero" && this._resolvedInputOwner !== "hero") {
             reasons.push("Hero input requires simulated representation");
         }
         if (!world.surface.available) {

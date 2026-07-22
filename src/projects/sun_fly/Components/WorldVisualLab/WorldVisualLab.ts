@@ -37,6 +37,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneCanonicalFolderToggle,
     syncConfigDebugToggles,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
@@ -891,6 +892,11 @@ export class WorldVisualLab extends Group {
             expanded: false,
         });
         this.addTreeChunkLayoutGui(treeChunkFolder, true);
+        addTweakpaneCanonicalFolderToggle({
+            folder: treeFolder,
+            target: treeChunkFolder,
+            tooltip: "Открыть Chunks · Trees",
+        });
         addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
         addConfigResetButton({
             folder: treeFolder,
@@ -1247,6 +1253,7 @@ export class WorldVisualLab extends Group {
         if (!this.visible) {
             this._syncTreeWorldLayers(speciesIds, islandField);
             this.chunkRepresentationProvider.refresh();
+            this._treeChunkLayerControl?.refreshRepresentation();
             this._syncVisible();
             return;
         }
@@ -1306,6 +1313,7 @@ export class WorldVisualLab extends Group {
 
         this._syncTreeWorldLayers(speciesIds, islandField);
         this.chunkRepresentationProvider.refresh();
+        this._treeChunkLayerControl?.refreshRepresentation();
 
         if (!this.config.enabled && !this._isJellyfishRuntimeEnabled()) {
             this._syncVisible();

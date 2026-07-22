@@ -5,6 +5,7 @@ import {
     type Curve4,
     type CurvePresetName,
 } from "../../../../base/tweakpane/MotionCurve";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 export type HeroSpiritAmount = "4k" | "8k" | "16k" | "32k" | "65k" | "131k" | "252k" | "524k" | "1m" | "2m" | "4m";
 export type HeroSpiritMotionQuality = "best" | "high" | "medium" | "low";
@@ -21,8 +22,8 @@ export type HeroSpiritActivationFinishMode = "natural_tail" | "at_landing";
 export type HeroSpiritMotionSyncMode = "stylized" | "world_locked" | "stylized_world";
 export type HeroSpiritTrailSolverMode = "legacy" | "spirit" | "volume_flow";
 
-export const HERO_SPIRIT_CONFIG_KEY = "hero_spirit_config_v5";
-export const HERO_SPIRIT_SCHEMA_VERSION = 11;
+export const HERO_SPIRIT_CONFIG_KEY = SUN_FLY_STORAGE_KEYS.heroSpirit;
+export const HERO_SPIRIT_SCHEMA_VERSION = 12;
 
 export const heroSpiritUsesStylizedFlow = (mode: HeroSpiritMotionSyncMode) => {
     return mode === "stylized" || mode === "stylized_world";
@@ -33,6 +34,8 @@ export const heroSpiritUsesWorldAnchoring = (mode: HeroSpiritMotionSyncMode) => 
 };
 
 export type HeroSpiritActivationConfig = {
+    /** Persisted local D владельца Activation; parent D остаётся агрегатом GUI. */
+    debug: boolean;
     mode: HeroSpiritActivationMode;
     speed_source: HeroSpiritActivationSpeedSource;
     speed_range: HeroSpiritInterval;
@@ -46,6 +49,8 @@ export type HeroSpiritActivationConfig = {
 };
 
 export type HeroSpiritMotionSyncConfig = {
+    /** Persisted local D владельца Motion Sync; не включает соседние группы. */
+    debug: boolean;
     mode: HeroSpiritMotionSyncMode;
     /** Только внешний ветер и будущие факторы среды; перенос WorldField сюда не подмешивается. */
     external_mix: number;
@@ -347,6 +352,7 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
         flight_only: true,
         mode: "surface_dissolve",
         activation: {
+            debug: false,
             mode: "flight_speed",
             speed_source: "self",
             speed_range: { min: 2.03, max: 3.39 },
@@ -359,6 +365,7 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             curve: cloneCurve(CURVE_PRESETS.linear),
         },
         motion_sync: {
+            debug: false,
             mode: "stylized_world",
             external_mix: 0.16,
             movement_mix: 0.82,
@@ -562,7 +569,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const renderingProfiles = asRecord(rendering.profiles);
     const renderingLifecycle = asRecord(rendering.lifecycle);
     const birdMaterial = asRecord(source.bird_material);
-    // Старые hero_spirit_config_v5 не содержат этот блок и безопасно
+    // Старые сохранения Hero Spirit не содержат этот блок и безопасно
     // мигрируют в `off`, не меняя прежний cloud/Spirit composite.
     const hasCloudInteractionBlock = source.cloud_interaction != null
         && typeof source.cloud_interaction === "object";
@@ -744,6 +751,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         flight_only: true,
         mode,
         activation: {
+            debug: activation.debug === true,
             mode: activationMode,
             speed_source: activationSpeedSource,
             speed_range: normalizeInterval(activation.speed_range, defaults.activation.speed_range, 0, 20),
@@ -756,6 +764,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             curve: activationCurve,
         },
         motion_sync: {
+            debug: motionSync.debug === true,
             mode: motionSyncMode,
             external_mix: clampNumber(motionSync.external_mix, defaults.motion_sync.external_mix, 0, 1),
             movement_mix: clampNumber(motionSync.movement_mix, defaults.motion_sync.movement_mix, 0, 1),

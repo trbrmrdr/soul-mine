@@ -28,6 +28,7 @@ type KeyboardPressState = {
 type DevelopmentCameraDoubleClickConfig = {
     surface: HTMLElement;
     onResetToActor: () => boolean;
+    isEnabled?: () => boolean;
     isBlocked?: (event: PointerEvent) => boolean;
 };
 
@@ -51,9 +52,9 @@ export class Keyboard {
         document.addEventListener('keyup', this.onKeyUp);
         document.addEventListener("mousemove", this.mouseMove);
 
-        // Double-click-hold pan: второй клик/тап в пределах 340мс и 12px с
-        // удержанием панорамирует камеру одним пальцем (аналог two-finger pan).
-        // capture-фаза перехватывает жест раньше OrbitControls.
+        // Чистый double-click делегирует Reset to actor, а движение на втором
+        // удержании панорамирует камеру одним пальцем (аналог two-finger pan).
+        // Capture-фаза разделяет жесты раньше OrbitControls.
         this.domElement.addEventListener("pointerdown", this._onPanPointerDown, { capture: true });
         this.domElement.addEventListener("pointermove", this._onPanPointerMove, { capture: true });
         this.domElement.addEventListener("pointerup", this._onPanPointerEnd, { capture: true });
@@ -314,6 +315,7 @@ export class Keyboard {
     private _panStartY = 0;
     private _panLastX = 0;
     private _panLastY = 0;
+    private _panControlsAvailable = false;
     private _panMoved = false;
     private _lastTapAt = -Infinity;
     private _lastTapX = 0;
@@ -338,6 +340,7 @@ export class Keyboard {
             } catch (_e) { /* capture мог не установиться */ }
         }
         this._panPointerId = null;
+        this._panControlsAvailable = false;
         this._panMoved = false;
         this._lastTapAt = -Infinity;
         this._tapCandidateId = null;
@@ -347,12 +350,19 @@ export class Keyboard {
     private _isDevelopmentCameraDoubleClickBlocked(event: PointerEvent) {
         const config = this._developmentCameraDoubleClick;
         if (!config || event.target !== config.surface) return true;
+        if (config.isEnabled?.() === false) return true;
         return config.isBlocked?.(event) === true;
     }
 
+    private _canResetDevelopmentCamera(event: PointerEvent) {
+        const config = this._developmentCameraDoubleClick;
+        return config !== null
+            && config.isEnabled?.() !== false
+            && config.isBlocked?.(event) !== true;
+    }
+
     private readonly _onPanPointerDown = (event: PointerEvent) => {
-        if (!this.controlEnabled || !this.controls
-            || (event.pointerType === "mouse" && event.button !== 0)
+        if ((event.pointerType === "mouse" && event.button !== 0)
             || this._isDevelopmentCameraDoubleClickBlocked(event)) {
             this._lastTapAt = -Infinity;
             this._tapCandidateId = null;
@@ -369,6 +379,7 @@ export class Keyboard {
             this._panStartY = event.clientY;
             this._panLastX = event.clientX;
             this._panLastY = event.clientY;
+            this._panControlsAvailable = this.controlEnabled && this.controls !== null;
             this._panMoved = false;
             try {
                 (this.domElement as any).setPointerCapture?.(event.pointerId);
@@ -397,9 +408,9 @@ export class Keyboard {
                     return;
                 }
                 this._panMoved = true;
-                this._applyPanDelta(totalX, totalY);
+                if (this._panControlsAvailable) this._applyPanDelta(totalX, totalY);
             } else {
-                this._applyPanDelta(dx, dy);
+                if (this._panControlsAvailable) this._applyPanDelta(dx, dy);
             }
             this._panLastX = event.clientX;
             this._panLastY = event.clientY;
@@ -416,11 +427,29 @@ export class Keyboard {
 
     private readonly _onPanPointerEnd = (event: PointerEvent) => {
         if (this._panPointerId === event.pointerId) {
+            if (event.type === "pointerup") {
+                if (this._panMoved) {
+                    if (this._panControlsAvailable) {
+                        this._applyPanDelta(
+                            event.clientX - this._panLastX,
+                            event.clientY - this._panLastY,
+                        );
+                    }
+                } else {
+                    const totalX = event.clientX - this._panStartX;
+                    const totalY = event.clientY - this._panStartY;
+                    if (totalX * totalX + totalY * totalY
+                        > DOUBLE_CLICK_PAN_SLOP_PX * DOUBLE_CLICK_PAN_SLOP_PX) {
+                        this._panMoved = true;
+                        if (this._panControlsAvailable) this._applyPanDelta(totalX, totalY);
+                    }
+                }
+            }
             const shouldReset = event.type === "pointerup"
                 && !this._panMoved
-                && this._developmentCameraDoubleClick !== null
-                && this._developmentCameraDoubleClick.isBlocked?.(event) !== true;
+                && this._canResetDevelopmentCamera(event);
             this._panPointerId = null;
+            this._panControlsAvailable = false;
             this._panMoved = false;
             try {
                 (this.domElement as any).releasePointerCapture?.(event.pointerId);
@@ -434,7 +463,10 @@ export class Keyboard {
             this._tapCandidateId = null;
             if (!this._tapMoved
                 && event.type === "pointerup"
-                && !this._isDevelopmentCameraDoubleClickBlocked(event)) {
+                // Orbit/ControlCamera может захватить pointer на контейнер после
+                // валидного pointerdown по canvas. Поэтому pointerup завершаем по
+                // уже принятому candidate, не требуя повторно target === canvas.
+                && this._canResetDevelopmentCamera(event)) {
                 this._lastTapAt = performance.now();
                 this._lastTapX = event.clientX;
                 this._lastTapY = event.clientY;

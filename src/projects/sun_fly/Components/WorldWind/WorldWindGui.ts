@@ -6,6 +6,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneCanonicalFolderToggle,
     decorateTweakpaneFolder,
     syncConfigDebugToggles,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -20,7 +21,6 @@ import {
     type WorldWindRegionId,
 } from "./WorldWindConfig";
 import {
-    createWorldWindRegionGridLegend,
     createWorldWindMapVectorLegend,
     createWorldWindSceneDebugLegend,
     WORLD_WIND_BASE_INFO,
@@ -57,19 +57,6 @@ import {
     WORLD_WIND_PARTICLE_SPATIAL_INFO,
     WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
     WORLD_WIND_LAYOUT_MODE_OPTIONS,
-    WORLD_WIND_REGION_COLOR_BY_OPTIONS,
-    WORLD_WIND_REGION_COLORS,
-    WORLD_WIND_REGION_COVERAGE_OPTIONS,
-    WORLD_WIND_REGION_DEPTH_MODE_OPTIONS,
-    WORLD_WIND_REGION_DEBUG_INFO,
-    WORLD_WIND_REGION_GRID_INFO,
-    WORLD_WIND_REGION_INFO,
-    WORLD_WIND_REGION_OPTIONS,
-    WORLD_WIND_REGION_PROFILE_OPTIONS,
-    WORLD_WIND_REGION_RUNTIME_MONITORS,
-    WORLD_WIND_REGION_RESIDENCY_INFO,
-    WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS,
-    WORLD_WIND_WORLD_GRID_INFO,
     WORLD_WIND_SAMPLE_DOMAIN_INFO,
     WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS,
     WORLD_WIND_SCENE_DEBUG_INFO,
@@ -266,7 +253,6 @@ export type WorldWindGuiHandle = {
     consumersFolder: FolderApi;
     particlesFolder: FolderApi;
     particleChunkFolder: FolderApi;
-    regionGridFolder: FolderApi;
     debugViewsFolder: FolderApi;
     tabs: TabApi;
     pages: Record<(typeof WORLD_WIND_BRANCH_TABS)[number]["id"], TabPageApi>;
@@ -364,18 +350,6 @@ const REGION_TARGETS: Record<WorldWindRegionId, WorldWindRegionTargetSet> = {
         edgeFade: WORLD_WIND_GUI_TARGETS.regionSkyEdgeFade,
         priority: WORLD_WIND_GUI_TARGETS.regionSkyPriority,
     },
-};
-
-const REGION_TITLES: Record<WorldWindRegionId, string> = {
-    ground: WORLD_WIND_GUI.regionGround,
-    mid: WORLD_WIND_GUI.regionMid,
-    sky: WORLD_WIND_GUI.regionSky,
-};
-
-const REGION_ACCENTS: Record<WorldWindRegionId, string> = {
-    ground: WORLD_WIND_REGION_COLORS.ground,
-    mid: WORLD_WIND_REGION_COLORS.mid,
-    sky: WORLD_WIND_REGION_COLORS.sky,
 };
 
 const PARTICLE_CONSUMER_MODE_OPTIONS = {
@@ -933,6 +907,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     });
     decorateTweakpaneFolder(particleChunkFolder, WORLD_WIND_BRANCH_COLORS.particles);
     const particleChunkControl = args.buildParticleChunkFolder?.(particleChunkFolder) ?? null;
+    if (!particleChunkControl) {
+        throw new Error("World Wind requires its canonical Chunks · Wind builder");
+    }
+    addTweakpaneCanonicalFolderToggle({
+        folder: visualizationFolder,
+        target: particleChunkFolder,
+        tooltip: "Открыть Chunks · Wind",
+    });
     const visualizationAnchorBinding = addBinding(
         visualizationFolder,
         config.visualization,
@@ -1165,345 +1147,6 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const visualizationDensityBinding = addBinding(appearanceBudgetFolder, config.visualization, "density_response", WORLD_WIND_CONTROL_LIMITS.visualization.density_response, "visualization.density_response");
     addBinding(appearanceBudgetFolder, config.visualization, "speed_response", WORLD_WIND_CONTROL_LIMITS.visualization.speed_response, "visualization.speed_response");
 
-    const regionGridFolder = folder.addFolder({ title: WORLD_WIND_GUI.regionGrid, expanded: true });
-    decorateTweakpaneFolder(regionGridFolder, WORLD_WIND_GUI.accent);
-    // The owner builder above is the visible canonical projection. This legacy
-    // construction stays only as a no-builder fallback for standalone callers;
-    // normal WorldWind keeps its old binding identities hidden for compatibility.
-    regionGridFolder.hidden = particleChunkControl != null;
-    addConfigDescriptionList({
-        folder: regionGridFolder,
-        expanded: false,
-        items: [...WORLD_WIND_REGION_GRID_INFO],
-        model: args.regionRuntimeModel,
-        monitors: args.regionRuntimeModel ? [...WORLD_WIND_REGION_RUNTIME_MONITORS] : undefined,
-        lazyMonitors: true,
-    });
-    addConfigResetButton({
-        folder: regionGridFolder,
-        target: config.region_grid as unknown as Record<string, any>,
-        getDefaults: () => getDefaults().region_grid as unknown as Record<string, any>,
-        tooltip: "Reset Region Grid",
-        onReset: () => notifyReset({ scope: "region_grid" }),
-    });
-    addConfigSectionBlade({
-        folder: regionGridFolder,
-        title: WORLD_WIND_GUI.regionWorldGrid,
-        accent: WORLD_WIND_GUI.accent,
-        info: { items: [...WORLD_WIND_WORLD_GRID_INFO], expanded: false },
-    });
-
-    const regionFolders = {} as Record<WorldWindRegionId, FolderApi>;
-    const regionBoundedBindings = {} as Record<WorldWindRegionId, BindingHandle[]>;
-    const regionBindingTargets = {} as Record<WorldWindRegionId, {
-        enabled: BindingHandle;
-        profile: BindingHandle;
-        coverage: BindingHandle;
-        centerX: BindingHandle;
-        centerZ: BindingHandle;
-        sizeX: BindingHandle;
-        sizeZ: BindingHandle;
-        baseY: BindingHandle;
-        height: BindingHandle;
-        edgeFade: BindingHandle;
-        priority: BindingHandle;
-    }>;
-
-    WORLD_WIND_REGION_IDS.forEach((id) => {
-        const region = config.region_grid.regions[id];
-        const regionFolder = regionGridFolder.addFolder({
-            title: REGION_TITLES[id],
-            expanded: id === "ground",
-        });
-        regionFolders[id] = regionFolder;
-        decorateTweakpaneFolder(regionFolder, REGION_ACCENTS[id]);
-        const enabled = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "enabled",
-            { label: "enabled" },
-            `region_grid.regions.${id}.enabled`,
-        );
-        addConfigEnableBinding({
-            folder: regionFolder,
-            model: region as unknown as Record<string, any>,
-            key: "enabled",
-            tooltip: `Включает регион ветра «${REGION_TITLES[id]}»`,
-            onChange: () => notifyChange(`region_grid.regions.${id}.enabled.header`),
-            sourceBinding: enabled,
-        });
-        addConfigDescriptionList({
-            folder: regionFolder,
-            expanded: false,
-            items: [...WORLD_WIND_REGION_INFO],
-        });
-        addConfigResetButton({
-            folder: regionFolder,
-            target: region as unknown as Record<string, any>,
-            getDefaults: () => getDefaults().region_grid.regions[id] as unknown as Record<string, any>,
-            tooltip: `Reset ${REGION_TITLES[id]}`,
-            onReset: () => notifyReset({ scope: "region", region: id }),
-        });
-        const profile = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "profile",
-            { options: WORLD_WIND_REGION_PROFILE_OPTIONS },
-            `region_grid.regions.${id}.profile`,
-        );
-        const coverage = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "coverage",
-            { options: WORLD_WIND_REGION_COVERAGE_OPTIONS },
-            `region_grid.regions.${id}.coverage`,
-        );
-        addLabeledSectionBlade({
-            folder: regionFolder,
-            title: "XZ Placement",
-            accent: REGION_ACCENTS[id],
-        });
-        const centerX = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "center_cell_x",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.center_cell_x,
-            `region_grid.regions.${id}.center_cell_x`,
-        );
-        const centerZ = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "center_cell_z",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.center_cell_z,
-            `region_grid.regions.${id}.center_cell_z`,
-        );
-        const sizeX = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "size_cells_x",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.size_cells_x,
-            `region_grid.regions.${id}.size_cells_x`,
-        );
-        const sizeZ = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "size_cells_z",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.size_cells_z,
-            `region_grid.regions.${id}.size_cells_z`,
-        );
-        addLabeledSectionBlade({
-            folder: regionFolder,
-            title: "Vertical Cells & Blend",
-            accent: REGION_ACCENTS[id],
-        });
-        const baseY = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "base_cell_y",
-            { ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.base_cell_y, label: "Base Y, cells" },
-            `region_grid.regions.${id}.base_cell_y`,
-        );
-        const height = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "height_cells",
-            { ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.height_cells, label: "Height, cells" },
-            `region_grid.regions.${id}.height_cells`,
-        );
-        const edgeFade = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "edge_fade_cells",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.edge_fade_cells,
-            `region_grid.regions.${id}.edge_fade_cells`,
-        );
-        const priority = addBinding(
-            regionFolder,
-            region as unknown as Record<string, any>,
-            "priority",
-            WORLD_WIND_CONTROL_LIMITS.region_grid.region.priority,
-            `region_grid.regions.${id}.priority`,
-        );
-        regionBoundedBindings[id] = [centerX, centerZ, sizeX, sizeZ];
-        regionBindingTargets[id] = {
-            enabled,
-            profile,
-            coverage,
-            centerX,
-            centerZ,
-            sizeX,
-            sizeZ,
-            baseY,
-            height,
-            edgeFade,
-            priority,
-        };
-    });
-
-    const regionResidencyFolder = regionGridFolder.addFolder({
-        title: WORLD_WIND_GUI.regionResidency,
-        expanded: true,
-    });
-    decorateTweakpaneFolder(regionResidencyFolder, WORLD_WIND_REGION_COLORS.midResidency);
-    addConfigDescriptionList({
-        folder: regionResidencyFolder,
-        expanded: false,
-        items: [...WORLD_WIND_REGION_RESIDENCY_INFO],
-    });
-    addConfigResetButton({
-        folder: regionResidencyFolder,
-        target: config.region_grid.residency as unknown as Record<string, any>,
-        getDefaults: () => getDefaults().region_grid.residency as unknown as Record<string, any>,
-        tooltip: "Reset Region Grid Residency",
-        onReset: () => notifyReset({ scope: "region_grid" }),
-    });
-    const regionNearBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "near_window",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.near_window,
-        "region_grid.residency.near_window",
-    );
-    const regionMidBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "mid_window",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.mid_window,
-        "region_grid.residency.mid_window",
-    );
-    const regionFarBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "far_window",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.far_window,
-        "region_grid.residency.far_window",
-    );
-    const regionPreloadBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "preload_window",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.preload_window,
-        "region_grid.residency.preload_window",
-    );
-    addLabeledSectionBlade({
-        folder: regionResidencyFolder,
-        title: "Boundary Transitions",
-        accent: WORLD_WIND_REGION_COLORS.preload,
-    });
-    const regionHysteresisBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "hysteresis_cells",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.hysteresis_cells,
-        "region_grid.residency.hysteresis_cells",
-    );
-    const regionSweptPreloadBinding = addBinding(
-        regionResidencyFolder,
-        config.region_grid.residency,
-        "swept_preload_max_cells",
-        WORLD_WIND_CONTROL_LIMITS.region_grid.residency.swept_preload_max_cells,
-        "region_grid.residency.swept_preload_max_cells",
-    );
-
-    const regionDebugFolder = regionGridFolder.addFolder({
-        title: WORLD_WIND_GUI.regionDebug,
-        expanded: true,
-    });
-    decorateTweakpaneFolder(regionDebugFolder, "#ff7b72");
-    addConfigDebugToggle({
-        folder: regionDebugFolder,
-        model: config.visualization as unknown as Record<string, any>,
-        key: "chunk_debug_enabled",
-        tooltip: "Region Grid world trace",
-        legend: createWorldWindRegionGridLegend(
-            config,
-            () => notifyChange("region_grid.debug.channel"),
-        ),
-        onChange: () => notifyChange("visualization.chunk_debug_enabled"),
-    });
-    addConfigDescriptionList({
-        folder: regionDebugFolder,
-        expanded: false,
-        items: [...WORLD_WIND_REGION_DEBUG_INFO],
-    });
-    addConfigResetButton({
-        folder: regionDebugFolder,
-        target: config.region_grid.debug as unknown as Record<string, any>,
-        getDefaults: () => getDefaults().region_grid.debug as unknown as Record<string, any>,
-        tooltip: "Reset Region Grid Debug Display",
-        onReset: () => {
-            config.visualization.chunk_debug_enabled = getDefaults()
-                .visualization.chunk_debug_enabled;
-            notifyReset({ scope: "region_grid" });
-        },
-    });
-    const regionSelectedBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "selected_region",
-        { options: WORLD_WIND_REGION_OPTIONS },
-        "region_grid.debug.selected_region",
-    );
-    const regionShowAllBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "show_all_regions",
-        {},
-        "region_grid.debug.show_all_regions",
-    );
-    const regionShowPlannedBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "show_planned",
-        {},
-        "region_grid.debug.show_planned",
-    );
-    const regionShowFocusCellBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "show_focus_cell",
-        {},
-        "region_grid.debug.show_focus_cell",
-    );
-    const regionShowResidencyCellsBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "show_residency_cells",
-        {},
-        "region_grid.debug.show_residency_cells",
-        () => {
-            config.region_grid.debug.show_residency = config.region_grid.debug.show_residency_cells;
-        },
-    );
-    const regionShowOriginBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "show_origin",
-        {},
-        "region_grid.debug.show_origin",
-    );
-    const regionColorByBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "color_by",
-        { options: WORLD_WIND_REGION_COLOR_BY_OPTIONS },
-        "region_grid.debug.color_by",
-    );
-    const regionSampleColorByBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "sample_color_by",
-        { options: WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS },
-        "region_grid.debug.sample_color_by",
-    );
-    const regionDepthModeBinding = addBinding(
-        regionDebugFolder,
-        config.region_grid.debug,
-        "depth_mode",
-        { options: WORLD_WIND_REGION_DEPTH_MODE_OPTIONS },
-        "region_grid.debug.depth_mode",
-    );
-
     const debugFolder = folder.addFolder({ title: WORLD_WIND_GUI.debug, expanded: false });
     decorateTweakpaneFolder(debugFolder, "#ff7b72");
     addConfigDescriptionList({ folder: debugFolder, expanded: false, items: [...WORLD_WIND_DEBUG_INFO] });
@@ -1677,16 +1320,6 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 ? "Migration-only Legacy Slab field. Select Legacy Slab explicitly to inspect or migrate it."
                 : "Legacy Slab migration field; it is not part of Region Grid.";
         });
-        regionGridFolder.hidden = particleChunkControl != null || !regionLayout;
-        WORLD_WIND_REGION_IDS.forEach((id) => {
-            const bounded = config.region_grid.regions[id].coverage === "bounded";
-            regionBoundedBindings[id].forEach((binding) => {
-                binding.disabled = !bounded;
-                binding.element.title = bounded
-                    ? ""
-                    : "Available only when Coverage is Bounded; World Stratum uses the active XZ residency window.";
-            });
-        });
         externalModeBinding.disabled = false;
         externalMixBinding.disabled = config.density.external_mode === "ignore";
         externalSurfaceFullHeightBinding.disabled = config.density.external_mode === "ignore";
@@ -1830,82 +1463,71 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const registerParticleChunkField = (
         targetId: WorldWindQuickTargetId,
         fieldId: string,
-        fallbackTarget: { element: HTMLElement },
-        fallbackAncestors: FolderApi[],
     ) => {
-        const mounted = particleChunkControl?.getMountedFieldTarget(fieldId, particleChunkFolder);
-        if (mounted) {
-            registerTarget(
-                targetId,
-                mounted.binding,
-                [...particleChunkAncestors, ...mounted.ancestors],
-            );
-            return;
-        }
-        registerTarget(targetId, fallbackTarget, fallbackAncestors);
+        const mounted = particleChunkControl.getMountedFieldTarget(fieldId, particleChunkFolder);
+        if (!mounted) return;
+        registerTarget(
+            targetId,
+            mounted.binding,
+            [...particleChunkAncestors, ...mounted.ancestors],
+        );
     };
-    const legacyRegionGridAncestors = [...folderAncestors, regionGridFolder];
-    const legacyResidencyAncestors = [...legacyRegionGridAncestors, regionResidencyFolder];
-    const legacyDebugAncestors = [...legacyRegionGridAncestors, regionDebugFolder];
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionGrid,
-        particleChunkControl ? particleChunkFolder : regionGridFolder,
-        particleChunkControl ? particleChunkAncestors : legacyRegionGridAncestors,
+        particleChunkFolder,
+        particleChunkAncestors,
     );
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionResidency,
-        particleChunkControl ? particleChunkFolder : regionResidencyFolder,
-        particleChunkControl ? particleChunkAncestors : legacyResidencyAncestors,
+        particleChunkFolder,
+        particleChunkAncestors,
     );
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyNear, "window:near", regionNearBinding, legacyResidencyAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyMid, "window:mid", regionMidBinding, legacyResidencyAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyFar, "window:far", regionFarBinding, legacyResidencyAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyPreload, "window:preload", regionPreloadBinding, legacyResidencyAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyHysteresis, "hysteresis_cells", regionHysteresisBinding, legacyResidencyAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencySweptPreload, "swept_preload_max_cells", regionSweptPreloadBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyNear, "window:near");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyMid, "window:mid");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyFar, "window:far");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyPreload, "window:preload");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyHysteresis, "hysteresis_cells");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencySweptPreload, "swept_preload_max_cells");
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebug,
-        particleChunkControl ? particleChunkFolder : regionDebugFolder,
-        particleChunkControl ? particleChunkAncestors : legacyDebugAncestors,
+        particleChunkFolder,
+        particleChunkAncestors,
     );
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebugEnabled,
-        particleChunkControl ? particleChunkFolder : regionDebugFolder,
-        particleChunkControl ? particleChunkAncestors : legacyDebugAncestors,
+        particleChunkFolder,
+        particleChunkAncestors,
     );
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSelected, "selected_region", regionSelectedBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowAll, "show_all_regions", regionShowAllBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowPlanned, "show_planned", regionShowPlannedBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowFocusCell, "show_focus_cell", regionShowFocusCellBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidencyCells, "show_residency_cells", regionShowResidencyCellsBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidency, "show_residency_cells", regionShowResidencyCellsBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowOrigin, "show_origin", regionShowOriginBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugColorBy, "color_by", regionColorByBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSampleColorBy, "sample_color_by", regionSampleColorByBinding, legacyDebugAncestors);
-    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugDepthMode, "depth_mode", regionDepthModeBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSelected, "selected_region");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowAll, "show_all_regions");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowPlanned, "show_planned");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowFocusCell, "show_focus_cell");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidencyCells, "show_residency_cells");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidency, "show_residency_cells");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowOrigin, "show_origin");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugColorBy, "color_by");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSampleColorBy, "sample_color_by");
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugDepthMode, "depth_mode");
     WORLD_WIND_REGION_IDS.forEach((id) => {
         const targets = REGION_TARGETS[id];
-        const bindings = regionBindingTargets[id];
-        const regionFolder = regionFolders[id];
-        const ancestors = [...folderAncestors, regionGridFolder, regionFolder];
         const prefix = id;
-        const folderTarget = particleChunkControl?.getMountedFieldTarget(`${prefix}_enabled`, particleChunkFolder);
+        const folderTarget = particleChunkControl.getMountedFieldTarget(`${prefix}_enabled`, particleChunkFolder);
         registerTarget(
             targets.folder,
-            folderTarget?.binding ?? regionFolder,
-            folderTarget ? [...particleChunkAncestors, ...folderTarget.ancestors] : ancestors,
+            folderTarget?.binding ?? particleChunkFolder,
+            folderTarget ? [...particleChunkAncestors, ...folderTarget.ancestors] : particleChunkAncestors,
         );
-        registerParticleChunkField(targets.enabled, `${prefix}_enabled`, bindings.enabled, ancestors);
-        registerParticleChunkField(targets.profile, `${prefix}_profile`, bindings.profile, ancestors);
-        registerParticleChunkField(targets.coverage, `${prefix}_coverage`, bindings.coverage, ancestors);
-        registerParticleChunkField(targets.centerX, `${prefix}_center_x`, bindings.centerX, ancestors);
-        registerParticleChunkField(targets.centerZ, `${prefix}_center_z`, bindings.centerZ, ancestors);
-        registerParticleChunkField(targets.sizeX, `${prefix}_size_x`, bindings.sizeX, ancestors);
-        registerParticleChunkField(targets.sizeZ, `${prefix}_size_z`, bindings.sizeZ, ancestors);
-        registerParticleChunkField(targets.baseY, `${prefix}_base_y`, bindings.baseY, ancestors);
-        registerParticleChunkField(targets.height, `${prefix}_height`, bindings.height, ancestors);
-        registerParticleChunkField(targets.edgeFade, `${prefix}_edge_fade`, bindings.edgeFade, ancestors);
-        registerParticleChunkField(targets.priority, `${prefix}_priority`, bindings.priority, ancestors);
+        registerParticleChunkField(targets.enabled, `${prefix}_enabled`);
+        registerParticleChunkField(targets.profile, `${prefix}_profile`);
+        registerParticleChunkField(targets.coverage, `${prefix}_coverage`);
+        registerParticleChunkField(targets.centerX, `${prefix}_center_x`);
+        registerParticleChunkField(targets.centerZ, `${prefix}_center_z`);
+        registerParticleChunkField(targets.sizeX, `${prefix}_size_x`);
+        registerParticleChunkField(targets.sizeZ, `${prefix}_size_z`);
+        registerParticleChunkField(targets.baseY, `${prefix}_base_y`);
+        registerParticleChunkField(targets.height, `${prefix}_height`);
+        registerParticleChunkField(targets.edgeFade, `${prefix}_edge_fade`);
+        registerParticleChunkField(targets.priority, `${prefix}_priority`);
     });
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
@@ -1935,7 +1557,6 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         consumersFolder,
         particlesFolder: visualizationFolder,
         particleChunkFolder,
-        regionGridFolder,
         debugViewsFolder: debugFolder,
         tabs,
         pages,

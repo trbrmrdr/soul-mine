@@ -103,7 +103,7 @@ production-класса или параллельной лабораторной
 ## Storage
 
 - У каждой лаборатории должен быть свой namespace: `Sun-Flye-<LabName>`.
-- Production-ключи объекта можно использовать внутри lab (`cloud_field_config_v2`, `-world_chunk_config`), но они должны жить под lab `mainKey`.
+- Production-ключи объекта можно использовать внутри lab (`cloud_field_config`, `-world_chunk_config`), но они должны жить под lab `mainKey`.
 - Глобальный storage использовать только если это явно нужно для общей системы.
 - `name_versiones` считается стабильной storage-версией. Не добавлять туда дату, hash или rebuild id.
 - Видимая версия Pane собирается отдельно: `display_name_versiones + build date`.

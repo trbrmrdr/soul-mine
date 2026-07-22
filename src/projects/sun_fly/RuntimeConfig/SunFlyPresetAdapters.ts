@@ -1,9 +1,16 @@
 import { POST_EFFECTS_STORAGE_KEY, normalizePostEffectsConfig } from "../../../base/Effects/PostEffectsConfig";
 import type { PostEffectsController } from "../../../base/Effects/PostEffectsController";
 import type { RuntimeConfigAdapter } from "../../../base/settings/transitions";
-import type { CloudField } from "../Components/CloudField/CloudField";
+import { CLOUD_FIELD_CONFIG_KEY, type CloudField } from "../Components/CloudField/CloudField";
 import { normalizeCloudFieldConfig } from "../Components/CloudField/CloudFieldConfig";
-import type { DebugMapDock } from "../Components/DebugMap/DebugMapDock";
+import { DEBUG_MAP_DOCK_CONFIG_KEY, type DebugMapDock } from "../Components/DebugMap/DebugMapDock";
+import type { EnergyFlow } from "../Components/EnergyFlow/EnergyFlow";
+import {
+    createEnergyFlowConfigDefaults,
+    ENERGY_FLOW_STORAGE_KEY,
+    normalizeEnergyFlowConfigInPlace,
+    type EnergyFlowConfig,
+} from "../Components/EnergyFlow/EnergyFlowConfig";
 import type Grass from "../Components/Grass/Grass";
 import { normalizeGrassConfig } from "../Components/Grass/GrassConfig";
 import type { Hero } from "../Components/Hero/Hero";
@@ -57,6 +64,7 @@ export type SunFlyPresetAdapterOwners = {
     worldVisualLab: WorldVisualLab | null;
     worldWind: WorldWind | null;
     worldMap: WorldMapRuntime | null;
+    energyFlow: EnergyFlow | null;
     register: (adapter: RuntimeConfigAdapter) => () => void;
 };
 
@@ -96,7 +104,7 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
 
     release.push(owners.register({
         id: "sunfly.cloud-field",
-        storageKey: "cloud_field_config_v2",
+        storageKey: CLOUD_FIELD_CONFIG_KEY,
         target: cloudTarget,
         priority: 20,
         capabilities: SUNFLY_CLOUD_PRESET_CAPABILITIES,
@@ -162,6 +170,28 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
         refreshGui: refreshProjectGui,
     }));
 
+    if (owners.energyFlow) {
+        const energyFlow = owners.energyFlow;
+        const target = energyFlow.config as unknown as Record<string, any>;
+        release.push(owners.register({
+            id: "sunfly.energy-flow",
+            storageKey: ENERGY_FLOW_STORAGE_KEY,
+            target,
+            priority: 47,
+            capabilities: {},
+            defaultCapability: "discrete",
+            normalize: (value) => normalizeEnergyFlowConfigInPlace(
+                overlayDefinedProjectSaveConfig(
+                    createEnergyFlowConfigDefaults() as unknown as Record<string, any>,
+                    value,
+                ) as EnergyFlowConfig,
+            ) as unknown as Record<string, any>,
+            apply: () => energyFlow.applyConfig(),
+            rollback: () => energyFlow.applyConfig(),
+            refreshGui: refreshProjectGui,
+        }));
+    }
+
     release.push(owners.register({
         id: "sunfly.hero-motion",
         storageKey: `character-${characterId}-confHero`,
@@ -192,7 +222,7 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
 
     release.push(owners.register({
         id: "sunfly.debug-map",
-        storageKey: "debug_map_dock_config_v1",
+        storageKey: DEBUG_MAP_DOCK_CONFIG_KEY,
         target: debugMapTarget,
         priority: 60,
         capabilities: SUNFLY_DEBUG_MAP_PRESET_CAPABILITIES,

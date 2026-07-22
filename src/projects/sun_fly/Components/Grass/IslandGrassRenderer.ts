@@ -33,6 +33,7 @@ import type {
 } from "../WorldField/WorldLayerSnapshot";
 import type { GrassIslandSurfaceConfig } from "./GrassConfig";
 import type { GrassInteractionState } from "../Hero/HeroMotionTypes";
+import { GRASS_ROOT_DENSITY_ATTRIBUTE } from "./GrassBladeMaterial";
 
 type IslandGrassBand = "near" | "mid" | "far";
 type MutableWorldLayerRecordSnapshot = {
@@ -225,7 +226,7 @@ export class IslandGrassRenderer extends Group {
         requested_instances: 0,
         rebuilds: 0,
         budget_limited: "no",
-        /** Точная память instance-атрибутов (offset3+orient4+stretch+sin+cos+rank = 44 B). */
+        /** Точная память instance-атрибутов (11 float32 + normalized rootDensity = 45 B). */
         buffer_kb: 0,
     };
     readonly worldLayerState = {
@@ -476,8 +477,8 @@ export class IslandGrassRenderer extends Group {
         visibleRecords = 0;
         let enteringRecords = 0;
         let retiringRecords = 0;
-        // 11 float32 на инстанс: offset(3) + orientation(4) + stretch + sin + cos + rank.
-        const instanceBytes = 44;
+        // 11 float32 + normalized effective-density byte на инстанс.
+        const instanceBytes = 45;
         let bufferBytes = 0;
         this._entries.forEach((entry) => {
             actualInstances += entry.instances + entry.outgoingInstances;
@@ -669,6 +670,7 @@ export class IslandGrassRenderer extends Group {
         const sins: number[] = [];
         const cosines: number[] = [];
         const ranks: number[] = [];
+        const densities: number[] = [];
         const seed = Math.floor(hashIslandFieldCell(
             record.cellX,
             record.cellY,
@@ -685,9 +687,13 @@ export class IslandGrassRenderer extends Group {
         for (let candidate = 0; candidate < count; candidate++) {
             const order = candidate + 0.5;
             const angle = fract(phaseZ + order * R2_Z) * TAU;
+            const boundaryRadius = Math.max(
+                0.000001,
+                getIslandFieldBoundaryRadiusAtAngle(angle, record.shape),
+            );
             const radial = Math.sqrt(fract(phaseX + order * R2_X))
                 * acceptedRadial
-                * getIslandFieldBoundaryRadiusAtAngle(angle, record.shape);
+                * boundaryRadius;
             const shapeX = Math.cos(angle) * radial * record.shape.radiusXCells * cellSize;
             const shapeZ = Math.sin(angle) * radial * record.shape.radiusZCells * cellSize;
             // sampleIslandFieldSurface rotates world-local X/Z into shape space;
@@ -706,6 +712,9 @@ export class IslandGrassRenderer extends Group {
                 307,
             );
             if (densityRank > density) continue;
+            const radialK = radial / Math.max(0.000001, acceptedRadial * boundaryRadius);
+            const radialEdgeDensity = Math.max(0, Math.min(1, (1 - radialK) / 0.22));
+            const effectiveDensity = Math.max(0, Math.min(1, density * radialEdgeDensity));
             const lodRank = hashIslandFieldCell(
                 record.cellX,
                 record.cellY,
@@ -724,6 +733,7 @@ export class IslandGrassRenderer extends Group {
             // LOD-rank намеренно независим от density acceptance: иначе карта
             // с density=50% завершала бы переход уже на половине lodProgress.
             ranks.push(lodRank);
+            densities.push(Math.max(1, Math.min(255, Math.round(effectiveDensity * 255))));
         }
         geometry.setAttribute("offset", new InstancedBufferAttribute(new Float32Array(offsets), 3));
         geometry.setAttribute("orientation", new InstancedBufferAttribute(new Float32Array(orientations), 4));
@@ -731,6 +741,10 @@ export class IslandGrassRenderer extends Group {
         geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(new Float32Array(sins), 1));
         geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(new Float32Array(cosines), 1));
         geometry.setAttribute("rootRank", new InstancedBufferAttribute(new Float32Array(ranks), 1));
+        geometry.setAttribute(
+            GRASS_ROOT_DENSITY_ATTRIBUTE,
+            new InstancedBufferAttribute(new Uint8Array(densities), 1, true),
+        );
         geometry.instanceCount = stretches.length;
         const radius = getIslandFieldHorizontalExtent(record.shape, cellSize);
         const depth = (

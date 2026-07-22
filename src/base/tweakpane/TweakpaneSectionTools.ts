@@ -30,6 +30,12 @@ export type ConfigSectionDebug = {
     tooltip?: string;
     legend?: readonly DebugLegendItem[];
     showLegendPanel?: boolean;
+    /** Оставляет legend-tool доступным независимо от D/source у authored Map-секций. */
+    alwaysShowLegend?: boolean;
+    propagateToAncestors?: boolean;
+    /** Initial capability state. Disabled sections keep their exact reason in the D tooltip. */
+    available?: boolean;
+    unavailableReason?: string;
     onChange?: (enabled: boolean) => void;
 };
 
@@ -46,6 +52,14 @@ export type ConfigSectionExplicitAction = {
     tooltip: string;
     onClick: () => void;
     active?: () => boolean;
+};
+
+export type ConfigSectionBladeControl = {
+    api: ReturnType<typeof addLabeledSectionBlade>;
+    infoFolder: FolderApi | null;
+    refresh: () => void;
+    /** Changes only the section D capability; it does not mutate the debug master. */
+    setDebugAvailability: (available: boolean, reason?: string) => void;
 };
 
 const SECTION_STYLE_ID = "tp-config-section-style";
@@ -126,6 +140,13 @@ function ensureSectionStyle() {
     height: 3px;
     margin-top: 2px;
     margin-bottom: 2px;
+}
+.tp-section-header-legend-muted,
+.tp-section-header-legend:disabled {
+    opacity: 0.38;
+}
+.tp-section-header-legend:disabled {
+    cursor: default;
 }
 .tp-section-panel-host {
     width: 100%;
@@ -239,11 +260,16 @@ export function addConfigSectionBlade({
     debug?: ConfigSectionDebug;
     reset?: ConfigSectionReset;
     explicitActions?: ConfigSectionExplicitAction[];
-}) {
+}): ConfigSectionBladeControl {
     ensureSectionStyle();
     const api = addLabeledSectionBlade({ folder, title, accent, tooltip });
     if (typeof document === "undefined") {
-        return { api, infoFolder: null, refresh: () => undefined };
+        return {
+            api,
+            infoFolder: null,
+            refresh: () => undefined,
+            setDebugAvailability: () => undefined,
+        };
     }
     const rootEl = (api as any)?.element as HTMLElement | undefined;
     const sectionEl = rootEl?.querySelector(".tp-section-blade") as HTMLElement | null;
@@ -271,7 +297,12 @@ export function addConfigSectionBlade({
         : debug ? createSectionLegendPanel(folder, syncConfigDebugToggles) : null;
 
     if (!rootEl || !sectionEl) {
-        return { api, infoFolder, refresh: () => undefined };
+        return {
+            api,
+            infoFolder,
+            refresh: () => undefined,
+            setDebugAvailability: () => undefined,
+        };
     }
 
     const explicitActionButtons: Array<{
@@ -295,6 +326,8 @@ export function addConfigSectionBlade({
     let debugButton: HTMLButtonElement | null = null;
     let legendButton: HTMLButtonElement | null = null;
     let legendOpen = false;
+    let debugAvailable = debug?.available !== false;
+    let debugUnavailableReason = debug?.unavailableReason?.trim() ?? "";
     let debugScope: ReturnType<typeof addConfigDebugScope> = null;
     if (debug) {
         debugButton = addSectionActionButton({
@@ -302,7 +335,10 @@ export function addConfigSectionBlade({
             title: debug.title ?? "D",
             tooltip: debug.tooltip ?? "Debug preview",
             className: "tp-section-debug-toggle",
-            onClick: () => debugScope?.setEnabled(debug.model[debug.key] !== true),
+            onClick: () => {
+                if (!debugAvailable) return;
+                debugScope?.setEnabled(debug.model[debug.key] !== true);
+            },
         });
         legendButton = addSectionActionButton({
             actionsEl,
@@ -324,13 +360,22 @@ export function addConfigSectionBlade({
             tooltip: debug.tooltip,
             legend: debug.legend,
             showLegendPanel: debug.showLegendPanel,
+            propagateToAncestors: debug.propagateToAncestors,
+            available: debug.available,
+            unavailableReason: debug.unavailableReason,
             onChange: debug.onChange,
             syncView: syncSectionView,
         });
+        const availability = debugScope?.getAvailability();
+        if (availability) {
+            debugAvailable = availability.available;
+            debugUnavailableReason = availability.reason;
+        }
     }
 
+    let resetButton: HTMLButtonElement | null = null;
     if (reset) {
-        addSectionActionButton({
+        resetButton = addSectionActionButton({
             actionsEl,
             title: reset.title ?? "↺",
             tooltip: reset.tooltip ?? "Reset section to defaults",
@@ -358,6 +403,13 @@ export function addConfigSectionBlade({
         explicitActionButtons.push({ button, active: action.active });
     });
 
+    // Единый порядок header-tools: [legend][D][↺][ⓘ]. Explicit actions остаются
+    // после стандартных инструментов и не меняют их взаимный порядок.
+    [legendButton, debugButton, resetButton, infoButton].forEach((button) => {
+        if (button) actionsEl.appendChild(button);
+    });
+    explicitActionButtons.forEach(({ button }) => actionsEl.appendChild(button));
+
     function syncSectionView() {
         if (infoButton && infoFolder) {
             const expanded = infoFolder.expanded === true;
@@ -366,13 +418,29 @@ export function addConfigSectionBlade({
         }
 
         if (debug && debugButton && legendButton) {
-            const enabled = debug.model[debug.key] === true;
-            const visibleItems = enabled
+            const availability = debugScope?.getAvailability();
+            if (availability) {
+                debugAvailable = availability.available;
+                debugUnavailableReason = availability.reason;
+            }
+            const enabled = debugAvailable && debug.model[debug.key] === true;
+            const legendAvailable = enabled || debug.alwaysShowLegend === true;
+            const visibleItems = legendAvailable
                 ? getVisibleDebugLegendItems(debug.legend ?? [])
                 : [];
-            if (!enabled || visibleItems.length === 0 || !legendPanel) legendOpen = false;
+            if (!debugAvailable || !legendAvailable || visibleItems.length === 0 || !legendPanel) {
+                legendOpen = false;
+            }
             debugButton.classList.toggle("tp-section-action-active", enabled);
             debugButton.setAttribute("aria-pressed", enabled ? "true" : "false");
+            debugButton.disabled = !debugAvailable;
+            debugButton.setAttribute("aria-disabled", debugAvailable ? "false" : "true");
+            const baseTooltip = debug.tooltip ?? "Debug preview";
+            const resolvedTooltip = debugAvailable || !debugUnavailableReason
+                ? baseTooltip
+                : `${baseTooltip} · ${debugUnavailableReason}`;
+            debugButton.title = resolvedTooltip;
+            debugButton.setAttribute("aria-label", resolvedTooltip);
             infoRootEl?.classList.toggle(SECTION_DEBUG_ACTIVE_CLASS, enabled);
 
             legendButton.innerHTML = "";
@@ -386,10 +454,20 @@ export function addConfigSectionBlade({
                 legendButton.appendChild(more);
             }
             legendButton.style.display = visibleItems.length > 0 && !!legendPanel ? "inline-flex" : "none";
+            legendButton.disabled = !debugAvailable;
+            legendButton.classList.toggle("tp-section-header-legend-muted", !enabled);
+            legendButton.setAttribute("aria-disabled", debugAvailable ? "false" : "true");
+            const legendTooltip = debugAvailable || !debugUnavailableReason
+                ? "Debug color legend"
+                : `Debug color legend · ${debugUnavailableReason}`;
+            legendButton.title = legendTooltip;
+            legendButton.setAttribute("aria-label", legendTooltip);
             legendButton.classList.toggle("tp-section-action-active", legendOpen);
             legendButton.setAttribute("aria-pressed", legendOpen ? "true" : "false");
             legendPanel?.setItems(visibleItems);
-            legendPanel?.setVisible(enabled && legendOpen && visibleItems.length > 0);
+            legendPanel?.setVisible(
+                debugAvailable && legendAvailable && legendOpen && visibleItems.length > 0,
+            );
         }
 
         explicitActionButtons.forEach(({ button, active }) => {
@@ -400,6 +478,14 @@ export function addConfigSectionBlade({
 
     }
 
+    const setDebugAvailability = (available: boolean, reason = "") => {
+        debugAvailable = available === true;
+        debugUnavailableReason = debugAvailable ? "" : reason.trim();
+        debugScope?.setAvailability(debugAvailable, debugUnavailableReason);
+        if (!debugAvailable) legendOpen = false;
+        syncSectionView();
+    };
+
     syncSectionView();
-    return { api, infoFolder, refresh: syncSectionView };
+    return { api, infoFolder, refresh: syncSectionView, setDebugAvailability };
 }

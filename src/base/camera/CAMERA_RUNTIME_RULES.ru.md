@@ -21,6 +21,19 @@
   позу и в режиме game записывает её в общую scene-camera. Собственной
   main-камерой и владельцем ввода она не является; её preview-камера служит
   только debug-pass и никогда не забирает input.
+- Инструмент выбора bone socket монтируется только как transient overlay в
+  существующий `GameHudRoot`: он не создаёт camera/canvas/input owner. В save
+  хранится одна выбранная кость либо пустой `Object origin`; `Main / All` —
+  только временный режим представления picker-а. Его `Pause animation`
+  останавливает только skeletal mixer и обязана автоматически сниматься при
+  закрытии/dispose picker-а; пауза не персистится.
+- Редактор offset выбранного bone socket использует фактическую frame-camera и
+  один `TransformControls`, но не становится владельцем камеры. Во время
+  фактического drag он фиксирует render-camera и полную visual pose кости,
+  блокирует gameplay/development camera input, follow и double-click reset;
+  Camera Rig не обновляет пружины. На отпускании сохраняется один canonical
+  offset, затем пружины продолжают движение из прежнего state без snap. Сам
+  локальный `D` ничего не ставит на паузу.
 
 ## 2. Пользовательские режимы
 
@@ -29,35 +42,34 @@
 | Hero Play | HeroCamera-риг | Hero | — |
 | Developer Follow | Development Camera | Камера | за актором |
 | Developer Free | Development Camera | Камера | нет |
-| Observe & Play (advanced) | Development Camera | Hero | за актором |
+| Observer / Observe & Play | Development Camera | Hero | за логическим actor anchor |
 
 Observe & Play — легитимный вспомогательный режим (смотреть со стороны, играя),
 но он не называется «Debug» и не подменяет Developer Follow.
 
-Разделение ввода в Observe (view=development, input=actor): WASD/прыжок/дайв
-всегда у актора (герой летает, а зритель показывает сбоку); мышь-орбита всегда
-вращает зрителя вокруг актора; **колесо зума** маршрутизируется по Shift —
-зажат Shift → зумится камера актора (hero remote control, `_canUseInput`
-через `_remoteControlEnabled = !confCamera.enable && hasShift`), отпущен →
-зумится зритель. Реализовано через `Keyboard.zoomEnabled` (BaseApp гасит зум
-зрителя при `!captureInput && Keyboard.hasShift`, тогда OrbitControls не глотает
-wheel и он доходит до spring-arm героя). В Free/Debug (captureInput=true) колесо
-всегда зумит зрителя, Shift там — ускорение зрителя (boost).
+Разделение ввода в Observer (view=development, input=actor): WASD/прыжок/дайв
+всегда у актора (герой летает, а зритель показывает сбоку). Без Shift мышь и
+wheel принадлежат внешнему OrbitControls. С зажатым Shift весь внешний orbit
+временно блокируется: drag/wheel получает HeroCamera remote control, поэтому
+observer camera не делает второй pan/rotate тем же pointer-событием. При этом
+`DevelopmentCameraController.updateFollow()` продолжает переносить observer
+вместе со стабильным `posHero`; bone socket, `focus_offset`, skeletal и
+procedural pose не входят в его anchor. В Free (captureInput=true) Shift —
+ускорение зрителя (boost).
 
 Hotkey **`` ` `` (тильда)** — `CameraCoordinator.toggleActorInput()`: в
-developer-view переключает владельца ввода inspect ⇄ hero (клавиши, Shift и
-мышь целиком уходят актору и возвращаются камере). Заменяет старый
-Shift-гибрид: Shift теперь всегда ускорение того, кто владеет вводом. В
-hero-view и в контексте карты — no-op.
+developer-view переключает владельца gameplay-клавиш inspect ⇄ hero. Pointer
+остаётся у observer до зажатия Shift; Shift включает описанный выше remote
+camera control. В hero-view и в контексте карты — no-op.
 
 ## 3. Владение состоянием
 
 - Runtime-режим (кто владеет view и input) — ответственность base-слоя; после
   фазы 2 — единого `CameraCoordinator`. Он может персиститься **app-scoped**.
 - Сейв персонажа (`confCamera`) хранит **только тюнинг рига** (socket, spring
-  arm, collision, debug-настройки). Персист runtime-режима в character config
-  запрещён; текущий `HeroCamera.setRuntimeMode({save:true})` — известное
-  нарушение, устраняется в фазе 2 (старые сейвы читаются один раз как миграция).
+  arm, collision, debug-настройки). Переключение runtime-mode вызывается с
+  `save:false`; старое поле `enable` читается для совместимости, но Quick CAM
+  не использует его как место хранения view/input mode.
 - Контексты (map editor, XR, world-map pause и будущие) переключают камеру
   **только** через push/pop-запросы координатора и не пишут напрямую в чужие
   конфиги (`hero.confCamera.enable`, input mode и т.п.).
@@ -83,6 +95,12 @@ hero-view и в контексте карты — no-op.
   editor, QuickControls CAM), обязано ссылаться (↗) на канонический дом и не
   заводить собственных полей владения. Временные дубли помечаются комментарием
   с фазой удаления.
+- Чистый double-click по canvas в активном Development/Operator view вызывает
+  тот же `Reset to actor` через `CameraCoordinator`; отдельная reset-математика
+  запрещена. Double-click-hold с заметным движением остаётся pan-жестом и reset
+  не вызывает. Pointer над UI и активный drag/axis любого TransformControls или
+  project gizmo блокируют reset. Pointer capture на контейнере после первого
+  клика сам по себе не отменяет уже начатый canvas-жест.
 - Hand Tracking — input-фича, не владелец камеры: код живёт в `src/base/input/hand`,
   а её единственная GUI-проекция — отдельная папка `Base / Hand Tracking`, не
   внутри camera-группы.
@@ -91,7 +109,7 @@ hero-view и в контексте карты — no-op.
 
 | Исключение | Где | Снять |
 |---|---|---|
-| `usesExternalDevelopmentCameraControl() → true` + второй `DevelopmentCameraController` | `Sun-FlayApp.ts` (TODO(camera-coordinator)) | фаза 3 |
+| Второй `DevelopmentCameraController` в SunFly | снят 2026-07-22: внешний observer полностью принадлежит `BaseApp` | — |
 | Travel-слайдеры speed/boost в панели Map editor | `WorldMapGui.ts` | фаза 3a |
 | Персист runtime-режима в `confCamera` | снят 2026-07-20: capability и SunFly Quick CAM идут через координатор с `save:false`; Shift-перехват героя гейтится resolved input-owner (в inspect Shift ускоряет камеру) | — |
 | Мини-машина владения редактора карты | снята 2026-07-20: Map editor работает через `CameraCoordinator.pushContext/popContext("map_editor")` | — |
@@ -103,8 +121,8 @@ hero-view и в контексте карты — no-op.
   отдельно, owner-readout.
 - **Фаза 2 (сделано 2026-07-20):** `CameraCoordinator` в
   `src/base/camera/CameraCoordinator.ts` (ownership-машина поднята из
-  HeroLabApp; лаборатория поставляет только host-хуки), режим Developer Follow
-  с клавишами на камере (пресет + Quick CAM Debug), runtime-переключения через
+  HeroLabApp; лаборатория поставляет только host-хуки), внутренний режим
+  Developer Follow с клавишами на камере, runtime-переключения через
   capability больше не персистятся в `confCamera`; эталон — HeroLab.
 - **Фаза 3a (сделано 2026-07-20):** редактор карты — первый потребитель
   координатора в SunFly: контекст-стек `pushContext/popContext` в
@@ -112,15 +130,17 @@ hero-view и в контексте карты — no-op.
   (`_ensureCameraCoordinatorActor`), покадровый reconcile, замена
   `_syncWorldMapEditorOwnership`; keyboard-гейт карты читает решение
   координатора. Travel-слайдеры остаются до флипа флага (3c).
-- **Фаза 3b (сделано 2026-07-20):** Quick CAM (`cameraMode`-источник реестра →
-  `_applyQuickCameraRuntimeMode`: Game=hero/hero, Debug=development/hero
-  Observe-гибрид, Off=development/inspect свободная камера) и XR (контекст
+- **Фаза 3b (обновлено 2026-07-22):** Quick CAM (`cameraMode`-источник реестра →
+  `_applyQuickCameraRuntimeMode`: Game=hero/hero, Observer=development/hero,
+  Off=development/inspect свободная камера) и XR (контекст
   `"xr"` вместо `_xrPrevHeroCameraEnable`) через координатор, всё `save:false`;
   Shift-перехват героя действует только при input-owner `hero` — в свободном
   режиме Shift ускоряет камеру. Паритет double-click композиции — в 3c.
-- **Фаза 3c:** флип `usesExternalDevelopmentCameraControl` отдельным коммитом,
-  затем удаление второго контроллера и pointer-listeners.
-- **Фаза 4:** QuickControls `Hero / Follow / Free` (+Advanced), развести два
+- **Фаза 3c (сделано 2026-07-22):** `usesExternalDevelopmentCameraControl=false`,
+  второй controller и его pointer-listeners удалены. Observer Shift-lock живёт
+  в общем Base input contract.
+- **Фаза 4 (частично сделано 2026-07-22):** QuickControls `Game / Observer / Off`,
+  world/GPU Debug отделён от view-mode; далее развести два
   «Free» (свободная камера vs `FREE_ORBIT`-фрейм героя), переименование папки в
   `Base → Camera`, ↗-ссылки, `HERO_LAB_RULES.ru.md`, снятие исключения из
   `TWEAKPANE_INFO_RULES.md`.

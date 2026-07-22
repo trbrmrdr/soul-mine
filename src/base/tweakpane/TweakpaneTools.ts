@@ -142,10 +142,14 @@ const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
 const INLINE_DRAWER_PARENT_CLASS = "tp-inline-drawer-parent";
 const INLINE_DRAWER_TOGGLE_CLASS = "tp-inline-drawer-toggle";
 const INLINE_DRAWER_TOGGLE_ACTIVE_CLASS = "tp-inline-drawer-toggle-active";
+const FOLDER_TOGGLE_PARENT_CLASS = "tp-canonical-folder-toggle-parent";
+const FOLDER_TOGGLE_CLASS = "tp-canonical-folder-toggle";
+const FOLDER_TOGGLE_ACTIVE_CLASS = "tp-canonical-folder-toggle-active";
 const INLINE_DRAWER_PANEL_CLASS = "tp-inline-drawer-panel";
 const INLINE_SERVICE_FOLDER_CLASS = "tp-inline-service-folder";
 const FOLDER_HEADER_TOOL_CLASS = "tp-folder-header-tool";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
+const DEBUG_AGGREGATION_SUPPRESSED_CLASS = "tp-debug-aggregation-suppressed";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
 const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
 const DEBUG_INLINE_TOGGLE_MIXED_CLASS = "tp-debug-inline-toggle-mixed";
@@ -179,6 +183,7 @@ const ENABLE_AGGREGATION_SUPPRESSED_CLASS = "tp-enable-aggregation-suppressed";
 const INLINE_CHUNK_SERVICE_ORDER = 10;
 const INLINE_DESCRIPTION_SERVICE_ORDER = 20;
 const INLINE_DRAWER_CONTROLS = new WeakMap<object, TweakpaneInlineFolderDrawerControl>();
+const FOLDER_TOGGLE_CONTROLS = new WeakMap<object, TweakpaneCanonicalFolderToggleControl>();
 let inlineDrawerId = 0;
 
 function ensureDescModuleStyle() {
@@ -412,7 +417,8 @@ function ensureDescModuleStyle() {
     border-style: dashed;
     background: transparent;
 }
-.tp-inline-drawer-toggle {
+.tp-inline-drawer-toggle,
+.tp-canonical-folder-toggle {
     position: absolute;
     top: 3px;
     left: 27px;
@@ -473,13 +479,16 @@ function ensureDescModuleStyle() {
 .tp-enable-inline-toggle:hover,
 .tp-enable-inline-toggle:focus-visible,
 .tp-inline-drawer-toggle:hover,
-.tp-inline-drawer-toggle:focus-visible {
+.tp-inline-drawer-toggle:focus-visible,
+.tp-canonical-folder-toggle:hover,
+.tp-canonical-folder-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
     outline: none;
 }
-.tp-inline-drawer-toggle-active {
+.tp-inline-drawer-toggle-active,
+.tp-canonical-folder-toggle-active {
     background: color-mix(in srgb, var(--tp-folder-accent, #30e3ff) 22%, transparent);
     color: var(--tp-folder-accent, #30e3ff);
     box-shadow: inset 0 -2px 0 currentColor;
@@ -867,17 +876,24 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
     }
     const directButton = (className: string) => findDirectChildByClass<HTMLElement>(rootEl, className);
     const enableControl = directButton(ENABLE_INLINE_TOGGLE_CLASS);
+    const folderToggleControl = directButton(FOLDER_TOGGLE_CLASS);
     const drawerControl = directButton(INLINE_DRAWER_TOGGLE_CLASS);
-    const leftControls = [enableControl, drawerControl]
+    const capabilityControl = folderToggleControl ?? drawerControl;
+    const leftControls = [enableControl, capabilityControl]
         .filter((item): item is HTMLElement => item != null && item.style.display !== "none");
-    const controls = [
-        directButton(DESC_INLINE_TOGGLE_CLASS),
-        directButton(RESET_INLINE_TOGGLE_CLASS),
-        rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
-            ? directButton(DEBUG_HEADER_LEGEND_CLASS)
-            : null,
-        directButton(DEBUG_INLINE_TOGGLE_CLASS),
-    ].filter((item): item is HTMLElement => item != null);
+    const descriptionControl = directButton(DESC_INLINE_TOGGLE_CLASS);
+    const resetControl = directButton(RESET_INLINE_TOGGLE_CLASS);
+    const legendControl = rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
+        ? directButton(DEBUG_HEADER_LEGEND_CLASS)
+        : null;
+    const debugControl = directButton(DEBUG_INLINE_TOGGLE_CLASS);
+    // Абсолютные controls раскладываются от правого края, поэтому визуальный
+    // порядок обратен массиву: canonical debug Folder показывает
+    // [legend][D][↺][ⓘ], а owner root с opener — [⏻][▦] ... [ⓘ][↺].
+    const controls = (folderToggleControl
+        ? [resetControl, descriptionControl, debugControl, legendControl]
+        : [descriptionControl, resetControl, debugControl, legendControl]
+    ).filter((item): item is HTMLElement => item != null && item.style.display !== "none");
 
     let right = 18;
     controls.forEach((control) => {
@@ -894,7 +910,7 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
             const explicitWidth = Number.parseFloat(control.style.width);
             const width = Number.isFinite(explicitWidth) && explicitWidth > 0
                 ? explicitWidth
-                : control === enableControl || control === drawerControl
+                : control === enableControl || control === capabilityControl
                     ? 20
                     : 18;
             left += width + 4;
@@ -1087,12 +1103,21 @@ export function createDebugLegendRow(item: DebugLegendItem, onChannelChange?: ()
 
 type DebugToggleState = "off" | "mixed" | "on";
 
+type DebugToggleBindingState = {
+    model: Record<string, any>;
+    key: string;
+    available: boolean;
+    unavailableReason: string;
+    projections: Set<DebugToggleBinding>;
+};
+
 type DebugToggleBinding = {
     folder: FolderApi;
     sourceEl: HTMLElement;
     scope: "folder" | "section";
     model: Record<string, any>;
     key: string;
+    state: DebugToggleBindingState;
     title: string;
     tooltip: string;
     legend: readonly DebugLegendItem[];
@@ -1102,7 +1127,14 @@ type DebugToggleBinding = {
     syncView?: () => void;
 };
 
-export type ConfigDebugSyncReason = "change" | "register";
+export type ConfigDebugToggleControl = {
+    readonly element: HTMLButtonElement;
+    getAvailability: () => { available: boolean; reason: string };
+    setAvailability: (available: boolean, reason?: string) => void;
+    sync: () => void;
+};
+
+export type ConfigDebugSyncReason = "availability" | "change" | "register";
 
 export type ConfigDebugMasterEntry = {
     id: string;
@@ -1128,6 +1160,7 @@ type DebugHierarchyNode = {
 const DEBUG_HIERARCHY_NODES = new WeakMap<HTMLElement, DebugHierarchyNode>();
 const DEBUG_HIERARCHY_NODE_SET = new Set<DebugHierarchyNode>();
 const DEBUG_TOGGLE_BINDINGS = new Set<DebugToggleBinding>();
+const DEBUG_TOGGLE_BINDING_STATES = new WeakMap<object, Map<string, DebugToggleBindingState>>();
 const DEBUG_CHANGE_SYNC_FOLDERS = new WeakSet<object>();
 const DEBUG_SYNC_LISTENERS = new Set<(reason: ConfigDebugSyncReason) => void>();
 
@@ -1218,6 +1251,70 @@ function ensureDebugHierarchyNode(rootEl: HTMLElement): DebugHierarchyNode {
     return node;
 }
 
+function getDebugToggleBindingState(model: Record<string, any>, key: string) {
+    let states = DEBUG_TOGGLE_BINDING_STATES.get(model);
+    if (!states) {
+        states = new Map<string, DebugToggleBindingState>();
+        DEBUG_TOGGLE_BINDING_STATES.set(model, states);
+    }
+    let state = states.get(key);
+    if (!state) {
+        state = {
+            model,
+            key,
+            available: true,
+            unavailableReason: "",
+            projections: new Set(),
+        };
+        states.set(key, state);
+    }
+    return state;
+}
+
+function unregisterDebugBinding(binding: DebugToggleBinding) {
+    DEBUG_TOGGLE_BINDINGS.delete(binding);
+    binding.state.projections.delete(binding);
+    if (binding.state.projections.size > 0) return;
+    const states = DEBUG_TOGGLE_BINDING_STATES.get(binding.state.model);
+    if (states?.get(binding.state.key) === binding.state) {
+        states.delete(binding.state.key);
+        if (states.size === 0) DEBUG_TOGGLE_BINDING_STATES.delete(binding.state.model);
+    }
+}
+
+function getUniqueDebugBindings(bindings: readonly DebugToggleBinding[]) {
+    const states = new Set<DebugToggleBindingState>();
+    return bindings.filter((binding) => {
+        if (states.has(binding.state)) return false;
+        states.add(binding.state);
+        return true;
+    });
+}
+
+function isDebugBindingAvailable(binding: DebugToggleBinding) {
+    return binding.state.available;
+}
+
+function isDebugBindingRequested(binding: DebugToggleBinding) {
+    return binding.state.model[binding.state.key] === true;
+}
+
+function setDebugBindingAvailability(
+    binding: DebugToggleBinding,
+    available: boolean,
+    reason = "",
+) {
+    const state = binding.state;
+    const nextAvailable = available === true;
+    const nextReason = nextAvailable ? "" : reason.trim();
+    if (state.available === nextAvailable && state.unavailableReason === nextReason) return;
+    state.available = nextAvailable;
+    state.unavailableReason = nextReason;
+    // Availability is an effective-visibility gate only. Keep the requested
+    // config value intact so a selected D resumes when its runtime returns.
+    syncAllDebugHierarchyNodes("availability");
+}
+
 function pruneDebugHierarchyChildren(node: DebugHierarchyNode) {
     node.children.forEach((child) => {
         if (getParentFolderRoot(child.rootEl) === node.rootEl) return;
@@ -1228,10 +1325,16 @@ function pruneDebugHierarchyChildren(node: DebugHierarchyNode) {
 
 function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[] = [], isRoot = true) {
     pruneDebugHierarchyChildren(node);
-    node.own = node.own.filter((binding) => binding.sourceEl.isConnected);
+    node.own = node.own.filter((binding) => {
+        if (binding.sourceEl.isConnected) return true;
+        unregisterDebugBinding(binding);
+        return false;
+    });
     node.own.forEach((binding) => {
         if (isRoot || binding.propagateToAncestors) out.push(binding);
     });
+    // Suppression hides only this node's aggregate header tool. Descendants
+    // remain part of higher ancestor/root traversal and the global D master.
     node.children.forEach((child) => collectDebugBindings(child, out, false));
     return out;
 }
@@ -1279,20 +1382,23 @@ function getConfigDebugMasterRecords(pane: Pane): ConfigDebugMasterRecord[] {
     const paneEl = pane.element;
     const occurrences = new Map<string, number>();
     const records: ConfigDebugMasterRecord[] = [];
+    const seenStates = new Set<DebugToggleBindingState>();
 
     DEBUG_TOGGLE_BINDINGS.forEach((binding) => {
         if (!binding.sourceEl.isConnected) {
-            DEBUG_TOGGLE_BINDINGS.delete(binding);
+            unregisterDebugBinding(binding);
             return;
         }
         if (!(paneEl instanceof HTMLElement) || !paneEl.contains(binding.sourceEl)) return;
+        if (!binding.state.available || seenStates.has(binding.state)) return;
+        seenStates.add(binding.state);
 
         const baseId = getDebugBindingIdentity(binding);
         const occurrence = occurrences.get(baseId) ?? 0;
         occurrences.set(baseId, occurrence + 1);
         records.push({
             binding,
-            enabled: binding.model[binding.key] === true,
+            enabled: isDebugBindingRequested(binding),
             id: `${baseId}#${occurrence}`,
         });
     });
@@ -1311,12 +1417,13 @@ function notifyConfigDebugToggles(reason: ConfigDebugSyncReason) {
 }
 
 function getDebugToggleState(bindings: readonly DebugToggleBinding[]): DebugToggleState {
-    if (bindings.length === 0) return "off";
-    const enabledCount = bindings.reduce((count, binding) => {
-        return count + (binding.model[binding.key] === true ? 1 : 0);
+    const effectiveBindings = getUniqueDebugBindings(bindings).filter(isDebugBindingAvailable);
+    if (effectiveBindings.length === 0) return "off";
+    const enabledCount = effectiveBindings.reduce((count, binding) => {
+        return count + (isDebugBindingRequested(binding) ? 1 : 0);
     }, 0);
     if (enabledCount === 0) return "off";
-    return enabledCount === bindings.length ? "on" : "mixed";
+    return enabledCount === effectiveBindings.length ? "on" : "mixed";
 }
 
 function collectActiveDebugLegendItems(
@@ -1325,8 +1432,8 @@ function collectActiveDebugLegendItems(
 ) {
     const seen = new Set<string>();
     const items: DebugLegendItem[] = [];
-    bindings.forEach((binding) => {
-        if (binding.model[binding.key] !== true) return;
+    getUniqueDebugBindings(bindings).forEach((binding) => {
+        if (!binding.state.available || !isDebugBindingRequested(binding)) return;
         if (panelOnly && (binding.scope !== "folder" || !binding.showLegendPanel)) return;
         getVisibleDebugLegendItems(binding.legend).forEach((item) => {
             const color = resolveDebugLegendColor(item);
@@ -1344,32 +1451,46 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const headerLegendEl = node.headerLegendEl;
     if (!toggleEl || !headerLegendEl) return;
 
-    const bindings = collectDebugBindings(node);
-    const state = getDebugToggleState(bindings);
-    const enabledCount = bindings.reduce((count, binding) => {
-        return count + (binding.model[binding.key] === true ? 1 : 0);
+    const bindings = getUniqueDebugBindings(collectDebugBindings(node));
+    const availableBindings = bindings.filter(isDebugBindingAvailable);
+    const state = getDebugToggleState(availableBindings);
+    const enabledCount = availableBindings.reduce((count, binding) => {
+        return count + (isDebugBindingRequested(binding) ? 1 : 0);
     }, 0);
     const folderOwn = node.own.find((binding) => binding.scope === "folder") ?? null;
-    const ownEnabled = folderOwn ? folderOwn.model[folderOwn.key] === true : false;
+    const ownEnabled = folderOwn
+        ? folderOwn.state.available && isDebugBindingRequested(folderOwn)
+        : false;
     const visibleItems = collectActiveDebugLegendItems(bindings);
     const panelItems = collectActiveDebugLegendItems(bindings, true);
     const hasDebug = bindings.length > 0;
-    const exposesHeaderTools = !node.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS);
+    const canToggle = availableBindings.length > 0;
+    const exposesHeaderTools = !node.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)
+        && !node.rootEl.classList.contains(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
     const hasVisibleLegend = exposesHeaderTools && hasDebug && visibleItems.length > 0;
     const canOpenLegend = exposesHeaderTools && panelItems.length > 0;
 
     node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, exposesHeaderTools && hasDebug);
     node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, exposesHeaderTools && ownEnabled);
     toggleEl.style.display = exposesHeaderTools && hasDebug ? "" : "none";
-    toggleEl.tabIndex = exposesHeaderTools && hasDebug ? 0 : -1;
+    toggleEl.disabled = !canToggle;
+    toggleEl.tabIndex = exposesHeaderTools && hasDebug && canToggle ? 0 : -1;
     toggleEl.setAttribute("aria-hidden", exposesHeaderTools && hasDebug ? "false" : "true");
+    toggleEl.setAttribute("aria-disabled", canToggle ? "false" : "true");
     toggleEl.textContent = folderOwn?.title ?? "D";
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
     toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
-    const scopeLabel = folderOwn?.tooltip ?? "Debug preview for nested groups";
-    const stateLabel = state === "mixed" ? "partially enabled" : state === "on" ? "enabled" : "disabled";
-    toggleEl.title = `${scopeLabel} (${enabledCount}/${bindings.length}, ${stateLabel})`;
+    const unavailableReasons = bindings
+        .filter((binding) => !binding.state.available && binding.state.unavailableReason)
+        .map((binding) => binding.state.unavailableReason);
+    const scopeLabel = !canToggle && unavailableReasons.length > 0
+        ? [...new Set(unavailableReasons)].join(" · ")
+        : folderOwn?.tooltip ?? "Debug preview for nested groups";
+    const stateLabel = state === "mixed" ? "частично включено" : state === "on" ? "включено" : "выключено";
+    toggleEl.title = !canToggle && unavailableReasons.length > 0
+        ? scopeLabel
+        : `${scopeLabel} (${enabledCount}/${availableBindings.length}, ${stateLabel})`;
     toggleEl.setAttribute("aria-label", toggleEl.title);
 
     headerLegendEl.innerHTML = "";
@@ -1424,10 +1545,10 @@ function syncDebugHierarchyAncestors(node: DebugHierarchyNode | null) {
     }
 }
 
-function syncAllDebugHierarchyNodes() {
+function syncAllDebugHierarchyNodes(reason: ConfigDebugSyncReason = "change") {
     DEBUG_TOGGLE_BINDINGS.forEach((binding) => {
         if (!binding.sourceEl.isConnected) {
-            DEBUG_TOGGLE_BINDINGS.delete(binding);
+            unregisterDebugBinding(binding);
             return;
         }
         binding.syncView?.();
@@ -1439,7 +1560,7 @@ function syncAllDebugHierarchyNodes() {
         }
         syncDebugHierarchyNode(node);
     });
-    notifyConfigDebugToggles("change");
+    notifyConfigDebugToggles(reason);
 }
 
 export function syncConfigDebugToggles() {
@@ -1461,46 +1582,40 @@ function setDebugBindingsState(
     bindings: readonly DebugToggleBinding[],
     getEnabled: (binding: DebugToggleBinding) => boolean,
 ) {
-    if (bindings.length === 0) return;
+    const availableBindings = getUniqueDebugBindings(bindings).filter(isDebugBindingAvailable);
+    if (availableBindings.length === 0) return;
     const records: Array<{ binding: DebugToggleBinding; enabled: boolean }> = [];
-    const seen = new WeakMap<object, Map<string, number>>();
 
-    bindings.forEach((binding) => {
+    availableBindings.forEach((binding) => {
         const enabled = getEnabled(binding);
-        let keys = seen.get(binding.model);
-        if (!keys) {
-            keys = new Map<string, number>();
-            seen.set(binding.model, keys);
-        }
-        const existingIndex = keys.get(binding.key);
-        if (existingIndex !== undefined) {
-            if (enabled) records[existingIndex].enabled = true;
-            return;
-        }
-        keys.set(binding.key, records.length);
         records.push({ binding, enabled });
     });
 
     const changed = records.filter(({ binding, enabled }) => {
-        return binding.model[binding.key] !== enabled;
+        return binding.state.model[binding.state.key] !== enabled;
     });
 
     changed.forEach(({ binding, enabled }) => {
-        binding.model[binding.key] = enabled;
+        binding.state.model[binding.state.key] = enabled;
     });
     changed.forEach(({ binding, enabled }) => {
-        binding.onChange?.(enabled);
+        const callbackProjection = Array.from(binding.state.projections).find((projection) => {
+            return projection.sourceEl.isConnected && typeof projection.onChange === "function";
+        });
+        callbackProjection?.onChange?.(enabled);
     });
 
     const refreshed = new Set<FolderApi>();
     changed.forEach(({ binding }) => {
-        if (refreshed.has(binding.folder)) return;
-        refreshed.add(binding.folder);
-        try {
-            (binding.folder as any)?.refresh?.();
-        } catch (_) {
-            // noop
-        }
+        binding.state.projections.forEach((projection) => {
+            if (!projection.sourceEl.isConnected || refreshed.has(projection.folder)) return;
+            refreshed.add(projection.folder);
+            try {
+                (projection.folder as any)?.refresh?.();
+            } catch (_) {
+                // noop
+            }
+        });
     });
 
     syncAllDebugHierarchyNodes();
@@ -1526,7 +1641,8 @@ export function applyConfigDebugMasterEntries(
 }
 
 function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
-    const bindings = collectDebugBindings(node);
+    const bindings = getUniqueDebugBindings(collectDebugBindings(node))
+        .filter(isDebugBindingAvailable);
     if (bindings.length === 0) return;
     setDebugBindingsEnabled(bindings, getDebugToggleState(bindings) === "off");
     syncDebugHierarchySubtree(node);
@@ -1534,10 +1650,12 @@ function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
 }
 
 function registerDebugBinding(node: DebugHierarchyNode, binding: DebugToggleBinding) {
+    const isNewBindingState = binding.state.projections.size === 0;
     node.own.push(binding);
     DEBUG_TOGGLE_BINDINGS.add(binding);
+    binding.state.projections.add(binding);
     activateDebugHierarchy(node);
-    notifyConfigDebugToggles("register");
+    if (isNewBindingState) notifyConfigDebugToggles("register");
     return binding;
 }
 
@@ -1832,6 +1950,9 @@ function ensureTextRowStyle() {
 .${TEXT_ROW_CLASS}{display:block;padding:2px 6px 4px;margin:1px 0;color:var(--tp-label-foreground-color,var(--tp-container-foreground-color,#c8d2dc));}
 .${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-label{font-size:10px;opacity:.62;line-height:1.2;}
 .${TEXT_ROW_CLASS} .${TEXT_ROW_CLASS}-value{font-size:11px;line-height:1.35;white-space:normal;word-break:break-word;color:var(--tp-input-foreground-color,inherit);}
+.${TEXT_ROW_CLASS}-blade.tp-lblv{display:block;width:100%!important;min-width:0!important;max-width:100%!important;}
+.${TEXT_ROW_CLASS}-blade.tp-lblv>.tp-lblv_l{display:none!important;}
+.${TEXT_ROW_CLASS}-blade.tp-lblv>.tp-lblv_v{width:100%!important;min-width:0!important;max-width:100%!important;}
 `;
     document.head.appendChild(style);
 }
@@ -1852,17 +1973,47 @@ export function addTweakpaneTextRow({
     label,
     getValue,
     color,
+    preserveRackOrder = false,
 }: {
     folder: FolderApi;
     label: string;
     getValue: () => string;
     color?: string;
+    /** Use an owned Tweakpane blade so later controls cannot move the row to the Folder tail. */
+    preserveRackOrder?: boolean;
 }): TweakpaneTextRowControl | null {
     if (typeof document === "undefined") return null;
     ensureTextRowStyle();
-    const rootEl = getFolderRootElement(folder);
-    const contentEl = rootEl ? getDirectFolderContent(rootEl) : null;
-    if (!contentEl) return null;
+    let rackApi: any = null;
+    let rackRootEl: HTMLElement | null = null;
+    let contentEl: HTMLElement | null = null;
+    if (preserveRackOrder) {
+        rackApi = (folder as any).addBlade({
+            view: "text",
+            label: "",
+            value: "",
+            parse: (value: unknown) => String(value ?? ""),
+        } as any);
+        rackRootEl = rackApi?.element instanceof HTMLElement ? rackApi.element : null;
+        contentEl = rackRootEl?.querySelector(":scope > .tp-lblv_v") as HTMLElement | null;
+        if (rackRootEl && contentEl) {
+            rackRootEl.classList.add(`${TEXT_ROW_CLASS}-blade`);
+            contentEl.innerHTML = "";
+        }
+    } else {
+        const rootEl = getFolderRootElement(folder);
+        contentEl = rootEl ? getDirectFolderContent(rootEl) : null;
+    }
+    if (!contentEl) {
+        if (rackApi) {
+            try {
+                (folder as any).remove(rackApi);
+            } catch (_) {
+                rackRootEl?.remove();
+            }
+        }
+        return null;
+    }
     const element = document.createElement("div");
     element.className = TEXT_ROW_CLASS;
     const labelEl = document.createElement("div");
@@ -1880,7 +2031,15 @@ export function addTweakpaneTextRow({
     return {
         element,
         refresh,
-        dispose: () => element.remove(),
+        dispose: () => {
+            element.remove();
+            if (!rackApi) return;
+            try {
+                (folder as any).remove(rackApi);
+            } catch (_) {
+                rackRootEl?.remove();
+            }
+        },
     };
 }
 
@@ -1892,6 +2051,121 @@ export type TweakpaneInlineFolderDrawerControl = {
     sync(): void;
     dispose(): void;
 };
+
+export type TweakpaneCanonicalFolderToggleControl = {
+    readonly element: HTMLButtonElement;
+    readonly target: FolderApi;
+    setExpanded(expanded: boolean): void;
+    sync(): void;
+    dispose(): void;
+};
+
+/**
+ * Добавляет owner-кнопку `▦`, которая управляет fold/focus уже созданной обычной
+ * Folder. Helper не переносит target в service drawer, не строит controls и не
+ * создаёт второй config/UI projection.
+ */
+export function addTweakpaneCanonicalFolderToggle({
+    folder,
+    target,
+    targetAncestors = [],
+    label = "▦",
+    tooltip = "Показать настройки чанков",
+}: {
+    folder: FolderApi;
+    target: FolderApi;
+    targetAncestors?: readonly FolderApi[];
+    label?: string;
+    tooltip?: string;
+}): TweakpaneCanonicalFolderToggleControl | null {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return null;
+
+    const ownerRootEl = getFolderRootElement(folder);
+    const targetRootEl = getFolderRootElement(target);
+    if (!ownerRootEl || !targetRootEl || !getFolderHeaderButton(folder)) return null;
+
+    FOLDER_TOGGLE_CONTROLS.get(folder as any)?.dispose();
+    findDirectChildByClass<HTMLButtonElement>(ownerRootEl, FOLDER_TOGGLE_CLASS)?.remove();
+    ownerRootEl.classList.add(FOLDER_TOGGLE_PARENT_CLASS);
+    ownerRootEl.classList.add(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = `${FOLDER_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
+    toggleEl.textContent = label;
+    toggleEl.title = tooltip;
+    toggleEl.setAttribute("aria-label", tooltip);
+
+    let disposed = false;
+    const visibilityChain = [folder, ...targetAncestors, target].filter((candidate, index, items) => {
+        return items.indexOf(candidate) === index;
+    });
+    const isEffectivelyExpanded = () => {
+        return visibilityChain.every((candidate) => candidate.expanded === true);
+    };
+    const sync = () => {
+        if (disposed) return;
+        const expanded = isEffectivelyExpanded();
+        toggleEl.classList.toggle(FOLDER_TOGGLE_ACTIVE_CLASS, expanded);
+        toggleEl.setAttribute("aria-pressed", expanded ? "true" : "false");
+        layoutFolderHeaderTools(ownerRootEl);
+    };
+    const setExpanded = (expanded: boolean) => {
+        if (disposed) return;
+        if (expanded) {
+            folder.expanded = true;
+            revealTweakpaneFolder(target, [folder, ...targetAncestors]);
+        } else {
+            target.expanded = false;
+        }
+        sync();
+    };
+    const stopHeaderToggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const toggle = (event: Event) => {
+        stopHeaderToggle(event);
+        // A target can retain `expanded = true` while its owner/ancestor is
+        // folded. In that case the first click must reveal the whole existing
+        // chain; only an already effectively visible target may be folded.
+        setExpanded(!isEffectivelyExpanded());
+    };
+    toggleEl.addEventListener("pointerdown", stopHeaderToggle);
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", toggle);
+    toggleEl.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        toggle(event);
+    });
+    visibilityChain.forEach((candidate) => candidate.on("fold", sync));
+    ownerRootEl.appendChild(toggleEl);
+
+    const control: TweakpaneCanonicalFolderToggleControl = {
+        element: toggleEl,
+        target,
+        setExpanded,
+        sync,
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            toggleEl.remove();
+            ownerRootEl.classList.remove(FOLDER_TOGGLE_PARENT_CLASS);
+            ownerRootEl.classList.remove(DEBUG_AGGREGATION_SUPPRESSED_CLASS);
+            if (FOLDER_TOGGLE_CONTROLS.get(folder as any) === control) {
+                FOLDER_TOGGLE_CONTROLS.delete(folder as any);
+            }
+            layoutFolderHeaderTools(ownerRootEl);
+            syncAllDebugHierarchyNodes();
+        },
+    };
+    FOLDER_TOGGLE_CONTROLS.set(folder as any, control);
+    sync();
+    syncAllDebugHierarchyNodes();
+    return control;
+}
 
 /**
  * Монтирует capability владельца как скрытую верхнюю Folder-панель. Кнопка
@@ -2739,30 +3013,32 @@ export function addConfigDebugToggle({
     showLegendPanel?: boolean;
     propagateToAncestors?: boolean;
     onChange?: (enabled: boolean) => void;
-}) {
+}): ConfigDebugToggleControl | null {
     ensureDescModuleStyle();
     if (typeof document === "undefined") {
-        return false;
+        return null;
     }
 
     const parentRootEl = getFolderRootElement(folder);
     const parentButtonEl = getFolderHeaderButton(folder);
     if (!parentRootEl || !parentButtonEl) {
-        return false;
+        return null;
     }
 
     const node = ensureDebugHierarchyNode(parentRootEl);
     node.own = node.own.filter((binding) => {
         const keep = binding.scope !== "folder";
-        if (!keep) DEBUG_TOGGLE_BINDINGS.delete(binding);
+        if (!keep) unregisterDebugBinding(binding);
         return keep;
     });
-    registerDebugBinding(node, {
+    const state = getDebugToggleBindingState(model, key);
+    const binding = registerDebugBinding(node, {
         folder,
         sourceEl: parentRootEl,
         scope: "folder",
         model,
         key,
+        state,
         title,
         tooltip,
         legend,
@@ -2772,8 +3048,24 @@ export function addConfigDebugToggle({
     });
 
     ensureDebugFolderChangeSync(folder);
-
-    return true;
+    const element = node.toggleEl;
+    if (!element) return null;
+    return {
+        element,
+        getAvailability() {
+            return {
+                available: binding.state.available,
+                reason: binding.state.unavailableReason,
+            };
+        },
+        setAvailability(available, reason = "") {
+            setDebugBindingAvailability(binding, available, reason);
+        },
+        sync() {
+            syncDebugHierarchyNode(node);
+            syncDebugHierarchyAncestors(node.parent);
+        },
+    };
 }
 
 export function addConfigDebugScope({
@@ -2786,6 +3078,8 @@ export function addConfigDebugScope({
     legend = [],
     showLegendPanel = true,
     propagateToAncestors = true,
+    available,
+    unavailableReason = "",
     onChange,
     syncView,
 }: {
@@ -2798,6 +3092,8 @@ export function addConfigDebugScope({
     legend?: readonly DebugLegendItem[];
     showLegendPanel?: boolean;
     propagateToAncestors?: boolean;
+    available?: boolean;
+    unavailableReason?: string;
     onChange?: (enabled: boolean) => void;
     syncView?: () => void;
 }) {
@@ -2805,12 +3101,25 @@ export function addConfigDebugScope({
     if (!parentRootEl || typeof document === "undefined") return null;
 
     const node = ensureDebugHierarchyNode(parentRootEl);
+    const state = getDebugToggleBindingState(model, key);
+    const hasExistingProjection = state.projections.size > 0;
+    const nextAvailable = available === true;
+    const nextUnavailableReason = nextAvailable ? "" : unavailableReason.trim();
+    const availabilityChanged = available !== undefined && (
+        state.available !== nextAvailable
+        || state.unavailableReason !== nextUnavailableReason
+    );
+    if (available !== undefined) {
+        state.available = nextAvailable;
+        state.unavailableReason = nextUnavailableReason;
+    }
     const binding = registerDebugBinding(node, {
         folder,
         sourceEl,
         scope: "section",
         model,
         key,
+        state,
         title,
         tooltip,
         legend,
@@ -2819,11 +3128,23 @@ export function addConfigDebugScope({
         onChange,
         syncView,
     });
+    if (availabilityChanged && hasExistingProjection) {
+        syncAllDebugHierarchyNodes("availability");
+    }
     ensureDebugFolderChangeSync(folder);
 
     return {
+        getAvailability() {
+            return {
+                available: binding.state.available,
+                reason: binding.state.unavailableReason,
+            };
+        },
         setEnabled(enabled: boolean) {
             setDebugBindingsEnabled([binding], enabled);
+        },
+        setAvailability(available: boolean, reason = "") {
+            setDebugBindingAvailability(binding, available, reason);
         },
         sync() {
             syncAllDebugHierarchyNodes();

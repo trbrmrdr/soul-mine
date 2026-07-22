@@ -7,10 +7,11 @@ import {
     HERO_LAB_SAVE_DIRECTORY,
     loadHeroLabProjectSaveCatalog,
 } from "./saves/ProjectSaveCatalog";
+import { migrateSunFlyLocalStorageNamespace } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const CONFIG_KEY = "hero_lab_config";
 const VIEW_STATE_KEY = "hero_lab_view_state";
-const CAMERA_MIGRATION_KEY = "hero_lab_base_camera_v1";
+const CAMERA_MIGRATION_KEY = "hero_lab_base_camera_migrated";
 
 function copyVector(target: Vector3, source: any, fallback: Vector3) {
     const x = Number(source?.x);
@@ -92,6 +93,7 @@ export default class HeroLabOptions extends BaseOptions {
     static init(): typeof HeroLabOptions {
         if (this._inited) return this;
         this._inited = true;
+        migrateSunFlyLocalStorageNamespace(this.mainKey);
         this.characterConfigId = null;
         super.init(false, () => {
             this.clearCache(true);

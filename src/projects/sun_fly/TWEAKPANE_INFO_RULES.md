@@ -289,11 +289,23 @@ World preview нужен, если параметр относится к:
 
 `D` всегда участвует в общей иерархии Tweakpane Folder:
 - локальный debug-флаг, зарегистрированный через `addConfigDebugToggle(...)`, остаётся единственным источником runtime-состояния;
+- каждый debug binding имеет событийную availability через
+  `setAvailability(available, reason)`. Недоступность влияет только на effective
+  visibility и disabled-состояние кнопки: выбранное пользователем значение в config
+  не переписывается. После возвращения source ранее выбранный `D` снова действует
+  автоматически;
+- unavailable binding не входит в счётчик, состояние и каскад ближайших aggregate/root
+  `D`; точная причина отображается в tooltip/disabled-состоянии. Изменение availability
+  немедленно пересчитывает родителей без обхода Folder по кадрам;
 - `D` группы управляет собственным debug-флагом и всеми debug-флагами во вложенных Folder любой глубины;
 - если у Folder нет собственного debug-флага, но он есть ниже, общий helper автоматически добавляет ей агрегирующий `D`;
 - для агрегирующего `D` запрещено добавлять отдельное поле в config или save: его состояние вычисляется из реальных дочерних флагов;
 - изменение дочернего debug немедленно обновляет все родительские `D`, даже если родительские Folder свёрнуты;
 - runtime feature-код не должен вручную синхронизировать родительские и дочерние debug-флаги.
+- скрытие отдельной aggregate-кнопки в header не удаляет scope из дерева: вышестоящий
+  World/root `D` продолжает обходить доступные debug descendants. Локальная и
+  центральная GUI-проекции одного owner-а регистрируют один binding/config, а не два
+  независимых debug-состояния.
 
 Состояния агрегирующего `D`:
 - `off` - в поддереве всё выключено;
@@ -318,6 +330,10 @@ World preview нужен, если параметр относится к:
 - локальное включение `D` после общего выключения считается явным новым выбором и отменяет старый временный снимок;
 - channel-маски цветовой легенды, `FPS`, `LOG`, `DebugMapDock`, fold-state и параметры renderer-а корневой `D` не меняет;
 - если зарегистрированных debug-флагов нет, кнопка скрыта; отдельная реализация корневого debug-toggle в проекте или лаборатории запрещена.
+- unavailable bindings не считаются зарегистрированными для текущего состояния root
+  `D`, не включаются его каскадом и не попадают во временный снимок. Их собственное
+  выбранное значение сохраняется и возвращается в effective runtime после
+  `setAvailability(true)`.
 
 Контракт событийный: реестр обновляет кнопку только при регистрации или изменении debug-флага. Дополнительный update-loop и per-frame polling запрещены.
 
@@ -334,8 +350,9 @@ World preview нужен, если параметр относится к:
 - при выключенном `D` цветовые маркеры в header скрыты;
 - при включённом `D` возле кнопки показывается отдельная кликабельная legend-кнопка: до десяти компактных маркеров и `+N` для остатка;
 - для debug Folder header-порядок слева направо фиксирован как
-  `[D][legend][↺][ⓘ]`; Enable, если он принадлежит корневому owner, остаётся в
-  отдельной левой позиции. Полная таблица легенды всегда открывается в начале
+  `[legend][D][↺][ⓘ]`: легенда всегда находится слева от `D`, без исключений для
+  Map или полноэкранных владельцев. Enable, если он принадлежит корневому owner,
+  остаётся в отдельной позиции. Полная таблица легенды всегда открывается в начале
   содержимого Folder;
 - родительская legend-кнопка агрегирует только активные легенды своего поддерева и удаляет одинаковые `id + label + shape + color`;
 - при `mixed` родитель показывает цвета только реально включённых дочерних debug-режимов;
@@ -343,6 +360,10 @@ World preview нужен, если параметр относится к:
 - клик по legend-кнопке раскрывает/закрывает внутри группы компактную таблицу `цвет → label → description`;
 - описание каждого цвета живёт в самой debug-легенде и не дублируется в Group Info; Description swatch добавляется только по прямому запросу пользователя;
 - выключение `D` всегда скрывает header-маркеры и закрывает таблицу легенды;
+- единственное исключение — direct Section Blade внутри `Map`: его legend-кнопка
+  всегда остаётся слева от `D`. При `D Off` она видима, но приглушена; при unavailable
+  она disabled/muted и показывает ту же точную причину. Это только Map-визуализация:
+  обычные owner/chunk легенды вне Map по-прежнему скрываются при `D Off`;
 - цвета нельзя дублировать отдельными HEX-литералами в renderer-е и `GuiMeta`: оба читают один общий color token;
 - обычный legend-item без `channel` только объясняет runtime и остаётся некликабельным;
 - независимо выключаемый render-канал передаёт необязательный `channel.isEnabled/setEnabled`; вся строка легенды становится кнопкой, а её состояние хранится в debug-config владельца;
@@ -393,6 +414,20 @@ addConfigResetButton({
 - для renderer/runtime-групп reset должен сбрасывать state keys или пересоздавать ресурсы там же, где это делается при обычном изменении input.
 - monitor-only, action-only и runtime-footer группы без сохраняемого config reset не получают;
 - если чистых defaults нет, сначала выделить явную фабрику defaults; запрещено считать текущий localStorage или загруженный config дефолтом.
+
+### 6.1.3a Редактируемые world-helper-ы
+
+Если локальный `D` не только объясняет точку, но и позволяет двигать её в сцене:
+- editor создаётся отдельным owner-adapter-ом поверх `TransformControls`; read-only `DebugGizmoStage` остаётся только renderer-ом snapshot и никогда не пишет config;
+- source bone, skin, mesh и simulation transform не изменяются: helper двигает proxy, а owner переводит его world-позицию обратно в канонический local offset;
+- для bone socket канонический offset измеряется от origin в локальных осях фактического bone world-frame; helper показывает world-позицию `boneFrame * localOffset`, а commit применяет обратный quaternion, поэтому global/local значения не смешиваются;
+- numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён;
+- если выбор source выполняется custom picker-ом без list/input binding, единственный persistent id регистрируется у Folder Clipboard через `registerTweakpaneSerializableValue(...)`; второй mirror-input запрещён, но Folder JSON обязан переносить source id вместе с offset;
+- live-фаза применяет значение в памяти без storage, commit-фаза нормализует и сохраняет ровно один раз на `pointerup`/завершении drag;
+- используется фактическая frame-camera текущего render-pass; отдельная editor-camera и новый input-owner запрещены;
+- активные `dragging` или `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Render-camera и, для bone socket, полная визуальная pose фиксируются до отпускания, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
+- `D` сам по себе не ставит мир или анимацию на паузу. Блокировка начинается только при фактическом drag; при `D Off` нет создания, sampling и per-frame update helper-а;
+- Folder обязана иметь обычные `D`, общие color tokens/легенду, локальный `↺` и `ⓘ`; состояние editor-а не хранится отдельным mirror-config.
 
 ### 6.1.4 Header Enable Contract
 
@@ -546,25 +581,28 @@ folder.addInput(config, "range", {
 - `evalCurve(...)` только для нормализованного значения `0..1`;
 - не применять одну и ту же curve повторно к микрошагу каждого кадра, если это создаёт двойной ease-in и визуальное залипание.
 
-### 6.2.1 Общий редактор диапазона и шага числа
+### 6.2.1 Общий редактор значений, диапазона и шага числа
 
-Все редактируемые scalar number bindings, созданные через `addInput(...)`, автоматически получают маленькую угловую кнопку `▾` через общий `TweakpaneStateManager`.
+Все редактируемые scalar number bindings, canonical interval `{ min, max }` и стандартные Point2D/Point3D bindings, созданные через `addInput(...)`, автоматически получают маленькую угловую кнопку `▾` через общий `TweakpaneStateManager`.
 
 Контракт:
 - проектные GUI не добавляют собственные редакторы диапазона/шага и не дублируют эту логику;
 - `▾` остаётся маленьким элементом в правом углу числового input и не занимает отдельную колонку шириной с поле;
-- popup содержит две независимые секции: рабочий диапазон slider `От/До` и точный шаг `Δ`;
+- у scalar popup содержит две независимые секции: рабочий диапазон slider `От/До` и точный шаг `Δ`;
+- у interval тот же popup дополнительно показывает точные значения `Min/Max` с кнопками `−/+`; обе границы используют один общий шаг и не получают два отдельных popup;
+- у Point2D/Point3D один popup показывает точные координаты `X/Y[/Z]` с `−/+` и единый быстрый override шага; исходные axis-specific шаги и ограничения сохраняются, а локальный `↺` восстанавливает их для каждой оси;
 - пользовательский диапазон меняет только масштаб полосы slider; исходные `min/max` binding остаются жёсткими ограничениями прямого ввода и runtime-значения;
 - быстрые `÷10`, `÷2`, `×2`, `×10` у диапазона меняют его верхнюю границу, а одноимённые кнопки в секции шага меняют только шаг;
-- popup позволяет менять значение на текущий шаг и независимо возвращать исходный диапазон либо исходный шаг поля;
+- popup позволяет менять scalar, каждую границу interval либо каждую координату point на текущий шаг и независимо возвращать исходный диапазон либо исходный шаг поля;
 - `Применить` и Enter валидируют обе секции, сохраняют изменения и закрывают popup; `×` и Escape закрывают его без дополнительного изменения полей;
 - исходный `step`, formatter, drag scale и constraint поля не меняются, пока пользователь не выбрал собственный шаг;
 - пользовательский диапазон и шаг хранятся как project UI-state в `__tweakpane_ui_state__.numberInputs`, отдельно для стабильного пути поля; config/save персонажа от этого не разрастается;
 - старое состояние `numberSteps` мигрирует в `numberInputs` при чтении без потери пользовательского шага;
 - локальные `↺` удаляют только соответствующий range/step override и не сбрасывают вторую секцию;
 - integer input с исходным целым `step >= 1` не получает дробный пользовательский шаг;
-- секция диапазона доступна только для scalar number с реальным slider и конечными исходными `min/max`; у text-only number остаётся только редактор шага;
-- автоматический редактор применяется только к редактируемому scalar number; monitor, options/list, color, vector, interval и custom view не перехватываются;
+- секция диапазона доступна только для number/interval с реальным slider и конечными исходными `min/max`; у text-only scalar остаётся только редактор шага;
+- у interval точные границы валидируются атомарно (`min <= max`) и применяются через его канонический binding, поэтому обычные `input/change`, normalization и save callbacks сохраняются;
+- автоматический редактор применяется только к редактируемому scalar number, canonical interval или стандартному Point2D/Point3D; monitor, options/list, color, Vector4 и custom view не перехватываются;
 - на одну Pane создаётся один общий popup без polling, timers и per-frame работы;
 - адаптер к внутренним controller API Tweakpane 3 изолирован в `TweakpaneNumberIncrementEditor`; обращаться к этим internals из component GUI запрещено.
 
@@ -610,6 +648,7 @@ addLabeledSectionBlade({
 - Folder нельзя заменять несколькими последовательными Section Blade ради визуальной компактности: это создаёт длинное нескладываемое полотно;
 - обратное тоже запрещено: не создавать отдельную Folder для каждого соседнего блока; связанные `Shape`, `Motion`, `Morph` или `Memory` нужно собирать в одну большую Folder и разделять внутри подписанными Section Blade;
 - для обычного component GUI поддерживать не более одного уровня вложенных Folder; второй уровень допускается только для самостоятельного subsystem с режимной изоляцией, а не ради визуального заголовка;
+- `Map` — явное исключение из числового порога Folder: все её соседние обзорные блоки оформляются direct `addConfigSectionBlade(...)` внутри единственной Folder `Map`, даже если блок содержит больше четырёх строк. Вложенные `Map → Morph Overview` и `Map → owner → Representation` Folder запрещены; они создают лишний fold-state и скрывают обзор карты. Локальные actions блока остаются в header blade;
 - `Presets` из нескольких обычных кнопок не требует отдельной Folder, если пользователь должен видеть эти действия сразу: использовать подписанный Section Blade и кнопки непосредственно под ним;
 - явно запрошенный graph/monitor размещать в локальном `ⓘ` через `addConfigDescriptionList({ model, monitors })`, если пользователь не указал отдельный debug-блок;
 - read-only status/evidence в основном содержимом оформлять monitor-строкой с явной
@@ -676,12 +715,17 @@ mirror-config.
   Обычная вложенная Folder `Chunks · <Owner>` не имеет собственного и не получает
   агрегирующий Enable. Центральная проекция `Chunks → <Owner>` также не дублирует
   Enable и показывает production-state только read-only строкой `Layer Status`;
-- inline drawer `[⏻][▦]`, беззаголовочная service Folder и
-  `addTweakpaneInlineFolderDrawer(...)` для chunk capability больше не используются.
-  Chunk-настройки создаются обычным `folder.addFolder(...)`; большой
-  `TweakpaneTools.ts` ради этого не переписывается;
-- в header каждой chunk Folder находятся один `D`, его кликабельная цветовая
-  легенда, локальный `↺` и `ⓘ`. Они строятся из единственных owner-owned debug
+- корневой header chunk-aware владельца следует порядку `[⏻][▦][ⓘ][↺]`.
+  `▦` — fold/focus action уже созданной локальной canonical Folder: он раскрывает
+  или сворачивает её, при раскрытии прокручивает и кратко подсвечивает, но не
+  создаёт drawer, service Folder, новый builder, config, debug-state или вторую
+  GUI-проекцию. Toggle оценивает effective visibility всей цепочки
+  `owner → ancestors → target`: если закрыт хотя бы один элемент, один клик раскрывает
+  всю цепочку и target; target сворачивается только когда вся цепочка уже фактически
+  видима. Старый `addTweakpaneInlineFolderDrawer(...)` для chunk capability
+  не используется; chunk-настройки создаются обычным `folder.addFolder(...)`;
+- в header каждой chunk Folder инструменты идут строго как
+  `[legend][D][↺][ⓘ]`. Они строятся из единственных owner-owned debug
   config, legend, defaults и callbacks. Строка `D · trace` и отдельные checkbox-копии
   каналов внутри содержимого запрещены;
 - локальная Folder начинается компактной строкой `↗ Чанк · <Owner>`, созданной
@@ -713,16 +757,56 @@ mirror-config.
   navigation handles освобождаются вместе с GUI owner-а;
 - новая owner-кнопка `CHK` в QuickPanel ради навигации запрещена. Существующий
   общий Quick `CHK` остаётся короткой проекцией того же snapshot/actions;
-- `Map` является исключением по владению: обычная вложенная Folder
-  `Map Document / Page Chunks` живёт только внутри Map, не имеет Enable и не
-  создаёт `Chunks / Map`, второй config или второй lifecycle;
+- `Map` является исключением по владению runtime и компоновке: это одна Folder,
+  а `Map Document` и остальные обзорные блоки являются её direct Section Blade,
+  не имеют Enable и не создают `Chunks / Map`, второй config или второй lifecycle.
+  Header blade следует `[legend][D][↺][ⓘ]`, а `D` управляет только authored
+  document/page trace;
 - `CloudField` остаётся `fullscreen_field`: локальная Folder `Cloud Intervals`
   показывает demand/visibility/quality/Representation без выдуманных
-  Near/Mid/Far и без центральной production chunk-вкладки. Её специальный header
-  имеет `[D][↺][ⓘ]` без chunk-legend: `D` переиспользует существующий
-  `screen_bounds_debug`, а отдельной residency/LOD palette у Cloud нет;
+  Near/Mid/Far и без центральной production chunk-вкладки. Корневой `▦`
+  раскрывает эту уже существующую Folder, а её header имеет обязательный порядок
+  `[legend][D][↺][ⓘ]`: легенда описывает существующий `screen_bounds_debug` и
+  находится слева от `D`, отдельная fake residency/LOD palette не создаётся;
 - две ручные версии controls, перенос DOM/`FolderApi` между родителями и отдельный
   coordinator-config запрещены.
+
+World Map использует тот же визуальный язык для direct Section Blade
+`Map Document / Morph Overview / Grass / Objects / Trees / Wind / Islands / Cloud /
+ Runtime Diagnostics`: каждая имеет `[legend][D][↺][ⓘ]`. Для Map это намеренное
+ исключение поведения легенды: она остаётся видимой слева от `D`, при `D Off`
+ приглушается, а при unavailable становится disabled/muted с точной причиной.
+ Map `D` является только
+master отображения authored map-слоя этой группы и не читает/не меняет production
+Enable или owner `D`. Названия каналов, цвета и описания переиспользуются из
+owner metadata, но master-state Map хранится независимо. Availability никогда не
+записывает `false` в этот master-state: она меняет только effective visibility и
+disabled-состояние.
+
+Каждый owner-blade Map получает legend channels из нейтрального authored-source,
+а не из второй Map-таблицы цветов/описаний. Map хранит плоскую маску по стабильному
+`ownerId/layerId/channelId`; строка legend и renderer читают один binding. Section
+`D` является master и не стирает маску при Off/unavailable. Недоступный channel
+показывает точную русскую причину, но English/technical label остаётся первичным.
+
+`Map Display` хранит identity-preserving `layer_stack_enabled`,
+`layer_lift_cells`, `layer_spacing_cells`. Значения выражены в canonical base cells
+и меняют только presentation Y. Fold Map/Pane останавливает только GUI DOM refresh:
+он не выключает уже выбранную Map geometry. Map/Production view, Section D Off и
+channel Off обязаны прекращать source enumeration/sampling независимо от fold-state.
+
+Строки `Representation` карты располагаются непосредственно в соответствующем
+owner-blade без вложенной Folder, читают provider snapshot live и не создают
+production Enable. Названия Folder/Section/полей следуют `English primary` из
+раздела 2.1; русский используется для пояснения сложного смысла и точной причины
+недоступности, но не заменяет технические labels. Обновление выполняется по owner/map
+событию либо через лёгкие monitor bindings; пересобирать `ChunkLayerControl`, Folder
+или вызывать полный `Pane.refresh()` каждый кадр запрещено. DOM-строки и swatches
+обновляются только при смене revision/evidence либо не чаще `map.refresh_interval_s`;
+при выключенной Map или закрытой Folder DOM не обновляется. При `Show disabled layers`
+Off authored-слой выключенного production-owner скрыт; при On он показывается muted
+только если deterministic source реально доступен. Отсутствующий source остаётся
+disabled с точной причиной и не заменяется fake geometry.
 
 Стандартный вызов:
 
@@ -809,6 +893,7 @@ Linked number применяется для координации длител�
 
 Обязательный контракт:
 - interval имеет одного component owner, одно место сохранения и один основной range input;
+- основной range input автоматически получает общий угловой `▾`: в нём редактируются точные `min/max`, масштаб slider и общий шаг; локальные endpoint-popup и дублирующие min/max controls запрещены;
 - runtime читает `min` и `max` только из этого interval, без второго clamp на значение из другой группы;
 - `min <= max` обеспечивается самим interval и нормализацией config;
 - если другой группе нужна одна граница, она показывает numeric reference на тот же объект через `linkTweakpaneIntervalEndpointReference(...)`, а не создаёт копию;

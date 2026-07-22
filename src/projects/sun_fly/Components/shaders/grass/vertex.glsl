@@ -10,6 +10,7 @@ attribute vec4 orientation;
 attribute float halfRootAngleSin;
 attribute float halfRootAngleCos;
 attribute float stretch;
+attribute float rootDensity;
 #ifdef CAMERA_TILE
 attribute float rootRank;
 #endif
@@ -23,6 +24,7 @@ varying float vInteractionStrength;
 varying float vInteractionPulse;
 varying float vInteractionIslandPulse;
 varying float vLodVisibility;
+varying float vSideLightFacing;
 
 uniform vec4 uColor;
 uniform vec2 uInteractionRootOffset;
@@ -80,6 +82,7 @@ uniform float uGrassChunkFade;
 uniform float uGrassSourcePerChunk;
 #endif
 uniform float uAnimationDuration;
+uniform mediump float uAnimationEnabled;
 uniform float uAnimationPause;
 uniform float uAnimationSoftness;
 uniform float uAnimationScatter;
@@ -96,6 +99,15 @@ uniform float uWindBendStrength;
 uniform float uWindWaveScale;
 uniform vec2 uWindDirection;
 uniform float uWindPhase;
+uniform mediump float uVisualDepthEnabled;
+uniform float uFastOrientationEnabled;
+uniform vec2 uBladeHeightScaleRange;
+uniform vec2 uBladeWidthScaleRange;
+uniform float uNaturalEdgeEnabled;
+uniform vec2 uNaturalEdgeDensityRange;
+uniform float uNaturalEdgeMinHeight;
+uniform mediump float uSideLightStrength;
+uniform vec2 uSideLightDirection;
 #ifdef ISLAND_SURFACE
 uniform float uIslandInteractionEnabled;
 uniform vec2 uIslandInteractionCenter;
@@ -341,6 +353,17 @@ vec4 slerp(vec4 v0, vec4 v1, float t) {
     return (s0 * v0) + (s1 * v1);
 }
 
+// Hemisphere-correct normalized lerp avoids acos/sin while preserving the
+// shortest quaternion path. Legacy slerp remains selectable for visual A/B.
+vec4 nlerpOrientation(vec4 v0, vec4 v1, float t) {
+    vec4 from = normalize(v0);
+    vec4 to = normalize(v1);
+    if(dot(from, to) < 0.0) {
+        to = -to;
+    }
+    return normalize(mix(from, to, clamp(t, 0.0, 1.0)));
+}
+
 void main() {
 
     // Relative position of vertex along the mesh Y direction
@@ -353,6 +376,8 @@ void main() {
     vInteractionIslandPulse = 0.0;
     vWindGlow = vec2(0.0);
     vLodVisibility = 1.0;
+    vAnimationPulse = 0.0;
+    vSideLightFacing = 0.0;
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
 #ifdef ISLAND_SURFACE
@@ -393,92 +418,89 @@ void main() {
     float pos_in_mesh_y = getPosInMesh(rootOffset);
     float groundHeightMask = grassGroundHeightMask(pos_in_mesh_y);
 #endif
-    // Волне пульса нужны ограниченные координаты окна, но расстояние считаем
-    // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
-    vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
-
-    // Ambient/Legacy pulse использует отдельное интегрированное время.
-    // Изменение физической скорости ветра больше не перебрасывает его фазу.
-    float tTime = uAmbientPulseTime;
-    float pulseDuration = max(0.1, uAnimationDuration);
-    float pulsePause = max(0.0, uAnimationPause);
-    float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
-    float pulseCycle = floor(tTime / pulseCycleDuration);
-    float pulseTime = mod(tTime, pulseCycleDuration);
-    float fillProgressRaw = clamp(pulseTime / pulseDuration, 0.0, 1.0);
-    float clearProgressRaw = clamp((pulseTime - pulseDuration) / pulseDuration, 0.0, 1.0);
-    float fillPhase = 1.0 - step(pulseDuration, pulseTime);
-    float clearPhase = step(pulseDuration, pulseTime) * (1.0 - step(pulseDuration * 2.0, pulseTime));
-
-    vec2 pulseOriginRnd = hash21(pulseCycle * 1.173 + 0.37);
-    vec2 pulseOrigin = (pulseOriginRnd - 0.5) * grassWindowSize;
-    float maxRadius = grassWindowSize * 0.95;
-    vec2 pulseDelta = abs(pulsePos - pulseOrigin);
-    pulseDelta = min(pulseDelta, vec2(grassWindowSize) - pulseDelta);
-    float distNorm = length(pulseDelta) / max(maxRadius, 0.0001);
-    float spreadNoise = snoise(
-        vec2(
+    if(uAnimationEnabled > 0.5) {
+        // Ambient/Legacy pulse использует отдельное интегрированное время.
+        // В выключенном состоянии ветка не делает hash/noise работу.
+        // Torus-метрика не даёт квадратный шов в цветовой маске.
+        vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
+        float tTime = uAmbientPulseTime;
+        float pulseDuration = max(0.1, uAnimationDuration);
+        float pulsePause = max(0.0, uAnimationPause);
+        float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
+        float pulseCycle = floor(tTime / pulseCycleDuration);
+        float pulseTime = mod(tTime, pulseCycleDuration);
+        float fillProgressRaw = clamp(pulseTime / pulseDuration, 0.0, 1.0);
+        float clearProgressRaw = clamp((pulseTime - pulseDuration) / pulseDuration, 0.0, 1.0);
+        float fillPhase = 1.0 - step(pulseDuration, pulseTime);
+        float clearPhase = step(pulseDuration, pulseTime) * (1.0 - step(pulseDuration * 2.0, pulseTime));
+        vec2 pulseOriginRnd = hash21(pulseCycle * 1.173 + 0.37);
+        vec2 pulseOrigin = (pulseOriginRnd - 0.5) * grassWindowSize;
+        float maxRadius = grassWindowSize * 0.95;
+        vec2 pulseDelta = abs(pulsePos - pulseOrigin);
+        pulseDelta = min(pulseDelta, vec2(grassWindowSize) - pulseDelta);
+        float distNorm = length(pulseDelta) / max(maxRadius, 0.0001);
+        float spreadNoise = snoise(vec2(
             tOffset.x * 0.075 + pulseCycle * 0.41,
             tOffset.y * 0.075 - pulseCycle * 0.29
-        )
-    );
-    float bladeRnd = hash11(offset.x * 12.9898 + offset.z * 78.233 + halfRootAngleSin * 37.73);
-    float bladeDither = (bladeRnd - 0.5) * uAnimationScatter * 0.16;
-    float activationThreshold = clamp(distNorm + spreadNoise * uAnimationScatter + bladeDither, 0.0, 1.0);
-    float pulseSoftness = max(0.001, uAnimationSoftness);
-    float clearSoftness = pulseSoftness * 1.35 + 0.015;
-    // Волна проходит чуть за пределы диапазона 0..1. Так крайние зоны
-    // не остаются в полусостоянии и не обрубаются step() в конце цикла.
-    float fillProgress = -pulseSoftness + fillProgressRaw * (1.0 + pulseSoftness * 2.0);
-    float clearProgress = -clearSoftness + clearProgressRaw * (1.0 + clearSoftness * 2.0);
+        ));
+        float bladeRnd = hash11(offset.x * 12.9898 + offset.z * 78.233 + halfRootAngleSin * 37.73);
+        float bladeDither = (bladeRnd - 0.5) * uAnimationScatter * 0.16;
+        float activationThreshold = clamp(
+            distNorm + spreadNoise * uAnimationScatter + bladeDither,
+            0.0,
+            1.0
+        );
+        float pulseSoftness = max(0.001, uAnimationSoftness);
+        float clearSoftness = pulseSoftness * 1.35 + 0.015;
+        float fillProgress = -pulseSoftness + fillProgressRaw * (1.0 + pulseSoftness * 2.0);
+        float clearProgress = -clearSoftness + clearProgressRaw * (1.0 + clearSoftness * 2.0);
+        float fillState = 1.0 - smoothstep(
+            fillProgress - pulseSoftness,
+            fillProgress + pulseSoftness,
+            activationThreshold
+        );
+        float clearState = smoothstep(
+            clearProgress - clearSoftness,
+            clearProgress + clearSoftness,
+            activationThreshold
+        );
+        vAnimationPulse = fillPhase * fillState + clearPhase * clearState;
+    }
 
-    // Первая фаза: волна из случайной точки постепенно включает анимационный слой.
-    float fillState = 1.0 - smoothstep(
-        fillProgress - pulseSoftness,
-        fillProgress + pulseSoftness,
-        activationThreshold
-    );
-
-    // Вторая фаза: из той же точки слой плавно снимается наружу.
-    float clearState = smoothstep(
-        clearProgress - clearSoftness,
-        clearProgress + clearSoftness,
-        activationThreshold
-    );
-
-    vAnimationPulse =
-        fillPhase * fillState +
-        clearPhase * clearState;
-    // Get wind data from simplex noise
-    float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
     vec2 windDir = length(uWindDirection) > 0.0001
         ? normalize(uWindDirection)
         : normalize(vec2(1.0));
-    vec2 windSide = vec2(-windDir.y, windDir.x);
-    vec2 windUv = vec2(
-        uWindPhase - dot(tOffset, windDir) / windWaveSize,
-        uWindPhase * 0.73 - dot(tOffset, windSide) / windWaveSize
-    );
-    float windSample = snoise(windUv);
-    float windEnvelope = windEnvelopeFromSample(windSample);
+    float windEnvelope = 1.0;
+    if(abs(uWindBendStrength) > 0.00001 || uWindGlowEnabled > 0.5) {
+        float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
+        vec2 windSide = vec2(-windDir.y, windDir.x);
+        vec2 windUv = vec2(
+            uWindPhase - dot(tOffset, windDir) / windWaveSize,
+            uWindPhase * 0.73 - dot(tOffset, windSide) / windWaveSize
+        );
+        windEnvelope = windEnvelopeFromSample(snoise(windUv));
 
-    if(uWindGlowEnabled > 0.5) {
-        // Симметричная выборка фазы не зависит от frame delta и не мигает,
-        // пока resolved speed/direction плавно меняются на CPU.
-        float echo = max(0.001, uWindGlowEcho);
-        vec2 phaseEcho = vec2(echo, echo * 0.73);
-        float envelopePast = windEnvelopeFromSample(snoise(windUv - phaseEcho));
-        float envelopeNext = windEnvelopeFromSample(snoise(windUv + phaseEcho));
-        float envelopeRange = max(0.001, 0.8 * clamp(uWindVariation, 0.0, 1.0));
-        float bendVelocity = (envelopeNext - envelopePast)
-            / envelopeRange
-            * clamp(uWindGlowActivity, 0.0, 1.0);
-        float glowSoftness = max(0.001, uWindGlowSoftness);
-        float glowThreshold = max(0.0, uWindGlowThreshold);
-        float tipMask = smoothstep(clamp(uWindGlowTipStart, 0.0, 0.98), 1.0, clamp(frc, 0.0, 1.0));
-        float downGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, bendVelocity);
-        float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
-        vWindGlow = vec2(downGlow, upGlow) * tipMask;
+        if(uWindGlowEnabled > 0.5) {
+            // Симметричная выборка фазы не зависит от frame delta и не мигает.
+            float echo = max(0.001, uWindGlowEcho);
+            vec2 phaseEcho = vec2(echo, echo * 0.73);
+            float envelopePast = windEnvelopeFromSample(snoise(windUv - phaseEcho));
+            float envelopeNext = windEnvelopeFromSample(snoise(windUv + phaseEcho));
+            float envelopeRange = max(0.001, 0.8 * clamp(uWindVariation, 0.0, 1.0));
+            float bendVelocity = (envelopeNext - envelopePast)
+                / envelopeRange
+                * clamp(uWindGlowActivity, 0.0, 1.0);
+            float glowSoftness = max(0.001, uWindGlowSoftness);
+            float glowThreshold = max(0.0, uWindGlowThreshold);
+            float tipMask = smoothstep(
+                clamp(uWindGlowTipStart, 0.0, 0.98),
+                1.0,
+                clamp(frc, 0.0, 1.0)
+            );
+            float downGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, bendVelocity);
+            float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
+            vWindGlow = vec2(downGlow, upGlow) * tipMask;
+        }
     }
 
     // Define the direction of an unbent blade of grass rotated around the Y axis
@@ -486,7 +508,54 @@ void main() {
 
     // Interpolate between the unbent direction and the direction of growth calculated on the CPU.
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
-    direction = slerp(direction, orientation, frc);
+    direction = uFastOrientationEnabled > 0.5
+        ? nlerpOrientation(direction, orientation, frc)
+        : slerp(direction, orientation, frc);
+
+    float visualDepthEnabled = step(0.5, uVisualDepthEnabled);
+    float bladeHeightScale = 1.0 + stretch;
+    float bladeWidthScale = 1.0;
+    float naturalEdgeHeight = 1.0;
+    if(visualDepthEnabled > 0.5) {
+        float heightRnd = clamp(stretch, 0.0, 1.0);
+        float widthRnd = fract(
+            stretch * 0.754877666
+            + (halfRootAngleSin * 0.5 + 0.5) * 0.569840296
+        );
+        bladeHeightScale = mix(
+            uBladeHeightScaleRange.x,
+            uBladeHeightScaleRange.y,
+            heightRnd
+        );
+        bladeWidthScale = mix(
+            uBladeWidthScaleRange.x,
+            uBladeWidthScaleRange.y,
+            widthRnd
+        );
+        if(uNaturalEdgeEnabled > 0.5) {
+            float edgeK = smoothstep(
+                uNaturalEdgeDensityRange.x,
+                max(uNaturalEdgeDensityRange.x + 0.0001, uNaturalEdgeDensityRange.y),
+                clamp(rootDensity, 0.0, 1.0)
+            );
+            naturalEdgeHeight = mix(
+                clamp(uNaturalEdgeMinHeight, 0.0, 1.0),
+                1.0,
+                edgeK
+            );
+        }
+    }
+
+    if(visualDepthEnabled > 0.5 && uSideLightStrength > 0.0001) {
+        vec2 lightDirection = length(uSideLightDirection) > 0.0001
+            ? normalize(uSideLightDirection)
+            : vec2(1.0, 0.0);
+        vec2 rootNormal = vec2(
+            2.0 * halfRootAngleSin * halfRootAngleCos,
+            halfRootAngleCos * halfRootAngleCos - halfRootAngleSin * halfRootAngleSin
+        );
+        vSideLightFacing = dot(rootNormal, lightDirection);
+    }
 
     // Organic Roots превращает Center/Outer и N/M/F blend в индивидуальное
     // появление roots. При выключенном fallback сохраняет прежнюю высотную
@@ -549,7 +618,11 @@ void main() {
     vLodVisibility = lodRootVisibility;
 #endif
 #endif
-    vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
+    vec3 bladeLocal = vec3(
+        position.x * bladeWidthScale,
+        position.y * bladeHeightScale * naturalEdgeHeight * borderHeightK,
+        position.z
+    );
     bladeLocal *= groundHeightMask;
 #ifdef CAMERA_TILE
     // Внешний streamed edge по-прежнему растёт целиком. Внутренний LOD
@@ -567,10 +640,13 @@ void main() {
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
-    float angle = windEnvelope * min(abs(uWindBendStrength), PI / 3.0) * frc;
-    vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
-    vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
-    vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);
+    vec3 windPosition = restPosition;
+    if(abs(uWindBendStrength) > 0.00001) {
+        float angle = windEnvelope * min(abs(uWindBendStrength), PI / 3.0) * frc;
+        vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
+        vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
+        windPosition = rotateVectorByQuaternion(restPosition, windQuat);
+    }
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;
 
@@ -595,7 +671,7 @@ void main() {
             ? normalize(uIslandInteractionDirection)
             : radialDir;
         vec2 contactDir = normalize(mix(radialDir, motionDir, 0.65));
-        float bladeHeight = max(0.0001, _h * (1.0 + stretch));
+        float bladeHeight = max(0.0001, _h * bladeHeightScale * naturalEdgeHeight);
         float heightFactor = clamp(bladeHeight / max(0.0001, _h * 1.35), 0.12, 1.0);
         float bendAngle = min(1.45, uInteractionMaxTilt * heightFactor);
         vec3 bendAxis = vec3(contactDir.y, 0.0, -contactDir.x);
@@ -720,7 +796,7 @@ void main() {
         // Короткая трава не должна уезжать так же сильно, как высокая.
         // Поэтому силу отклонения масштабируем по высоте травинки,
         // но tilt остаётся углом bend-позы, а не вторым множителем pose-mix.
-        float bladeHeight = max(0.0001, _h * (1.0 + stretch));
+        float bladeHeight = max(0.0001, _h * bladeHeightScale * naturalEdgeHeight);
         float referenceBladeHeight = max(0.0001, _h * 1.35);
         float bladeHeightFactor = clamp(bladeHeight / referenceBladeHeight, 0.12, 1.0);
         float bendAngle = min(1.45, uInteractionMaxTilt * bladeHeightFactor);

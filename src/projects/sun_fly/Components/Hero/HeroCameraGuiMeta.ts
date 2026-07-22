@@ -17,6 +17,12 @@ export const HERO_CAMERA_DEBUG_ROOT_LEGEND: DebugLegendItem[] = [
     { id: "camera_axis_up", label: "Up", description: "Верхняя ось камеры.", color: COLORS.frustum.up, shape: "line" },
 ];
 
+export const HERO_CAMERA_DEBUG_SOCKET_LEGEND: DebugLegendItem[] = [
+    { id: "socket_bone_origin", label: "Bone origin", description: "Фактический origin выбранной кости в текущей визуальной pose.", color: COLORS.socket.boneOrigin, shape: "point" },
+    { id: "socket_point", label: "Socket", description: "Единая редактируемая точка крепления Focus/Operator.", color: COLORS.socket.point, shape: "point" },
+    { id: "socket_offset_link", label: "Local offset", description: "Локальный сдвиг от origin кости до socket.", color: COLORS.socket.offsetLink, shape: "line" },
+];
+
 export const HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND: DebugLegendItem[] = [
     { id: "spring_desired", label: "Desired", description: "Свободная позиция Spring Arm до safety-correction.", color: COLORS.camera.desired, shape: "point" },
     { id: "spring_radius_min", label: "Min radius", description: "Внутренняя граница пользовательского zoom.", color: COLORS.springArm.minRadius, shape: "volume" },
@@ -38,7 +44,7 @@ export const HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND: DebugLegendItem[] = [
 ];
 
 export const HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND: DebugLegendItem[] = [
-    { id: "actor_exclusion", label: "Actor volume", description: "Эллипсоид модели, закрытый только для endpoint камеры.", color: COLORS.springArm.actorExclusion, shape: "volume" },
+    { id: "actor_exclusion", label: "Actor volume", description: "Ориентированный XYZ-эллипсоид, его source-frame, оси и выбранные bone endpoints.", color: COLORS.springArm.actorExclusion, shape: "volume" },
 ];
 
 export const HERO_CAMERA_DEBUG_RIDER_LEGEND: DebugLegendItem[] = [
@@ -98,8 +104,28 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_CAMERA_SOCKET_INFO: ConfigDescriptionItem[] = [
     {
+        name: "bone socket",
+        desc: "Опционально привязывает единый raw socket Focus/Operator к authored-анимации одной кости. Main bones показывает центральную цепь, All bones — весь скелет; оба режима временные и работают только пока открыт экранный picker.",
+        fieldHelp: false,
+    },
+    {
+        name: "selected_bone",
+        desc: "Текущая единственная выбранная кость. Object origin означает стабильный логический posHero и остаётся безопасным fallback до загрузки модели или при отсутствии кости.",
+        showInInfo: false,
+    },
+    {
+        name: "Pause animation",
+        desc: "Временно останавливает только skeletal mixer модели для точного клика по кости. Мир, физика героя и камеры продолжают работать; закрытие picker автоматически возобновляет анимацию.",
+        fieldHelp: false,
+    },
+    {
         name: "focus_offset",
-        desc: "Локальный socket у спины/головы модели. XZ вращается устойчивым poseYaw; visual pitch/roll анимации не раскачивают точку. От socket независимо строятся Focus target и Operator target.",
+        desc: "Локальное смещение единого raw socket. Для Object origin оно вращается устойчивым poseYaw; для выбранной кости постоянно следует за её фактическими осями, включая authored animation, surface-align и procedural yaw/pitch/bank. При Socket D точку можно двигать TransformControls; от одного socket независимо строятся Focus target и Operator target.",
+    },
+    {
+        name: "D",
+        desc: "Показывает origin кости, socket, offset-link и TransformControls. Во время drag камера и визуальная pose временно заморожены; значение применяется live, а сохраняется один раз при отпускании.",
+        legend: HERO_CAMERA_DEBUG_SOCKET_LEGEND,
     },
 ];
 
@@ -279,19 +305,35 @@ export const HERO_CAMERA_ACTOR_EXCLUSION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "center_offset",
-        desc: "Локальное XYZ-смещение автоматически измеренного центра bounds модели. Используется для разных точек корпуса/спины у птиц и драконов.",
+        desc: "Локальная позиция центра единого объёма. В Root-режиме считается от модели; в Bone Volume — от midpoint между start/end bones.",
     },
     {
-        name: "radius_xz_k / radius_y_k",
-        desc: "Множители автоматически измеренных horizontal radius и half-height. Форма является эллипсоидом, а не ограничителем движения персонажа.",
+        name: "rotation_offset",
+        desc: "Локальный XYZ-поворот объёма в радианах поверх source-frame. Две кости задают продольную Z-ось, authored start-bone сохраняет roll.",
     },
     {
-        name: "padding_xz / padding_y",
-        desc: "Дополнительный безопасный запас в world units по горизонтали и вертикали. Позволяет не видеть меш изнутри на очень близком zoom.",
+        name: "radius_xyz",
+        desc: "Три независимых радиуса в world/model units: X — ширина, Y — высота, Z — длина. Старые scale/padding мигрируют сюда один раз и больше не сохраняются.",
+    },
+    {
+        name: "scene editor",
+        desc: "Off/Move/Rotate/Scale переключают один общий TransformControls. Редактор доступен только при D; camera/input и visual pose заморожены на время drag, save выполняется один раз на отпускании.",
+    },
+    {
+        name: "Bone Volume",
+        desc: "bone follow меняет только frame той же формы. Start/End выбираются экранным Main/All picker; если выбор пуст или кость недоступна, форма остаётся на Root без второго fallback-конфига.",
+        fieldHelp: false,
     },
     {
         name: "D",
-        desc: "World debug рисует фактический эллипсоид после character bounds, scale и padding. Объём никогда не изменяет transform или физику персонажа.",
+        desc: "World debug рисует фактический ориентированный объём, его локальные оси и bone endpoints. Объём никогда не изменяет transform/skin или физику персонажа.",
+    },
+];
+
+export const HERO_CAMERA_ACTOR_BONE_VOLUME_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "bone follow",
+        desc: "Переключает source-frame единого Actor Volume с Root на midpoint и направление Start→End. Если пара неполна или кости временно недоступны, остаётся тот же Root-frame и тот же authored transform — отдельной fallback-формы нет.",
     },
 ];
 

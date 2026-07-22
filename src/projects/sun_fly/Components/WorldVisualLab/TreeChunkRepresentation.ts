@@ -18,19 +18,19 @@ export type TreeSchematicPointVisitor = (
     density: number,
 ) => void;
 
-const TREE_LAYER_DISABLED_REASON = "Tree layer is disabled";
-const TREE_CHUNK_LOD_DISABLED_REASON = "TreeChunkLodRenderer is disabled";
-const TREE_BUDGET_EMPTY_REASON = "Tree budget is zero";
-const TREE_RECORDS_EMPTY_REASON = "No retained tree records in the current window";
-const TREE_GLTF_PENDING_REASON = "Retained tree records are waiting for GLTF assets";
-const TREE_PROXY_DISABLED_REASON = "Legacy Far Proxy is disabled (far_proxy_enabled=false)";
-const TREE_PROXY_RECORDS_EMPTY_REASON = "No retained tree records for Legacy Far Proxy";
-const TREE_SCHEMATIC_RECORDS_EMPTY_REASON = "No retained tree records to project";
-const TREE_SCHEMATIC_HOST_MISSING_REASON = "Schematic representation host is not attached";
+const TREE_LAYER_DISABLED_REASON = "Слой Trees выключен";
+const TREE_CHUNK_LOD_DISABLED_REASON = "TreeChunkLodRenderer выключен";
+const TREE_BUDGET_EMPTY_REASON = "Бюджет Trees равен нулю";
+const TREE_RECORDS_EMPTY_REASON = "В текущем окне нет сохранённых записей Trees";
+const TREE_GLTF_PENDING_REASON = "Сохранённые записи Trees ожидают загрузки GLTF-ресурсов";
+const TREE_PROXY_DISABLED_REASON = "Legacy Far Proxy выключен (far_proxy_enabled=false)";
+const TREE_PROXY_RECORDS_EMPTY_REASON = "Для Legacy Far Proxy нет сохранённых записей Trees";
+const TREE_SCHEMATIC_RECORDS_EMPTY_REASON = "Нет сохранённых записей Trees для проекции";
+const TREE_SCHEMATIC_HOST_MISSING_REASON = "Хост Schematic-представления не подключён";
 
-const TREE_PRODUCTION_AVAILABLE_STATUS = "Available · Near/Mid/Far GLTF";
-const TREE_SIMPLIFIED_AVAILABLE_STATUS = "Available · Legacy Far Proxy";
-const TREE_SCHEMATIC_AVAILABLE_STATUS = "Available · retained record boxes + TreeDensityField";
+const TREE_PRODUCTION_AVAILABLE_STATUS = "Доступно · Near/Mid/Far GLTF";
+const TREE_SIMPLIFIED_AVAILABLE_STATUS = "Доступно · Legacy Far Proxy";
+const TREE_SCHEMATIC_AVAILABLE_STATUS = "Доступно · рамки сохранённых записей + TreeDensityField";
 
 /**
  * Реальные стадии Trees. Три production LOD являются логическими ступенями:
@@ -40,21 +40,21 @@ export const TREE_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentationStage
     {
         id: "production",
         title: "Near / Mid / Far GLTF",
-        evidence: "TreeChunkLodRenderer resolves TreeAssetModel.lods[tier] ?? model.gltf; legacy models alias one GLTF across all three tiers",
+        evidence: "TreeChunkLodRenderer выбирает TreeAssetModel.lods[tier] ?? model.gltf; legacy-модели используют один GLTF для всех трёх уровней",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "simplified",
         title: "Legacy Far Proxy",
-        evidence: "Existing retained tree records rendered by the owner-managed instanced low-poly Far proxy",
+        evidence: "Существующие сохранённые записи Trees рисуются управляемым владельцем instanced low-poly Far proxy",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "schematic",
-        title: "Retained record points / boxes",
-        evidence: "TreeChunkLodRenderer.forEachSchematicPoint walks retained entries and samples TreeDensityField without TreeAssetRegistry, GLTF, textures or animation mixers",
+        title: "Retained record points / bounds",
+        evidence: "TreeChunkLodRenderer.forEachSchematicPoint обходит сохранённые записи и читает TreeDensityField без TreeAssetRegistry, GLTF, текстур и animation mixer",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },

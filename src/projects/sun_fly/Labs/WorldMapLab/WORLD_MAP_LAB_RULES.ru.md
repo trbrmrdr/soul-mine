@@ -15,7 +15,8 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
 - GUI карты монтируется ровно одним вызовом общего `addWorldMapGuiFolder`:
   лаборатория не создаёт собственные Map Enable, D, legend, Reset или копии
   контролов документа;
-- `Map Document / Page Chunks` остаётся обычной вложенной Folder общего Map GUI,
+- `Map Document` остаётся direct Section Blade единственной Folder общего Map GUI с
+  header `[legend][D][↺][ⓘ]`,
   не попадает в production `Chunks` и не получает отдельный Enable;
 - central `Chunks` и local Morph/Grass/Trees folders монтируют один и тот же
   `ChunkLayerControl`; это GUI-проекции, а не mirror config.
@@ -32,10 +33,25 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
 
 - единственная inspect-камера — BaseApp Development Camera;
 - локальные OrbitControls, keyboard listeners и второй camera controller запрещены;
-- `viewCamera=development|hero` и `inputOwner=inspect|hero|none` разрешаются одним
-  coordinator; `development + hero` допустим, `hero + inspect` становится `none`;
+- `viewCamera=development|hero` и сохраняемый `inputOwner=inspect|hero` разрешаются
+  одним coordinator и читаются только из `map.editor`; `none` допустим только как внутренний непоказываемый fallback
+  недоступной capability. Старое сохранённое `none` нормализуется в `inspect` для
+  Development и в `hero` для Hero view;
+- legacy `hero.view_camera` / `hero.input_owner` при загрузке один раз мигрируют в
+  `map.editor`, после чего не участвуют в runtime, save и GUI. Дублирующие controls
+  запрещены;
+- `map.editor.simulation = live | paused` является единственным состоянием симуляции:
+  `paused` реально останавливает production prepare/update/finish Lab, сохраняя render
+  и управление картой; второй флаг паузы запрещён;
 - переход в Hero Camera идёт через `handoffDevelopmentCameraToGameplay`, возврат
   сохраняет текущую pose общей PerspectiveCamera.
+
+## Identity config
+
+- normalize/reset/load/save используют общий identity-preserving apply-in-place path;
+- ссылки `map.editor`, `map.document`, `map.document_trace`, `map.runtime_overlay` и
+  `map.schematic_layers` не заменяются после создания bindings;
+- reset соответствующего блока меняет только его поля и не создаёт stale GUI binding.
 
 ## Стоимость
 

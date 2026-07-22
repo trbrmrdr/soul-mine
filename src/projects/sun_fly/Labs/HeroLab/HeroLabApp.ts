@@ -15,7 +15,6 @@ import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, syncConfigDebugToggles } from "../../../../base/tweakpane/TweakpaneTools";
 import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";
 import { Hero } from "../../Components/Hero/Hero";
-import type { HeroCameraRuntimeMode } from "../../Components/Hero/HeroCamera";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { DebugMapDock } from "../../Components/DebugMap/DebugMapDock";
 import { SunFlyFeatureRegistry, type SunFlyQuickCameraMode } from "../../Components/QuickControls/SunFlyFeatureRegistry";
@@ -931,21 +930,14 @@ export class HeroLabApp extends BaseApp {
     private _applyQuickCameraMode(hero: Hero, mode: SunFlyQuickCameraMode) {
         if (this._motionHero !== hero) return;
         if (mode === "observe") {
-            // Observe: героем играем, Development Camera следует со стороны,
-            // риг считает и рисует debug preview — тест реакции игровой камеры.
+            // Observer меняет только camera/input ownership. GPU preview и
+            // world debug включаются отдельными controls в Quick CAM.
             this._applyMotionControlPreset("observe_play", true);
         } else if (mode === "game") {
             this._applyMotionControlPreset("hero_play", true);
-        } else if (mode === "debug") {
-            // Debug = Developer Follow: сцену и клавиши держит Development
-            // Camera, риг героя продолжает считаться и рисует debug preview.
-            // Сначала освобождаем scene-camera, затем включаем независимый
-            // preview-pass. Иначе setViewActive(false) затрёт debug режим.
-            this._applyMotionControlPreset("follow", true);
         } else {
             this._applyMotionControlPreset("inspect", true);
         }
-        hero.setCameraRuntimeMode(mode === "observe" ? "debug" : mode, { save: false });
         this._syncHeroCameraPreviewState();
         syncConfigDebugToggles();
         options.gui?.refresh?.();
@@ -956,10 +948,16 @@ export class HeroLabApp extends BaseApp {
         const registry = this._featureRegistry = new SunFlyFeatureRegistry({
             hero: () => this._motionHero === hero ? hero : null,
             cameraMode: {
-                get: () => this._motionHero === hero
-                    ? hero.getCameraRuntimeMode()
-                    : "observer",
+                get: () => {
+                    if (this._motionHero !== hero) return "off";
+                    const mode = this._cameraCoordinator.getMode();
+                    if (mode === "hero") return "game";
+                    if (mode === "free") return "off";
+                    return "observe";
+                },
                 set: (mode) => this._applyQuickCameraMode(hero, mode),
+                heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
+                    && this._cameraCoordinator.state.viewCamera === "development",
             },
             lights: () => null,
             spirit: () => null,
@@ -2294,11 +2292,9 @@ export class HeroLabApp extends BaseApp {
 
     private _syncHeroCameraPreviewState() {
         const hero = this._motionHero;
-        const enabled = hero?.getCameraRuntimeMode() === "debug"
-            || hero?.getCameraDebugPreviewCamera() != null;
         const available = hero?.getCameraDebugPreviewCamera() != null;
         this._debugMapDock.syncHeroCameraPreview(
-            enabled,
+            available,
             available,
             hero ? "Hero Camera preview camera is not ready" : "Motion Hero is not attached",
         );

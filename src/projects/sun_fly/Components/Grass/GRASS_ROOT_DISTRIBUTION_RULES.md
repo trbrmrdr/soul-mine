@@ -129,14 +129,47 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     Production — текущий blade renderer, Simplified — фактический N/M/F blend,
     Schematic — выборка `GrassDensityField` без blade assets. World Map читает этот
     же asset-free source через owner descriptor; отдельный sampler-loop не создаётся.
-38. Локальная chunk-проекция — обычная вложенная Folder `Chunks · Grass`,
-    а не inline drawer. Production Enable живёт только в корне Grass; Folder содержит
-    один owner `D` с легендой, локальные `↺` / `ⓘ` и generic Representation без selector:
+38. Локальная chunk-проекция — обычная вложенная Folder `Chunks · Grass`.
+    Production Enable живёт только в корне Grass; соседний `▦` только раскрывает/
+    сворачивает и фокусирует эту существующую Folder, не создавая drawer или builder.
+    Folder содержит `[legend][D][↺][ⓘ]` и generic Representation без selector:
     у Grass нет apply/save capability для force/preview-режима. Локальная и центральная
     проекции монтируют один `ChunkLayerControl` и никогда не создают второй config/runtime.
     Header Reset покрывает все показанные chunk-настройки, включая Vertical LOD,
     Outer Edge Fade, Interaction Atlas и Grass on Islands. `Grass on Islands` находится
     в `Distribution / Generation` перед `Quality`, а не смешивается с population budget.
+39. После density acceptance renderer может сохранить effective density принятого
+    root только как normalized `Uint8 rootDensity`. Acceptance использует исходный
+    float до квантования; byte не меняет identity, accepted count, compact order или
+    Near/Mid/Far prefix. Shader использует его только для природного visual taper.
+40. `rootDensity` вычисляется в уже существующем allocation pass. Новый density
+    sample, root scan, GPU readback, вторая density texture или кадровое обновление
+    attribute запрещены. Legacy/uniform layout получает нейтральное значение `1`.
+
+## Read-only Energy target port
+
+- Наземная production Grass публикует `GrassEnergyTargetPort` без зависимости от
+  EnergyFlow. Он работает только с canonical Camera Tile roots и становится
+  доступен после первого готового tile-frame.
+- Поиск выполняется событийно при назначении цели и обходит только retained
+  чанки, пересекающие заданный radius. Обычный Grass update не сканирует roots
+  ради EnergyFlow.
+- Identity цели — `(chunkX, chunkZ, candidateIndex, topologyRevision)`.
+  `candidateIndex` относится к детерминированному candidate-prefix до density
+  compaction; compact GPU instance index наружу не публикуется.
+- У каждой retained entry собственная topology revision: сдвиг окна сам по себе
+  не инвалидирует сохранившийся root, но смена band/population или пересоздание
+  geometry делает прежний handle недействительным.
+- `resolveTarget` восстанавливает root аналитически и повторно проверяет текущую
+  Density × Ground Height Mask. GPU readback, обход всей геометрии и второй root
+  cache запрещены.
+- Успешный query/resolve заполняет переданные владельцем `rootPosition`,
+  `tipPosition` и выбранную точку переноса. Эти Vector3 не создаются Grass на
+  запрос; первый CPU-контракт использует статическую прямую травинку, пока общий
+  GLSL helper не сможет выдать точный wind/contact-bent tip.
+- На первом этапе порт покрывает только ground Grass. Island roots требуют
+  отдельной identity `(islandRecordId, rootIndex, topologyRevision)` и не
+  подмешиваются в XZ-handle.
 
 ## Проверка перед приёмкой
 

@@ -11,25 +11,28 @@ import {
     HERO_SPIRIT_CONFIG_KEY,
 } from "../Components/HeroSpirit/HeroSpiritConfig";
 import {
+    createEnergyFlowConfigDefaults,
+    ENERGY_FLOW_STORAGE_KEY,
+} from "../Components/EnergyFlow/EnergyFlowConfig";
+import {
     createWorldMapConfig,
     WORLD_MAP_CONFIG_STORAGE_KEY,
 } from "../Components/WorldMap/WorldMapConfig";
+import {
+    createWorldRecipeConfig,
+    WORLD_RECIPE_STORAGE_KEY,
+} from "../Components/WorldMap/WorldRecipe";
+import { normalizeSunFlyStorageKeys } from "../RuntimeConfig/SunFlyStorageKeys";
 
 export const SUN_FLY_SAVE_DIRECTORY = "src/projects/sun_fly/saves";
 
-const REMOVED_GAMEPLAY_STORAGE_KEYS = new Set([
-    "color_energy_config_v1",
-    "world_transition_config_v1",
-]);
-
 export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) {
-    const prepared = { ...snapshot };
+    const prepared = normalizeSunFlyStorageKeys(snapshot);
     // Layout/debug-pane metadata не является игровой настройкой и не должно
     // участвовать в runtime coverage Project Save. Оно остаётся в browser
     // storage текущего устройства, но не переключается вместе с 01/02/03.
     Object.keys(prepared).forEach((key) => {
-        if (REMOVED_GAMEPLAY_STORAGE_KEYS.has(key)
-            || key.endsWith("__tweakpane_ui_state__")
+        if (key.endsWith("__tweakpane_ui_state__")
             || key.endsWith("__tweakpane_pane_width__")
             || key.endsWith("__release_settings_revision__")) {
             delete prepared[key];
@@ -37,8 +40,10 @@ export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) 
     });
     // Старые варианты получают defaults новых opt-in систем.
     prepared[HERO_SPIRIT_CONFIG_KEY] ??= JSON.stringify(createHeroSpiritConfig());
+    prepared[ENERGY_FLOW_STORAGE_KEY] ??= JSON.stringify(createEnergyFlowConfigDefaults());
     prepared[ISLAND_FIELD_CONFIG_STORAGE_KEY] ??= JSON.stringify(createIslandFieldConfig());
     prepared[WORLD_MAP_CONFIG_STORAGE_KEY] ??= JSON.stringify(createWorldMapConfig());
+    prepared[WORLD_RECIPE_STORAGE_KEY] ??= JSON.stringify(createWorldRecipeConfig());
     return prepared;
 }
 

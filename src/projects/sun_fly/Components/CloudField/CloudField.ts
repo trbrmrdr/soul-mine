@@ -16,6 +16,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneCanonicalFolderToggle,
     addTweakpaneTextRow,
     decorateTweakpaneFolder,
     type TweakpaneTextRowControl,
@@ -24,7 +25,11 @@ import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSecti
 import options from "../../options";
 import type { MorphMeshEnvironmentConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { shouldRenderCloudFieldUpperLayer } from "./CloudFieldCameraDemand";
-import { CloudFieldChunkRepresentationAdapter } from "./CloudFieldChunkRepresentation";
+import {
+    CloudFieldChunkRepresentationAdapter,
+    type CloudFieldChunkRepresentationSnapshot,
+} from "./CloudFieldChunkRepresentation";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 import {
     resolveCloudFieldWorldContext,
     type CloudFieldWorldContext,
@@ -61,6 +66,7 @@ import {
 } from "./CloudFieldSkyTimeState";
 import {
     CLOUD_FIELD_BOUNDS_DEBUG_COLORS,
+    CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
     CLOUD_FIELD_APPEARANCE_ROOT_INFO,
     CLOUD_FIELD_APPEARANCE_INFO,
     CLOUD_FIELD_DAY_SKY_COLORS_INFO,
@@ -109,7 +115,8 @@ import {
     SUNFLY_QUICK_CONTROL_TARGETS,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 
-const CONFIG_KEY = "cloud_field_config_v2";
+export const CLOUD_FIELD_CONFIG_KEY = SUN_FLY_STORAGE_KEYS.cloudField;
+const CONFIG_KEY = CLOUD_FIELD_CONFIG_KEY;
 const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "enabled",
     "screen_enabled",
@@ -250,6 +257,7 @@ export class CloudField extends Group {
     private _nightSkyGuiFolder: FolderApi | null = null;
     private _intervalRepresentationFolder: FolderApi | null = null;
     private readonly _intervalPanelTextRows: TweakpaneTextRowControl[] = [];
+    private _intervalRepresentationSnapshot: Readonly<CloudFieldChunkRepresentationSnapshot> | null = null;
     private _skyTimeHourDraftHandler: CloudFieldSkyTimeHourDraftHandler | null = null;
     private readonly _worldGuiItems: any[] = [];
     private readonly _legacyStarGuiItems: any[] = [];
@@ -672,6 +680,11 @@ export class CloudField extends Group {
             expanded: false,
         });
         this._buildIntervalsPanel(cloudIntervals);
+        addTweakpaneCanonicalFolderToggle({
+            folder,
+            target: cloudIntervals,
+            tooltip: "Открыть Cloud Intervals",
+        });
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
@@ -2260,6 +2273,8 @@ export class CloudField extends Group {
             model: this.config as unknown as Record<string, any>,
             key: "screen_bounds_debug",
             tooltip: "CloudField Far and Shadow / LOD world bounds",
+            legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
+            propagateToAncestors: false,
             onChange: () => this.applyGuiConfig(),
         });
         addConfigResetButton({
@@ -2305,54 +2320,75 @@ export class CloudField extends Group {
 
         const representationFolder = panel.addFolder({ title: "Representation", expanded: false });
         this._intervalRepresentationFolder = representationFolder;
+        this._intervalRepresentationSnapshot = representation.getCloudFieldChunkRepresentationSnapshot();
         representationFolder.on("fold", () => {
             if (representationFolder.expanded) this._refreshIntervalPanelTextRows();
         });
         addConfigDescriptionList({ folder: representationFolder, expanded: false, items: CLOUD_FIELD_REPRESENTATION_INFO });
         const addRepresentationRow = (label: string, getValue: () => string) => {
-            const row = addTweakpaneTextRow({ folder: representationFolder, label, getValue });
+            const row = addTweakpaneTextRow({
+                folder: representationFolder,
+                label,
+                preserveRackOrder: true,
+                getValue,
+            });
             if (row) this._intervalPanelTextRows.push(row);
         };
+        const readSnapshot = () => this._intervalRepresentationSnapshot
+            ?? representation.getCloudFieldChunkRepresentationSnapshot();
+        const reasonRu = (reason: string) => {
+            const value = reason.trim();
+            if (!value) return "Нет runtime-свидетельства";
+            if (/[Ѐ-ӿ]/.test(value)) return value;
+            if (value === "CloudField is disabled") return "CloudField выключен";
+            if (value === "Schematic representation host is not attached") {
+                return "Хост Schematic-представления не подключён";
+            }
+            const disabled = value.match(/^(.+) is disabled$/i);
+            return disabled ? `${disabled[1]} выключен` : `Техническая причина владельца: ${value}`;
+        };
         addRepresentationRow("Owner / Layer", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            const snapshot = readSnapshot();
             return `${snapshot.ownerId} / ${snapshot.layerId}`;
         });
-        addRepresentationRow("Spatial Type", () => representation.getCloudFieldChunkRepresentationSnapshot().spatialType);
+        addRepresentationRow("Spatial Type", () => readSnapshot().spatialType);
         addRepresentationRow("Maximum LOD", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-            return `${snapshot.maximumSupportedLodCount} level · max index ${snapshot.maximumSupportedLodIndex}`;
+            const snapshot = readSnapshot();
+            return `${snapshot.maximumSupportedLodCount} levels · max index ${snapshot.maximumSupportedLodIndex}`;
         });
         addRepresentationRow("Active LOD", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-            return `${snapshot.activeLodCount} level · active max index ${snapshot.activeMaximumLodIndex}`;
+            const snapshot = readSnapshot();
+            return `${snapshot.activeLodCount} levels · active max index ${snapshot.activeMaximumLodIndex}`;
         });
         addRepresentationRow("Production", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            const snapshot = readSnapshot();
             return snapshot.productionAvailable
-                ? `available · ${snapshot.stages.find(stage => stage.id === "production")?.evidence ?? "fullscreen pass"}`
-                : `unavailable · ${snapshot.productionUnavailableReason}`;
+                ? `Available · ${snapshot.stages.find(stage => stage.id === "production")?.evidence ?? "fullscreen pass"}`
+                : `Unavailable · ${reasonRu(snapshot.productionUnavailableReason)}`;
         });
         addRepresentationRow("Simplified", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-            if (!snapshot.productionAvailable) return `unavailable · ${snapshot.productionUnavailableReason}`;
-            return `${snapshot.simplifiedActive ? "available · active" : "available"} · ${snapshot.stages.find(stage => stage.id === "simplified")?.evidence ?? "same reduced-quality pass"}`;
+            const snapshot = readSnapshot();
+            if (!snapshot.productionAvailable) return `Unavailable · ${reasonRu(snapshot.productionUnavailableReason)}`;
+            return `${snapshot.simplifiedActive ? "Available · Active" : "Available"} · ${snapshot.stages.find(stage => stage.id === "simplified")?.evidence ?? "the same reduced-quality pass"}`;
         });
         addRepresentationRow("Schematic", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            const snapshot = readSnapshot();
             return snapshot.schematicAvailable
-                ? `available · ${snapshot.stages.find(stage => stage.id === "schematic")?.evidence ?? "vertical bounds"}`
-                : `unavailable · ${snapshot.schematicUnavailableReason}`;
+                ? `Available · ${snapshot.stages.find(stage => stage.id === "schematic")?.evidence ?? "vertical bounds"}`
+                : `Unavailable · ${reasonRu(snapshot.schematicUnavailableReason)}`;
         });
         addRepresentationRow("Runtime Evidence", () => {
-            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            const snapshot = readSnapshot();
             const effective = snapshot.effectiveAvailable
                 ? snapshot.effectiveMode
-                : `${snapshot.effectiveMode} unavailable: ${snapshot.effectiveUnavailableReason}`;
+                : `${snapshot.effectiveMode} unavailable: ${reasonRu(snapshot.effectiveUnavailableReason)}`;
             return `effective ${effective} · topology ${snapshot.topologyRevision}`;
         });
     }
 
     private _refreshIntervalPanelTextRows() {
+        this._intervalRepresentationSnapshot = this.chunkRepresentationProvider
+            .getCloudFieldChunkRepresentationSnapshot();
         this._intervalPanelTextRows.forEach((row) => row.refresh());
     }
 
@@ -2364,6 +2400,7 @@ export class CloudField extends Group {
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
         this._intervalPanelTextRows.splice(0).forEach((row) => row.dispose());
         this._intervalRepresentationFolder = null;
+        this._intervalRepresentationSnapshot = null;
         this._configListeners.clear();
         this._disposeBoundsDebug();
         if (this._solarPathDebug) {

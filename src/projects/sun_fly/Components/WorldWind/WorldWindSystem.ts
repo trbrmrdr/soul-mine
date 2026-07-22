@@ -227,12 +227,44 @@ export class WorldWindSystem {
         out: WorldWindSample = this.sample,
         context?: WorldWindSampleContext,
     ): WorldWindSample {
+        return this._sampleWorld(position, out, context, false);
+    }
+
+    /**
+     * Read-only authored preview of the same analytic field. The saved
+     * production Enable is ignored without mutating config or runtime; when the
+     * owner is Off, integrated phases resolve to their deterministic origin.
+     */
+    sampleAuthoredWorld(
+        position: Vector3,
+        out: WorldWindSample = this.sample,
+        context?: WorldWindSampleContext,
+    ): WorldWindSample {
+        return this._sampleWorld(position, out, context, true);
+    }
+
+    private _sampleWorld(
+        position: Vector3,
+        out: WorldWindSample,
+        context: WorldWindSampleContext | undefined,
+        ignoreProductionEnable: boolean,
+    ): WorldWindSample {
         const runtime = this.runtime;
         runtime.sampleCount += 1;
-        if (!runtime.enabled || !this.config.enabled) return clearSample(out, runtime.frame);
+        if (!ignoreProductionEnable && (!runtime.enabled || !this.config.enabled)) {
+            return clearSample(out, runtime.frame);
+        }
 
         const config = this.config;
         const verticalProfiles = config.vertical_profiles;
+        const staticAuthoredPhase = ignoreProductionEnable
+            && (!config.enabled || !runtime.enabled);
+        const advectionX = staticAuthoredPhase ? 0 : runtime.advectionOffset.x;
+        const advectionY = staticAuthoredPhase ? 0 : runtime.advectionOffset.y;
+        const advectionZ = staticAuthoredPhase ? 0 : runtime.advectionOffset.z;
+        const gustPhase = staticAuthoredPhase ? 0 : runtime.gustPhase;
+        const noisePhase = staticAuthoredPhase ? 0 : runtime.noisePhase;
+        const densityPhase = staticAuthoredPhase ? 0 : runtime.densityPhase;
         let speedMultiplier = 1;
         let directionOffsetDeg = 0;
         let variationMultiplier = 1;
@@ -297,12 +329,23 @@ export class WorldWindSystem {
         }
 
         if (verticalProfiles.enabled) {
-            const directionRadians = (runtime.directionToDeg + directionOffsetDeg) * DEG_TO_RAD;
+            const directionToDeg = ignoreProductionEnable
+                ? config.base.direction_to_deg
+                : runtime.directionToDeg;
+            const directionRadians = (directionToDeg + directionOffsetDeg) * DEG_TO_RAD;
             this._sampleDirection.set(Math.cos(directionRadians), 0, Math.sin(directionRadians));
             out.base.set(
                 this._sampleDirection.x * config.base.speed * speedMultiplier,
                 config.base.vertical_speed * speedMultiplier * verticalMultiplier,
                 this._sampleDirection.z * config.base.speed * speedMultiplier,
+            );
+        } else if (ignoreProductionEnable) {
+            const directionRadians = config.base.direction_to_deg * DEG_TO_RAD;
+            this._sampleDirection.set(Math.cos(directionRadians), 0, Math.sin(directionRadians));
+            out.base.set(
+                this._sampleDirection.x * config.base.speed,
+                config.base.vertical_speed,
+                this._sampleDirection.z * config.base.speed,
             );
         } else {
             this._sampleDirection.copy(runtime.direction);
@@ -319,11 +362,10 @@ export class WorldWindSystem {
 
         if (config.gust.enabled && baseLength > EPSILON && config.gust.strength > EPSILON) {
             const scale = config.gust.scale;
-            const phase = runtime.gustPhase;
-            const x = (position.x - runtime.advectionOffset.x * 0.72) / scale + phase * 0.71;
-            const y = (position.y - runtime.advectionOffset.y * 0.35) / scale
-                * config.gust.vertical_scale + phase * 0.23;
-            const z = (position.z - runtime.advectionOffset.z * 0.72) / scale - phase * 0.43;
+            const x = (position.x - advectionX * 0.72) / scale + gustPhase * 0.71;
+            const y = (position.y - advectionY * 0.35) / scale
+                * config.gust.vertical_scale + gustPhase * 0.23;
+            const z = (position.z - advectionZ * 0.72) / scale - gustPhase * 0.43;
             const raw = fbm3(x, y, z, config.gust.seed, 2);
             out.gust01 = Math.pow(smoothstep(0.08, 0.92, raw), config.gust.sharpness);
             const signedStrength = (out.gust01 * 2 - 1) * config.gust.strength;
@@ -334,12 +376,11 @@ export class WorldWindSystem {
             && baseLength > EPSILON
             && (config.noise.strength > EPSILON || config.noise.vertical_strength > EPSILON)) {
             const scale = config.noise.scale;
-            const phase = runtime.noisePhase;
             const advection = config.noise.advection;
-            const x = (position.x - runtime.advectionOffset.x * advection) / scale + phase * 0.37;
-            const y = (position.y - runtime.advectionOffset.y * advection) / scale
-                * config.noise.vertical_scale - phase * 0.19;
-            const z = (position.z - runtime.advectionOffset.z * advection) / scale + phase * 0.53;
+            const x = (position.x - advectionX * advection) / scale + noisePhase * 0.37;
+            const y = (position.y - advectionY * advection) / scale
+                * config.noise.vertical_scale - noisePhase * 0.19;
+            const z = (position.z - advectionZ * advection) / scale + noisePhase * 0.53;
             const octaves = config.noise.octaves;
             const lateral = fbm3(x + 17.13, y - 5.7, z + 3.2, config.noise.seed, octaves) * 2 - 1;
             const forward = fbm3(x - 11.8, y + 19.4, z - 7.1, config.noise.seed + 313, octaves) * 2 - 1;
@@ -367,11 +408,10 @@ export class WorldWindSystem {
 
         if (config.density.enabled) {
             const scale = config.density.scale;
-            const phase = runtime.densityPhase;
-            const x = (position.x - runtime.advectionOffset.x) / scale + phase * 0.29;
-            const y = (position.y - runtime.advectionOffset.y) / scale
-                * config.density.vertical_scale + phase * 0.17;
-            const z = (position.z - runtime.advectionOffset.z) / scale - phase * 0.41;
+            const x = (position.x - advectionX) / scale + densityPhase * 0.29;
+            const y = (position.y - advectionY) / scale
+                * config.density.vertical_scale + densityPhase * 0.17;
+            const z = (position.z - advectionZ) / scale - densityPhase * 0.41;
             const rawDensity = fbm3(x, y, z, config.density.seed, config.density.octaves);
             const threshold = 1 - config.density.coverage;
             const proceduralDensity = smoothstep(
@@ -405,11 +445,22 @@ export class WorldWindSystem {
             out.final.add(out.density);
         }
 
+        let referenceSpeedBase = runtime.referenceSpeed;
+        if (ignoreProductionEnable) {
+            const configuredBaseSpeed = Math.hypot(config.base.speed, config.base.vertical_speed);
+            referenceSpeedBase = configuredBaseSpeed * (
+                1
+                + (config.gust.enabled ? config.gust.strength : 0)
+                + (config.noise.enabled
+                    ? config.noise.strength + config.noise.vertical_strength
+                    : 0)
+            );
+        }
         const referenceSpeed = verticalProfiles.enabled
-            ? runtime.referenceSpeed
+            ? referenceSpeedBase
                 * speedMultiplier
                 * Math.max(1, variationMultiplier, verticalMultiplier)
-            : runtime.referenceSpeed;
+            : referenceSpeedBase;
         out.strength01 = referenceSpeed > EPSILON
             ? clamp01(out.final.length() / referenceSpeed)
             : 0;

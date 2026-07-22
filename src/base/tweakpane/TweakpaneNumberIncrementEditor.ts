@@ -10,6 +10,15 @@ type NumberInputParams = {
     options?: unknown;
     step?: number;
     view?: string;
+    x?: PointDimensionParams;
+    y?: PointDimensionParams;
+    z?: PointDimensionParams;
+};
+
+type PointDimensionParams = {
+    max?: number;
+    min?: number;
+    step?: number;
 };
 
 export type NumberIncrementRegistration = {
@@ -42,6 +51,11 @@ type ControllerStepBaseline = {
     value: number;
 };
 
+type ControllerStepArrayBaseline = {
+    controller: any;
+    values: number[];
+};
+
 type StepConstraintBaseline = {
     constraint: any;
     value: number;
@@ -49,19 +63,23 @@ type StepConstraintBaseline = {
 
 type SliderRangeAdapter = {
     controller: any;
+    controllerPropsKey: "props" | "sliderProps";
     customProps: any;
     hardRange: NumberSliderRange;
     originalProps: any;
     view: any;
+    viewPropsKey: "props_" | "sliderProps_";
 };
 
 type NumberIncrementEntry = {
     api: any;
     baseStep: number;
     button: HTMLButtonElement;
+    controllerStepArrays: ControllerStepArrayBaseline[];
     controllerSteps: ControllerStepBaseline[];
     customFormat: boolean;
     integerOnly: boolean;
+    kind: "interval" | "point2d" | "point3d" | "scalar";
     key: string;
     label: string;
     model: Record<string, any>;
@@ -70,12 +88,21 @@ type NumberIncrementEntry = {
     onSaveRange: (range: NumberSliderRange) => void;
     onSaveStep: (step: number) => void;
     path: string;
+    pointAxes: PointAxis[];
+    pointRanges: Partial<Record<PointAxis, NumberSliderRange>>;
     range: NumberSliderRange | null;
     row: HTMLElement;
     sliderRange: SliderRangeAdapter | null;
     step: number;
-    stepConstraint: StepConstraintBaseline | null;
+    stepConstraints: StepConstraintBaseline[];
     valueMaps: ValueMapBaseline[];
+};
+
+type PointAxis = "x" | "y" | "z";
+
+type EditablePointValue = {
+    axes: PointAxis[];
+    values: Record<PointAxis, number>;
 };
 
 const MIN_STEP = 1e-12;
@@ -100,6 +127,57 @@ function isIntegerField(value: number, params?: NumberInputParams) {
     if (!Number.isInteger(value)) return false;
     const bounds = [params?.min, params?.max].filter((item) => item !== undefined);
     return bounds.every((item) => Number.isInteger(Number(item)));
+}
+
+function readIntervalValue(value: unknown): NumberSliderRange | null {
+    if (!value || typeof value !== "object") return null;
+    const min = Number((value as NumberSliderRange).min);
+    const max = Number((value as NumberSliderRange).max);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+    return { min, max };
+}
+
+function readPointValue(value: unknown): EditablePointValue | null {
+    if (!value || typeof value !== "object" || "w" in value) return null;
+    const candidate = value as Partial<Record<PointAxis, unknown>>;
+    const x = Number(candidate.x);
+    const y = Number(candidate.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const hasZ = "z" in value;
+    const z = hasZ ? Number(candidate.z) : 0;
+    if (hasZ && !Number.isFinite(z)) return null;
+    return {
+        axes: hasZ ? ["x", "y", "z"] : ["x", "y"],
+        values: { x, y, z },
+    };
+}
+
+function readPointRanges(params: NumberInputParams | undefined, axes: PointAxis[]) {
+    return axes.reduce<Partial<Record<PointAxis, NumberSliderRange>>>((result, axis) => {
+        const axisParams = params?.[axis];
+        const min = Number(axisParams?.min);
+        const max = Number(axisParams?.max);
+        result[axis] = {
+            min: Number.isFinite(min) ? min : -Infinity,
+            max: Number.isFinite(max) ? max : Infinity,
+        };
+        return result;
+    }, {});
+}
+
+function normalizePointValue(
+    value: EditablePointValue | null,
+    ranges: Partial<Record<PointAxis, NumberSliderRange>>,
+) {
+    if (!value) return null;
+    const normalized = { x: 0, y: 0, z: 0 };
+    for (const axis of value.axes) {
+        const component = Number(value.values[axis]);
+        if (!Number.isFinite(component)) return null;
+        const range = ranges[axis];
+        normalized[axis] = range ? clamp(component, range.min, range.max) : component;
+    }
+    return { axes: [...value.axes], values: normalized } as EditablePointValue;
 }
 
 function normalizeStep(value: unknown, integerOnly: boolean) {
@@ -130,6 +208,22 @@ function normalizeRange(value: NumberSliderRange | null | undefined, hardRange: 
     const min = clamp(rawMin, hardRange.min, hardRange.max);
     const max = clamp(rawMax, hardRange.min, hardRange.max);
     if (!(max > min)) return null;
+    return { min, max };
+}
+
+function normalizeIntervalValue(
+    value: NumberSliderRange | null | undefined,
+    hardRange: NumberSliderRange | null,
+) {
+    if (!value) return null;
+    let min = Number(value.min);
+    let max = Number(value.max);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+    if (hardRange) {
+        min = clamp(min, hardRange.min, hardRange.max);
+        max = clamp(max, hardRange.min, hardRange.max);
+    }
+    if (min > max) return null;
     return { min, max };
 }
 
@@ -164,25 +258,46 @@ function draggingScale(step: number) {
     return Math.pow(10, Math.floor(Math.log10(Math.abs(step))) - 1);
 }
 
-function findStepConstraint(constraint: any): any | null {
-    if (!constraint || typeof constraint !== "object") return null;
-    if (typeof constraint.step === "number" && typeof constraint.origin === "number") return constraint;
-    const children = Array.isArray(constraint.constraints) ? constraint.constraints : [];
-    for (const child of children) {
-        const found = findStepConstraint(child);
-        if (found) return found;
+function collectStepConstraints(constraint: any, found = new Set<any>()) {
+    if (!constraint || typeof constraint !== "object" || found.has(constraint)) return found;
+    if (typeof constraint.step === "number" && typeof constraint.origin === "number") {
+        found.add(constraint);
+        return found;
+    }
+    found.add(constraint);
+    if (constraint.edge !== constraint) collectStepConstraints(constraint.edge, found);
+    const children = [
+        ...(Array.isArray(constraint.constraints) ? constraint.constraints : []),
+        ...(Array.isArray(constraint.components) ? constraint.components : []),
+    ];
+    children.forEach((child) => collectStepConstraints(child, found));
+    return found;
+}
+
+function firstPositive(values: unknown[]) {
+    for (const value of values) {
+        const number = finitePositive(value);
+        if (number !== null) return number;
     }
     return null;
 }
 
 function collectControllerBaselines(api: any) {
     const valueController = api?.controller_?.valueController;
+    const textController = valueController?.textController
+        ?? valueController?.tc_
+        ?? valueController?.textC_
+        ?? (Array.isArray(valueController?.acs_) ? valueController : null);
+    const axisControllers = Array.isArray(textController?.acs_) ? textController.acs_ : [];
     const controllers = [
         valueController,
-        valueController?.textController,
+        textController,
         valueController?.sliderController,
+        valueController?.sc_,
+        ...axisControllers,
     ].filter(Boolean);
     const uniqueControllers = Array.from(new Set<any>(controllers));
+    const controllerStepArrays: ControllerStepArrayBaseline[] = [];
     const controllerSteps: ControllerStepBaseline[] = [];
     const valueMaps: ValueMapBaseline[] = [];
 
@@ -207,18 +322,27 @@ function collectControllerBaselines(api: any) {
         }
     });
 
-    const value = api?.controller_?.binding?.value;
-    const constraint = findStepConstraint(value?.constraint);
-    const stepConstraint = constraint && typeof constraint.step === "number"
-        ? { constraint, value: constraint.step }
-        : null;
+    const pickerBaseSteps = valueController?.pickerC_?.baseSteps_;
+    if (Array.isArray(pickerBaseSteps) && pickerBaseSteps.every((value) => typeof value === "number")) {
+        controllerStepArrays.push({
+            controller: valueController.pickerC_,
+            values: [...pickerBaseSteps],
+        });
+    }
 
-    return { controllerSteps, stepConstraint, valueMaps };
+    const value = api?.controller_?.binding?.value;
+    const stepConstraints = Array.from(collectStepConstraints(value?.constraint))
+        .filter((constraint) => typeof constraint?.step === "number")
+        .map((constraint) => ({ constraint, value: constraint.step }));
+
+    return { controllerStepArrays, controllerSteps, stepConstraints, valueMaps };
 }
 
 function createSliderRangeAdapter(api: any): SliderRangeAdapter | null {
-    const controller = api?.controller_?.valueController?.sliderController;
-    const originalProps = controller?.props;
+    const valueController = api?.controller_?.valueController;
+    const controller = valueController?.sliderController ?? valueController?.sc_;
+    const controllerPropsKey = controller?.props ? "props" : controller?.sliderProps ? "sliderProps" : null;
+    const originalProps = controllerPropsKey ? controller?.[controllerPropsKey] : null;
     const view = controller?.view;
     if (!controller || !originalProps || !view) return null;
     if (typeof originalProps.get !== "function") return null;
@@ -231,15 +355,19 @@ function createSliderRangeAdapter(api: any): SliderRangeAdapter | null {
     if (!ValueMap || typeof ValueMap.fromObject !== "function") return null;
     const customProps = ValueMap.fromObject({ minValue: hardMin, maxValue: hardMax });
     if (!customProps?.emitter || typeof customProps.emitter.on !== "function") return null;
-    if (typeof view.onChange_ !== "function" || typeof view.update_ !== "function") return null;
-    customProps.emitter.on("change", view.onChange_);
+    const viewPropsKey = view.props_ ? "props_" : view.sliderProps_ ? "sliderProps_" : null;
+    const onPropsChange = view.onChange_ ?? view.onSliderPropsChange_;
+    if (!controllerPropsKey || !viewPropsKey || typeof onPropsChange !== "function") return null;
+    customProps.emitter.on("change", onPropsChange);
 
     return {
         controller,
+        controllerPropsKey,
         customProps,
         hardRange: { min: hardMin, max: hardMax },
         originalProps,
         view,
+        viewPropsKey,
     };
 }
 
@@ -249,11 +377,47 @@ export function isEditableScalarNumber(model: Record<string, any>, key: string, 
         && params?.view == null;
 }
 
+export function isEditableIntervalNumber(model: Record<string, any>, key: string, params?: NumberInputParams) {
+    return readIntervalValue(model?.[key]) !== null
+        && params?.options == null
+        && params?.view == null;
+}
+
+export function isEditablePointNumber(model: Record<string, any>, key: string, params?: NumberInputParams) {
+    return readPointValue(model?.[key]) !== null
+        && params?.options == null
+        && params?.view == null;
+}
+
 export class TweakpaneNumberIncrementEditor {
     private readonly _pane: Pane;
     private readonly _entriesByButton = new WeakMap<HTMLButtonElement, NumberIncrementEntry>();
     private readonly _overlay = document.createElement("div");
     private readonly _title = document.createElement("div");
+    private readonly _intervalValueSection = document.createElement("section");
+    private readonly _intervalMinInput = document.createElement("input");
+    private readonly _intervalMaxInput = document.createElement("input");
+    private readonly _intervalMinDecrement = document.createElement("button");
+    private readonly _intervalMinIncrement = document.createElement("button");
+    private readonly _intervalMaxDecrement = document.createElement("button");
+    private readonly _intervalMaxIncrement = document.createElement("button");
+    private readonly _pointValueSection = document.createElement("section");
+    private readonly _pointInputs: Record<PointAxis, HTMLInputElement> = {
+        x: document.createElement("input"),
+        y: document.createElement("input"),
+        z: document.createElement("input"),
+    };
+    private readonly _pointDecrements: Record<PointAxis, HTMLButtonElement> = {
+        x: document.createElement("button"),
+        y: document.createElement("button"),
+        z: document.createElement("button"),
+    };
+    private readonly _pointIncrements: Record<PointAxis, HTMLButtonElement> = {
+        x: document.createElement("button"),
+        y: document.createElement("button"),
+        z: document.createElement("button"),
+    };
+    private readonly _pointRows: Partial<Record<PointAxis, HTMLElement>> = {};
     private readonly _rangeSection = document.createElement("section");
     private readonly _rangeMinInput = document.createElement("input");
     private readonly _rangeMaxInput = document.createElement("input");
@@ -272,6 +436,8 @@ export class TweakpaneNumberIncrementEditor {
     private readonly _increment = document.createElement("button");
     private readonly _stepReset = document.createElement("button");
     private readonly _apply = document.createElement("button");
+    private readonly _scalarValueRow = document.createElement("div");
+    private readonly _stepTitle = document.createElement("strong");
     private _current: NumberIncrementEntry | null = null;
 
     private readonly _onDocumentPointerDown = (event: PointerEvent) => {
@@ -304,14 +470,50 @@ export class TweakpaneNumberIncrementEditor {
         if (!(valueHost instanceof HTMLElement)) return false;
         if (valueHost.querySelector(":scope > .tp-number-increment-trigger")) return false;
 
-        const baseStep = inferBaseStep(Number(registration.model[registration.key]), registration.params);
-        const integerOnly = isIntegerField(Number(registration.model[registration.key]), registration.params);
+        const modelValue = registration.model[registration.key];
+        const intervalValue = readIntervalValue(modelValue);
+        const pointValue = intervalValue ? null : readPointValue(modelValue);
+        const kind: NumberIncrementEntry["kind"] = intervalValue
+            ? "interval"
+            : pointValue?.axes.includes("z")
+                ? "point3d"
+                : pointValue
+                    ? "point2d"
+                    : "scalar";
         const baselines = collectControllerBaselines(registration.api);
+        const sampleValue = intervalValue
+            ? (intervalValue.min + intervalValue.max) * 0.5
+            : pointValue
+                ? pointValue.axes.reduce((sum, axis) => sum + pointValue.values[axis], 0)
+                    / pointValue.axes.length
+                : Number(modelValue);
+        const pointBaseStep = pointValue
+            ? firstPositive([
+                ...baselines.controllerSteps.map(({ value }) => value),
+                ...baselines.controllerStepArrays.flatMap(({ values }) => values),
+                ...baselines.stepConstraints.map(({ value }) => value),
+                ...pointValue.axes.map((axis) => registration.params?.[axis]?.step),
+            ])
+            : null;
+        const baseStep = pointBaseStep ?? inferBaseStep(sampleValue, registration.params);
+        const integerOnly = intervalValue
+            ? isIntegerField(intervalValue.min, registration.params)
+                && isIntegerField(intervalValue.max, registration.params)
+            : pointValue
+                ? pointValue.axes.every((axis) => isIntegerField(
+                    pointValue.values[axis],
+                    registration.params?.[axis],
+                ))
+                : isIntegerField(sampleValue, registration.params);
         const sliderRange = createSliderRangeAdapter(registration.api);
         const button = document.createElement("button");
         button.type = "button";
         button.className = "tp-number-increment-trigger";
-        button.setAttribute("aria-label", "Настроить диапазон и шаг числа");
+        button.setAttribute("aria-label", kind === "interval"
+            ? "Настроить значения, диапазон и шаг интервала"
+            : pointValue
+                ? "Настроить координаты и шаг точки"
+                : "Настроить диапазон и шаг числа");
         button.setAttribute("aria-expanded", "false");
         button.setAttribute("aria-haspopup", "dialog");
 
@@ -319,10 +521,12 @@ export class TweakpaneNumberIncrementEditor {
             api: registration.api,
             baseStep,
             button,
+            controllerStepArrays: baselines.controllerStepArrays,
             controllerSteps: baselines.controllerSteps,
             customFormat: typeof registration.params?.format === "function",
             integerOnly,
             key: registration.key,
+            kind,
             label: String(registration.params?.label || registration.key),
             model: registration.model,
             onResetRange: registration.onResetRange,
@@ -330,11 +534,13 @@ export class TweakpaneNumberIncrementEditor {
             onSaveRange: registration.onSaveRange,
             onSaveStep: registration.onSaveStep,
             path: registration.path,
+            pointAxes: pointValue?.axes ?? [],
+            pointRanges: readPointRanges(registration.params, pointValue?.axes ?? []),
             range: sliderRange ? sliderRange.hardRange : null,
             row,
             sliderRange,
             step: baseStep,
-            stepConstraint: baselines.stepConstraint,
+            stepConstraints: baselines.stepConstraints,
             valueMaps: baselines.valueMaps,
         };
 
@@ -418,6 +624,58 @@ export class TweakpaneNumberIncrementEditor {
         close.classList.add("tp-number-increment-close");
         header.append(this._title, close);
 
+        this._intervalValueSection.className = "tp-number-increment-section tp-number-increment-interval-section";
+        const intervalHeader = document.createElement("div");
+        intervalHeader.className = "tp-number-increment-section-header";
+        const intervalTitle = document.createElement("strong");
+        intervalTitle.textContent = "Значения интервала";
+        intervalHeader.append(intervalTitle);
+        this._configureDecimalInput(this._intervalMinInput, "Минимальное значение интервала");
+        this._configureDecimalInput(this._intervalMaxInput, "Максимальное значение интервала");
+        this._configureEndpointButton(this._intervalMinDecrement, "−", "min", -1);
+        this._configureEndpointButton(this._intervalMinIncrement, "+", "min", 1);
+        this._configureEndpointButton(this._intervalMaxDecrement, "−", "max", -1);
+        this._configureEndpointButton(this._intervalMaxIncrement, "+", "max", 1);
+        const intervalRows = document.createElement("div");
+        intervalRows.className = "tp-number-increment-interval-values";
+        intervalRows.append(
+            this._makeIntervalValueRow(
+                "Min",
+                this._intervalMinDecrement,
+                this._intervalMinInput,
+                this._intervalMinIncrement,
+            ),
+            this._makeIntervalValueRow(
+                "Max",
+                this._intervalMaxDecrement,
+                this._intervalMaxInput,
+                this._intervalMaxIncrement,
+            ),
+        );
+        this._intervalValueSection.append(intervalHeader, intervalRows);
+
+        this._pointValueSection.className = "tp-number-increment-section tp-number-increment-point-section";
+        const pointHeader = document.createElement("div");
+        pointHeader.className = "tp-number-increment-section-header";
+        const pointTitle = document.createElement("strong");
+        pointTitle.textContent = "Координаты точки";
+        pointHeader.append(pointTitle);
+        const pointRows = document.createElement("div");
+        pointRows.className = "tp-number-increment-point-values";
+        (["x", "y", "z"] as PointAxis[]).forEach((axis) => {
+            const input = this._pointInputs[axis];
+            const decrement = this._pointDecrements[axis];
+            const increment = this._pointIncrements[axis];
+            const axisName = axis.toUpperCase();
+            this._configureDecimalInput(input, `Координата ${axisName}`);
+            this._configurePointAxisButton(decrement, "−", axis, -1);
+            this._configurePointAxisButton(increment, "+", axis, 1);
+            const pointRow = this._makePointValueRow(axisName, decrement, input, increment);
+            this._pointRows[axis] = pointRow;
+            pointRows.append(pointRow);
+        });
+        this._pointValueSection.append(pointHeader, pointRows);
+
         this._rangeSection.className = "tp-number-increment-section tp-number-increment-range-section";
         const rangeHeader = document.createElement("div");
         rangeHeader.className = "tp-number-increment-section-header";
@@ -456,16 +714,14 @@ export class TweakpaneNumberIncrementEditor {
         stepSection.className = "tp-number-increment-section";
         const stepHeader = document.createElement("div");
         stepHeader.className = "tp-number-increment-section-header";
-        const stepTitle = document.createElement("strong");
-        stepTitle.textContent = "Шаг";
+        this._stepTitle.textContent = "Шаг";
         this._stepReset.textContent = "↺";
         this._stepReset.title = "Вернуть исходный шаг поля";
         this._stepReset.setAttribute("aria-label", this._stepReset.title);
         this._stepReset.addEventListener("click", () => this._resetCurrentStep());
-        stepHeader.append(stepTitle, this._stepReset);
+        stepHeader.append(this._stepTitle, this._stepReset);
 
-        const valueRow = document.createElement("div");
-        valueRow.className = "tp-number-increment-value-row";
+        this._scalarValueRow.className = "tp-number-increment-value-row";
         this._decrement.textContent = "−";
         this._decrement.title = "Уменьшить значение на выбранный шаг";
         this._decrement.setAttribute("aria-label", this._decrement.title);
@@ -475,7 +731,7 @@ export class TweakpaneNumberIncrementEditor {
         this._increment.setAttribute("aria-label", this._increment.title);
         this._increment.addEventListener("click", () => this._changeValue(1));
         this._stepValue.className = "tp-number-increment-value";
-        valueRow.append(this._decrement, this._stepValue, this._increment);
+        this._scalarValueRow.append(this._decrement, this._stepValue, this._increment);
 
         const scaleRow = document.createElement("div");
         scaleRow.className = "tp-number-increment-scale-row";
@@ -492,18 +748,25 @@ export class TweakpaneNumberIncrementEditor {
         this._configureDecimalInput(this._customInput, "Точный шаг");
         customRow.append(customLabel, this._customInput);
 
-        stepSection.append(stepHeader, valueRow, scaleRow, customRow);
+        stepSection.append(stepHeader, this._scalarValueRow, scaleRow, customRow);
 
         const footer = document.createElement("div");
         footer.className = "tp-number-increment-footer";
         this._apply.type = "button";
         this._apply.textContent = "Применить";
-        this._apply.title = "Применить диапазон и шаг и закрыть";
+        this._apply.title = "Применить значения и шаг и закрыть";
         this._apply.setAttribute("aria-label", this._apply.title);
         this._apply.addEventListener("click", () => this._applyAndClose());
         footer.append(this._apply);
 
-        this._overlay.append(header, this._rangeSection, stepSection, footer);
+        this._overlay.append(
+            header,
+            this._intervalValueSection,
+            this._pointValueSection,
+            this._rangeSection,
+            stepSection,
+            footer,
+        );
         document.body.appendChild(this._overlay);
     }
 
@@ -526,6 +789,34 @@ export class TweakpaneNumberIncrementEditor {
         return label;
     }
 
+    private _makeIntervalValueRow(
+        text: string,
+        decrement: HTMLButtonElement,
+        input: HTMLInputElement,
+        increment: HTMLButtonElement,
+    ) {
+        const row = document.createElement("label");
+        row.className = "tp-number-increment-interval-value-row";
+        const caption = document.createElement("span");
+        caption.textContent = text;
+        row.append(caption, decrement, input, increment);
+        return row;
+    }
+
+    private _makePointValueRow(
+        text: string,
+        decrement: HTMLButtonElement,
+        input: HTMLInputElement,
+        increment: HTMLButtonElement,
+    ) {
+        const row = document.createElement("label");
+        row.className = "tp-number-increment-point-value-row";
+        const caption = document.createElement("span");
+        caption.textContent = text;
+        row.append(caption, decrement, input, increment);
+        return row;
+    }
+
     private _makeButton(text: string, title: string, onClick: () => void) {
         const button = document.createElement("button");
         button.type = "button";
@@ -542,6 +833,32 @@ export class TweakpaneNumberIncrementEditor {
         button.title = `Изменить шаг ${text}`;
         button.setAttribute("aria-label", button.title);
         button.addEventListener("click", () => this._scaleCurrentStep(factor));
+    }
+
+    private _configureEndpointButton(
+        button: HTMLButtonElement,
+        text: string,
+        endpoint: "max" | "min",
+        direction: -1 | 1,
+    ) {
+        button.type = "button";
+        button.textContent = text;
+        button.title = `${direction < 0 ? "Уменьшить" : "Увеличить"} ${endpoint} на выбранный шаг`;
+        button.setAttribute("aria-label", button.title);
+        button.addEventListener("click", () => this._changeIntervalEndpoint(endpoint, direction));
+    }
+
+    private _configurePointAxisButton(
+        button: HTMLButtonElement,
+        text: string,
+        axis: PointAxis,
+        direction: -1 | 1,
+    ) {
+        button.type = "button";
+        button.textContent = text;
+        button.title = `${direction < 0 ? "Уменьшить" : "Увеличить"} ${axis.toUpperCase()} на выбранный шаг`;
+        button.setAttribute("aria-label", button.title);
+        button.addEventListener("click", () => this._changePointAxis(axis, direction));
     }
 
     private _configureRangeFactorButton(button: HTMLButtonElement, text: string, factor: number) {
@@ -579,6 +896,26 @@ export class TweakpaneNumberIncrementEditor {
         if (!entry) return;
 
         const step = normalizeStep(this._readDecimal(this._customInput), entry.integerOnly);
+        const intervalValue = entry.kind === "interval"
+            ? normalizeIntervalValue({
+                min: this._readDecimal(this._intervalMinInput),
+                max: this._readDecimal(this._intervalMaxInput),
+            }, entry.sliderRange?.hardRange ?? null)
+            : null;
+        const isPoint = entry.kind === "point2d" || entry.kind === "point3d";
+        const rawPointValue: EditablePointValue | null = isPoint
+            ? {
+                axes: [...entry.pointAxes],
+                values: {
+                    x: this._readDecimal(this._pointInputs.x),
+                    y: this._readDecimal(this._pointInputs.y),
+                    z: entry.pointAxes.includes("z")
+                        ? this._readDecimal(this._pointInputs.z)
+                        : 0,
+                },
+            }
+            : null;
+        const pointValue = normalizePointValue(rawPointValue, entry.pointRanges);
         const range = entry.sliderRange
             ? normalizeRange({
                 min: this._readDecimal(this._rangeMinInput),
@@ -587,14 +924,34 @@ export class TweakpaneNumberIncrementEditor {
             : null;
 
         this._customInput.classList.toggle("tp-number-increment-invalid", step === null);
+        this._intervalMinInput.classList.toggle(
+            "tp-number-increment-invalid",
+            entry.kind === "interval" && intervalValue === null,
+        );
+        this._intervalMaxInput.classList.toggle(
+            "tp-number-increment-invalid",
+            entry.kind === "interval" && intervalValue === null,
+        );
+        (["x", "y", "z"] as PointAxis[]).forEach((axis) => {
+            const active = isPoint && entry.pointAxes.includes(axis);
+            this._pointInputs[axis].classList.toggle(
+                "tp-number-increment-invalid",
+                active && !Number.isFinite(rawPointValue?.values[axis]),
+            );
+        });
         this._rangeMinInput.classList.toggle("tp-number-increment-invalid", !!entry.sliderRange && range === null);
         this._rangeMaxInput.classList.toggle("tp-number-increment-invalid", !!entry.sliderRange && range === null);
-        if (step === null || (entry.sliderRange && range === null)) {
+        if (step === null
+            || (entry.kind === "interval" && intervalValue === null)
+            || (isPoint && pointValue === null)
+            || (entry.sliderRange && range === null)) {
             const invalidInput = this._overlay.querySelector<HTMLInputElement>(".tp-number-increment-invalid");
             invalidInput?.focus();
             return;
         }
 
+        if (intervalValue) this._setIntervalValue(entry, intervalValue);
+        if (pointValue) this._setPointValue(entry, pointValue);
         if (range) this._setRange(entry, range, true);
         this._setStep(entry, step, true);
         this.close();
@@ -660,7 +1017,7 @@ export class TweakpaneNumberIncrementEditor {
 
     private _changeValue(direction: -1 | 1) {
         const entry = this._current;
-        if (!entry) return;
+        if (!entry || entry.kind !== "scalar") return;
         const current = Number(entry.model[entry.key]);
         if (!Number.isFinite(current)) return;
         const next = Number((current + direction * entry.step).toPrecision(15));
@@ -673,7 +1030,108 @@ export class TweakpaneNumberIncrementEditor {
         entry.api?.refresh?.();
     }
 
+    private _changeIntervalEndpoint(endpoint: "max" | "min", direction: -1 | 1) {
+        const entry = this._current;
+        if (!entry || entry.kind !== "interval") return;
+        const current = readIntervalValue(entry.model[entry.key]);
+        if (!current) return;
+        const hardRange = entry.sliderRange?.hardRange ?? null;
+        const lower = endpoint === "min" ? hardRange?.min ?? -Infinity : current.min;
+        const upper = endpoint === "max" ? hardRange?.max ?? Infinity : current.max;
+        const nextEndpoint = clamp(
+            Number((current[endpoint] + direction * entry.step).toPrecision(15)),
+            lower,
+            upper,
+        );
+        this._setIntervalValue(entry, { ...current, [endpoint]: nextEndpoint });
+        this._syncOverlay();
+    }
+
+    private _changePointAxis(axis: PointAxis, direction: -1 | 1) {
+        const entry = this._current;
+        if (!entry || !entry.pointAxes.includes(axis)) return;
+        const current = readPointValue(entry.model[entry.key]);
+        if (!current) return;
+        const range = entry.pointRanges[axis] ?? { min: -Infinity, max: Infinity };
+        const nextAxis = clamp(
+            Number((current.values[axis] + direction * entry.step).toPrecision(15)),
+            range.min,
+            range.max,
+        );
+        this._setPointValue(entry, {
+            axes: [...current.axes],
+            values: { ...current.values, [axis]: nextAxis },
+        });
+        this._syncOverlay();
+    }
+
+    private _setIntervalValue(entry: NumberIncrementEntry, value: NumberSliderRange) {
+        const normalized = normalizeIntervalValue(value, entry.sliderRange?.hardRange ?? null);
+        if (!normalized) return;
+        const current = readIntervalValue(entry.model[entry.key]);
+        if (current && rangesEqual(current, normalized)) return;
+        const bindingValue = entry.api?.controller_?.binding?.value;
+        if (bindingValue && typeof bindingValue.setRawValue === "function") {
+            bindingValue.setRawValue(normalized, { forceEmit: false, last: true });
+            this._refreshTrigger(entry);
+            return;
+        }
+        entry.model[entry.key] = normalized;
+        entry.api?.refresh?.();
+        this._refreshTrigger(entry);
+    }
+
+    private _setPointValue(entry: NumberIncrementEntry, value: EditablePointValue) {
+        const normalized = normalizePointValue(value, entry.pointRanges);
+        if (!normalized) return;
+        const current = readPointValue(entry.model[entry.key]);
+        if (current && normalized.axes.every((axis) => (
+            nearlyEqual(current.values[axis], normalized.values[axis])
+        ))) return;
+
+        const bindingValue = entry.api?.controller_?.binding?.value;
+        if (bindingValue && typeof bindingValue.setRawValue === "function") {
+            const currentRaw = bindingValue.rawValue;
+            const components = normalized.axes.map((axis) => normalized.values[axis]);
+            let nextRaw: any = null;
+            if (typeof currentRaw?.constructor === "function") {
+                try {
+                    nextRaw = new currentRaw.constructor(...components);
+                } catch {
+                    nextRaw = null;
+                }
+            }
+            if (!nextRaw) {
+                nextRaw = Object.fromEntries(
+                    normalized.axes.map((axis) => [axis, normalized.values[axis]]),
+                );
+            }
+            bindingValue.setRawValue(nextRaw, { forceEmit: false, last: true });
+            this._refreshTrigger(entry);
+            return;
+        }
+
+        const target = entry.model[entry.key];
+        const components = normalized.axes.map((axis) => normalized.values[axis]);
+        if (target && typeof target.set === "function") {
+            target.set(...components);
+        } else if (target && typeof target === "object") {
+            normalized.axes.forEach((axis) => {
+                target[axis] = normalized.values[axis];
+            });
+        } else {
+            entry.model[entry.key] = Object.fromEntries(
+                normalized.axes.map((axis) => [axis, normalized.values[axis]]),
+            );
+        }
+        entry.api?.refresh?.();
+        this._refreshTrigger(entry);
+    }
+
     private _applyControllerStep(entry: NumberIncrementEntry, step: number) {
+        entry.controllerStepArrays.forEach(({ controller, values }) => {
+            controller.baseSteps_ = values.map(() => step);
+        });
         entry.controllerSteps.forEach(({ controller }) => {
             controller.baseStep_ = step;
         });
@@ -681,15 +1139,22 @@ export class TweakpaneNumberIncrementEditor {
             if (key === "draggingScale") map.set(key, draggingScale(step));
             if (key === "formatter" && !entry.customFormat) map.set(key, createFormatter(step));
         });
-        if (entry.stepConstraint) entry.stepConstraint.constraint.step = step;
+        entry.stepConstraints.forEach(({ constraint }) => {
+            constraint.step = step;
+        });
     }
 
     private _restoreControllerStep(entry: NumberIncrementEntry) {
+        entry.controllerStepArrays.forEach(({ controller, values }) => {
+            controller.baseSteps_ = [...values];
+        });
         entry.controllerSteps.forEach(({ controller, value }) => {
             controller.baseStep_ = value;
         });
         entry.valueMaps.forEach(({ map, key, value }) => map.set(key, value));
-        if (entry.stepConstraint) entry.stepConstraint.constraint.step = entry.stepConstraint.value;
+        entry.stepConstraints.forEach(({ constraint, value }) => {
+            constraint.step = value;
+        });
     }
 
     private _applySliderRange(entry: NumberIncrementEntry, range: NumberSliderRange) {
@@ -697,16 +1162,16 @@ export class TweakpaneNumberIncrementEditor {
         if (!adapter) return;
         adapter.customProps.set("minValue", range.min);
         adapter.customProps.set("maxValue", range.max);
-        adapter.controller.props = adapter.customProps;
-        adapter.view.props_ = adapter.customProps;
+        adapter.controller[adapter.controllerPropsKey] = adapter.customProps;
+        adapter.view[adapter.viewPropsKey] = adapter.customProps;
         adapter.view.update_();
     }
 
     private _restoreSliderRange(entry: NumberIncrementEntry) {
         const adapter = entry.sliderRange;
         if (!adapter) return;
-        adapter.controller.props = adapter.originalProps;
-        adapter.view.props_ = adapter.originalProps;
+        adapter.controller[adapter.controllerPropsKey] = adapter.originalProps;
+        adapter.view[adapter.viewPropsKey] = adapter.originalProps;
         adapter.view.update_();
     }
 
@@ -718,8 +1183,19 @@ export class TweakpaneNumberIncrementEditor {
         const rangeText = entry.range
             ? `${formatExact(entry.range.min)}…${formatExact(entry.range.max)}`
             : "без бегунка";
+        const intervalValue = entry.kind === "interval" ? readIntervalValue(entry.model[entry.key]) : null;
+        const pointValue = entry.pointAxes.length > 0 ? readPointValue(entry.model[entry.key]) : null;
+        const valueText = intervalValue
+            ? `Значения: ${formatExact(intervalValue.min)}…${formatExact(intervalValue.max)}; `
+            : pointValue
+                ? `${pointValue.axes.map((axis) => (
+                    `${axis.toUpperCase()} ${formatExact(pointValue.values[axis])}`
+                )).join("; ")}; `
+                : "";
         entry.button.textContent = "▾";
-        entry.button.title = `Диапазон: ${rangeText}; шаг: ${formatExact(entry.step)}.`;
+        entry.button.title = pointValue
+            ? `${valueText}общий шаг: ${formatExact(entry.step)}.`
+            : `${valueText}диапазон: ${rangeText}; шаг: ${formatExact(entry.step)}.`;
         entry.button.classList.toggle("tp-number-increment-trigger-custom", customStep || customRange);
     }
 
@@ -727,6 +1203,46 @@ export class TweakpaneNumberIncrementEditor {
         const entry = this._current;
         if (!entry) return;
         this._title.textContent = entry.label;
+        const isPoint = entry.kind === "point2d" || entry.kind === "point3d";
+        this._intervalValueSection.hidden = entry.kind !== "interval";
+        this._pointValueSection.hidden = !isPoint;
+        this._scalarValueRow.hidden = entry.kind !== "scalar";
+        this._stepTitle.textContent = isPoint
+            ? `Общий шаг ${entry.pointAxes.map((axis) => axis.toUpperCase()).join("")}`
+            : "Шаг";
+        if (entry.kind === "interval") {
+            const intervalValue = readIntervalValue(entry.model[entry.key]);
+            if (intervalValue) {
+                this._intervalMinInput.value = formatExact(intervalValue.min);
+                this._intervalMaxInput.value = formatExact(intervalValue.max);
+                this._intervalMinInput.classList.remove("tp-number-increment-invalid");
+                this._intervalMaxInput.classList.remove("tp-number-increment-invalid");
+                const hardRange = entry.sliderRange?.hardRange;
+                this._intervalMinDecrement.disabled = hardRange
+                    ? intervalValue.min <= hardRange.min
+                    : false;
+                this._intervalMinIncrement.disabled = intervalValue.min >= intervalValue.max;
+                this._intervalMaxDecrement.disabled = intervalValue.max <= intervalValue.min;
+                this._intervalMaxIncrement.disabled = hardRange
+                    ? intervalValue.max >= hardRange.max
+                    : false;
+            }
+        }
+        if (isPoint) {
+            const pointValue = readPointValue(entry.model[entry.key]);
+            (["x", "y", "z"] as PointAxis[]).forEach((axis) => {
+                const active = entry.pointAxes.includes(axis);
+                const pointRow = this._pointRows[axis];
+                if (pointRow) pointRow.hidden = !active;
+                const input = this._pointInputs[axis];
+                input.classList.remove("tp-number-increment-invalid");
+                if (!active || !pointValue) return;
+                input.value = formatExact(pointValue.values[axis]);
+                const range = entry.pointRanges[axis] ?? { min: -Infinity, max: Infinity };
+                this._pointDecrements[axis].disabled = pointValue.values[axis] <= range.min;
+                this._pointIncrements[axis].disabled = pointValue.values[axis] >= range.max;
+            });
+        }
         this._rangeSection.hidden = !entry.sliderRange;
         if (entry.sliderRange && entry.range) {
             this._rangeMinInput.value = formatExact(entry.range.min);

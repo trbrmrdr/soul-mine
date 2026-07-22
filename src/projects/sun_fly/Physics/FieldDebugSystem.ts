@@ -6,6 +6,7 @@ import {
     addConfigDescriptionList,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneCanonicalFolderToggle,
     addTweakpaneTextRow,
     type DebugLegendItem,
 } from "../../../base/tweakpane/TweakpaneTools";
@@ -267,6 +268,7 @@ export class FieldDebugSystem extends Group {
             title: "D",
             tooltip: "Все отображения Space Field diagnostics",
             legend: displayLegend,
+            propagateToAncestors: false,
         });
         addConfigResetButton({
             folder,
@@ -280,6 +282,7 @@ export class FieldDebugSystem extends Group {
         addTweakpaneTextRow({
             folder,
             label: "Runtime · read-only",
+            preserveRackOrder: true,
             getValue: () => "Legacy diagnostic · not a production map owner",
         });
 
@@ -360,6 +363,11 @@ export class FieldDebugSystem extends Group {
             expanded: false,
         });
         this.addChunkLayoutGui(legacyDiagnostic, true);
+        addTweakpaneCanonicalFolderToggle({
+            folder,
+            target: legacyDiagnostic,
+            tooltip: "Открыть Field · Legacy Diagnostic",
+        });
 
         return folder;
     }

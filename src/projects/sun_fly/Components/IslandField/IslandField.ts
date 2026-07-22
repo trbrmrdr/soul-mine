@@ -14,6 +14,7 @@ import {
     addConfigDescriptionList,
     addConfigEnableBinding,
     addConfigResetButton,
+    addTweakpaneCanonicalFolderToggle,
     decorateTweakpaneFolder,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import {
@@ -53,6 +54,7 @@ import {
     type IslandFieldSolidSource,
 } from "./IslandFieldSolid";
 import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
+import { IslandFieldAuthoredSchematicSource } from "./IslandFieldAuthoredSchematicSource";
 import { IslandFieldWorldLayerAdapter } from "./IslandFieldWorldLayerAdapter";
 import { IslandFieldChunkRepresentationAdapter } from "./IslandFieldChunkRepresentation";
 import { resolveIslandFieldWorldField } from "./IslandFieldWorldContext";
@@ -242,9 +244,14 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 
     readonly config: IslandFieldConfig;
     readonly metrics: IslandFieldMetrics = createMetrics();
+    readonly authoredSchematicSource: IslandFieldAuthoredSchematicSource;
     /** Read-only Representation-дескриптор (generic `WorldField/ChunkRepresentation`). */
     readonly chunkRepresentationProvider = new IslandFieldChunkRepresentationAdapter({
         isEnabled: () => this.config.enabled === true,
+        isSchematicSourceAvailable: () => this.getCellSize() > 0,
+        getSchematicSourceUnavailableReason: () => this.getCellSize() > 0
+            ? ""
+            : "Размер authored-ячейки IslandField недоступен",
         getRecordCount: () => this._records.size,
         getShellMeshCount: () => this.metrics.meshCount,
         getVisibleShellCount: () => this.metrics.visibleMeshes,
@@ -302,6 +309,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this.config = resolvedOptions.config
             ? normalizeIslandFieldConfig(resolvedOptions.config, resolvedOptions.config)
             : createIslandFieldConfig();
+        this.authoredSchematicSource = new IslandFieldAuthoredSchematicSource(this);
         this._generationStateKey = islandFieldGenerationStateKey(this.config);
         this._residencyStateKey = islandFieldResidencyStateKey(this.config);
         this._appearanceStateKey = islandFieldAppearanceStateKey(this.config);
@@ -414,7 +422,10 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this._updateCameraFrustum(camera);
         this._updateDebugTrace();
 
-        if (!this.config.enabled) return;
+        if (!this.config.enabled) {
+            this._chunkLayerControl?.refreshRepresentation();
+            return;
+        }
 
         if (this._residencyDirty) {
             this._rebuildResidency();
@@ -425,6 +436,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this._syncRecordMeshesForFrustum();
         this._updateTransitions(delta);
         this._refreshCurrentMetrics();
+        this._chunkLayerControl?.refreshRepresentation();
     }
 
     forEachRecord(visitor: (record: IslandFieldRecordView) => void) {
@@ -592,6 +604,11 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             expanded: false,
         });
         this.addChunkLayoutGui(this._localIslandLayoutGuiFolder);
+        addTweakpaneCanonicalFolderToggle({
+            folder,
+            target: this._localIslandLayoutGuiFolder,
+            tooltip: "Открыть Chunks · Islands",
+        });
         // Корневой Reset остаётся owner-wide и намеренно не совпадает с
         // локальным Reset чанков: он включает appearance и production Enable.
         addConfigDescriptionList({

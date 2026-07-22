@@ -14,6 +14,7 @@ import {
     Quaternion,
     RawShaderMaterial,
     Sphere,
+    Vector2,
     Vector3,
 } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
@@ -39,6 +40,13 @@ import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import type { GrassDensityMapLike } from "./GrassDensityMap";
 import type { GrassStreamFadeMode } from "./GrassConfig";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
+import {
+    GRASS_ENERGY_TARGET_POOL_LIMIT,
+    type GrassEnergyTarget,
+    type GrassEnergyTargetHandle,
+    type GrassEnergyTargetRequest,
+} from "./GrassEnergyPorts";
+import { GRASS_ROOT_DENSITY_ATTRIBUTE } from "./GrassBladeMaterial";
 
 type GrassTileBand = "near" | "mid" | "far";
 type MutableWorldLayerRecordSnapshot = {
@@ -85,6 +93,7 @@ type GrassTileEntry = {
     geometry: InstancedBufferGeometry;
     band: GrassTileBand;
     candidateInstances: number;
+    rootTopologyRevision: number;
     instances: number;
     fade: number;
     streamAge: number;
@@ -105,6 +114,13 @@ type GrassOrganicRootBucket = {
     offsets: Float32Array;
     seeds: Uint32Array;
     ranks: Float32Array;
+    densities: Uint8Array;
+};
+
+type GrassCanonicalRootSample = {
+    x: number;
+    z: number;
+    seed: number;
 };
 
 export type GrassCameraTileRendererParams = {
@@ -286,12 +302,25 @@ export class GrassCameraTileRenderer extends Group {
     private _debugMidTiles = 1;
     private _debugTransitionBlendWorld = 0;
     private _topologyRevision = 0;
+    private _rootTopologySequence = 0;
     private _retireSequence = 0;
     private _forcedReleaseRecords = 0;
     private _transitionRecordCap = 1;
     private _lastWorldField: GrassWorldFieldPort | null = null;
+    private _lastDensityMap: GrassDensityMapLike | null = null;
+    private _lastGroundMaskMode: "off" | "replace" | "multiply" = "off";
+    private _lastDensityPeriod = 0;
+    private _lastOrganicRootsEnabled = false;
     private _lastAmplitude = 0;
     private _lastBladeHeight = 0;
+    private readonly _energyQueryField = new Vector2();
+    private readonly _energyNearestEntries: Array<GrassTileEntry | null> = new Array(
+        GRASS_ENERGY_TARGET_POOL_LIMIT,
+    ).fill(null);
+    private readonly _energyNearestCandidateIndices = new Int32Array(GRASS_ENERGY_TARGET_POOL_LIMIT);
+    private readonly _energyNearestDistancesSq = new Float64Array(GRASS_ENERGY_TARGET_POOL_LIMIT);
+    private readonly _energyNearestTies = new Uint32Array(GRASS_ENERGY_TARGET_POOL_LIMIT);
+    private readonly _canonicalRootSample: GrassCanonicalRootSample = { x: 0, z: 0, seed: 0 };
     private readonly _recordCenter = new Vector3();
     private readonly _recordSnapshot: WorldLayerRecordSnapshot = {
         key: "",
@@ -351,6 +380,171 @@ export class GrassCameraTileRenderer extends Group {
         return this._densityField.sample(fieldX, fieldZ, chunkWorld, config, worldPeriod);
     }
 
+    isEnergyTargetLookupAvailable() {
+        return this._lastWorldField != null
+            && this._lastDensityMap != null
+            && this._lastOrganicRootsEnabled
+            && this._entries.length > 0;
+    }
+
+    getEnergyTargetLookupUnavailableReason() {
+        if (!this._lastWorldField) return "Grass world port has not published a tile frame";
+        if (!this._lastOrganicRootsEnabled) return "Canonical Grass roots are unavailable";
+        if (!this._lastDensityMap || this._entries.length === 0) return "Grass root tiles are not allocated";
+        return null;
+    }
+
+    /**
+     * Событийный поиск ближайшего root только по retained chunks внутри radius.
+     * Обычный frame update ради этого roots не сканирует.
+     */
+    findEnergyTarget(request: GrassEnergyTargetRequest, out: GrassEnergyTarget) {
+        const worldField = this._lastWorldField;
+        const densityMap = this._lastDensityMap;
+        if (!worldField || !densityMap || !this._lastOrganicRootsEnabled) return false;
+
+        const tileSize = Math.max(0.25, this._debugTileSize);
+        const searchRadius = Math.max(0, Number(request.searchRadius) || 0);
+        worldField.worldToFieldPosition(request.sourcePosition, this._energyQueryField);
+        const queryFieldX = this._energyQueryField.x + this._wrapDeltaX;
+        const queryFieldZ = this._energyQueryField.y + this._wrapDeltaZ;
+        const minChunkX = worldField.generator.getChunkIndex(queryFieldX - searchRadius, tileSize);
+        const maxChunkX = worldField.generator.getChunkIndex(queryFieldX + searchRadius, tileSize);
+        const minChunkZ = worldField.generator.getChunkIndex(queryFieldZ - searchRadius, tileSize);
+        const maxChunkZ = worldField.generator.getChunkIndex(queryFieldZ + searchRadius, tileSize);
+        const radiusSq = searchRadius * searchRadius;
+        const stableSeed = Number(request.stableSeed) | 0;
+        const nearestPoolSize = Math.max(1, Math.min(
+            GRASS_ENERGY_TARGET_POOL_LIMIT,
+            Math.floor(Number(request.nearestPoolSize) || 1),
+        ));
+        const nearestEntries = this._energyNearestEntries;
+        const nearestIndices = this._energyNearestCandidateIndices;
+        const nearestDistances = this._energyNearestDistancesSq;
+        const nearestTies = this._energyNearestTies;
+        let nearestCount = 0;
+        for (let index = 0; index < nearestPoolSize; index++) {
+            nearestEntries[index] = null;
+            nearestIndices[index] = -1;
+            nearestDistances[index] = Number.POSITIVE_INFINITY;
+            nearestTies[index] = 0xffffffff;
+        }
+
+        for (let chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+            for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+                const entry = this._entryByKey.get(`${chunkX}|${chunkZ}`);
+                if (!entry?.retained || entry.candidateInstances <= 0) continue;
+                const tileSeed = hashTileSeed(chunkX, chunkZ, 0x47);
+                for (let candidateIndex = 0; candidateIndex < entry.candidateInstances; candidateIndex++) {
+                    const root = this._sampleCanonicalRoot(chunkX, chunkZ, candidateIndex, tileSize);
+                    const fieldX = chunkX * tileSize + root.x;
+                    const fieldZ = chunkZ * tileSize + root.z;
+                    const dx = fieldX - queryFieldX;
+                    const dz = fieldZ - queryFieldZ;
+                    const distanceSq = dx * dx + dz * dz;
+                    if (distanceSq > radiusSq) continue;
+                    if (nearestCount === nearestPoolSize
+                        && distanceSq > nearestDistances[nearestPoolSize - 1] + 0.0000001) continue;
+                    if (!this._isCanonicalRootAccepted(
+                        candidateIndex,
+                        tileSeed,
+                        tileSize,
+                        fieldX,
+                        fieldZ,
+                        densityMap,
+                        this._lastDensityPeriod,
+                        this._lastGroundMaskMode,
+                        worldField,
+                    )) continue;
+                    const tie = hashTileSeed(chunkX, chunkZ, candidateIndex ^ 0x4E);
+                    let insertAt = nearestCount;
+                    for (let index = 0; index < nearestCount; index++) {
+                        if (distanceSq < nearestDistances[index] - 0.0000001
+                            || (Math.abs(distanceSq - nearestDistances[index]) <= 0.0000001
+                                && tie < nearestTies[index])) {
+                            insertAt = index;
+                            break;
+                        }
+                    }
+                    if (insertAt >= nearestPoolSize) continue;
+                    const last = Math.min(nearestCount, nearestPoolSize - 1);
+                    for (let index = last; index > insertAt; index--) {
+                        nearestEntries[index] = nearestEntries[index - 1];
+                        nearestIndices[index] = nearestIndices[index - 1];
+                        nearestDistances[index] = nearestDistances[index - 1];
+                        nearestTies[index] = nearestTies[index - 1];
+                    }
+                    nearestEntries[insertAt] = entry;
+                    nearestIndices[insertAt] = candidateIndex;
+                    nearestDistances[insertAt] = distanceSq;
+                    nearestTies[insertAt] = tie;
+                    if (nearestCount < nearestPoolSize) nearestCount++;
+                }
+            }
+        }
+
+        if (nearestCount <= 0) return false;
+        const selectedRank = hashTileSeed(stableSeed, nearestCount, 0x71) % nearestCount;
+        const selectedEntry = nearestEntries[selectedRank];
+        const selectedCandidateIndex = nearestIndices[selectedRank];
+        if (!selectedEntry || selectedCandidateIndex < 0) return false;
+        return this._writeEnergyTarget(selectedEntry, selectedCandidateIndex, out);
+    }
+
+    resolveEnergyTarget(handle: GrassEnergyTargetHandle, out: GrassEnergyTarget) {
+        const entry = this._entryByKey.get(`${handle.chunkX}|${handle.chunkZ}`);
+        if (!entry?.retained
+            || entry.rootTopologyRevision !== (handle.topologyRevision | 0)
+            || handle.candidateIndex < 0
+            || handle.candidateIndex >= entry.candidateInstances) {
+            return false;
+        }
+        const worldField = this._lastWorldField;
+        const densityMap = this._lastDensityMap;
+        if (!worldField || !densityMap || !this._lastOrganicRootsEnabled) return false;
+        const tileSize = Math.max(0.25, this._debugTileSize);
+        const root = this._sampleCanonicalRoot(
+            entry.chunkX,
+            entry.chunkZ,
+            handle.candidateIndex,
+            tileSize,
+        );
+        const fieldX = entry.chunkX * tileSize + root.x;
+        const fieldZ = entry.chunkZ * tileSize + root.z;
+        if (!this._isCanonicalRootAccepted(
+            handle.candidateIndex,
+            hashTileSeed(entry.chunkX, entry.chunkZ, 0x47),
+            tileSize,
+            fieldX,
+            fieldZ,
+            densityMap,
+            this._lastDensityPeriod,
+            this._lastGroundMaskMode,
+            worldField,
+        )) return false;
+        return this._writeEnergyTarget(entry, handle.candidateIndex, out);
+    }
+
+    private _writeEnergyTarget(
+        entry: GrassTileEntry,
+        candidateIndex: number,
+        out: GrassEnergyTarget,
+    ) {
+        const worldField = this._lastWorldField;
+        if (!worldField) return false;
+        const tileSize = Math.max(0.25, this._debugTileSize);
+        const root = this._sampleCanonicalRoot(entry.chunkX, entry.chunkZ, candidateIndex, tileSize);
+        const fieldX = entry.chunkX * tileSize + root.x - this._wrapDeltaX;
+        const fieldZ = entry.chunkZ * tileSize + root.z - this._wrapDeltaZ;
+        worldField.fieldToWorldPosition(fieldX, fieldZ, worldField.origin.y, out.position);
+        out.position.y = worldField.sampleHeightWorld(out.position);
+        out.handle.chunkX = entry.chunkX;
+        out.handle.chunkZ = entry.chunkZ;
+        out.handle.candidateIndex = candidateIndex;
+        out.handle.topologyRevision = entry.rootTopologyRevision;
+        return true;
+    }
+
     update(input: GrassCameraTileUpdateInput) {
         const tileSize = Math.max(0.25, Number(input.tileSize) || 0.25);
         const windowTiles = Math.max(1, Math.floor(input.windowTiles));
@@ -371,6 +565,10 @@ export class GrassCameraTileRenderer extends Group {
         this.worldLayerState.lastForcedReleaseReason = null;
         this._transitionRecordCap = getGrassTransitionRecordCap(windowTiles);
         this._lastWorldField = input.worldField;
+        this._lastDensityMap = input.densityMap;
+        this._lastGroundMaskMode = input.groundMaskMode;
+        this._lastDensityPeriod = input.densityPeriod;
+        this._lastOrganicRootsEnabled = input.organicRootsEnabled === true;
         this._lastAmplitude = input.amplitude;
         this._lastBladeHeight = input.bladeH;
         this._uniforms.uOrganicRootsEnabled.value = input.organicRootsEnabled === true ? 1 : 0;
@@ -756,6 +954,7 @@ export class GrassCameraTileRenderer extends Group {
             geometry,
             band,
             candidateInstances,
+            rootTopologyRevision: ++this._rootTopologySequence,
             instances: count,
             fade: immediateNew ? 1 : 0,
             streamAge: immediateNew ? Number.POSITIVE_INFINITY : 0,
@@ -792,47 +991,30 @@ export class GrassCameraTileRenderer extends Group {
         candidateInstances: number,
     ): GrassOrganicRootBucket {
         const tileSeed = hashTileSeed(chunkX, chunkZ, 0x47);
-        const phaseX = ((tileSeed & 0xffff) + 0.5) / 65536;
-        const phaseZ = (((tileSeed >>> 16) & 0xffff) + 0.5) / 65536;
         const accepted = new Uint8Array(candidateInstances);
-        const half = input.tileSize * 0.5;
-        const jitterWorld = input.tileSize * 0.008;
         let count = 0;
 
-        const sampleRoot = (index: number) => {
-            const seed = hashTileSeed(chunkX, chunkZ, index ^ 0x6D);
-            const rnd = mulberry32(seed);
-            const order = index + 0.5;
-            const u = fract(phaseX + order * R2_X + (rnd() * 2 - 1) * jitterWorld / input.tileSize);
-            const v = fract(phaseZ + order * R2_Z + (rnd() * 2 - 1) * jitterWorld / input.tileSize);
-            return {
-                x: (u * 2 - 1) * half,
-                z: (v * 2 - 1) * half,
-                seed,
-            };
-        };
-
         for (let index = 0; index < candidateInstances; index++) {
-            const root = sampleRoot(index);
+            const root = this._sampleCanonicalRoot(chunkX, chunkZ, index, input.tileSize);
             const fieldX = chunkX * input.tileSize + root.x;
             const fieldZ = chunkZ * input.tileSize + root.z;
-            const ownDensity = input.groundMaskMode === "replace" ? 1 : this._densityField.sample(
+            const density = this._sampleCanonicalRootDensity(
+                input.tileSize,
                 fieldX,
                 fieldZ,
-                input.tileSize,
                 input.densityMap,
                 input.densityPeriod,
+                input.groundMaskMode,
+                input.worldField,
             );
-            const groundDensity = input.groundMaskMode === "off"
-                ? 1
-                : input.worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
-            const density = input.groundMaskMode === "replace"
-                ? groundDensity
-                : input.groundMaskMode === "multiply"
-                    ? ownDensity * groundDensity
-                    : ownDensity;
-            if (!keepSpawnByDensity(index, density, tileSeed ^ input.densityMap.seed ^ 0xD3)) continue;
-            accepted[index] = 1;
+            if (!keepSpawnByDensity(
+                index,
+                density,
+                tileSeed ^ input.densityMap.seed ^ 0xD3,
+            )) continue;
+            // Zero остаётся sentinel для rejected root. Для любого принятого
+            // root сохраняем ровно один normalized byte effective density.
+            accepted[index] = Math.max(1, Math.min(255, Math.round(density * 255)));
             count++;
         }
 
@@ -842,17 +1024,96 @@ export class GrassCameraTileRenderer extends Group {
             offsets: new Float32Array(count * 2),
             seeds: new Uint32Array(count),
             ranks: new Float32Array(count),
+            densities: new Uint8Array(count),
         };
         for (let index = 0; index < candidateInstances; index++) {
             if (accepted[index] === 0) continue;
-            const root = sampleRoot(index);
+            const root = this._sampleCanonicalRoot(chunkX, chunkZ, index, input.tileSize);
             const cursor = bucket.cursor++;
             bucket.offsets[cursor * 2] = root.x;
             bucket.offsets[cursor * 2 + 1] = root.z;
             bucket.seeds[cursor] = root.seed;
             bucket.ranks[cursor] = (index + 0.5) / Math.max(1, candidateInstances);
+            bucket.densities[cursor] = accepted[index];
         }
         return bucket;
+    }
+
+    private _sampleCanonicalRoot(
+        chunkX: number,
+        chunkZ: number,
+        candidateIndex: number,
+        tileSize: number,
+    ) {
+        const tileSeed = hashTileSeed(chunkX, chunkZ, 0x47);
+        const phaseX = ((tileSeed & 0xffff) + 0.5) / 65536;
+        const phaseZ = (((tileSeed >>> 16) & 0xffff) + 0.5) / 65536;
+        const seed = hashTileSeed(chunkX, chunkZ, candidateIndex ^ 0x6D);
+        const rnd = mulberry32(seed);
+        const order = candidateIndex + 0.5;
+        const jitter = 0.008;
+        const u = fract(phaseX + order * R2_X + (rnd() * 2 - 1) * jitter);
+        const v = fract(phaseZ + order * R2_Z + (rnd() * 2 - 1) * jitter);
+        const half = tileSize * 0.5;
+        const out = this._canonicalRootSample;
+        out.x = (u * 2 - 1) * half;
+        out.z = (v * 2 - 1) * half;
+        out.seed = seed;
+        return out;
+    }
+
+    private _isCanonicalRootAccepted(
+        candidateIndex: number,
+        tileSeed: number,
+        tileSize: number,
+        fieldX: number,
+        fieldZ: number,
+        densityMap: GrassDensityMapLike,
+        densityPeriod: number,
+        groundMaskMode: "off" | "replace" | "multiply",
+        worldField: GrassWorldFieldPort,
+    ) {
+        const density = this._sampleCanonicalRootDensity(
+            tileSize,
+            fieldX,
+            fieldZ,
+            densityMap,
+            densityPeriod,
+            groundMaskMode,
+            worldField,
+        );
+        return keepSpawnByDensity(
+            candidateIndex,
+            density,
+            tileSeed ^ densityMap.seed ^ 0xD3,
+        );
+    }
+
+    private _sampleCanonicalRootDensity(
+        tileSize: number,
+        fieldX: number,
+        fieldZ: number,
+        densityMap: GrassDensityMapLike,
+        densityPeriod: number,
+        groundMaskMode: "off" | "replace" | "multiply",
+        worldField: GrassWorldFieldPort,
+    ) {
+        const ownDensity = groundMaskMode === "replace" ? 1 : this._densityField.sample(
+            fieldX,
+            fieldZ,
+            tileSize,
+            densityMap,
+            densityPeriod,
+        );
+        const groundDensity = groundMaskMode === "off"
+            ? 1
+            : worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+        const density = groundMaskMode === "replace"
+            ? groundDensity
+            : groundMaskMode === "multiply"
+                ? ownDensity * groundDensity
+                : ownDensity;
+        return density;
     }
 
     private _replaceEntryGeometry(
@@ -877,6 +1138,7 @@ export class GrassCameraTileRenderer extends Group {
         entry.mesh.geometry = geometry;
         entry.band = band;
         entry.candidateInstances = candidateInstances;
+        entry.rootTopologyRevision = ++this._rootTopologySequence;
         entry.instances = count;
         entry.mesh.name = `GrassFieldTile_${entry.chunkX}_${entry.chunkZ}`;
         this._boundsKey = "";
@@ -1140,6 +1402,7 @@ export class GrassCameraTileRenderer extends Group {
         const sins = new Float32Array(count);
         const coss = new Float32Array(count);
         const rootRanks = new Float32Array(count);
+        const rootDensities = new Uint8Array(count);
         const rnd = mulberry32(seed);
         const phaseX = ((seed & 0xffff) + 0.5) / 65536;
         const phaseZ = (((seed >>> 16) & 0xffff) + 0.5) / 65536;
@@ -1158,6 +1421,7 @@ export class GrassCameraTileRenderer extends Group {
             offsets[i * 3 + 1] = 0;
             offsets[i * 3 + 2] = organicRoots?.offsets[i * 2 + 1] ?? (rootZ * 2 - 1) * half;
             rootRanks[i] = organicRoots?.ranks[i] ?? rootOrder / Math.max(1, count);
+            rootDensities[i] = organicRoots?.densities[i] ?? 255;
 
             const rootRnd = organicSeed != null ? mulberry32(organicSeed) : rnd;
 
@@ -1199,6 +1463,10 @@ export class GrassCameraTileRenderer extends Group {
         geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
         geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(coss, 1));
         geometry.setAttribute("rootRank", new InstancedBufferAttribute(rootRanks, 1));
+        geometry.setAttribute(
+            GRASS_ROOT_DENSITY_ATTRIBUTE,
+            new InstancedBufferAttribute(rootDensities, 1, true),
+        );
         geometry.instanceCount = count;
         return geometry;
     }

@@ -37,6 +37,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     islandSolid: "sunfly.island.physics.enabled",
     islandDebug: "sunfly.island.debug",
     cameraPanel: "sunfly.camera.panel",
+    cameraWorldDebug: "sunfly.camera.debug.world",
     flightControlMode: "sunfly.hero.motion.control.mode",
     poseHeadingMode: "sunfly.hero.animation.heading_mode",
     worldPhysicsEnabled: "sunfly.hero.field.world_physics.enabled",

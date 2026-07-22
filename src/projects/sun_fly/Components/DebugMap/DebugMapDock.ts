@@ -55,8 +55,10 @@ import {
     type DebugMapFollowTarget,
     type DebugMapViewportSnapshot,
 } from "./DebugMapViewport";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
-const CONFIG_KEY = "debug_map_dock_config_v1";
+export const DEBUG_MAP_DOCK_CONFIG_KEY = SUN_FLY_STORAGE_KEYS.debugMapDock;
+const CONFIG_KEY = DEBUG_MAP_DOCK_CONFIG_KEY;
 const STYLE_ID = "sun-fly-debug-map-dock-style";
 const parseHexRgb = (value: string) => {
     const packed = Number.parseInt(value.replace("#", ""), 16);

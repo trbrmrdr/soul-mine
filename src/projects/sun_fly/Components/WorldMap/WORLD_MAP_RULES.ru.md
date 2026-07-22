@@ -5,16 +5,23 @@ production owner, не создаёт mirror config и не управляет r
 
 ## Config и host mode
 
-- канонический storage key: `world_map_config_v1`;
+- канонический storage key: `world_map_config`;
 - `editor.enabled` включает режим карты на уровне SunFly host; default `false`,
   поэтому добавление config не меняет текущий production кадр;
 - `editor.simulation = paused | live` и `editor.view = schematic | mixed | production`
-  описывают композицию host-а, но `WorldMapRuntime` сам не останавливает simulation
-  и не скрывает production owners;
-- `editor.view_camera = development | hero` и
-  `editor.input_owner = inspect | hero | none` используют канонический camera/input
-  контракт. `hero + inspect` нормализуется в `hero + none`;
+  описывают композицию host-а. Host/Lab читает только `map.editor.simulation` и
+  действительно пропускает production simulation update в `paused`; отдельный
+  simulation-state запрещён. `WorldMapRuntime` сам не скрывает production owners;
+- `editor.view_camera = development | hero` и пользовательский
+  `editor.input_owner = inspect | hero` используют канонический camera/input
+  контракт. `none` не показывается в selector: сохранённый `none` нормализуется
+  в `inspect` для Development view и в `hero` для Hero view. Внутренний resolved
+  `none` допустим только как непоказываемый compatibility/unavailable fallback и
+  не записывается как пользовательский выбор;
 - `enabled` остаётся локальной видимостью map projection внутри уже активного режима.
+- normalize/reset/load/save применяют config in-place и сохраняют identity как минимум
+  для `map.editor`, `map.document`, `map.document_trace`, `map.runtime_overlay` и
+  `map.schematic_layers`; после создания Tweakpane bindings эти ссылки не заменяются.
 
 ## Стабильный 3D-документ
 
@@ -44,21 +51,26 @@ production owner, не создаёт mirror config и не управляет r
 
 ## GUI-проекции
 
-- после полной сборки `~ World ~` канонический префикс закрепляется публичным
-  rack API в порядке `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`;
+- после сборки host один раз закрепляет весь канонический префикс `~ World ~`
+  через `placeTweakpaneFoldersInOrder(...)` в порядке
+  `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`. Anchor
+  `World Scale` обязательно входит в переставляемый набор; частичный remove/add
+  только Map/последующих siblings и ручная перестановка DOM запрещены. Поздние
+  sibling-системы (`World Recipe`, diagnostics) остаются после этого префикса;
 - опции `selected_layer` строятся из `WorldLayerSnapshotRegistry`; их стабильное
   значение содержит `ownerId/layerId`, поэтому два слоя одного owner-а не
   схлопываются. Ручной whitelist owners в GUI и normalize запрещён. Сохранённый
   адрес незарегистрированного слоя остаётся видимым (`Saved: …`), а не
   переписывается молча;
-- `Map` хранит единственный существующий Map Editor `⏻`; настройки документа живут
-  в обычной вложенной Folder `Map Document / Page Chunks [D][legend][↺][ⓘ]`;
-- inline drawer `[▦]`, повторный Enable и строка `D · trace` внутри Folder запрещены.
-  Header `D` использует тот же map debug config, скрывает trace целиком, но не
+- `Map` хранит единственный существующий Map Editor `⏻`; настройки документа и
+  соседние обзорные блоки живут как direct Section Blade единственной Folder Map.
+  `Map Document` использует `[legend][D][↺][ⓘ]` без вложенной Folder;
+- второй drawer, вложенная Map Folder, повторный Enable и строка `D · trace`
+  запрещены. Section `D` использует тот же map debug config, скрывает trace целиком, но не
   стирает выбранные legend channels;
-- Folder редактирует `document` того же `WorldMapConfig`, показывает read-only
+- Section редактирует `document` того же `WorldMapConfig`, показывает read-only
   base-cell, World Scale, размер документа, page address и выбранную страницу;
-- локальный Reset Folder сбрасывает только document/page и собственные trace-поля:
+- локальный Reset section сбрасывает только document/page и собственные trace-поля:
   он не выключает Map Editor, не меняет owner runtime и не сбрасывает весь Map;
 - Map Document не является production owner, поэтому `Chunks / Map`, переход в
   центральные `Chunks` и второй projection-builder запрещены;
@@ -67,8 +79,22 @@ production owner, не создаёт mirror config и не управляет r
 - runtime zones/records вынесены в явно отдельную диагностику owners и по умолчанию
   выключены: это не topology документа и не authored preview;
 - Quick Panel имеет единый `MAP`-переключатель и совместимые Overlay Stack tabs;
-- у каждой смысловой Folder есть локальные Info, точная legend и Reset по её
+- у каждого смыслового Section Blade есть локальные Info, точная legend и Reset по его
   собственным границам ответственности.
+
+Канонический порядок direct Map Section Blade: `Map Document → Morph Overview →
+Grass → Objects → Trees → Wind → Islands → Cloud → Runtime Diagnostics`.
+Каждая группа использует header `[legend][D][↺][ⓘ]`. Map `D` управляет только
+authored/schematic отображением соответствующего Map-слоя; это не production Enable
+и не owner runtime `D`. Owner `D` показывает локальное runtime-окно, Map `D` —
+фиксированный authored-документ. Названия каналов, цвета и описания переиспользуются
+из owner metadata, но master-состояния независимы.
+Для Map действует намеренное исключение: legend всегда находится слева от `D` и
+остаётся видимой muted при `D Off`; при unavailable она disabled/muted и показывает
+причину. Availability управляет только effective visibility и disabled-состоянием:
+она не записывает `false` в сохранённый Map `D`, поэтому вернувшийся source снова
+показывается согласно прежнему выбору. Обычные owner/chunk легенды вне Map при `D Off`
+скрываются.
 
 ## Morph overview
 
@@ -107,6 +133,23 @@ production owner, не создаёт mirror config и не управляет r
 - `MorphMesh.mapProjectionProvider` — Height + Ground Height Mask без PBR;
 - `HeroMapActorSnapshot` — bounds, orientation, heading и velocity без обязательной модели.
 
+### Neutral authored-source contract
+
+- обычный schematic слой подключается только через общий
+  `WorldAuthoredSchematicSource` из `WorldField`; owner не импортирует `WorldMap`;
+- source публикует стабильные `ownerId/layerId/channelId`, availability/reason,
+  `authoredRevision`, metadata легенды и bounded scalar/point/volume/edge/vector
+  enumeration в authored XYZ;
+- Map передаёт document bounds, canonical base cell, selected page/ring и hard budget;
+  порядок результатов стабилен, consumer не сохраняет scratch view;
+- source не зависит от active Camera, frustum, runtime focus, retained records,
+  Near/Mid/Far residency и temporary production LOD;
+- Map-owned flat channel mask использует ключ `ownerId/layerId/channelId`; Section D
+  скрывает слой и прекращает enumeration, но не меняет mask. Unavailable не стирает
+  ни requested D, ни channels;
+- legend, цвета, ids и renderer читают source metadata и одну channel mask. Вторая
+  ручная таблица Map запрещена.
+
 Запрещено подменять отсутствующий provider fake chunks, нулевой землёй или локальной
 физикой. Недоступная Representation-stage остаётся disabled и показывает точную
 причину из snapshot. Cloud остаётся `fullscreen_field`; fake Cloud chunks и
@@ -137,6 +180,13 @@ Owner `D` остаётся подробной production-диагностико�
   независимо управляемыми projection layers;
 - PBR, GLTF, animation mixer, owner density texture и второй lifecycle карта не создаёт;
 - при Map Off update немедленно завершается и не опрашивает providers.
+- `editor.view = production`, owner Section D Off и channel Off также прекращают
+  authored enumeration/sampling; `Show disabled layers = Off` не опрашивает source
+  выключенного production owner;
+- schematic geometry перестраивается только по document/source/channel/display
+  revision либо разрешённому `refresh_interval_s`. Обычный refresh переиспользует
+  geometry/material/typed buffers;
+- fold Tweakpane прекращает только DOM refresh и не является render-gate Map слоя.
 
 Map Document не имеет отдельного authored/resident/evicted storage lifecycle.
 Выбранная страница — schematic detail page, остальные страницы — дешёвый overview.
@@ -148,13 +198,15 @@ Map Document не имеет отдельного authored/resident/evicted stor
 Лаборатория наследует единственную BaseApp Development Camera. Локальные
 `OrbitControls`, keyboard listeners и второй `DevelopmentCameraController` запрещены.
 
-Состояния независимы:
+Пользовательские состояния независимы:
 
 - `viewCamera = development | hero` — какой ракурс рендерит кадр;
-- `inputOwner = inspect | hero | none` — кто получает gameplay/navigation input.
+- `inputOwner = inspect | hero` — кто получает gameplay/navigation input.
 
 `development + hero` допустим: свободная камера наблюдает движущегося Hero.
-`hero + inspect` нормализуется в `none`. При возврате из Hero Camera восстанавливается
+Сохранённый `none` мигрирует по активному виду (`development → inspect`,
+`hero → hero`); скрытый resolved `none` используется только при фактической
+недоступности выбранного input owner. При возврате из Hero Camera восстанавливается
 Development Camera. Map runtime не пишет transform Hero; simulated Hero получает input
 через production router и обычный Hero lifecycle.
 
@@ -188,6 +240,63 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   renderer или второй chunk lifecycle. Один bounded Map-owned pooled renderer
   только потребляет descriptors. Отсутствующий bounded Cloud/Schematic source
   показывает точную unavailable reason, а не генерирует proxy вокруг камеры.
+
+### Display layer stack
+
+- `layer_stack_enabled`, `layer_lift_cells`, `layer_spacing_cells` сохраняются
+  identity-preserving и выражены в canonical base cells;
+- lift сдвигает всю schematic-композицию как display-only Y offset;
+- spacing назначает slots только фактически доступным и включённым surface channels
+  в порядке `Morph Height → Morph Noise/Mask → Grass → Objects → Trees`;
+- production-off owner при `Show disabled layers = Off` не получает slot; при On
+  реальный source получает muted slot без включения owner;
+- Wind/Islands сохраняют authored relative Y и получают только общий lift;
+  unavailable Cloud не получает slot;
+- stack Off либо spacing `0` сохраняет реальные authored XYZ.
+
+### Wind и Islands authored preview
+
+- обычный Wind Map слой содержит максимум три fixed AABB `Ground/Mid/Sky` и ровно
+  12 внешних рёбер каждого. `BoxGeometry` wireframe, диагонали, residency fragments и
+  Near/Mid/Far/Preload здесь запрещены; они остаются только в default-off Runtime
+  Diagnostics;
+- bounded Wind region использует authored cell bounds; `world_stratum` использует XZ
+  документа и фиксированные authored Y bounds. Channels `Ground/Mid/Sky/Vectors`
+  управляют реальной geometry; цвета приходят из Wind source metadata;
+- Vectors default Off. Off означает ноль sample calls/instances; On использует
+  существующий WorldWind sample API на малой детерминированной lattice с hard cap.
+  Толщина/scale принадлежат Map display; `LineBasicMaterial.linewidth` запрещён;
+- Islands используют только `forEachIslandFieldPreviewVolume` и authored root, не
+  production records. При неизменных config/document count/XYZ/size/color/order не
+  зависят от Camera; Map pool не пересоздаёт geometry/material на refresh.
+
+### Representation и выключенные production owners
+
+- Каждый owner-blade карты содержит строки `Representation` непосредственно в своём
+  блоке; вложенная Folder и общая отдельная свалка Representation запрещены. Строки
+  читают существующий provider snapshot live, не создают production Enable и не
+  меняют owner config.
+- Folder/Section/field labels сохраняют English/technical primary. Русское
+  напоминание добавляется только для сложного смысла, а русское описание и точная
+  unavailable reason не подменяют технические ids/evidence.
+- Live-обновление выполняется по событиям owner/map либо лёгкими monitor bindings.
+  Полная перестройка `ChunkLayerControl`/Folder и `Pane.refresh()` каждый кадр
+  запрещены. Строки Representation и legend swatches обновляются только при смене
+  revision/evidence либо не чаще `map.refresh_interval_s`; при выключенной Map или
+  закрытой Folder DOM не обновляется. Закрытая группа не хранит stale GUI snapshot
+  как источник истины.
+- Header `D` каждого owner-blade — только Map-master этой authored-проекции.
+  `Production / Simplified / Schematic` доступны только по реальным стадиям provider.
+- `Show disabled layers = Off` скрывает authored-слой выключенного production-owner.
+  При `On` слой показывается muted, только если deterministic schematic source
+  реально доступен. Отсутствие source не заменяется fake geometry: control остаётся
+  disabled и показывает точную owner/source reason.
+- Недоступный Map debug binding исключён из счётчика и каскада root `D`. Root `D` не
+  включает Trees/Cloud без source; доступные descendants и central chunk bindings
+  продолжают участвовать без дублирования config/state.
+- Canonical ссылки на подробные 2D `Surface Object Records` и `Tree LOD Records`
+  ведут в существующий DebugMapDock. `Recorded Map`, второй config и повторный
+  records renderer запрещены.
 
 ## Канонический landmark
 
@@ -234,7 +343,7 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   (`setMapEditorEnabled`): вход — анимированный перелёт камеры (~0.9 с,
   smoothstep) в `editor.map_camera` (или дефолт над выбранной страницей),
   выход — запись текущей позы в `editor.map_camera` (persist в
-  `world_map_config_v1`) и pop контекста. При входе из Development Camera host
+  `world_map_config`) и pop контекста. При входе из Development Camera host
   восстанавливает её точную позицию, orientation, zoom и настоящий Orbit target;
   при входе из Hero Camera действует штатный hero handoff.
 - После перезагрузки в режиме карты host восстанавливает сохранённую позу

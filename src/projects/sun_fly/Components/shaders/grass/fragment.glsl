@@ -9,6 +9,7 @@ varying float vInteractionStrength;
 varying float vInteractionPulse;
 varying float vInteractionIslandPulse;
 varying float vLodVisibility;
+varying float vSideLightFacing;
 
 uniform vec4 uColor_B;
 uniform vec4 uColor_T;
@@ -30,6 +31,11 @@ uniform vec4 uInteractionPulseIslandColor;
 uniform float uInteractionPulseMix;
 uniform highp float uInteractionPulseSpreadEnabled;
 uniform float uInteractionPulseSpreadMix;
+uniform float uVisualDepthEnabled;
+uniform float uTextureDetailContrast;
+uniform float uRootAoStrength;
+uniform float uRootAoHeight;
+uniform float uSideLightStrength;
 
 vec3 screenColor(vec3 base, vec3 layer) {
     vec3 safeBase = clamp(base, vec3(0.0), vec3(1.0));
@@ -86,6 +92,13 @@ void main() {
         vec3 texRgb = texture2D(map, vUv).rgb;
         if(uFillEnabled > 0.5) {
             float texDetail = dot(texRgb, vec3(0.299, 0.587, 0.114));
+            if(uVisualDepthEnabled > 0.5) {
+                texDetail = clamp(
+                    (texDetail - 0.5) * max(0.0, uTextureDetailContrast) + 0.5,
+                    0.0,
+                    1.0
+                );
+            }
             texDetail = mix(0.35, 1.0, texDetail);
 
             float bladeMix = clamp(frc, 0.0, 1.0);
@@ -93,6 +106,24 @@ void main() {
             finalRgb = gradientRgb * texDetail;
         } else {
             finalRgb = texRgb;
+        }
+    }
+
+    // Cheap depth belongs to the base blade only. Glow/pressure/energy layers
+    // below remain bright and are not multiplied by AO.
+    if(uVisualDepthEnabled > 0.5 && !outlineEnabled) {
+        if(uRootAoStrength > 0.0001) {
+            float rootMask = 1.0 - smoothstep(
+                0.0,
+                max(0.0001, uRootAoHeight),
+                clamp(frc, 0.0, 1.0)
+            );
+            finalRgb *= 1.0 - rootMask * clamp(uRootAoStrength, 0.0, 1.0);
+        }
+        if(uSideLightStrength > 0.0001) {
+            float facing = gl_FrontFacing ? vSideLightFacing : -vSideLightFacing;
+            float lightK = clamp(0.5 + facing * 0.5, 0.0, 1.0);
+            finalRgb *= 1.0 - (1.0 - lightK) * clamp(uSideLightStrength, 0.0, 1.0);
         }
     }
 

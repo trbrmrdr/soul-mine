@@ -26,7 +26,7 @@
   deterministic density hash создают record. Пустые кандидаты не создают объекты.
 - Config один: Tweakpane, `Chunks` и Quick Control обязаны вызывать
   `applyQuickPatch()` либо тот же `ChunkLayerControl`, а не хранить mirror-state.
-- Storage key один: `island_field_config_v1`; App сохраняет config только по
+- Storage key один: `island_field_config`; App сохраняет config только по
   owner-событию с `commit=true`.
 
 ## Координаты и движение мира
@@ -203,8 +203,9 @@
 Tweakpane-контракт владельца:
 
 - `IslandField` хранит единственный production Enable, owner Info и owner-wide Reset.
-- `Chunks · Islands` — обычная вложенная Folder без Enable и без inline drawer. Её
-  header содержит один `D`, одну residency legend, локальный Reset и Info; локальная и
+- `Chunks · Islands` — обычная вложенная Folder без Enable. Корневой `▦` только
+  раскрывает/сворачивает и фокусирует эту уже созданную Folder, не создавая второй
+  drawer или builder. Её header содержит `[legend][D][↺][ⓘ]`; локальная и
   центральная проекции монтируют один `ChunkLayerControl` поверх того же config/runtime.
 - Chunk Reset сбрасывает только generation/shape/residency/transition/debug и не
   меняет `enabled`, `appearance` или `physics`. Physics имеет собственный section
@@ -215,6 +216,19 @@ Tweakpane-контракт владельца:
   всегда публикуется с runtime-причиной.
 - Ни GUI, ни Representation/Map adapters не создают islands/proxies вокруг active camera;
   camera используется только для frustum allocation уже детерминированных XYZ records.
+
+Authored Map source использует только `forEachIslandFieldPreviewVolume` и
+`getAuthoredWorldRootPosition`:
+
+- production `forEachRecord` и residency snapshot для обычного preview запрещены;
+- consumer передаёт document bounds и hard budget; генератор обходит spacing-aligned
+  cells в стабильном порядке и прекращает обход по budget;
+- authored revision зависит только от cell size и generation/shape config, но не от
+  Camera/frustum/focus/retained records/render LOD;
+- при неизменных config/document count, XYZ, size, color и ordering сохраняются при
+  движении камеры; Map переиспользует собственные geometry/material/pool;
+- display lift разрешён только как Map presentation offset и не меняет authored root
+  или production IslandField.
 
 - `update(activeCamera, frameDelta)` — residency, O(1) world-root transform,
   frustum и детерминированные time transitions.

@@ -10,6 +10,7 @@ import {
     Mesh,
     MeshBasicMaterial,
     Object3D,
+    Quaternion,
     SkeletonHelper,
     Sphere,
     SphereGeometry,
@@ -35,6 +36,19 @@ export type HeroModelMountConfig = {
 export type HeroModelConfig = {
     debug: boolean;
     mount: HeroModelMountConfig;
+};
+
+export type HeroCameraBoneScope = "MAIN" | "ALL";
+
+export type HeroCameraBoneCandidate = {
+    id: string;
+    label: string;
+    parentId: string | null;
+    main: boolean;
+};
+
+type HeroCameraBoneEntry = HeroCameraBoneCandidate & {
+    bone: Object3D;
 };
 
 export function createHeroModelConfigDefaults(): HeroModelConfig {
@@ -91,9 +105,14 @@ export class HeroModel {
     private readonly _measureCenterLocal = new Vector3();
     private readonly _measureSphere = new Sphere();
     private _skeletonHelper: SkeletonHelper | null = null;
+    private readonly _cameraBoneById = new Map<string, HeroCameraBoneEntry>();
+    private readonly _cameraBoneEntries: HeroCameraBoneEntry[] = [];
+    private readonly _cameraMainBoneEntries: HeroCameraBoneEntry[] = [];
+    private readonly _cameraBoneWorldScale = new Vector3();
     private _motionYaw = 0;
     private _motionPitch = 0;
     private _motionBank = 0;
+    private _animationPaused = false;
     private _activeAction: AnimationAction | null = null;
     private _lastAction: AnimationAction | null = null;
     private readonly _animationActions = new Map<string, AnimationAction>();
@@ -241,6 +260,7 @@ export class HeroModel {
         });
 
         this._rebuildSkeletonHelper();
+        this._rebuildCameraBones();
         this._applyTransform();
         this.setAction();
         this._syncAxesVisible();
@@ -261,7 +281,15 @@ export class HeroModel {
     }
 
     update(delta: number) {
-        this.mixer?.update(delta);
+        if (!this._animationPaused) this.mixer?.update(delta);
+    }
+
+    setAnimationPaused(paused: boolean) {
+        this._animationPaused = paused === true;
+    }
+
+    isAnimationPaused() {
+        return this._animationPaused;
     }
 
     // Половина максимального габарита модели в world units (после mount.scale).
@@ -320,6 +348,70 @@ export class HeroModel {
         return true;
     }
 
+    getCameraBoneCandidates(scope: HeroCameraBoneScope = "MAIN"): readonly HeroCameraBoneCandidate[] {
+        return scope === "ALL" ? this._cameraBoneEntries : this._cameraMainBoneEntries;
+    }
+
+    getCameraBoneCounts() {
+        return {
+            main: this._cameraMainBoneEntries.length,
+            all: this._cameraBoneEntries.length,
+        };
+    }
+
+    getCameraBoneLabel(id: string) {
+        return this._cameraBoneById.get(id)?.label ?? null;
+    }
+
+    prepareCameraBoneFrame() {
+        if (this._cameraBoneEntries.length === 0) return;
+        this.root.updateWorldMatrix(true, true);
+    }
+
+    getCameraBoneWorldPosition(id: string, out: Vector3) {
+        const entry = this._cameraBoneById.get(id);
+        if (!entry) return false;
+        out.setFromMatrixPosition(entry.bone.matrixWorld);
+        return true;
+    }
+
+    /**
+     * Возвращает фактический world-frame кости из текущего визуального кадра.
+     * Он включает authored animation и все procedural-родители модели
+     * (surface-align, yaw, pitch и bank), поэтому picker, camera socket и
+     * editable helper всегда читают одну и ту же точку.
+     */
+    resolveCameraBoneFrame(
+        id: string,
+        outPosition: Vector3,
+        outQuaternion: Quaternion,
+    ) {
+        const entry = this._cameraBoneById.get(id);
+        if (!entry) return false;
+
+        entry.bone.updateWorldMatrix(true, false);
+        entry.bone.matrixWorld.decompose(
+            outPosition,
+            outQuaternion,
+            this._cameraBoneWorldScale,
+        );
+        return true;
+    }
+
+    /** Read-only фактический frame корня визуальной модели этого кадра. */
+    resolveCameraRootFrame(
+        outPosition: Vector3,
+        outQuaternion: Quaternion,
+    ) {
+        this.root.updateWorldMatrix(true, false);
+        this.root.matrixWorld.decompose(
+            outPosition,
+            outQuaternion,
+            this._cameraBoneWorldScale,
+        );
+        return true;
+    }
+
     // Read-only geometry contract for character-owned visual effects. The
     // returned meshes keep their authored materials, UV sets and skeletons;
     // callers may sample them but must not mutate the source geometry.
@@ -340,8 +432,12 @@ export class HeroModel {
         this._activeAction = null;
         this._lastAction = null;
         this.mixer = null;
+        this._animationPaused = false;
         this.object = null;
         this._modelScene = null;
+        this._cameraBoneById.clear();
+        this._cameraBoneEntries.length = 0;
+        this._cameraMainBoneEntries.length = 0;
         this._removeSkeletonHelper();
         this._sceneRoot.clear();
         this._sceneRoot.visible = true;
@@ -568,6 +664,98 @@ export class HeroModel {
         this._skeletonHelper = new SkeletonHelper(this._modelScene);
         this._skeletonHelper.name = "hero_model_skeleton_helper";
         this._debugRoot.add(this._skeletonHelper);
+    }
+
+    private _rebuildCameraBones() {
+        this._cameraBoneById.clear();
+        this._cameraBoneEntries.length = 0;
+        this._cameraMainBoneEntries.length = 0;
+        if (!this._modelScene) return;
+
+        const bones: Object3D[] = [];
+        this._modelScene.traverse((child) => {
+            if ((child as any).isBone === true) bones.push(child);
+        });
+        if (bones.length === 0) return;
+
+        const nameCounts = new Map<string, number>();
+        bones.forEach((bone, index) => {
+            const name = bone.name.trim() || `Bone ${index + 1}`;
+            nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+        });
+        const nameIndices = new Map<string, number>();
+        const boneIds = new Map<Object3D, string>();
+        bones.forEach((bone, index) => {
+            const name = bone.name.trim() || `Bone ${index + 1}`;
+            const occurrence = (nameIndices.get(name) ?? 0) + 1;
+            nameIndices.set(name, occurrence);
+            const duplicate = (nameCounts.get(name) ?? 0) > 1;
+            boneIds.set(bone, duplicate ? `${name}#${occurrence}` : name);
+        });
+
+        bones.forEach((bone, index) => {
+            const id = boneIds.get(bone)!;
+            const baseLabel = bone.name.trim() || `Bone ${index + 1}`;
+            const duplicate = (nameCounts.get(baseLabel) ?? 0) > 1;
+            const occurrence = Number(id.slice(id.lastIndexOf("#") + 1));
+            let parent = bone.parent;
+            let parentId: string | null = null;
+            while (parent) {
+                const resolved = boneIds.get(parent);
+                if (resolved) {
+                    parentId = resolved;
+                    break;
+                }
+                parent = parent.parent;
+            }
+            const entry: HeroCameraBoneEntry = {
+                id,
+                label: duplicate ? `${baseLabel} · ${occurrence}` : baseLabel,
+                parentId,
+                main: false,
+                bone,
+            };
+            this._cameraBoneEntries.push(entry);
+            this._cameraBoneById.set(id, entry);
+        });
+
+        const mainIds = new Set<string>();
+        const excluded = /(end|mouth|beak|peck|toe|finger|claw|tail|wing|feather|prop|eye|fish)/i;
+        const structural = /(root|center|pelvis|hips?|waist|spine|chest|torso|body)/i;
+        this._cameraBoneEntries.forEach((entry) => {
+            if (!excluded.test(entry.label) && structural.test(entry.label)) {
+                mainIds.add(entry.id);
+            }
+        });
+
+        const head = this._cameraBoneEntries.find((entry) => (
+            /^head(?:[._\s]|$)/i.test(entry.label) && !excluded.test(entry.label)
+        ));
+        if (head) {
+            let cursor: HeroCameraBoneEntry | undefined = head;
+            while (cursor) {
+                mainIds.add(cursor.id);
+                cursor = cursor.parentId ? this._cameraBoneById.get(cursor.parentId) : undefined;
+            }
+        } else {
+            this._cameraBoneEntries.forEach((entry) => {
+                if (!excluded.test(entry.label) && /(neck|head)/i.test(entry.label)) {
+                    mainIds.add(entry.id);
+                }
+            });
+        }
+
+        if (mainIds.size === 0) {
+            this._cameraBoneEntries
+                .filter((entry) => entry.parentId === null)
+                .slice(0, 8)
+                .forEach((entry) => mainIds.add(entry.id));
+        }
+
+        this._cameraBoneEntries.forEach((entry) => {
+            entry.main = mainIds.has(entry.id);
+            if (entry.main) this._cameraMainBoneEntries.push(entry);
+        });
     }
 
     private _saveConfig() {

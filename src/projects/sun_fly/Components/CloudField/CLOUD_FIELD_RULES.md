@@ -29,12 +29,13 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
 ## Tweakpane-контракт Cloud Intervals
 
 - Корневая Folder `CloudField` остаётся единственным production owner и содержит
-  единственный `⏻`, корневые Info и Reset. `CloudField` сохраняет
+  единственный `⏻`; header имеет `[⏻][▦][ⓘ][↺]`, где `▦` только раскрывает/
+  сворачивает и фокусирует уже созданную `Cloud Intervals`. `CloudField` сохраняет
   `spatialType = fullscreen_field`: fake chunks и Near/Mid/Far окна запрещены.
-- Обычная вложенная Folder `Cloud Intervals` имеет в header существующий канал
-  `D`, локальный Reset и Info без отдельной chunk-легенды. `D` управляет только
-  настоящим `screen_bounds_debug`; внутренней строки `D · trace`, inline drawer
-  и второго Enable нет.
+- Обычная вложенная Folder `Cloud Intervals` имеет в header
+  `[legend][D][↺][ⓘ]`. Легенда слева от `D` описывает настоящий
+  `screen_bounds_debug`; fake residency/LOD palette не создаётся. `D` управляет
+  только этим каналом; внутренней строки `D · trace`, второго drawer и Enable нет.
 - Содержимое `Cloud Intervals` идёт в порядке `Upper / Island demand`, `Camera
   visibility`, `Quality`, `Representation`. Representation читает
   `CloudFieldChunkRepresentationAdapter`, показывает точную недоступность стадии
@@ -117,7 +118,7 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
   изменении его параметров; при выключенном `D` нет per-frame rebuild.
 - Все новые controls следуют `TWEAKPANE_INFO_RULES.md`: production Enable
   находится только в header корневого `CloudField`, а `Cloud Intervals` содержит
-  локальные Info, `D`, `DebugLegendItem` с независимым channel и Reset in-place.
+  `[legend][D][↺][ⓘ]` с независимым channel и Reset in-place.
 
 ## Производительность
 

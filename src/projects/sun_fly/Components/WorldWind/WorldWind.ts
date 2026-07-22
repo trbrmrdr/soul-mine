@@ -56,13 +56,15 @@ import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
 import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 import { WorldWindChunkRepresentationAdapter } from "./WorldWindChunkRepresentation";
+import { WorldWindAuthoredSchematicSource } from "./WorldWindAuthoredSchematicSource";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 import {
     createWorldWindSample,
     WorldWindSystem,
     type WorldWindSample,
 } from "./WorldWindSystem";
 
-export const WORLD_WIND_CONFIG_KEY = "world_wind_config_v1";
+export const WORLD_WIND_CONFIG_KEY = SUN_FLY_STORAGE_KEYS.worldWind;
 
 export type WorldWindQuickPatch = {
     enabled?: boolean;
@@ -184,6 +186,7 @@ export class WorldWind extends Group {
     readonly particleRenderer: WorldWindParticleRenderer;
     readonly debugRenderer: WorldWindDebugRenderer;
     readonly chunkRepresentationProvider: WorldWindChunkRepresentationAdapter;
+    readonly authoredSchematicSource: WorldWindAuthoredSchematicSource;
 
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
@@ -255,6 +258,7 @@ export class WorldWind extends Group {
         this.config = this.system.config;
         this.particleRenderer = new WorldWindParticleRenderer(this.system);
         this.debugRenderer = new WorldWindDebugRenderer(this.system);
+        this.authoredSchematicSource = new WorldWindAuthoredSchematicSource(this);
         this.chunkRepresentationProvider = new WorldWindChunkRepresentationAdapter({
             isOwnerEnabled: () => this.config.enabled === true,
             isParticleLayerEnabled: () => this.config.visualization.enabled === true,
@@ -376,6 +380,7 @@ export class WorldWind extends Group {
                 ? this.particleRenderer.regionLayout
                 : null,
         );
+        this._particleChunkLayerControl?.refreshRepresentation();
     }
 
     sampleWorld(position: Vector3, out: WorldWindSample = this.system.sample) {
@@ -383,6 +388,26 @@ export class WorldWind extends Group {
         this._prepareSampleContext(position);
         return this.system.sampleWorld(
             logicalPosition,
+            out,
+            this._sampleContext,
+        );
+    }
+
+    /**
+     * Read-only authored sampler for fixed editor/document projections. It uses
+     * the canonical WorldWindSystem but excludes procedural terrain phase and
+     * WORLD_SCROLL from the queried XZ address.
+     */
+    sampleAuthoredWorld(position: Vector3, out: WorldWindSample = this.system.sample) {
+        this.worldField.worldToAuthoredFieldXZ(position.x, position.z, this._surfaceField);
+        this._logicalSamplePosition.set(
+            this._surfaceField.x,
+            position.y - this.worldField.origin.y,
+            this._surfaceField.y,
+        );
+        this._prepareSampleContext(position);
+        return this.system.sampleAuthoredWorld(
+            this._logicalSamplePosition,
             out,
             this._sampleContext,
         );

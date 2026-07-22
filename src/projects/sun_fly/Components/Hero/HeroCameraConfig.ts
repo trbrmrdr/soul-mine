@@ -52,28 +52,25 @@ export type HeroCameraFocusConfig = {
     pitch_clearance: number;
 };
 
-export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "WORLD_ALWAYS";
 export type HeroCameraOrbitInputMode = "ALWAYS" | "TOUCH_ONLY" | "DESKTOP_ONLY";
 // PULL_IN повторяет spring-arm collision из игровых камер: препятствие может
 // только укоротить плечо вдоль текущего луча focus->camera. Yaw/pitch/focus
-// при этом не меняются. LEGACY_LIFT сохраняет старый поиск безопасного pitch.
-export type HeroCameraCollisionStrategy = "RIDER_HYBRID" | "PULL_IN" | "LEGACY_LIFT";
-// Адаптация внутреннего orbit anchor к collision-safe камере. OFF (default):
-// collision никогда не переписывает orbit — raw→safe→final, орбита остаётся
-// пользовательской. ORIENTATION (Legacy Advanced): anchor медленно принимает
-// yaw/pitch safe-камеры (радиус не адоптируется никогда).
-export type HeroCameraCollisionAdoptMode = "OFF" | "ORIENTATION";
+// при этом не меняются. RIDER_HYBRID сначала ищет безопасный lift, затем pull.
+export type HeroCameraCollisionStrategy = "RIDER_HYBRID" | "PULL_IN";
 
 export type HeroCameraActorExclusionConfig = {
     enable: boolean;
-    // Смещение относительно автоматически измеренного центра модели.
+    // Authored transform единого camera-only объёма в выбранном source frame.
     center_offset: Vector3;
-    // Масштабы автоматически измеренных horizontal radius / half-height.
-    radius_xz_k: number;
-    radius_y_k: number;
-    // Независимый camera-only запас по горизонтали и вертикали.
-    padding_xz: number;
-    padding_y: number;
+    rotation_offset: Vector3;
+    radius: Vector3;
+    // Bone Volume меняет только source frame той же формы. При false или пока
+    // кости не разрешились форма остаётся на root-frame модели.
+    bone_volume: {
+        enable: boolean;
+        start_bone: string;
+        end_bone: string;
+    };
     debug: boolean;
 };
 
@@ -266,6 +263,7 @@ export type HeroCameraConfig = {
     enable: boolean;
     debug: {
         camera: boolean;
+        socket: boolean;
         follow: boolean;
         collision: boolean;
         focus: boolean;
@@ -277,6 +275,10 @@ export type HeroCameraConfig = {
     radius: number;
     radius_min: number;
     radius_max: number;
+    // Пустая строка сохраняет legacy object-origin socket. Непустой id
+    // разрешается HeroModel; отсутствующая/ещё не загруженная кость безопасно
+    // возвращает тот же object-origin без изменения сохранённого выбора.
+    socket_bone: string;
     focus_offset: Vector3;
     focus: HeroCameraFocusConfig;
     rider_anchor: HeroCameraRiderAnchorConfig;
@@ -300,11 +302,6 @@ export type HeroCameraConfig = {
         // Втягивание камеры — мгновенный safety clamp; отдельно настраивается
         // только мягкий возврат к пользовательскому zoom-радиусу.
         pull_out_t: number;
-        // Legacy-only response/adopt. PULL_IN эти поля не читает.
-        collision_response_t: number;
-        adopt_mode: HeroCameraCollisionAdoptMode;
-        collision_adopt_t: number;
-        debug_draw_mode: HeroCameraDebugDrawMode;
         margin: number;
         raySamples: number;
         actor_exclusion: HeroCameraActorExclusionConfig;
@@ -319,6 +316,13 @@ export type HeroCameraNormalizeRange = {
     radiusMax: number;
     pitchMin: number;
     pitchMax: number;
+    actorBounds?: HeroCameraActorVolumeSeed;
+};
+
+export type HeroCameraActorVolumeSeed = {
+    center: Vector3;
+    radiusXZ: number;
+    radiusY: number;
 };
 
 function isRecord(value: unknown): value is Record<string, any> {
@@ -328,6 +332,10 @@ function isRecord(value: unknown): value is Record<string, any> {
 function readNumber(value: unknown, fallback: number) {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
+}
+
+function readString(value: unknown, fallback = "") {
+    return typeof value === "string" ? value.trim() : fallback;
 }
 
 function readBoolean(value: unknown, fallback: boolean) {
@@ -357,25 +365,11 @@ function normalizePreset(value: unknown): CurvePresetName {
     return "custom";
 }
 
-function normalizeAdoptMode(value: unknown): HeroCameraCollisionAdoptMode {
-    if (value === "ORIENTATION") {
-        return value;
-    }
-    return "OFF";
-}
-
 function normalizeCollisionStrategy(value: unknown): HeroCameraCollisionStrategy {
-    if (value === "PULL_IN" || value === "LEGACY_LIFT") {
+    if (value === "PULL_IN") {
         return value;
     }
     return "RIDER_HYBRID";
-}
-
-function normalizeDebugDrawMode(value: unknown): HeroCameraDebugDrawMode {
-    if (value === "PANEL_ONLY" || value === "WORLD_ALWAYS") {
-        return value;
-    }
-    return "WORLD_WHEN_CAMERA_OFF";
 }
 
 function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
@@ -385,14 +379,23 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
     return "ALWAYS";
 }
 
-export function createHeroCameraConfigDefaults(): HeroCameraConfig {
+export function createHeroCameraConfigDefaults(
+    actorBounds: HeroCameraActorVolumeSeed = {
+        center: new Vector3(0, 0.18, 0),
+        radiusXZ: 0.16,
+        radiusY: 0.175,
+    },
+): HeroCameraConfig {
+    const actorRadiusXZ = Math.max(0.001, Number(actorBounds.radiusXZ) || 0.16);
+    const actorRadiusY = Math.max(0.001, Number(actorBounds.radiusY) || 0.175);
     return {
-        schema_version: 7,
+        schema_version: 9,
         // SunFly является игровым runtime: на новом устройстве камера героя
         // должна работать ещё до загрузки character asset или local save.
         enable: true,
         debug: {
             camera: false,
+            socket: false,
             follow: false,
             collision: false,
             focus: false,
@@ -402,6 +405,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         radius: 1.2,
         radius_min: 0.35,
         radius_max: 3,
+        socket_bone: "",
         focus_offset: new Vector3(0, 0, 0),
         focus: {
             enable: true,
@@ -530,19 +534,22 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             surface_enable: true,
             ray_enable: true,
             pull_out_t: 0.18,
-            collision_response_t: 0.18,
-            adopt_mode: "OFF",
-            collision_adopt_t: 1,
-            debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
             margin: 0.18,
             raySamples: 20,
             actor_exclusion: {
                 enable: true,
-                center_offset: new Vector3(),
-                radius_xz_k: 1,
-                radius_y_k: 1,
-                padding_xz: 0.018,
-                padding_y: 0.018,
+                center_offset: actorBounds.center.clone(),
+                rotation_offset: new Vector3(),
+                radius: new Vector3(
+                    actorRadiusXZ + 0.018,
+                    actorRadiusY + 0.018,
+                    actorRadiusXZ + 0.018,
+                ),
+                bone_volume: {
+                    enable: false,
+                    start_bone: "",
+                    end_bone: "",
+                },
                 debug: false,
             },
             diag_enable: false,
@@ -556,7 +563,7 @@ export function normalizeHeroCameraConfig(
     source: unknown,
     range: HeroCameraNormalizeRange,
 ): HeroCameraConfig {
-    const defaults = createHeroCameraConfigDefaults();
+    const defaults = createHeroCameraConfigDefaults(range.actorBounds);
     const raw = isRecord(source) ? source : {};
     const sourceSchemaVersion = Math.max(0, Math.round(readNumber(raw.schema_version, 0)));
     const paramRaw = isRecord(raw.param) ? raw.param : {};
@@ -577,6 +584,9 @@ export function normalizeHeroCameraConfig(
     const actorExclusionRaw = isRecord(collisionRaw.actor_exclusion)
         ? collisionRaw.actor_exclusion
         : {};
+    const actorBoneVolumeRaw = isRecord(actorExclusionRaw.bone_volume)
+        ? actorExclusionRaw.bone_volume
+        : {};
     const debugRaw = isRecord(raw.debug) ? raw.debug : {};
     const debugChannelsRaw = isRecord(debugRaw.channels) ? debugRaw.channels : {};
     const debugChannels = createHeroCameraDebugChannels();
@@ -594,11 +604,37 @@ export function normalizeHeroCameraConfig(
     const rawRadiusMax = readNumber(raw.radius_max ?? raw.radiusMax, defaults.radius_max);
     const radius_max = Math.min(range.radiusMax, Math.max(radius_min, rawRadiusMax));
 
+    const hasCanonicalActorVolume = sourceSchemaVersion >= 9
+        || isRecord(actorExclusionRaw.radius)
+        || actorExclusionRaw.radius instanceof Vector3;
+    const actorCenterOffset = hasCanonicalActorVolume
+        ? readVector3(
+            actorExclusionRaw.center_offset,
+            defaults.collision.actor_exclusion.center_offset,
+        )
+        : readVector3(
+            actorExclusionRaw.center_offset,
+            new Vector3(),
+        ).add(defaults.collision.actor_exclusion.center_offset);
+    const legacyActorRadiusXZ = Math.max(
+        0.001,
+        Math.max(0.001, Number(range.actorBounds?.radiusXZ) || 0.16)
+            * Math.max(0.05, readNumber(actorExclusionRaw.radius_xz_k, 1))
+            + Math.max(0, readNumber(actorExclusionRaw.padding_xz, 0.018)),
+    );
+    const legacyActorRadiusY = Math.max(
+        0.001,
+        Math.max(0.001, Number(range.actorBounds?.radiusY) || 0.175)
+            * Math.max(0.05, readNumber(actorExclusionRaw.radius_y_k, 1))
+            + Math.max(0, readNumber(actorExclusionRaw.padding_y, 0.018)),
+    );
+
     return {
         schema_version: defaults.schema_version,
         enable: readBoolean(raw.enable, defaults.enable),
         debug: {
             camera: readBoolean(debugRaw.camera, defaults.debug.camera),
+            socket: readBoolean(debugRaw.socket, defaults.debug.socket),
             follow: readBoolean(debugRaw.follow, defaults.debug.follow),
             collision: readBoolean(debugRaw.collision, defaults.debug.collision),
             focus: readBoolean(debugRaw.focus, defaults.debug.focus),
@@ -608,6 +644,7 @@ export function normalizeHeroCameraConfig(
         radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
         radius_min,
         radius_max,
+        socket_bone: readString(raw.socket_bone ?? raw.socketBone, defaults.socket_bone),
         focus_offset: readVector3(raw.focus_offset ?? raw.focusOffset, defaults.focus_offset),
         focus: {
             enable: readBoolean(focusRaw.enable, defaults.focus.enable),
@@ -800,39 +837,44 @@ export function normalizeHeroCameraConfig(
             surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
             ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
             pull_out_t: Math.max(0, readNumber(
-                collisionRaw.pull_out_t ?? collisionRaw.collision_response_t,
+                collisionRaw.pull_out_t,
                 defaults.collision.pull_out_t,
             )),
-            collision_response_t: Math.max(0, readNumber(collisionRaw.collision_response_t, defaults.collision.collision_response_t)),
-            adopt_mode: normalizeAdoptMode(collisionRaw.adopt_mode),
-            collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
-            debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
             // v6: нижний кламп 0.03 — margin меньше допуска проб (hitSlack)
             // разрешал камере опускаться до/под поверхность (live-сейв 0.001).
             margin: Math.max(0.03, readNumber(collisionRaw.margin, legacyCollisionMargin)),
             raySamples: Math.max(2, Math.round(readNumber(collisionRaw.raySamples, defaults.collision.raySamples))),
             actor_exclusion: {
                 enable: readBoolean(actorExclusionRaw.enable, defaults.collision.actor_exclusion.enable),
-                center_offset: readVector3(
-                    actorExclusionRaw.center_offset,
-                    defaults.collision.actor_exclusion.center_offset,
+                center_offset: actorCenterOffset,
+                rotation_offset: readVector3(
+                    actorExclusionRaw.rotation_offset,
+                    defaults.collision.actor_exclusion.rotation_offset,
                 ),
-                radius_xz_k: Math.max(0.05, readNumber(
-                    actorExclusionRaw.radius_xz_k,
-                    defaults.collision.actor_exclusion.radius_xz_k,
-                )),
-                radius_y_k: Math.max(0.05, readNumber(
-                    actorExclusionRaw.radius_y_k,
-                    defaults.collision.actor_exclusion.radius_y_k,
-                )),
-                padding_xz: Math.max(0, readNumber(
-                    actorExclusionRaw.padding_xz,
-                    defaults.collision.actor_exclusion.padding_xz,
-                )),
-                padding_y: Math.max(0, readNumber(
-                    actorExclusionRaw.padding_y,
-                    defaults.collision.actor_exclusion.padding_y,
-                )),
+                radius: hasCanonicalActorVolume
+                    ? readVector3(
+                        actorExclusionRaw.radius,
+                        defaults.collision.actor_exclusion.radius,
+                    ).max(new Vector3(0.001, 0.001, 0.001))
+                    : new Vector3(
+                        legacyActorRadiusXZ,
+                        legacyActorRadiusY,
+                        legacyActorRadiusXZ,
+                    ),
+                bone_volume: {
+                    enable: readBoolean(
+                        actorBoneVolumeRaw.enable,
+                        defaults.collision.actor_exclusion.bone_volume.enable,
+                    ),
+                    start_bone: readString(
+                        actorBoneVolumeRaw.start_bone,
+                        defaults.collision.actor_exclusion.bone_volume.start_bone,
+                    ),
+                    end_bone: readString(
+                        actorBoneVolumeRaw.end_bone,
+                        defaults.collision.actor_exclusion.bone_volume.end_bone,
+                    ),
+                },
                 debug: readBoolean(actorExclusionRaw.debug, defaults.collision.actor_exclusion.debug),
             },
             diag_enable: readBoolean(collisionRaw.diag_enable, defaults.collision.diag_enable),
@@ -859,6 +901,7 @@ export function applyHeroCameraConfig(
     target.schema_version = normalized.schema_version;
     target.enable = normalized.enable;
     target.debug.camera = normalized.debug.camera;
+    target.debug.socket = normalized.debug.socket;
     target.debug.follow = normalized.debug.follow;
     target.debug.collision = normalized.debug.collision;
     target.debug.focus = normalized.debug.focus;
@@ -870,6 +913,7 @@ export function applyHeroCameraConfig(
     target.radius = normalized.radius;
     target.radius_min = normalized.radius_min;
     target.radius_max = normalized.radius_max;
+    target.socket_bone = normalized.socket_bone;
     target.focus_offset.copy(normalized.focus_offset);
     target.focus.enable = normalized.focus.enable;
     target.focus.xz_t = normalized.focus.xz_t;
@@ -972,18 +1016,15 @@ export function applyHeroCameraConfig(
     target.collision.surface_enable = normalized.collision.surface_enable;
     target.collision.ray_enable = normalized.collision.ray_enable;
     target.collision.pull_out_t = normalized.collision.pull_out_t;
-    target.collision.collision_response_t = normalized.collision.collision_response_t;
-    target.collision.adopt_mode = normalized.collision.adopt_mode;
-    target.collision.collision_adopt_t = normalized.collision.collision_adopt_t;
-    target.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
     target.collision.margin = normalized.collision.margin;
     target.collision.raySamples = normalized.collision.raySamples;
     target.collision.actor_exclusion.enable = normalized.collision.actor_exclusion.enable;
     target.collision.actor_exclusion.center_offset.copy(normalized.collision.actor_exclusion.center_offset);
-    target.collision.actor_exclusion.radius_xz_k = normalized.collision.actor_exclusion.radius_xz_k;
-    target.collision.actor_exclusion.radius_y_k = normalized.collision.actor_exclusion.radius_y_k;
-    target.collision.actor_exclusion.padding_xz = normalized.collision.actor_exclusion.padding_xz;
-    target.collision.actor_exclusion.padding_y = normalized.collision.actor_exclusion.padding_y;
+    target.collision.actor_exclusion.rotation_offset.copy(normalized.collision.actor_exclusion.rotation_offset);
+    target.collision.actor_exclusion.radius.copy(normalized.collision.actor_exclusion.radius);
+    target.collision.actor_exclusion.bone_volume.enable = normalized.collision.actor_exclusion.bone_volume.enable;
+    target.collision.actor_exclusion.bone_volume.start_bone = normalized.collision.actor_exclusion.bone_volume.start_bone;
+    target.collision.actor_exclusion.bone_volume.end_bone = normalized.collision.actor_exclusion.bone_volume.end_bone;
     target.collision.actor_exclusion.debug = normalized.collision.actor_exclusion.debug;
     target.collision.diag_enable = normalized.collision.diag_enable;
     target.collision.diag_log = normalized.collision.diag_log;

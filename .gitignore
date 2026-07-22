@@ -62,3 +62,4 @@ tmp/agent-profiles/*
 !tmp/agent-profiles/.gitkeep
 !tmp/agent-profiles/example-minimal.json
 !tmp/agent-profiles/example-iso-trees.json
+tmp/

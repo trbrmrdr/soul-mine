@@ -8,7 +8,7 @@ import {
     addConfigResetButton,
     linkTweakpaneFolders,
 } from "../../../../base/tweakpane/TweakpaneTools";
-import { CloudField } from "../../Components/CloudField/CloudField";
+import { CLOUD_FIELD_CONFIG_KEY, CloudField } from "../../Components/CloudField/CloudField";
 import { createCloudFieldConfig, normalizeCloudFieldConfig } from "../../Components/CloudField/CloudFieldConfig";
 import { CloudScreenPass } from "../../Components/CloudField/CloudScreenPass";
 import { WorldField } from "../../Components/WorldField/WorldField";
@@ -36,7 +36,6 @@ import {
 } from "./SkyLayersLabSeeds";
 
 const CONFIG_KEY = "sky_layers_lab_config";
-const CLOUD_FIELD_CONFIG_KEY = "cloud_field_config_v2";
 const WORLD_CHUNK_CONFIG_KEY = "-world_chunk_config";
 const SKY_BOX_CONFIG_KEY = "sky_box_config";
 const LAB_SEED_VERSION_KEY = "sky_layers_lab_seed_version";

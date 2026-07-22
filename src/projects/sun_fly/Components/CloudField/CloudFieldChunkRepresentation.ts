@@ -17,21 +17,21 @@ export const CLOUD_FIELD_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentati
     {
         id: "production",
         title: "Fullscreen cloud raymarch",
-        evidence: "CloudScreenPass march of the Upper/Island demand intervals",
+        evidence: "CloudScreenPass обрабатывает интервалы спроса Upper/Island",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "simplified",
-        title: "Reduced quality pass",
-        evidence: "The same pass at reduced screen_scale / screen_steps",
+        title: "Reduced-quality pass",
+        evidence: "Тот же проход с уменьшенными screen_scale / screen_steps",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "schematic",
-        title: "Vertical bounds volumes",
-        evidence: "resolveCloudFieldVerticalBounds volumes without the GPU state field",
+        title: "Vertical-bounds volumes",
+        evidence: "Объёмы resolveCloudFieldVerticalBounds без GPU state field",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -78,7 +78,7 @@ type MutableSnapshot = {
  */
 export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentationProvider {
     private _schematicHostAvailable = false;
-    private _schematicHostUnavailableReason = "Schematic representation host is not attached";
+    private _schematicHostUnavailableReason = "Хост Schematic-представления не подключён";
 
     private readonly _snapshot: CloudFieldChunkRepresentationSnapshot = {
         schemaVersion: CLOUD_FIELD_CHUNK_REPRESENTATION_SCHEMA_VERSION,
@@ -95,11 +95,11 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         requestedUnavailableReason: "",
         effectiveMode: "auto",
         effectiveAvailable: false,
-        effectiveUnavailableReason: "CloudField is disabled",
+        effectiveUnavailableReason: "CloudField выключен",
         productionAvailable: false,
-        productionUnavailableReason: "CloudField is disabled",
+        productionUnavailableReason: "CloudField выключен",
         schematicAvailable: false,
-        schematicUnavailableReason: "Schematic representation host is not attached",
+        schematicUnavailableReason: "Хост Schematic-представления не подключён",
         topologyRevision: "",
         stages: CLOUD_FIELD_CHUNK_REPRESENTATION_STAGES,
         simplifiedActive: false,
@@ -109,9 +109,9 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         screenScale: 1,
         screenSteps: 1,
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: "CloudField is disabled",
+        schematicSourceUnavailableReason: "CloudField выключен",
         schematicHostAvailable: false,
-        schematicHostUnavailableReason: "Schematic representation host is not attached",
+        schematicHostUnavailableReason: "Хост Schematic-представления не подключён",
     };
 
     constructor(private readonly _source: CloudFieldChunkRepresentationSource) {}
@@ -121,7 +121,7 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         this._schematicHostAvailable = available === true;
         this._schematicHostUnavailableReason = this._schematicHostAvailable
             ? ""
-            : unavailableReason.trim() || "Schematic representation host is not attached";
+            : unavailableReason.trim() || "Хост Schematic-представления не подключён";
         this.refresh();
     }
 
@@ -150,19 +150,19 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         snapshot.productionUnavailableReason = snapshot.productionAvailable
             ? ""
             : !enabled
-                ? "CloudField is disabled"
+                ? "CloudField выключен"
                 : !screenEnabled
                     // Slab может продолжать питать атмосферный resolver при
                     // выключенном renderer; формулировка из CHUNK_SYSTEM.md.
-                    ? "Cloud bounds retained · renderer off"
+                    ? "Границы Cloud сохранены · renderer выключен"
                     : !marchEnabled
-                        ? "Cloud march is disabled"
+                        ? "Cloud march выключен"
                         : !(upperPlanned || islandRequested)
-                            ? "Both intervals are off (mode/experiment)"
-                            : "Cloud screen pass has not published a frame";
+                            ? "Оба интервала выключены (режим/эксперимент)"
+                            : "Cloud screen pass ещё не опубликовал кадр";
 
         snapshot.schematicSourceAvailable = enabled;
-        snapshot.schematicSourceUnavailableReason = enabled ? "" : "CloudField is disabled";
+        snapshot.schematicSourceUnavailableReason = enabled ? "" : "CloudField выключен";
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable

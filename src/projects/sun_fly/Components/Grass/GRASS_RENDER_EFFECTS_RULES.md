@@ -21,6 +21,28 @@ production trail-memory.
 - Width и height остаются активными во всех трёх типах.
 - Переключение Base Style не меняет roots, interaction atlas или Grass Wind.
 
+### 1.1 Visual Depth A0/A1
+
+- `tree.visual_depth` принадлежит только Grass material/config и не входит в
+  root/layout key. Изменение формы, natural edge, texture contrast, root AO или
+  side light обновляет uniforms без geometry/chunk rebuild.
+- `fast_orientation` — явный A/B: `Off` сохраняет прежний quaternion SLERP,
+  `On` использует hemisphere-correct normalized lerp без `acos/sin`. Этот
+  переключатель независим от остальных Visual Depth controls.
+- Стабильные height/width variation выводятся из уже существующих root-данных.
+  Новый random update, кадровая аллокация и отдельный instance seed запрещены.
+- Natural edge читает один normalized `Uint8 rootDensity` и меняет только высоту
+  на природной effective Density/Ground Mask границе. Chunk, N/M/F, streamed edge
+  и camera window никогда не участвуют в height taper.
+- Texture contrast, root AO и directional side shading применяются только к Base
+  Texture/Gradient до Ambient, Wind Glow, Pressure, Island Influence и Energy.
+  Side shading является вычислением существующего Grass shader, а не `Light`,
+  shadow map, renderer или дополнительным pass.
+- Выключенный shader-эффект обязан завершаться до noise/texture sampling и
+  дорогостоящей quaternion/wind работы. `D Off` также не создаёт sampling.
+- Ground, Island и legacy fallback используют один shader/material contract.
+  Допустимая дополнительная instance memory natural edge — ровно один byte/root.
+
 ## 2. Grass Wind
 
 - Canonical художественные параметры живут только в `tree.wind`: `enabled`, Local
@@ -78,6 +100,8 @@ production trail-memory.
 Корневая структура Grass:
 
 - `Blade Renderer` → `Geometry`, явный `Base Style` и только настройки активного типа;
+- `Energy Transfer` → канонические `duration / flow / meet_at` для встречи
+  energy-частицы с фронтом окраски травинки;
 - `Color Effects` → `Ambient Pulse (Legacy)`, `Wind Glow`, `Pressure Pulse`,
   `Island Influence`;
 - `Interaction` → storage/contact/timing/debug;
@@ -97,6 +121,31 @@ Group Info объясняет поток данных и стоимость. Н�
 У каждой самостоятельной сохраняемой группы есть локальный Reset. Header Enable является
 единственным каноническим переключателем группы. `D` включает только принадлежащую группе
 диагностику и не включает сам эффект.
+
+### 4.1 Energy Transfer
+
+- `tree.energy_transfer` принадлежит Grass. `duration`, `flow` и `meet_at` не
+  копируются в EnergyFlow или другой эффект: runtime читает их через
+  `GrassEnergySurfacePort`, а чужой GUI ведёт ссылкой в каноническую Folder Grass.
+- `flow` имеет только три режима: `tip_to_root`, `root_to_tip`, `meet`.
+  `meet_at` читается как нормализованная высота `0 = root, 1 = tip` и показывается
+  в GUI только для `meet`.
+- Пока Grass shader и world-debug ещё не потребляют transfer, Folder не получает
+  ложные Enable или `D`. Добавить их можно только вместе с реальным consumer и
+  coverage ledger.
+- `GrassEnergySurfacePort` публикуется после production Interaction update и
+  содержит resolved radius/softness/pressure, actual stamp strength, позицию,
+  скорость и chunk identity. Debug state не является источником этого порта.
+- `GrassEnergyTargetPort` выполняет запрос только по retained production chunks,
+  пересекающим search radius, и не сканирует roots в обычном frame update.
+  Handle использует `(chunkX, chunkZ, candidateIndex, topologyRevision)`, а не
+  compact instance index. Resolve детерминированно восстанавливает root и
+  проверяет Density × Ground Mask.
+- Target-порт заполняет три caller-owned точки без аллокаций: статические
+  `rootPosition`, `tipPosition` и выбранную `position`. Для `meet` выбранная
+  точка находится на `meet_at`, для остальных режимов — на tip. Точный
+  wind/contact-bent tip появится только после выделения общей GLSL-деформации
+  Grass; CPU-копия shader-формулы запрещена.
 
 ## 5. Debug и производительность
 
@@ -132,3 +181,9 @@ Group Info объясняет поток данных и стоимость. Н�
 - `front_fade > 0` может наклонить траву впереди, но Pressure/Island до actual contact там остаются нулевыми.
 - Wind и все эффекты не увеличивают Grass layout rebuild counter.
 - При выключенных `D` отсутствуют preview sampling и обновление debug canvas.
+- Legacy/Fast orientation сравниваются при одинаковых roots и camera path; draw
+  calls, triangles и layout rebuild counter не меняются.
+- После `WORLD_SCROLL` width/height/rootDensity того же canonical root остаются
+  детерминированными, а natural edge не проявляет границы chunk/LOD/window.
+- A1 не добавляет shadow caster, свет, render pass или draw call; p50/p95
+  сравниваются с тем же профилем и одинаковым состоянием эффектов.

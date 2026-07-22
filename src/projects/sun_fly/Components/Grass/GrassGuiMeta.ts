@@ -2,6 +2,7 @@ import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "..
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { GRASS_DENSITY_QUALITY_OPTIONS } from "./GrassDensityMap";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
+import { GRASS_VISUAL_TOKENS } from "./GrassVisualTokens";
 
 // Цвета тиров — только общие токены (Единообразие owner-групп); локальные
 // HEX-дубли запрещены.
@@ -92,9 +93,10 @@ export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
 
 export const GRASS_GUI = {
     folder: "Grass",
-    accent: "#65d67f",
+    accent: GRASS_VISUAL_TOKENS.accent,
     enabled: "enabled",
     bladeRenderFolder: "Blade Renderer",
+    energyTransferFolder: "Energy Transfer",
     surfaceLayoutFolder: "Surface Layout",
     renderWindow: "render window",
     centerWindow: "center window",
@@ -151,6 +153,7 @@ export const GRASS_ROOT_INFO: ConfigDescriptionItem[] = [
     { name: "Distribution", fieldHelp: false, desc: "Определяет, где разрешены canonical roots: собственная Density Map может дополнительно пересекаться с общей Height Alpha поверхности." },
     { name: "Chunk Layout", fieldHelp: false, desc: "Управляет одним Grass-owned окном Near/Mid/Far, плотностью на чанк, frustum visibility и мягким streaming/LOD переходом." },
     { name: "Blade Renderer", fieldHelp: false, desc: "Настраивает геометрию одной травинки и её базовый Texture, Gradient или Outline вид без изменения распределения roots." },
+    { name: "Energy Transfer", fieldHelp: false, desc: "Хранит канонический тайминг и направление будущей встречи energy-частицы с окраской травинки. Остальные эффекты переходят сюда по ссылке и не копируют эти значения." },
     { name: "Interaction / Wind", fieldHelp: false, desc: "Interaction хранит bounded след контакта, Grass Wind читает локальный или общий World Wind. Оба слоя используют уже размещённые roots и не создают второй мир." },
     { name: "performance", fieldHelp: false, desc: "Главная стоимость GPU — submitted instances × сегменты Near/Mid/Far. CPU и память зависят от candidate roots, Density compaction, interaction atlas и временных streaming records." },
 ];
@@ -165,9 +168,60 @@ export const GRASS_BLADE_RENDERER_INFO: ConfigDescriptionItem[] = [
     { name: "render path", fieldHelp: false, desc: "Настройки одной инстансированной травинки. Geometry меняет её размер, Base Style выбирает один базовый material path; распределение и chunk identity остаются прежними." },
 ];
 
+export const GRASS_ENERGY_TRANSFER_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "contract",
+        fieldHelp: false,
+        desc: "Grass владеет фазой передачи энергии внутрь одной травинки. EnergyFlow и будущие эффекты читают эти значения через read-only surface port; их GUI показывает только ссылку на эту каноническую Folder.",
+    },
+    {
+        name: "render state",
+        fieldHelp: false,
+        desc: "На этом этапе группа публикует контракт и target metadata, но ещё не меняет Grass shader. Поэтому отдельные Enable и D появятся только вместе с реальным render/debug consumer.",
+    },
+    {
+        name: "duration",
+        label: "Длительность переноса",
+        desc: "Время в секундах, за которое фронт окраски проходит выбранный участок травинки после прибытия energy-частицы.",
+        showInInfo: false,
+    },
+    {
+        name: "flow",
+        label: "Направление заливки",
+        desc: "Выбирает движение фронта: от кончика к корню, от корня к кончику либо встречу частицы и окраски в одной точке.",
+        bullets: [
+            "Tip → Root — частица приходит к кончику, фронт идёт вниз.",
+            "Root → Tip — фронт поднимается к кончику и совпадает с приходом частицы.",
+            "Meet — частица и фронт сходятся в meet_at.",
+        ],
+        showInInfo: false,
+    },
+    {
+        name: "meet_at",
+        label: "Точка встречи",
+        desc: "Нормализованная высота встречи в режиме Meet: 0 — корень, 1 — кончик травинки.",
+        showInInfo: false,
+    },
+];
+
 export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
     { name: "blade_w", desc: "Ширина одной травинки до шейдерных изгибов." },
     { name: "blade_h", desc: "Базовая высота одной травинки до ветра, контакта и LOD-переходов." },
+];
+
+export const GRASS_VISUAL_DEPTH_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", desc: "Включает A1-разнообразие формы, natural edge и дешёвую внутреннюю светотень. Root identity, LOD и chunk lifecycle не меняются." },
+    { name: "fast_orientation", desc: "A/B алгоритма ориентации. On — дешёвый hemisphere-correct NLERP; Off — прежний quaternion SLERP. Переключатель работает независимо от Visual Depth enabled." },
+    { name: "height_scale", desc: "Интервал стабильного множителя высоты. Значение детерминировано seed конкретного root и не меняется при WORLD_SCROLL." },
+    { name: "width_scale", desc: "Интервал стабильного множителя ширины, декоррелированный от высоты без нового instance attribute." },
+    { name: "natural_edge", desc: "Уменьшает только высоту на природной Density × Ground Mask границе. Технические LOD/chunk/window границы не участвуют." },
+    { name: "density_range", desc: "Интервал retained effective density, в котором natural edge плавно переходит от min_height к полной высоте." },
+    { name: "min_height", desc: "Минимальная доля высоты травинки на самом слабом природном краю." },
+    { name: "texture_contrast", desc: "Контраст уже существующей texture detail без второй выборки текстуры." },
+    { name: "root_ao", desc: "Сила мягкого затемнения нижней части Texture/Gradient blade до цветовых эффектов." },
+    { name: "ao_height", desc: "Нормализованная высота, на которой заканчивается затемнение корня." },
+    { name: "side_light", desc: "Сила дешёвой world-stable боковой светотени по ориентации плоскости. Это shader shading, не второй Light и не shadow pass." },
+    { name: "light_direction", desc: "Горизонтальное направление художественного бокового света в градусах; не меняет канонический свет MorphMesh." },
 ];
 
 export const GRASS_APPEARANCE_INFO: ConfigDescriptionItem[] = [

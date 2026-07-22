@@ -4,6 +4,13 @@
 
 Этот `AGENTS.md` автоматически действует для нового чата Codex, открытого внутри Soulmine, и для его дочерних агентов (Claude Code импортирует его через `CLAUDE.md`). Пользователю не нужно отдельно писать `@AGENTS` или повторять корневые правила. Делегирование подзадачи не расширяет разрешение на запуск процессов, изменение Git или выход за рамки поставленной задачи.
 
+При добавлении редактируемой world-точки, bone socket или `TransformControls`
+агент обязан применять общий editable-helper contract из `RULES.txt`, раздел
+6.1.3a `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`,
+`src/base/debug/DEBUG_GIZMO_RULES.ru.md` и, если затрагивается камера,
+`src/base/camera/CAMERA_RUNTIME_RULES.ru.md`. Локальный mirror-config, мутация
+кости/skin и второй camera/input owner запрещены.
+
 ## Единый пользовательский dev-сервер
 
 - Всеми dev-серверами, Soulmine Dev Control, target-ами, watch/build-процессами и их перезапуском владеет пользователь.
@@ -70,14 +77,15 @@ URL с профилем:
 |---|---|---|
 | Трава | `gras_config` | `{"tree":{"enabled":false}}` |
 | Деревья | `world_visual_lab_config` | `{"trees":{"enabled":false}}` |
-| Облака / небо-экран | `cloud_field_config_v2` | `{"enabled":false,"screen_enabled":false}` |
+| Облака / небо-экран | `cloud_field_config` | `{"enabled":false,"screen_enabled":false}` |
 | SkyBox (звёзды) | `sky_box_config` | `{"sky":{"enabled":false}}` |
-| Ветер | `world_wind_config_v1` | `{"enabled":false,"visualization":{"enabled":false}}` |
-| Spirit-частицы | `hero_spirit_config_v5` | `{"enabled":false}` |
-| Острова | `island_field_config_v1` | `{"enabled":false}` |
+| Ветер | `world_wind_config` | `{"enabled":false,"visualization":{"enabled":false}}` |
+| Spirit-частицы | `hero_spirit_config` | `{"enabled":false}` |
+| Energy Flow | `energy_flow_config` | `{"enabled":false}` |
+| Острова | `island_field_config` | `{"enabled":false}` |
 | Пост-эффекты | `post_effects_config` | `{"bloom":{"enabled":false},"pencil":{"enabled":false},"aqua":{"enabled":false},"streak":{"enabled":false},"recolor":{"enabled":false},"glitch":{"enabled":false}}` |
 | Morph-поверхность | `morphMesh_config` | `{"enable":false}` — обычно оставлять включённой: по ней летает герой, на её контексте строятся деревья |
-| Debug-карты | `debug_map_dock_config_v1` | `{"enabled":false}` |
+| Debug-карты | `debug_map_dock_config` | `{"enabled":false}` |
 | Разрешение рендера | `base` | `{"scaleResolution":0.5}` — дополнительное ускорение при замерах |
 | Ambient-свет | `ambLight` | `{"enabled":false}` |
 

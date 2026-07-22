@@ -104,8 +104,9 @@
   Schematic — asset-free iterator retained entries с `TreeDensityField.sample`.
   Неподключённый schematic host публикуется disabled с точной причиной.
 - `Tree` хранит единственный production Enable. `Chunks · Trees` — обычная вложенная
-  Folder без Enable и inline drawer; в её header находятся один `D`, одна legend,
-  локальный Reset и Info. Локальная и центральная проекции монтируют тот же
+  Folder без Enable; корневой `▦` только раскрывает/сворачивает и фокусирует её,
+  не создавая второй drawer/builder. В header находятся `[legend][D][↺][ⓘ]`.
+  Локальная и центральная проекции монтируют тот же
   `ChunkLayerControl`, а Quick `count` ведёт к его canonical binding. Root Tree не
   дублирует count, chunk D, legend или Representation monitors. Header Reset
   `Chunks · Trees` включает показанный `vertical_lod`, а не оставляет его вне

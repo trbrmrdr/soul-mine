@@ -10,6 +10,10 @@ import type {
     HeroCameraCollisionStrategy,
     HeroCameraConfig,
 } from "./HeroCameraConfig";
+import {
+    HeroCameraActorVolumeProjector,
+    type HeroCameraResolvedActorVolume,
+} from "./HeroCameraActorExclusion";
 import type { HeroWorldMotionContext } from "./HeroWorldContext";
 
 const HYBRID_SEARCH_SAMPLE_LIMIT = 8;
@@ -83,7 +87,7 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpHybridTest = new Vector3();
     private readonly _tmpHybridFullSafe = new Vector3();
     private readonly _tmpHybridDirection = new Vector3();
-    private readonly _tmpActorDelta = new Vector3();
+    private readonly _actorVolumeProjector = new HeroCameraActorVolumeProjector();
     // Скратч короткоживущий: полностью потребляется до любого вложенного вызова
     private readonly _tmpToCamera = new Vector3();
     private readonly _tmpSurfaceDelta = new Vector3();
@@ -269,9 +273,7 @@ export class HeroCameraCollisionSolver {
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
         out: Vector3,
         captureSamples: boolean,
     ): HeroCameraHybridResolveResult {
@@ -289,9 +291,7 @@ export class HeroCameraCollisionSolver {
             mesh,
             orbitFocus,
             out,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         );
         result.hasGroundClamp = direct.groundClamp;
         result.actorConstrained = direct.actorConstrained;
@@ -315,16 +315,14 @@ export class HeroCameraCollisionSolver {
             orbitFocus,
             visibilityFocus,
             desiredCameraPos,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
             this._tmpHybridCandidate,
         )) {
             out.copy(this._tmpHybridCandidate);
             result.constrained = true;
             result.hasLift = true;
             result.actorConstrained = result.actorConstrained
-                || this._isActorAtLimit(out, actorCenter, actorRadiusXZ, actorRadiusY);
+                || this._isActorAtLimit(out, actorVolume);
             return result;
         }
 
@@ -333,16 +331,14 @@ export class HeroCameraCollisionSolver {
             orbitFocus,
             visibilityFocus,
             desiredCameraPos,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
             this._tmpHybridCandidate,
         )) {
             out.copy(this._tmpHybridCandidate);
             result.constrained = true;
             result.hasPull = true;
             result.actorConstrained = result.actorConstrained
-                || this._isActorAtLimit(out, actorCenter, actorRadiusXZ, actorRadiusY);
+                || this._isActorAtLimit(out, actorVolume);
             return result;
         }
 
@@ -355,9 +351,7 @@ export class HeroCameraCollisionSolver {
         }
         result.actorConstrained = this._projectActorExclusion(
             out,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         )
             || result.actorConstrained;
         if (this._conf.collision.surface_enable) {
@@ -372,9 +366,7 @@ export class HeroCameraCollisionSolver {
         mesh: HeroWorldMotionContext,
         _orbitFocus: Vector3,
         candidate: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
         // Подземный endpoint является причиной collision, а не готовой
         // позицией камеры. Если здесь вертикально clamp-ить raw candidate,
@@ -386,9 +378,7 @@ export class HeroCameraCollisionSolver {
             && !this._isHybridEndpointSafe(mesh, candidate);
         const actorConstrained = this._projectActorExclusion(
             candidate,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         );
         if (this._conf.collision.surface_enable) {
             groundClamp = !this._isHybridEndpointSafe(mesh, candidate) || groundClamp;
@@ -401,9 +391,7 @@ export class HeroCameraCollisionSolver {
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
         out: Vector3,
     ) {
         const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
@@ -429,9 +417,7 @@ export class HeroCameraCollisionSolver {
                 mesh,
                 orbitFocus,
                 target,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             );
             return this._isHybridEndpointSafe(mesh, target)
                 && (!this._conf.collision.ray_enable
@@ -474,9 +460,7 @@ export class HeroCameraCollisionSolver {
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
         out: Vector3,
     ) {
         const fullRaySamples = this._getConfiguredRaySamples();
@@ -490,9 +474,7 @@ export class HeroCameraCollisionSolver {
             orbitFocus,
             visibilityFocus,
             desiredCameraPos,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
             searchRaySamples,
             HYBRID_SEARCH_SAMPLE_LIMIT,
             iterations,
@@ -512,9 +494,7 @@ export class HeroCameraCollisionSolver {
             orbitFocus,
             visibilityFocus,
             desiredCameraPos,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
             fullRaySamples,
             HYBRID_SEARCH_SAMPLE_LIMIT,
             iterations,
@@ -527,9 +507,7 @@ export class HeroCameraCollisionSolver {
         orbitFocus: Vector3,
         visibilityFocus: Vector3,
         desiredCameraPos: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
         raySamples: number,
         steps: number,
         iterations: number,
@@ -555,9 +533,7 @@ export class HeroCameraCollisionSolver {
                 visibilityFocus,
                 toCamera,
                 radius,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
                 this._tmpHybridTest,
                 raySamples,
             )) {
@@ -576,9 +552,7 @@ export class HeroCameraCollisionSolver {
                     visibilityFocus,
                     toCamera,
                     midRadius,
-                    actorCenter,
-                    actorRadiusXZ,
-                    actorRadiusY,
+                    actorVolume,
                     this._tmpHybridTest,
                     raySamples,
                 )) {
@@ -599,18 +573,14 @@ export class HeroCameraCollisionSolver {
         visibilityFocus: Vector3,
         armDirection: Vector3,
         radius: number,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
         out: Vector3,
         raySamples: number,
     ) {
         out.copy(orbitFocus).addScaledVector(armDirection, Math.max(0, radius));
         this._projectActorExclusion(
             out,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         );
         // Lift уже был отдельной предыдущей стадией. Pull обязан только
         // сокращать плечо; вертикальный ground-clamp здесь превратил бы короткий
@@ -632,64 +602,25 @@ export class HeroCameraCollisionSolver {
 
     private _projectActorExclusion(
         point: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
-        if (!actorCenter || actorRadiusXZ <= 0.0001 || actorRadiusY <= 0.0001) return false;
-        const delta = this._tmpActorDelta.copy(point).sub(actorCenter);
-        const normalizedSq = (
-            (delta.x * delta.x + delta.z * delta.z) / (actorRadiusXZ * actorRadiusXZ)
-            + (delta.y * delta.y) / (actorRadiusY * actorRadiusY)
-        );
-        if (normalizedSq >= 1) return false;
-
-        // Actor Exclusion изменяет только camera endpoint. Сначала выталкиваем
-        // горизонтально на сечение эллипсоида на текущей высоте: так ground
-        // clamp не превращается в вертикальный прыжок камеры над моделью.
-        const horizontalLen = Math.hypot(delta.x, delta.z);
-        const normalizedY = delta.y / actorRadiusY;
-        const sectionRadius = actorRadiusXZ * Math.sqrt(Math.max(0, 1 - normalizedY * normalizedY));
-        if (horizontalLen > 0.000001 && sectionRadius > 0.000001) {
-            const scale = (sectionRadius + 0.0001) / horizontalLen;
-            point.x = actorCenter.x + delta.x * scale;
-            point.z = actorCenter.z + delta.z * scale;
-            return true;
-        }
-
-        if (normalizedSq <= 0.0000001 || sectionRadius <= 0.000001) {
-            point.set(actorCenter.x, actorCenter.y + actorRadiusY, actorCenter.z);
-            return true;
-        }
-
-        point.set(actorCenter.x, actorCenter.y + actorRadiusY, actorCenter.z);
-        return true;
+        return this._actorVolumeProjector.projectPoint(point, actorVolume);
     }
 
     // Публичная проекция для финального render-clamp координатора: тот же
     // эллипсоид, но точка — уже готовая render-позиция (posPhys + rig offset).
     projectActorExclusionPoint(
         point: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
-        return this._projectActorExclusion(point, actorCenter, actorRadiusXZ, actorRadiusY);
+        return this._projectActorExclusion(point, actorVolume);
     }
 
     private _isActorAtLimit(
         point: Vector3,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
-        if (!actorCenter || actorRadiusXZ <= 0.0001 || actorRadiusY <= 0.0001) return false;
-        const delta = this._tmpActorDelta.copy(point).sub(actorCenter);
-        const normalizedSq = (
-            (delta.x * delta.x + delta.z * delta.z) / (actorRadiusXZ * actorRadiusXZ)
-            + (delta.y * delta.y) / (actorRadiusY * actorRadiusY)
-        );
-        return normalizedSq <= 1.01;
+        return this._actorVolumeProjector.isAtLimit(point, actorVolume);
     }
 
     /**
@@ -703,9 +634,7 @@ export class HeroCameraCollisionSolver {
         desiredCameraPos: Vector3,
         out: Vector3,
         captureSamples: boolean,
-        actorCenter: Vector3 | null = null,
-        actorRadiusXZ = 0,
-        actorRadiusY = 0,
+        actorVolume: HeroCameraResolvedActorVolume | null = null,
     ): HeroCameraPullInResolveResult {
         const result = this._pullInResult;
         result.constrained = false;
@@ -721,9 +650,7 @@ export class HeroCameraCollisionSolver {
                 mesh,
                 out,
                 result,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             );
         }
 
@@ -733,9 +660,7 @@ export class HeroCameraCollisionSolver {
                 mesh,
                 out,
                 result,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             );
         }
 
@@ -756,9 +681,7 @@ export class HeroCameraCollisionSolver {
                     mesh,
                     out,
                     result,
-                    actorCenter,
-                    actorRadiusXZ,
-                    actorRadiusY,
+                    actorVolume,
                 );
             }
         }
@@ -812,9 +735,7 @@ export class HeroCameraCollisionSolver {
                     mesh,
                     out,
                     result,
-                    actorCenter,
-                    actorRadiusXZ,
-                    actorRadiusY,
+                    actorVolume,
                 );
             }
 
@@ -827,9 +748,7 @@ export class HeroCameraCollisionSolver {
             mesh,
             out,
             result,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         );
     }
 
@@ -837,23 +756,17 @@ export class HeroCameraCollisionSolver {
         mesh: HeroWorldMotionContext,
         out: Vector3,
         result: HeroCameraPullInResolveResult,
-        actorCenter: Vector3 | null,
-        actorRadiusXZ: number,
-        actorRadiusY: number,
+        actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
         let actorConstrained = this._projectActorExclusion(
             out,
-            actorCenter,
-            actorRadiusXZ,
-            actorRadiusY,
+            actorVolume,
         );
         if (actorConstrained && this._conf.collision.surface_enable) {
             out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
             const reprojected = this._projectActorExclusion(
                 out,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             );
             if (reprojected) {
                 // Повторный вынос сменил XZ — ground перепроверяется в новой

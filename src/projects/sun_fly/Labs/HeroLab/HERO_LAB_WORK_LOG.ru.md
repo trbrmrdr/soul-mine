@@ -35,7 +35,7 @@
 - Всё Tweakpane-дерево героя (Character motion, Camera, debug-каналы) строит сам Hero → в лаборатории появится «как в проекте» автоматически.
 - Hero больше не зависит от concrete `MorphMesh`: `prepareFrame/finishFrame` принимают `HeroWorldInput`, который нормализуется в `HeroWorldMotionContext`. Production MorphMesh подключается structural adapter-ом, а lab без мира использует `HERO_STATIC_WORLD_CONTEXT` (`surface.available=false`, zero motion/no-op sampling). Нулевая поверхность не притворяется плоскостью `y=0`.
 - `conf.move.world_motion = "HERO_MOVE"` уже существует (`HeroMotion.ts:796`) — герой движется сам, мир статичен; это режим лаборатории.
-- Режимы камеры героя уже есть: `HeroCameraRuntimeMode = "game" | "debug" | "observer"` (`HeroCamera.ts:43`), переключение `Hero.setCameraRuntimeMode`. Общая lab camera не берётся из Hero: её создаёт BaseApp; HeroCamera и «Camera control» приезжают вместе с Hero только для Motion/Play.
+- Runtime ownership Hero Camera имеет два состояния: `HeroCameraRuntimeMode = "game" | "observer"`; Quick CAM поверх общего `CameraCoordinator` показывает `Game / Observer / Off`. GPU Preview и World D независимы от view-mode. Общая lab camera не берётся из Hero: её создаёт BaseApp; HeroCamera и «Camera control» приезжают вместе с Hero только для Motion/Play.
 
 ### Конфиги и storage
 
@@ -61,7 +61,7 @@
 - Будущий Motion runtime подключает production HeroCamera через `attachHeroCameraCapability(...)`, затем переключает режим только через `setCameraOwnership(...)`.
 - `development / hero` допускает управление Hero при наблюдении свободной Base camera; `hero / hero` включает gameplay view и gameplay input; `development / none` оставляет inspect view без захвата клавиш.
 - Переход в Hero view использует штатный `handoffDevelopmentCameraToGameplay`; возврат включает Base camera на общей последней pose.
-- Внешний Hero observer, которым сейчас владеет `Sun-FlayApp`, не переносится в Hero Lab в этом этапе. Его унификация с Base ownership — следующий отдельный camera-этап после Motion runtime.
+- Внешний Hero observer принадлежит единственной BaseApp Development Camera и в SunFly, и в Hero Lab; локальные controller/input listeners запрещены. Его actor anchor — стабильный `posHero`, а bone socket используется только внутренним HeroCamera-ригом.
 
 ## Этапы
 

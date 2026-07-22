@@ -89,8 +89,16 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
             ?? 1;
 
         target.enabled = this._source.isEnabled();
-        target.available = surface.available === true;
-        target.unavailableReason = surface.available ? "" : surface.unavailableReason;
+        // Static authored height/mask не зависят от production Enable, focus или
+        // residency. Snapshot поверхности остаётся только runtime evidence.
+        target.available = Number.isFinite(field.origin.x)
+            && Number.isFinite(field.origin.y)
+            && Number.isFinite(field.origin.z)
+            && Number.isFinite(baseCellSize)
+            && baseCellSize > 0;
+        target.unavailableReason = target.available
+            ? ""
+            : "Canonical WorldField authored grid is unavailable for Morph Overview";
         target.topologyRevision = surface.topologyRevision;
         target.densityRevision = field.getGroundHeightMaskKey();
         target.densityAvailable = field.isGroundHeightMaskEnabled();

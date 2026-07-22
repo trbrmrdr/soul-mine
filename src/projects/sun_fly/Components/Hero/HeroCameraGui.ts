@@ -10,17 +10,16 @@ import {
     CustomBezierControl,
     type DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { registerTweakpaneSerializableValue } from "../../../../base/tweakpane/TweakpaneFolderClipboard";
 import {
     createHeroCameraConfigDefaults,
+    type HeroCameraActorExclusionConfig,
     type HeroCameraDebugChannelId,
     HeroCameraConfig,
 } from "./HeroCameraConfig";
 import {
-    HERO_CAMERA_PRESETS,
-    HeroCameraPresetId,
-} from "./HeroCameraPreset";
-import {
     HERO_CAMERA_ACTOR_EXCLUSION_INFO,
+    HERO_CAMERA_ACTOR_BONE_VOLUME_INFO,
     HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
     HERO_CAMERA_DEBUG_COLLISION_LEGEND,
     HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND,
@@ -29,6 +28,7 @@ import {
     HERO_CAMERA_DEBUG_RIDER_LEGEND,
     HERO_CAMERA_DEBUG_ROOT_LEGEND,
     HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
+    HERO_CAMERA_DEBUG_SOCKET_LEGEND,
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOCUS_GRIP_INFO,
     HERO_CAMERA_FOCUS_MONITORS,
@@ -56,6 +56,8 @@ import {
     HERO_CAMERA_ZOOM_INPUT_INFO,
 } from "./HeroCameraGuiMeta";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+import type { HeroCameraBonePicker } from "./HeroCameraBonePicker";
+import type { HeroCameraActorEditorMode } from "./HeroCameraActorExclusion";
 
 const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
@@ -70,6 +72,7 @@ const COLORS = HERO_CAMERA_DEBUG_COLORS;
 export type HeroCameraGuiHandles = {
     cameraFolder: FolderApi;
     previewBinding: { element: HTMLElement };
+    worldDebugTarget: { element: HTMLElement };
     followFolder: FolderApi;
     collisionFolder: FolderApi;
     riderSoftCurveControl: CustomBezierControl;
@@ -77,6 +80,10 @@ export type HeroCameraGuiHandles = {
     jumpReturnCurveControl: CustomBezierControl;
     syncRadiusRange: () => void;
     syncLegacyVisibility: () => void;
+    syncBonePicker: () => void;
+    syncSocketOffset: () => void;
+    syncActorExclusion: () => void;
+    syncWorldDebug: () => void;
 };
 
 export function initHeroCameraGui({
@@ -90,9 +97,13 @@ export function initHeroCameraGui({
     jumpCameraDebug,
     jumpSignalDebug,
     surfaceCollisionAvailability,
+    actorExclusionDefaults,
+    actorExclusionRuntime,
+    actorExclusionEditor,
+    bonePicker,
     onCameraChange,
+    onActorEditorModeChange,
     onCameraFold,
-    onPresetSelect,
 }: {
     rootFolder: FolderApi;
     conf: HeroCameraConfig;
@@ -109,9 +120,18 @@ export function initHeroCameraGui({
     jumpCameraDebug: Record<string, number>;
     jumpSignalDebug: Record<string, number>;
     surfaceCollisionAvailability: Record<string, boolean | string | null>;
+    actorExclusionDefaults: HeroCameraActorExclusionConfig;
+    actorExclusionRuntime: {
+        source: "ROOT" | "BONES";
+        reason: string;
+    };
+    actorExclusionEditor: {
+        mode: HeroCameraActorEditorMode;
+    };
+    bonePicker: HeroCameraBonePicker | null;
     onCameraChange: () => void;
+    onActorEditorModeChange: (mode: HeroCameraActorEditorMode) => void;
     onCameraFold: () => void;
-    onPresetSelect: (id: HeroCameraPresetId) => void;
 }): HeroCameraGuiHandles {
     let syncLegacyVisibility = () => {};
     const bindDebugLegend = (legend: readonly DebugLegendItem[]) => legend.map((item) => {
@@ -147,28 +167,12 @@ export function initHeroCameraGui({
     });
 
     const previewBinding = cameraFolder.addInput(conf.debug, "preview", { label: "debug_preview" }).on("change", onCameraChange);
-    // Per-character пресеты: заполняют существующий конфиг (размерная база
-    // подвеса) и сохраняются в character-scoped confCamera. "custom" — просто
-    // отображение текущего ручного состояния, выбор ничего не применяет.
-    const presetOptions: Record<string, string> = { custom: "" };
-    (Object.keys(HERO_CAMERA_PRESETS) as HeroCameraPresetId[]).forEach((id) => {
-        presetOptions[HERO_CAMERA_PRESETS[id].label] = id;
-    });
-    const presetState = { preset: "" };
-    cameraFolder.addInput(presetState, "preset", {
-        label: "preset",
-        options: presetOptions,
-    }).on("change", (ev) => {
-        const id = ev.value as HeroCameraPresetId | "";
-        if (!id) return;
-        onPresetSelect(id);
-    });
     addConfigDescriptionList({
         folder: cameraFolder,
         expanded: false,
         items: HERO_CAMERA_ROOT_INFO,
     });
-    addConfigDebugToggle({
+    const worldDebugControl = addConfigDebugToggle({
         folder: cameraFolder,
         model: conf.debug as unknown as Record<string, any>,
         key: "camera",
@@ -183,10 +187,113 @@ export function initHeroCameraGui({
         title: "Socket",
         expanded: false,
     });
-    socketFolder.addInput(conf, "focus_offset", {
+    // Bone picker is intentionally not a list input, but its persistent value
+    // must still participate in Folder JSON copy/paste alongside focus_offset.
+    registerTweakpaneSerializableValue(
+        socketFolder,
+        conf as unknown as Record<string, any>,
+        "socket_bone",
+    );
+    const socketOffsetBinding = socketFolder.addInput(conf, "focus_offset", {
         label: "focus_offset",
         step: 0.01,
     }).on("change", onCameraChange);
+    addConfigDebugToggle({
+        folder: socketFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "socket",
+        title: "D",
+        tooltip: "Показать и редактировать camera socket в сцене",
+        legend: HERO_CAMERA_DEBUG_SOCKET_LEGEND,
+        onChange: onCameraChange,
+    });
+    addConfigResetButton({
+        folder: socketFolder,
+        target: conf as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = createHeroCameraConfigDefaults();
+            return {
+                socket_bone: defaults.socket_bone,
+                focus_offset: defaults.focus_offset,
+            };
+        },
+        tooltip: "Сбросить Camera Socket к Object origin без offset",
+        onReset: () => {
+            onCameraChange();
+            syncBonePicker();
+        },
+    });
+    addLabeledSectionBlade({
+        folder: socketFolder,
+        title: "Bone socket",
+        accent: COLORS.springRig.focusTarget,
+    });
+    const bonePickerRuntime = { selected_bone: "Object origin" };
+    const selectedBoneMonitor = socketFolder.addMonitor(bonePickerRuntime, "selected_bone", {
+        label: "selected_bone",
+        interval: 1000,
+    });
+    const mainBonesButton = socketFolder.addButton({ title: "Main bones" }).on("click", () => {
+        bonePicker?.toggle("MAIN");
+    });
+    const mainBonesTooltip = "Показать поверх птицы основные кости; повторный клик закрывает picker";
+    mainBonesButton.element.title = mainBonesTooltip;
+    const allBonesButton = socketFolder.addButton({ title: "All bones" }).on("click", () => {
+        bonePicker?.toggle("ALL");
+    });
+    const allBonesTooltip = "Показать поверх птицы все кости; режим существует только пока picker открыт";
+    allBonesButton.element.title = allBonesTooltip;
+    const animationPauseButton = socketFolder.addButton({ title: "Pause animation" }).on("click", () => {
+        bonePicker?.toggleAnimationPause();
+    });
+    animationPauseButton.element.title = "Остановить только skeletal-анимацию птицы, чтобы выбрать движущуюся кость";
+    const objectOriginButton = socketFolder.addButton({ title: "Object origin" }).on("click", () => {
+        bonePicker?.useObjectOrigin();
+    });
+    objectOriginButton.element.title = "Вернуть стабильный socket к логическому origin героя";
+    const syncBonePicker = () => {
+        const snapshot = bonePicker?.snapshot ?? null;
+        bonePickerRuntime.selected_bone = conf.socket_bone
+            ? bonePicker?.getBoneLabel(conf.socket_bone) ?? `${conf.socket_bone} · missing`
+            : "Object origin";
+        try {
+            (selectedBoneMonitor as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+
+        const available = snapshot?.available === true;
+        mainBonesButton.disabled = !available;
+        allBonesButton.disabled = !available;
+        animationPauseButton.disabled = !available || snapshot?.active !== true;
+        objectOriginButton.disabled = !bonePicker || conf.socket_bone.length === 0;
+        mainBonesButton.title = snapshot?.active
+            && snapshot.target === "SOCKET"
+            && snapshot.scope === "MAIN"
+            ? `● Main bones (${snapshot.mainCount})`
+            : `Main bones (${snapshot?.mainCount ?? 0})`;
+        allBonesButton.title = snapshot?.active
+            && snapshot.target === "SOCKET"
+            && snapshot.scope === "ALL"
+            ? `● All bones (${snapshot.allCount})`
+            : `All bones (${snapshot?.allCount ?? 0})`;
+        animationPauseButton.title = snapshot?.animationPaused
+            ? "▶ Resume animation"
+            : "⏸ Pause animation";
+        animationPauseButton.element.setAttribute(
+            "aria-pressed",
+            snapshot?.animationPaused ? "true" : "false",
+        );
+        if (!available) {
+            const reason = snapshot?.reason ?? "Bone picker доступен после загрузки скелетной модели";
+            mainBonesButton.element.title = reason;
+            allBonesButton.element.title = reason;
+        } else {
+            mainBonesButton.element.title = mainBonesTooltip;
+            allBonesButton.element.title = allBonesTooltip;
+        }
+    };
+    syncBonePicker();
     addConfigDescriptionList({
         folder: socketFolder,
         expanded: false,
@@ -933,7 +1040,6 @@ export function initHeroCameraGui({
         options: {
             "Rider hybrid": "RIDER_HYBRID",
             "Pull in": "PULL_IN",
-            "Legacy lift": "LEGACY_LIFT",
         },
     }).on("change", onCameraChange);
     addLabeledSectionBlade({
@@ -984,38 +1090,111 @@ export function initHeroCameraGui({
     });
     addLabeledSectionBlade({
         folder: actorExclusionFolder,
-        title: "Bounds",
+        title: "Transform",
         accent: COLORS.springArm.actorExclusion,
-        tooltip: "Camera-only exclusion volume around the character model",
+        tooltip: "One camera-only oriented volume in Root or Bone frame",
     });
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "center_offset", {
+    const actorExclusion = conf.collision.actor_exclusion;
+    const actorCenterBinding = actorExclusionFolder.addInput(actorExclusion, "center_offset", {
         label: "center_offset",
         step: 0.001,
     }).on("change", onCameraChange);
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "radius_xz_k", {
-        label: "radius_xz_k",
-        min: 0.1,
-        max: 4,
+    const actorRotationBinding = actorExclusionFolder.addInput(actorExclusion, "rotation_offset", {
+        label: "rotation_offset",
+        step: 0.01,
+    }).on("change", onCameraChange);
+    const actorRadiusBinding = actorExclusionFolder.addInput(actorExclusion, "radius", {
+        label: "radius_xyz",
+        min: 0.001,
+        max: 10,
         step: 0.001,
     }).on("change", onCameraChange);
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "radius_y_k", {
-        label: "radius_y_k",
-        min: 0.1,
-        max: 4,
-        step: 0.001,
+    const actorEditorModeBinding = actorExclusionFolder.addInput(actorExclusionEditor, "mode", {
+        label: "scene editor",
+        options: {
+            Off: "OFF",
+            Move: "MOVE",
+            Rotate: "ROTATE",
+            Scale: "SCALE",
+        },
+    }).on("change", (event) => {
+        onActorEditorModeChange(event.value as HeroCameraActorEditorMode);
+    });
+
+    const actorBoneFolder = actorExclusionFolder.addFolder({
+        title: "Bone Volume",
+        expanded: false,
+    });
+    actorBoneFolder.addInput(actorExclusion.bone_volume, "enable", {
+        label: "bone follow",
     }).on("change", onCameraChange);
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "padding_xz", {
-        label: "padding_xz",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "padding_y", {
-        label: "padding_y",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
+    registerTweakpaneSerializableValue(
+        actorBoneFolder,
+        actorExclusion.bone_volume as unknown as Record<string, any>,
+        "start_bone",
+    );
+    registerTweakpaneSerializableValue(
+        actorBoneFolder,
+        actorExclusion.bone_volume as unknown as Record<string, any>,
+        "end_bone",
+    );
+    const actorBoneRuntime = {
+        start_bone: "Not selected",
+        end_bone: "Not selected",
+    };
+    const actorSourceMonitor = actorBoneFolder.addMonitor(actorExclusionRuntime, "source", {
+        label: "active frame",
+        interval: 250,
+    });
+    const actorReasonMonitor = actorBoneFolder.addMonitor(actorExclusionRuntime, "reason", {
+        label: "status",
+        interval: 250,
+    });
+    const actorStartMonitor = actorBoneFolder.addMonitor(actorBoneRuntime, "start_bone", {
+        label: "start bone",
+        interval: 1000,
+    });
+    const actorEndMonitor = actorBoneFolder.addMonitor(actorBoneRuntime, "end_bone", {
+        label: "end bone",
+        interval: 1000,
+    });
+    const actorStartMainButton = actorBoneFolder.addButton({ title: "Start · Main" }).on("click", () => {
+        bonePicker?.toggle("MAIN", "ACTOR_START");
+    });
+    const actorStartAllButton = actorBoneFolder.addButton({ title: "Start · All" }).on("click", () => {
+        bonePicker?.toggle("ALL", "ACTOR_START");
+    });
+    const actorStartClearButton = actorBoneFolder.addButton({ title: "Start · Clear" }).on("click", () => {
+        bonePicker?.clearSelection("ACTOR_START");
+    });
+    const actorEndMainButton = actorBoneFolder.addButton({ title: "End · Main" }).on("click", () => {
+        bonePicker?.toggle("MAIN", "ACTOR_END");
+    });
+    const actorEndAllButton = actorBoneFolder.addButton({ title: "End · All" }).on("click", () => {
+        bonePicker?.toggle("ALL", "ACTOR_END");
+    });
+    const actorEndClearButton = actorBoneFolder.addButton({ title: "End · Clear" }).on("click", () => {
+        bonePicker?.clearSelection("ACTOR_END");
+    });
+    const actorPauseButton = actorBoneFolder.addButton({ title: "Pause animation" }).on("click", () => {
+        bonePicker?.toggleAnimationPause();
+    });
+    addConfigDescriptionList({
+        folder: actorBoneFolder,
+        expanded: false,
+        items: HERO_CAMERA_ACTOR_BONE_VOLUME_INFO,
+    });
+
+    addConfigResetButton({
+        folder: actorExclusionFolder,
+        target: actorExclusion as unknown as Record<string, any>,
+        getDefaults: () => actorExclusionDefaults as unknown as Record<string, any>,
+        tooltip: "Сбросить единый Actor Volume и отключить Bone Volume",
+        onReset: () => {
+            onActorEditorModeChange("OFF");
+            onCameraChange();
+        },
+    });
     addConfigDescriptionList({
         folder: actorExclusionFolder,
         expanded: false,
@@ -1023,7 +1202,7 @@ export function initHeroCameraGui({
     });
     addConfigDebugToggle({
         folder: actorExclusionFolder,
-        model: conf.collision.actor_exclusion as unknown as Record<string, any>,
+        model: actorExclusion as unknown as Record<string, any>,
         key: "debug",
         title: "D",
         tooltip: "Actor Exclusion world debug",
@@ -1031,20 +1210,70 @@ export function initHeroCameraGui({
         onChange: onCameraChange,
     });
 
-    addLabeledSectionBlade({
-        folder: cameraCollisionFolder,
-        title: "World debug",
-        accent: COLORS.camera.constrained,
-        tooltip: "Collision stages rendered in the scene; no numeric GUI diagnostics",
-    });
-    cameraCollisionFolder.addInput(conf.collision, "debug_draw_mode", {
-        label: "debug_draw",
-        options: {
-            Off: "PANEL_ONLY",
-            "Camera off": "WORLD_WHEN_CAMERA_OFF",
-            Always: "WORLD_ALWAYS",
-        },
-    }).on("change", onCameraChange);
+    const syncActorExclusion = () => {
+        const snapshot = bonePicker?.snapshot ?? null;
+        const available = snapshot?.available === true;
+        const pickerActive = snapshot?.active === true;
+        actorBoneRuntime.start_bone = actorExclusion.bone_volume.start_bone
+            ? bonePicker?.getBoneLabel(actorExclusion.bone_volume.start_bone)
+                ?? `${actorExclusion.bone_volume.start_bone} · missing`
+            : "Not selected";
+        actorBoneRuntime.end_bone = actorExclusion.bone_volume.end_bone
+            ? bonePicker?.getBoneLabel(actorExclusion.bone_volume.end_bone)
+                ?? `${actorExclusion.bone_volume.end_bone} · missing`
+            : "Not selected";
+        [actorSourceMonitor, actorReasonMonitor, actorStartMonitor, actorEndMonitor].forEach((monitor) => {
+            try {
+                (monitor as any)?.refresh?.();
+            } catch (_) {
+                // noop
+            }
+        });
+        [actorCenterBinding, actorRotationBinding, actorRadiusBinding, actorEditorModeBinding].forEach((binding) => {
+            try {
+                (binding as any)?.refresh?.();
+            } catch (_) {
+                // noop
+            }
+        });
+
+        actorEditorModeBinding.disabled = !actorExclusion.enable || !actorExclusion.debug;
+        actorStartMainButton.disabled = !available;
+        actorStartAllButton.disabled = !available;
+        actorEndMainButton.disabled = !available;
+        actorEndAllButton.disabled = !available;
+        actorStartClearButton.disabled = !bonePicker || actorExclusion.bone_volume.start_bone.length === 0;
+        actorEndClearButton.disabled = !bonePicker || actorExclusion.bone_volume.end_bone.length === 0;
+        actorPauseButton.disabled = !available || !pickerActive;
+        actorPauseButton.title = snapshot?.animationPaused
+            ? "▶ Resume animation"
+            : "⏸ Pause animation";
+        actorStartMainButton.title = pickerActive
+            && snapshot?.target === "ACTOR_START"
+            && snapshot.scope === "MAIN"
+            ? "● Start · Main"
+            : "Start · Main";
+        actorStartAllButton.title = pickerActive
+            && snapshot?.target === "ACTOR_START"
+            && snapshot.scope === "ALL"
+            ? "● Start · All"
+            : "Start · All";
+        actorEndMainButton.title = pickerActive
+            && snapshot?.target === "ACTOR_END"
+            && snapshot.scope === "MAIN"
+            ? "● End · Main"
+            : "End · Main";
+        actorEndAllButton.title = pickerActive
+            && snapshot?.target === "ACTOR_END"
+            && snapshot.scope === "ALL"
+            ? "● End · All"
+            : "End · All";
+        actorCenterBinding.disabled = !actorExclusion.enable;
+        actorRotationBinding.disabled = !actorExclusion.enable;
+        actorRadiusBinding.disabled = !actorExclusion.enable;
+    };
+    syncActorExclusion();
+
     addConfigDescriptionList({
         folder: cameraCollisionFolder,
         expanded: false,
@@ -1293,30 +1522,6 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_RIG_RIDE_INFO,
     });
 
-    const legacyAdoptFolder = legacyFolder.addFolder({
-        title: "Legacy collision",
-        expanded: false,
-    });
-    legacyAdoptFolder.addInput(conf.collision, "collision_response_t", {
-        label: "response_t",
-        min: 0,
-        max: 3,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    legacyAdoptFolder.addInput(conf.collision, "adopt_mode", {
-        label: "adopt_mode",
-        options: {
-            OFF: "OFF",
-            ORIENTATION: "ORIENTATION",
-        },
-    }).on("change", onCameraChange);
-    legacyAdoptFolder.addInput(conf.collision, "collision_adopt_t", {
-        label: "adopt_t",
-        min: 0,
-        max: 5,
-        step: 0.001,
-    }).on("change", onCameraChange);
-
     syncLegacyVisibility = () => {
         const hidden = conf.spring_rig.enable === true;
         riderFolder.hidden = hidden;
@@ -1330,12 +1535,23 @@ export function initHeroCameraGui({
     return {
         cameraFolder,
         previewBinding,
+        worldDebugTarget: worldDebugControl ?? cameraFolder,
         followFolder: springArmFolder,
         collisionFolder: cameraCollisionFolder,
         riderSoftCurveControl,
         focusVerticalCurveControl,
         jumpReturnCurveControl,
         syncLegacyVisibility,
+        syncBonePicker,
+        syncActorExclusion,
+        syncWorldDebug: () => worldDebugControl?.sync(),
+        syncSocketOffset: () => {
+            try {
+                (socketOffsetBinding as any)?.refresh?.();
+            } catch (_) {
+                // noop
+            }
+        },
         syncRadiusRange: () => {
             radiusRangeModel.limits.min = conf.radius_min;
             radiusRangeModel.limits.max = conf.radius_max;

@@ -1,4 +1,5 @@
 import { normalizeWorldVolumeWindow } from "../WorldWind/WorldVolumeGrid";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 export type IslandFieldIslandType = "balanced" | "plateau" | "spire";
 export type IslandFieldFadeMode = "scale" | "dither_scale";
@@ -81,7 +82,7 @@ export interface IslandFieldConfig {
 }
 
 export const ISLAND_FIELD_CONFIG_VERSION = 1;
-export const ISLAND_FIELD_CONFIG_STORAGE_KEY = "island_field_config_v1";
+export const ISLAND_FIELD_CONFIG_STORAGE_KEY = SUN_FLY_STORAGE_KEYS.islandField;
 
 const finiteOr = (value: unknown, fallback: number) => {
     const numberValue = Number(value);

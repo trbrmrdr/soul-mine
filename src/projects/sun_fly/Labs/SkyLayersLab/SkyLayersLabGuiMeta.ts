@@ -3,7 +3,7 @@ import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tw
 export const SKY_LAYERS_LAB_INFO: ConfigDescriptionItem[] = [
     {
         name: "copy JSON",
-        desc: "Копирует localStorage этого lab. Конфиг CloudField остается в production-схеме cloud_field_config_v2, но живет в отдельном namespace lab.",
+        desc: "Копирует localStorage этого lab. Конфиг CloudField использует стабильный production-ключ cloud_field_config, но живет в отдельном namespace lab.",
     },
     {
         name: "SkyBox / CloudField",

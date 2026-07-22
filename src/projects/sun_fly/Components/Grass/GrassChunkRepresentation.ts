@@ -27,21 +27,21 @@ export const GRASS_CHUNK_REPRESENTATION_STAGES: readonly GrassChunkRepresentatio
     {
         id: "production",
         title: "Blade renderer",
-        evidence: "Instanced blade tiles (legacy window or camera tiles) over the shared WorldField uniforms",
+        evidence: "Инстансированные тайлы травинок (legacy window либо camera tiles) поверх общих uniform-параметров WorldField",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "simplified",
-        title: "Reduced-density N / M / F",
-        evidence: "The same canonical root prefix at lower Mid/Far per-chunk budgets with alpha coverage blend",
+        title: "Reduced N / M / F density",
+        evidence: "Тот же канонический root-prefix с уменьшенными бюджетами Mid/Far на чанк и смешиванием alpha coverage",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "schematic",
         title: "Density plane",
-        evidence: "GrassDensityField.sample CPU compaction over the shared window; no second texture, no shader path",
+        evidence: "CPU-компактизация GrassDensityField.sample по общему окну без второй текстуры и отдельного shader path",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -99,11 +99,23 @@ export type GrassChunkRepresentationSource = {
     getTopologyRevision(): string | number;
 };
 
-const REASON_DISABLED = "Grass layer is disabled";
-const REASON_NO_WORLD = "Grass world port is not attached";
-const REASON_NO_INSTANCES = "No blade instances are allocated yet";
-const REASON_NO_NMF = "N / M / F layout is disabled (Center / Outer)";
-const REASON_NO_SCHEMATIC_HOST = "Schematic representation host is not attached";
+const REASON_DISABLED = "Слой Grass выключен";
+const REASON_NO_WORLD = "Порт мира Grass не подключён";
+const REASON_NO_INSTANCES = "Инстансы травинок ещё не размещены";
+const REASON_NO_NMF = "Раскладка N / M / F выключена (используется Center / Outer)";
+const REASON_NO_SCHEMATIC_HOST = "Хост Schematic-представления не подключён";
+
+const localizeGrassSourceReason = (reason: string) => {
+    const normalized = reason.trim();
+    if (normalized === "GrassDensityField is unavailable until Camera Tiles have published a frame") {
+        return "GrassDensityField недоступен до публикации кадра Camera Tiles";
+    }
+    if (normalized === "No grass world provider attached") {
+        return "Провайдер мира Grass не подключён";
+    }
+    if (normalized === "Grass world port is not attached") return REASON_NO_WORLD;
+    return normalized;
+};
 
 const clamp01 = (value: number) => {
     const number = Number(value);
@@ -172,7 +184,8 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         const schematicSourceAvailable = source.isSchematicSourceAvailable();
         const schematicSourceUnavailableReason = schematicSourceAvailable
             ? ""
-            : source.getSchematicSourceUnavailableReason().trim() || REASON_NO_WORLD;
+            : localizeGrassSourceReason(source.getSchematicSourceUnavailableReason())
+                || REASON_NO_WORLD;
         const experimental = source.isExperimentalLayout();
         const accepted = Math.max(0, Math.floor(Number(source.getAcceptedInstanceCount()) || 0));
         const submitted = Math.max(0, Math.min(

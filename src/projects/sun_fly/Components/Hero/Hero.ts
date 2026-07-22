@@ -12,8 +12,17 @@ import { BaseHero, createHeroLightDefaults, HERO_INPUT_ACTIONS } from "./BaseHer
 import type { HeroInputMode } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import type { HeroCameraRuntimeMode } from "./HeroCamera";
+import { HeroCameraBonePicker } from "./HeroCameraBonePicker";
+import {
+    HeroCameraSocketEditor,
+    type HeroCameraTransformEditorMode,
+} from "./HeroCameraSocketEditor";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
+import type {
+    HeroBoostEventSnapshot,
+    HeroEnergyActionInput,
+} from "./HeroEnergyActionPort";
 import { HeroTerrainApproachDebugRenderer } from "./HeroTerrainApproachDebugRenderer";
 import {
     HeroMotionDebugRenderer,
@@ -121,6 +130,10 @@ export class Hero extends BaseHero {
     private readonly _helperFromMarker: Mesh;
     private readonly _heroCamera: HeroCamera;
     private readonly _heroModel: HeroModel;
+    private _cameraBonePicker: HeroCameraBonePicker | null = null;
+    private _cameraSocketEditor: HeroCameraSocketEditor | null = null;
+    private _cameraSocketPoseLocked = false;
+    private _cameraSocketAnimationWasPaused = false;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private _representationMode: HeroRepresentationMode = "simulated";
@@ -229,7 +242,6 @@ export class Hero extends BaseHero {
     private readonly _actorBoundsMin = new Vector3();
     private readonly _actorBoundsMax = new Vector3();
     private readonly _cameraFocusPoint = new Vector3();
-    private _developmentObserverCompositionHandler: ((xDelta: number, yDelta: number) => void) | null = null;
     readonly cameraOwnershipCapability: HeroCameraOwnershipCapability = {
         setViewActive: (active) => {
             // Runtime-переключение ракурса не персистится в character config
@@ -248,7 +260,6 @@ export class Hero extends BaseHero {
     private readonly _tmpActorRight = new Vector3();
     private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
-    private readonly _cameraActorBoundsCenter = new Vector3();
     private readonly _mapActorSnapshot = createHeroMapActorSnapshot();
     private readonly _mapActorEuler = new Euler(0, 0, 0, "YXZ");
     private readonly _actorBoundsSphere = new Sphere();
@@ -269,6 +280,7 @@ export class Hero extends BaseHero {
         gameHud: GameHudRoot | null = null,
         touchControlsSettings: TouchControlsSettings | null = null,
         inputMode: HeroInputMode = "interactive",
+        cameraSocketInteractionTarget: HTMLElement = canvas,
     ) {
         this.parent = group;
         this.initInput(canvas, camera, inputRouter, keyboard, inputMode);
@@ -318,6 +330,69 @@ export class Hero extends BaseHero {
                 ],
             });
         }
+        this._cameraSocketEditor?.dispose();
+        this._cameraSocketEditor = null;
+        this._cameraBonePicker?.dispose();
+        this._cameraBonePicker = gameHud
+            ? new HeroCameraBonePicker(gameHud, canvas, this._heroModel, {
+                getSelectedBone: (target) => {
+                    if (target === "ACTOR_START") {
+                        return this.confCamera.collision.actor_exclusion.bone_volume.start_bone;
+                    }
+                    if (target === "ACTOR_END") {
+                        return this.confCamera.collision.actor_exclusion.bone_volume.end_bone;
+                    }
+                    return this.confCamera.socket_bone;
+                },
+                onSelectBone: (target, id) => {
+                    if (target === "ACTOR_START") {
+                        this._heroCamera.setActorExclusionBone("start", id);
+                    } else if (target === "ACTOR_END") {
+                        this._heroCamera.setActorExclusionBone("end", id);
+                    } else {
+                        this._heroCamera.setSocketBone(id);
+                    }
+                },
+                onStateChange: () => this._heroCamera.syncBonePickerGui(),
+            })
+            : null;
+        this._cameraSocketEditor = new HeroCameraSocketEditor({
+            owner: group,
+            // TransformControls должен слушать тот же interaction surface,
+            // что и host camera controls. Canvas остаётся projection source
+            // для bone picker, но pointer capture принадлежит app root.
+            domElement: cameraSocketInteractionTarget,
+            getMode: () => this._getCameraTransformEditorMode(),
+            getSocketOffset: () => this.confCamera.focus_offset,
+            resolveSocketFrame: (outOrigin, outQuaternion) => {
+                this._heroCamera.resolveSocketFrame(
+                    this._getFocusPoint(),
+                    this._heroMotion.modelPose.yaw,
+                    outOrigin,
+                    outQuaternion,
+                );
+            },
+            onSocketOffsetInput: (offset) => this._heroCamera.setSocketOffset(offset, false),
+            onSocketOffsetCommit: (offset) => this._heroCamera.setSocketOffset(offset, true),
+            getActorCenterOffset: () => this.confCamera.collision.actor_exclusion.center_offset,
+            getActorRotationOffset: () => this.confCamera.collision.actor_exclusion.rotation_offset,
+            getActorRadius: () => this.confCamera.collision.actor_exclusion.radius,
+            resolveActorFrame: (outOrigin, outQuaternion) => {
+                this._heroCamera.resolveActorExclusionBaseFrame(
+                    this._getFocusPoint(),
+                    this._heroMotion.modelPose.yaw,
+                    outOrigin,
+                    outQuaternion,
+                );
+            },
+            onActorTransformInput: (kind, value) => {
+                this._heroCamera.setActorExclusionTransform(kind, value, false);
+            },
+            onActorTransformCommit: (kind, value) => {
+                this._heroCamera.setActorExclusionTransform(kind, value, true);
+            },
+            onDraggingChange: (dragging) => this._setCameraSocketEditorDragging(dragging),
+        });
         this._heroCamera.init(inputMode);
         this._initLight();
         return this;
@@ -340,6 +415,24 @@ export class Hero extends BaseHero {
         this._heroCamera = new HeroCamera(this, {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
+        }, {
+            resolveRootFrame: (outPosition, outQuaternion) => (
+                this._heroModel.resolveCameraRootFrame(
+                    outPosition,
+                    outQuaternion,
+                )
+            ),
+            resolveBoneFrame: (id, outPosition, outQuaternion) => (
+                this._heroModel.resolveCameraBoneFrame(
+                    id,
+                    outPosition,
+                    outQuaternion,
+                )
+            ),
+        }, {
+            center: this._actorProfile.bounds.center,
+            radiusXZ: this._actorProfile.bounds.radius,
+            radiusY: this._actorProfile.bounds.height * 0.5,
         });
         // Legacy jump-signal мигрирует из старых confHero-сейвов напрямую:
         // нормализованный motion-конфиг блока camera больше не содержит.
@@ -419,6 +512,8 @@ export class Hero extends BaseHero {
 
     loadModel(object: any) {
         this._heroModel.load(object);
+        this._cameraBonePicker?.refreshBones();
+        this._heroCamera.syncBonePickerGui();
         // Загрузка визуальной модели не является телепортом героя. Камера уже
         // следует за логическим posHero и не должна повторно снапаться, когда
         // поздний GLTF или его текстуры становятся доступны.
@@ -483,7 +578,7 @@ export class Hero extends BaseHero {
     }
 
     dispose() {
-        this._developmentObserverCompositionHandler = null;
+        this._heroMotion.setEnergyActionPort(null);
         this._surfaceContactGuiFolder = null;
         this._surfaceContactGuiAncestors = [];
         this._clearSurfaceDebug();
@@ -491,6 +586,10 @@ export class Hero extends BaseHero {
         this._touchControls = null;
         this._heroMotionHud?.dispose();
         this._heroMotionHud = null;
+        this._cameraSocketEditor?.dispose();
+        this._cameraSocketEditor = null;
+        this._cameraBonePicker?.dispose();
+        this._cameraBonePicker = null;
         this._heroAutoMotion.disposeQuickControlTargets();
         this._heroMotion.disposeQuickControlTargets();
         this._disposeLightQuickControlTarget?.();
@@ -513,6 +612,22 @@ export class Hero extends BaseHero {
         // Procedural model pose is visual-only. Feeding Forward/Pitch offsets
         // back into this anchor makes the camera chase its own animation.
         return this._cameraFocusPoint.copy(this.posHero);
+    }
+
+    private _setCameraSocketEditorDragging(dragging: boolean) {
+        if (dragging) {
+            if (this._cameraSocketPoseLocked) return;
+            this._cameraSocketAnimationWasPaused = this._heroModel.isAnimationPaused();
+            this._cameraSocketPoseLocked = true;
+            this._heroModel.setAnimationPaused(true);
+            this._heroCamera.setSocketEditDragging(true);
+        } else {
+            this._heroCamera.setSocketEditDragging(false);
+            if (!this._cameraSocketPoseLocked) return;
+            this._cameraSocketPoseLocked = false;
+            this._heroModel.setAnimationPaused(this._cameraSocketAnimationWasPaused);
+        }
+        this._heroCamera.syncBonePickerGui();
     }
 
     private _clearSurfaceDebug() {
@@ -613,6 +728,7 @@ export class Hero extends BaseHero {
         const cameraGuiContext = {
             getSceneCamera: () => this.camera,
             getFocusPoint: () => this._getFocusPoint(),
+            bonePicker: this._cameraBonePicker,
         };
 
         addConfigDescriptionList({
@@ -1304,6 +1420,14 @@ export class Hero extends BaseHero {
         return this._heroMotion.getSelfVelocity(out);
     }
 
+    setEnergyActionPort(input: HeroEnergyActionInput) {
+        this._heroMotion.setEnergyActionPort(input);
+    }
+
+    getBoostEventSnapshot(): HeroBoostEventSnapshot {
+        return this._heroMotion.getBoostEventSnapshot();
+    }
+
     getSkyMotionLimits(out = { cruiseSpeed: 0, boostSpeed: 0 }) {
         const cruiseSpeed = Math.max(0, Number(this.confHero.motion?.cruise?.max_speed) || 0);
         const boostMultiplier = Math.max(1, Number(this.confHero.boost?.speed_mul) || 1);
@@ -1453,18 +1577,34 @@ export class Hero extends BaseHero {
         return this._heroCamera.getRuntimeMode();
     }
 
-    isCameraDevelopmentObserverActive() {
-        return this._heroCamera.isDevelopmentObserverRequested();
+    isCameraSocketEditorInteracting() {
+        return this._cameraSocketEditor?.interacting === true;
+    }
+
+    isCameraSocketEditorVisible() {
+        return this._getCameraTransformEditorMode() !== "OFF";
+    }
+
+    private _getCameraTransformEditorMode(): HeroCameraTransformEditorMode {
+        const actor = this.confCamera.collision.actor_exclusion;
+        const actorMode = this._heroCamera.actorExclusionEditor.mode;
+        if (actor.enable && actor.debug && actorMode !== "OFF") {
+            if (actorMode === "ROTATE") return "ACTOR_ROTATE";
+            if (actorMode === "SCALE") return "ACTOR_SCALE";
+            return "ACTOR_MOVE";
+        }
+        return this.confCamera.debug.socket === true ? "SOCKET" : "OFF";
+    }
+
+    holdCameraSocketEditorCamera(camera: Camera) {
+        return this._cameraSocketEditor?.holdCamera(camera) === true;
     }
 
     getCameraDevelopmentObserverAnchor(out: Vector3) {
-        return this._heroCamera.getDevelopmentObserverAnchor(this.posHero, out);
-    }
-
-    setCameraDevelopmentObserverCompositionHandler(
-        handler: ((xDelta: number, yDelta: number) => void) | null,
-    ) {
-        this._developmentObserverCompositionHandler = handler;
+        // Development Observer follows the logical actor, not the animated
+        // camera socket. Bone pose and socket offset belong only to HeroCamera;
+        // otherwise the external observer inherits every wing/head motion.
+        return out.copy(this.posHero);
     }
 
     setCameraRuntimeMode(mode: HeroCameraRuntimeMode, { save = true }: { save?: boolean } = {}) {
@@ -1480,12 +1620,17 @@ export class Hero extends BaseHero {
         this._heroCamera.setDebugPreviewEnabled(enabled);
     }
 
+    setCameraWorldDebugEnabled(enabled: boolean) {
+        this._heroCamera.setWorldDebugEnabled(enabled);
+    }
+
     setClosedSolidFieldSource(source: ClosedSolidFieldSource | null) {
         this._heroMotion.setClosedSolidFieldSource(source);
     }
 
     prepareFrame(worldInput: HeroWorldInput, _camera: Camera, delta: number) {
         const world = resolveHeroWorldContext(worldInput);
+        if (this._cameraSocketPoseLocked) this._heroModel.setAnimationPaused(true);
         this._heroModel.update(delta);
         this._touchControls?.update(delta);
         this.light_group?.rotation.set(0, ((Date.now() - this._startWork) * 0.0005), 0);
@@ -1544,12 +1689,12 @@ export class Hero extends BaseHero {
         );
 
         const modelPose = this._heroMotion.modelPose;
-        this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
-        this._heroModel.setMotionYaw(modelPose.yaw);
-        this._heroModel.setMotionBank(modelPose.bank);
-        this._heroModel.setMotionPitch(modelPose.pitch);
-        this._syncCameraActorBounds();
-
+        if (!this._cameraSocketPoseLocked) {
+            this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
+            this._heroModel.setMotionYaw(modelPose.yaw);
+            this._heroModel.setMotionBank(modelPose.bank);
+            this._heroModel.setMotionPitch(modelPose.pitch);
+        }
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
         this._heroCamera.update(
@@ -1560,6 +1705,8 @@ export class Hero extends BaseHero {
             cameraMotionState,
             true,
         );
+        this._cameraBonePicker?.update(camera);
+        this._cameraSocketEditor?.update(camera);
 
         const cameraPhys = this._heroCamera.posPhys;
         if (cameraPhys) {
@@ -1572,22 +1719,6 @@ export class Hero extends BaseHero {
     }
 
     protected updateCharacterAnimation(_state: HeroMotionAnimationState, _delta: number) { }
-
-    private _syncCameraActorBounds() {
-        const bounds = this._actorProfile.bounds;
-        const actorCamera = this.confCamera.collision.actor_exclusion;
-        this._heroModel.root.updateWorldMatrix(true, false);
-        this._cameraActorBoundsCenter
-            .copy(bounds.center)
-            .add(actorCamera.center_offset);
-        this._heroModel.root.localToWorld(this._cameraActorBoundsCenter);
-        this.worldToLocal(this._cameraActorBoundsCenter);
-        this._heroCamera.setActorBounds(
-            this._cameraActorBoundsCenter,
-            bounds.radius,
-            bounds.height * 0.5,
-        );
-    }
 
     protected override onKeyShortcut(event: KeyboardEvent) {
         if (event.code !== "KeyQ") return false;
@@ -1743,16 +1874,19 @@ export class Hero extends BaseHero {
     }
 
     protected onDown() {
+        if (this._cameraSocketEditor?.interacting) return;
         this._syncHeroCameraRemoteControl();
         this._heroCamera.onDown(this._cPoint);
     }
 
     protected onUp() {
+        if (this._cameraSocketEditor?.interacting) return;
         this._syncHeroCameraRemoteControl();
         this._heroCamera.onUp();
     }
 
     protected onMove() {
+        if (this._cameraSocketEditor?.interacting) return;
         this._syncHeroCameraRemoteControl();
         this._heroCamera.onMove(this._cPoint);
     }
@@ -1762,19 +1896,15 @@ export class Hero extends BaseHero {
     }
 
     protected override onFrameLookInput(yawDelta: number, pitchDelta: number, _zoomDelta: number) {
+        if (this._cameraSocketEditor?.interacting) return;
         if (Math.abs(yawDelta) <= 0.0000001 && Math.abs(pitchDelta) <= 0.0000001) return;
         this.applyCameraLookDelta(yawDelta, pitchDelta);
     }
 
     protected override onFrameCompositionPanInput(xDelta: number, yDelta: number) {
+        if (this._cameraSocketEditor?.interacting) return;
         if (Math.abs(xDelta) <= 0.0000001 && Math.abs(yDelta) <= 0.0000001) return;
-        if (this.confCamera.enable) {
-            this._heroCamera.applyCompositionPanDelta(xDelta, yDelta);
-            return;
-        }
-        if (this._heroCamera.isDevelopmentObserverRequested()) {
-            this._developmentObserverCompositionHandler?.(xDelta, yDelta);
-        }
+        if (this.confCamera.enable) this._heroCamera.applyCompositionPanDelta(xDelta, yDelta);
     }
 
     private _getFlightControlFrame() {

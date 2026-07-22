@@ -13,6 +13,7 @@ import {
 	prepareSunFlyProjectSaveSnapshot,
 	SUN_FLY_SAVE_DIRECTORY,
 } from './saves/ProjectSaveCatalog';
+import { migrateSunFlyLocalStorageNamespace } from './RuntimeConfig/SunFlyStorageKeys';
 
 
 
@@ -145,6 +146,7 @@ export default class options extends BaseOptions {
 	static init(): options {
 		if (this._inited) return this;
 		this._inited = true;
+		migrateSunFlyLocalStorageNamespace(this.mainKey);
 		// debugger
 		var force_clear = false;
 		// force_clear = true;

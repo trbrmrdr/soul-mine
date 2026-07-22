@@ -30,6 +30,10 @@ import type {
 } from "../MorphMesh/MorphMeshMapProjection";
 import type { WorldLayerSnapshot, WorldLayerSnapshotProvider, WorldLayerTier } from "../WorldField/WorldLayerSnapshot";
 import type { WorldLayerSnapshotRegistry } from "../WorldField/WorldLayerSnapshotRegistry";
+import {
+    getWorldAuthoredSchematicChannelKey,
+    type WorldAuthoredSchematicChannel,
+} from "../WorldField/WorldAuthoredSchematicSource";
 import { WORLD_MAP_COLORS } from "./WorldMapGuiMeta";
 import {
     applyWorldMapConfigInPlace,
@@ -46,6 +50,7 @@ import {
 } from "./WorldMapDocument";
 import { SUN_FLY_WORLD_LANDMARKS, type WorldLandmarkDescriptor } from "./WorldLandmark";
 import { WorldMapMorphOverview } from "./WorldMapMorphOverview";
+import { localizeWorldMapReason } from "./WorldMapRepresentationText";
 import {
     WorldMapSchematicLayers,
     type WorldMapRepresentationLayerGuiEntry,
@@ -96,6 +101,8 @@ export class WorldMapRuntime extends Group {
         representation_layers: 0,
         schematic_available: 0,
         schematic_shown: 0,
+        schematic_edges: 0,
+        schematic_vectors: 0,
         surface_samples: 0,
         surface_status: "-",
         meters_per_unit: 0,
@@ -372,9 +379,11 @@ export class WorldMapRuntime extends Group {
         const morphProvider = this._sources.morphSurface;
         const morphMap = morphProvider?.getMorphMeshMapProjectionSnapshot() ?? null;
         this._syncDocumentLayout(morphMap);
+        // Общие descriptors сначала вычисляют availability, channels и display slots,
+        // затем отдельный Morph renderer читает slot выбранного канала в том же цикле.
+        this._refreshSchematicLayers(morphProvider);
         this._refreshSurface(morphProvider, morphMap);
         this._refreshWorldLayers(morphProvider, morphMap);
-        this._refreshSchematicLayers(morphProvider);
         this._syncLandmarks();
     }
 
@@ -658,9 +667,56 @@ export class WorldMapRuntime extends Group {
         provider: MorphMeshMapProjectionProvider | null,
         map: Readonly<MorphMeshMapProjectionSnapshot> | null,
     ) {
+        let morphDescriptor: WorldMapSchematicLayerDescriptor | null = null;
+        for (const descriptor of this._schematicLayers.descriptors) {
+            if (descriptor.groupId !== "morph") continue;
+            morphDescriptor = descriptor;
+            break;
+        }
+        const source = morphDescriptor?.source ?? null;
+        const sourceSnapshot = source?.getWorldAuthoredSchematicSnapshot() ?? null;
+        let channel: Readonly<WorldAuthoredSchematicChannel> | null = null;
+        if (source) {
+            for (const candidate of source.channels) {
+                if (candidate.id !== this.config.surface_mode) continue;
+                channel = candidate;
+                break;
+            }
+        }
+        const channelKey = source && channel
+            ? getWorldAuthoredSchematicChannelKey(source.ownerId, source.layerId, channel.id)
+            : "";
+        const channelEnabled = channel != null && (
+            Object.prototype.hasOwnProperty.call(this.config.schematic_channels, channelKey)
+                ? this.config.schematic_channels[channelKey] !== false
+                : channel.defaultEnabled
+        );
+        const sourceAvailable = sourceSnapshot?.available === true && channel != null;
+        const sourceUnavailableReason = sourceSnapshot?.available === false
+            ? localizeWorldMapReason(
+                sourceSnapshot.unavailableReason,
+                "Authored source MorphMesh недоступен.",
+            )
+            : channel == null
+                ? `Authored source MorphMesh не публикует канал ${this.config.surface_mode}.`
+                : "";
         const result = this._morphOverview.refresh({
             provider,
             snapshot: map,
+            source,
+            sourceAvailable,
+            sourceUnavailableReason,
+            sourceRevision: sourceSnapshot?.authoredRevision ?? "missing:morph",
+            channel,
+            channelEnabled,
+            displayOffsetCells: source && channel
+                ? this._schematicLayers.getDisplayOffsetCells(
+                    source.ownerId,
+                    source.layerId,
+                    channel.id,
+                )
+                : 0,
+            documentRevision: this._documentStateKey,
             layout: this._documentLayout,
             config: this.config,
             externalVisible: this._externalRepresentationOwner === "morph_mesh",
@@ -725,13 +781,16 @@ export class WorldMapRuntime extends Group {
         let proxyCount = 0;
         const canProjectGroundRecords = morphProvider != null
             && morphMap?.available === true
-            && (morphMap.enabled || this.config.show_disabled_layers);
+            && morphMap.enabled;
 
         this._sources.registry.forEach((provider, snapshot) => {
             this.monitors.providers++;
             if (snapshot.available) this.monitors.available_layers++;
             if (!this._matchesLayer(snapshot.ownerId, snapshot.layerId)) return;
-            if (!snapshot.available || (!snapshot.enabled && !this.config.show_disabled_layers)) return;
+            // `show_disabled_layers` belongs exclusively to deterministic
+            // authored/schematic layers. Live residency diagnostics never
+            // resurrect a disabled production owner or its retained records.
+            if (!snapshot.available || !snapshot.enabled) return;
             this.monitors.retained_records += snapshot.counts.retainedRecords;
             if (!zoneSnapshot || snapshot.ownerId === "morph_mesh" && snapshot.layerId === "surface") {
                 zoneSnapshot = snapshot;
@@ -927,6 +986,8 @@ export class WorldMapRuntime extends Group {
         this.monitors.representation_layers = result.descriptors;
         this.monitors.schematic_available = result.available;
         this.monitors.schematic_shown = result.shown;
+        this.monitors.schematic_edges = result.edgeInstances;
+        this.monitors.schematic_vectors = result.vectorInstances;
     }
 
     private _syncLandmarks() {
@@ -1109,16 +1170,18 @@ export class WorldMapRuntime extends Group {
     }
 
     /**
-     * Owner-опции фильтра слоёв из registry для GUI-проекций. Ручной список
-     * owners запрещён: новый provider появляется в фильтре автоматически.
-     * Вызывается при построении GUI, не per-frame.
+     * Owner-опции фильтра из live registry и neutral authored descriptors.
+     * Ручной список запрещён; Wind и другие source-only слои тоже появляются
+     * автоматически. Вызывается при построении GUI, не per-frame.
      */
     getLayerOwnerOptions(): Record<string, string> {
         const options: Record<string, string> = { All: "all" };
-        this._sources.registry.forEach((_provider, snapshot) => {
-            const ownerId = snapshot.ownerId;
-            const layerId = snapshot.layerId;
+        const seen = new Set<string>();
+        const addOption = (ownerId: string, layerId: string) => {
             if (!ownerId || !layerId) return;
+            const address = `${ownerId}/${layerId}`;
+            if (seen.has(address)) return;
+            seen.add(address);
             const ownerLabel = ownerId
                 .split("_")
                 .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
@@ -1127,8 +1190,14 @@ export class WorldMapRuntime extends Group {
                 .split("_")
                 .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
                 .join(" ");
-            options[`${ownerLabel} · ${layerLabel}`] = `${ownerId}/${layerId}`;
+            options[`${ownerLabel} · ${layerLabel}`] = address;
+        };
+        this._sources.registry.forEach((_provider, snapshot) => {
+            addOption(snapshot.ownerId, snapshot.layerId);
         });
+        for (const descriptor of this._schematicLayers.descriptors) {
+            addOption(descriptor.source.ownerId, descriptor.source.layerId);
+        }
         return options;
     }
 

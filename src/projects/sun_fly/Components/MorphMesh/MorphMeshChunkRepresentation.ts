@@ -60,35 +60,35 @@ export const MORPH_MESH_CHUNK_REPRESENTATION_CHOICES: readonly MorphMeshChunkRep
         id: "auto",
         stage: "production",
         lodIndex: null,
-        evidence: "Current Near/Mid/Far production zoning",
+        evidence: "Текущая production-разбивка Near/Mid/Far",
         usesProductionCarrier: true,
     },
     {
         id: "near",
         stage: "production",
         lodIndex: 0,
-        evidence: "All current carrier sectors rebuilt with near_resolution",
+        evidence: "Все текущие секторы несущей сетки перестроены с near_resolution",
         usesProductionCarrier: true,
     },
     {
         id: "mid",
         stage: "simplified",
         lodIndex: 1,
-        evidence: "All current carrier sectors rebuilt with mid_resolution",
+        evidence: "Все текущие секторы несущей сетки перестроены с mid_resolution",
         usesProductionCarrier: true,
     },
     {
         id: "far",
         stage: "simplified",
         lodIndex: 2,
-        evidence: "All current carrier sectors rebuilt with far_resolution",
+        evidence: "Все текущие секторы несущей сетки перестроены с far_resolution",
         usesProductionCarrier: true,
     },
     {
         id: "map_schematic",
         stage: "schematic",
         lodIndex: null,
-        evidence: "MorphMeshMapProjectionAdapter sampled by an attached schematic host",
+        evidence: "Подключённый schematic-хост читает выборки MorphMeshMapProjectionAdapter",
         usesProductionCarrier: false,
     },
 ] as const;
@@ -100,22 +100,22 @@ export const MORPH_MESH_CHUNK_REPRESENTATION_CHOICES: readonly MorphMeshChunkRep
 export const MORPH_MESH_CHUNK_REPRESENTATION_STAGES: readonly MorphMeshChunkRepresentationStage[] = [
     {
         id: "production",
-        title: "Production carrier mesh",
-        evidence: "MorphMesh surface sector meshes",
+        title: "Production-сетка поверхности",
+        evidence: "Секторные mesh поверхности MorphMesh",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "simplified",
-        title: "Reduced carrier mesh",
-        evidence: "The same sectors with Mid/Far segment resolutions",
+        title: "Reduced-detail carrier grid",
+        evidence: "Те же секторы с разрешением сегментов Mid/Far",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "schematic",
-        title: "Height / density map gizmo",
-        evidence: "MorphMeshMapProjectionAdapter samples WorldField without PBR",
+        title: "Gizmo карты высоты / плотности",
+        evidence: "MorphMeshMapProjectionAdapter читает WorldField без PBR",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -183,13 +183,27 @@ const positiveInt = (value: number, fallback = 1) => {
     return Number.isFinite(number) ? Math.max(1, number) : fallback;
 };
 
+const MORPH_MESH_DISABLED_REASON = "Поверхность MorphMesh выключена";
+const MORPH_MESH_SCHEMATIC_HOST_MISSING_REASON = "Хост Schematic-представления не подключён";
+
+const localizeMorphMeshSourceReason = (reason: string) => {
+    const normalized = reason.trim();
+    if (normalized === "MorphMesh surface has not published a frame yet") {
+        return "Поверхность MorphMesh ещё не опубликовала кадр";
+    }
+    if (normalized === "Runtime owner has not published a frame yet") {
+        return "Runtime-владелец ещё не опубликовал кадр";
+    }
+    return normalized;
+};
+
 /**
  * Маленький read-only adapter для Chunk Folder/карты. Snapshot сохраняет
  * identity; adapter не создаёт mesh, texture, config или update-loop.
  */
 export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationProvider {
     private _schematicHostAvailable = false;
-    private _schematicHostUnavailableReason = "Schematic representation host is not attached";
+    private _schematicHostUnavailableReason = MORPH_MESH_SCHEMATIC_HOST_MISSING_REASON;
 
     private readonly _snapshot: MorphMeshChunkRepresentationSnapshot = {
         schemaVersion: MORPH_MESH_CHUNK_REPRESENTATION_SCHEMA_VERSION,
@@ -207,21 +221,21 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
         requestedUnavailableReason: "",
         effectiveMode: "auto",
         effectiveAvailable: false,
-        effectiveUnavailableReason: "MorphMesh surface is disabled",
+        effectiveUnavailableReason: MORPH_MESH_DISABLED_REASON,
         enabled: false,
         productionAvailable: false,
-        productionUnavailableReason: "MorphMesh surface is disabled",
+        productionUnavailableReason: MORPH_MESH_DISABLED_REASON,
         productionMeshCount: 0,
         visibleMeshCount: 0,
         simplifiedAvailable: false,
-        simplifiedUnavailableReason: "MorphMesh surface is disabled",
+        simplifiedUnavailableReason: MORPH_MESH_DISABLED_REASON,
         simplifiedActive: false,
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: "WorldField data is disabled",
+        schematicSourceUnavailableReason: "Данные WorldField выключены",
         schematicHostAvailable: false,
-        schematicHostUnavailableReason: "Schematic representation host is not attached",
+        schematicHostUnavailableReason: MORPH_MESH_SCHEMATIC_HOST_MISSING_REASON,
         schematicAvailable: false,
-        schematicUnavailableReason: "Schematic representation host is not attached",
+        schematicUnavailableReason: MORPH_MESH_SCHEMATIC_HOST_MISSING_REASON,
         nearResolution: 1,
         midResolution: 1,
         farResolution: 1,
@@ -237,7 +251,7 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
         this._schematicHostAvailable = available === true;
         this._schematicHostUnavailableReason = this._schematicHostAvailable
             ? ""
-            : unavailableReason.trim() || "Schematic representation host is not attached";
+            : unavailableReason.trim() || MORPH_MESH_SCHEMATIC_HOST_MISSING_REASON;
         this.refresh();
     }
 
@@ -252,7 +266,8 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
         const schematicSourceAvailable = schematicSourceStatus.available === true;
         const schematicSourceUnavailableReason = schematicSourceAvailable
             ? ""
-            : schematicSourceStatus.unavailableReason.trim() || "Schematic source is unavailable";
+            : localizeMorphMeshSourceReason(schematicSourceStatus.unavailableReason)
+                || "Schematic-источник недоступен";
         const nearResolution = positiveInt(source.getNearResolution());
         const midResolution = positiveInt(source.getMidResolution());
         const farResolution = positiveInt(source.getFarResolution());
@@ -273,9 +288,9 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
             ? ""
             : enabled
                 ? productionDrawRequested
-                    ? "Surface carrier meshes have not been prepared yet"
-                    : "Surface display is hidden or opacity is zero"
-                : "MorphMesh surface is disabled";
+                    ? "Несущие mesh поверхности ещё не подготовлены"
+                    : "Отображение поверхности скрыто либо opacity равна нулю"
+                : MORPH_MESH_DISABLED_REASON;
         snapshot.productionMeshCount = meshCount;
         snapshot.visibleMeshCount = visibleMeshCount;
         snapshot.simplifiedAvailable = snapshot.productionAvailable;

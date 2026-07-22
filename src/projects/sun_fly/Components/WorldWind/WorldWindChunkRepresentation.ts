@@ -8,13 +8,13 @@ export const WORLD_WIND_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const;
 export const WORLD_WIND_MAX_SUPPORTED_LOD_COUNT = 3 as const;
 export const WORLD_WIND_MAX_SUPPORTED_LOD_INDEX = 2 as const;
 
-const OWNER_DISABLED_REASON = "World Wind is disabled";
-const PARTICLE_LAYER_DISABLED_REASON = "Wind Particles production layer is disabled";
-const LEGACY_SLAB_REASON = "Region Grid is unavailable while Legacy Slab layout is selected";
-const CONSUMER_UNAVAILABLE_REASON = "Particle consumer is Off/Local or its World Wind blend is zero";
-const OPACITY_UNAVAILABLE_REASON = "Wind Particles opacity is zero";
-const EMPTY_REGION_REASON = "No active Ground/Mid/Sky region cells are resident";
-const EMPTY_POOL_REASON = "Packed Region Grid particle pool has no active samples";
+const OWNER_DISABLED_REASON = "World Wind выключен";
+const PARTICLE_LAYER_DISABLED_REASON = "Production-слой Wind Particles выключен";
+const LEGACY_SLAB_REASON = "Region Grid недоступен, пока выбрана раскладка Legacy Slab";
+const CONSUMER_UNAVAILABLE_REASON = "Потребитель частиц работает в Off/Local либо его доля World Wind равна нулю";
+const OPACITY_UNAVAILABLE_REASON = "Прозрачность Wind Particles равна нулю";
+const EMPTY_REGION_REASON = "Нет активных резидентных ячеек регионов Ground/Mid/Sky";
+const EMPTY_POOL_REASON = "В упакованном пуле частиц Region Grid нет активных выборок";
 
 /**
  * Wind has one production carrier (the packed Region Grid particle pool) and
@@ -26,14 +26,14 @@ export const WORLD_WIND_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentatio
     {
         id: "production",
         title: "Packed Ground / Mid / Sky particles",
-        evidence: "WorldWindParticleRenderer packs real XYZ resident ranges into its single owner-managed GPU pool",
+        evidence: "WorldWindParticleRenderer упаковывает реальные резидентные XYZ-диапазоны в единый GPU-пул владельца",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
     {
         id: "schematic",
         title: "Region Grid bounds and residency",
-        evidence: "WorldWindRegionTraceView reads the existing WorldWindRegionSetLayout and its Near/Mid/Far/Preload XYZ windows",
+        evidence: "WorldWindRegionTraceView читает существующий WorldWindRegionSetLayout и его XYZ-окна Near/Mid/Far/Preload",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -175,7 +175,7 @@ export class WorldWindChunkRepresentationAdapter implements ChunkRepresentationP
                             : !particleOpacityVisible
                                 ? OPACITY_UNAVAILABLE_REASON
                                 : !rendererVisible
-                                    ? "WorldWindParticleRenderer is not visible yet"
+                                    ? "WorldWindParticleRenderer ещё не видим"
                                     : activeRegionCount <= 0 || residentCellCount <= 0
                                         ? EMPTY_REGION_REASON
                                         : EMPTY_POOL_REASON;
@@ -185,7 +185,7 @@ export class WorldWindChunkRepresentationAdapter implements ChunkRepresentationP
             ? ""
             : !regionGridActive
                 ? LEGACY_SLAB_REASON
-                : "No enabled Ground/Mid/Sky region is available to trace";
+                : "Нет включённого региона Ground/Mid/Sky для трассировки";
 
         if (snapshot.productionAvailable) {
             snapshot.effectiveMode = "production";

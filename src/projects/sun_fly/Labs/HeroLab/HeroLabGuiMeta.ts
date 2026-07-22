@@ -116,8 +116,8 @@ export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
         desc: "Одним handoff включает production HeroCamera и передаёт gameplay-ввод тому же Hero. Это стартовый Motion-режим.",
     },
     {
-        name: "Quick CAM Debug",
-        desc: "Debug в Quick CAM = Developer Follow плюс debug production HeroCamera: клавиши у Development Camera, риг продолжает считаться, в мире видны его D-гизмо, слева — camera preview-pass. Отдельной debug-камеры лаборатория не создаёт.",
+        name: "Quick CAM View / Debug",
+        desc: "View переключается независимо: Game = Hero Camera, Observer = Development Camera вокруг Hero, Off = свободная Development Camera. GPU Preview и World D — отдельные debug-флаги и не меняют владельца scene-camera/input. Отдельной debug-камеры лаборатория не создаёт.",
     },
 ];
 

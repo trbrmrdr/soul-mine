@@ -1,27 +1,43 @@
 import {
+    applyWorldMapConfigInPlace,
     createWorldMapConfig,
-    normalizeWorldMapConfig,
     type WorldMapConfig,
+    type WorldMapEditorInputOwner,
+    type WorldMapEditorViewCamera,
 } from "../../Components/WorldMap/WorldMapConfig";
 import type { HeroRepresentationMode } from "../../Components/Hero/Hero";
 
-export type WorldMapLabViewCamera = "development" | "hero";
-export type WorldMapLabInputOwner = "inspect" | "hero" | "none";
+export type WorldMapLabViewCamera = WorldMapEditorViewCamera;
+export type WorldMapLabInputOwner = WorldMapEditorInputOwner;
 export type WorldMapLabHeroWorldSource = "morph" | "neutral";
+
+export type WorldMapLabHeroConfig = {
+    representation: HeroRepresentationMode;
+    world_source: WorldMapLabHeroWorldSource;
+};
 
 export type WorldMapLabConfig = {
     show_production_visuals: boolean;
     map: WorldMapConfig;
-    hero: {
-        representation: HeroRepresentationMode;
-        world_source: WorldMapLabHeroWorldSource;
-        view_camera: WorldMapLabViewCamera;
-        input_owner: WorldMapLabInputOwner;
-    };
+    hero: WorldMapLabHeroConfig;
+};
+
+type LegacyWorldMapLabHeroConfig = Partial<WorldMapLabHeroConfig> & {
+    view_camera?: unknown;
+    input_owner?: unknown;
+};
+
+type WorldMapLabConfigSource = Partial<Omit<WorldMapLabConfig, "map" | "hero">> & {
+    map?: Partial<WorldMapConfig>;
+    hero?: LegacyWorldMapLabHeroConfig;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => (
     value != null && typeof value === "object" && !Array.isArray(value)
+);
+
+const hasOwn = (value: Record<string, unknown>, key: string) => (
+    Object.prototype.hasOwnProperty.call(value, key)
 );
 
 function readRepresentation(value: unknown): HeroRepresentationMode {
@@ -32,12 +48,21 @@ function readViewCamera(value: unknown): WorldMapLabViewCamera {
     return value === "hero" ? "hero" : "development";
 }
 
-function readInputOwner(value: unknown): WorldMapLabInputOwner {
-    return value === "hero" || value === "none" ? value : "inspect";
+function readInputOwner(value: unknown, viewCamera: WorldMapLabViewCamera): WorldMapLabInputOwner {
+    if (value === "inspect" || value === "hero") return value;
+    // Legacy persisted `none` is a one-time migration, not a third user option.
+    return viewCamera === "hero" ? "hero" : "inspect";
 }
 
 function readWorldSource(value: unknown): WorldMapLabHeroWorldSource {
     return value === "neutral" ? "neutral" : "morph";
+}
+
+function createWorldMapLabHeroDefaults(): WorldMapLabHeroConfig {
+    return {
+        representation: "proxy",
+        world_source: "morph",
+    };
 }
 
 export function createWorldMapLabDefaults(): WorldMapLabConfig {
@@ -48,46 +73,80 @@ export function createWorldMapLabDefaults(): WorldMapLabConfig {
     return {
         show_production_visuals: false,
         map,
-        hero: {
-            representation: "proxy",
-            world_source: "morph",
-            view_camera: "development",
-            input_owner: "inspect",
-        },
+        hero: createWorldMapLabHeroDefaults(),
     };
 }
 
-export function normalizeWorldMapLabConfigInPlace(config: WorldMapLabConfig) {
-    config.show_production_visuals = config.show_production_visuals === true;
-    const rawMap = isObject(config.map) ? config.map : {};
-    const normalizedMap = normalizeWorldMapConfig(rawMap as Partial<WorldMapConfig>);
-    if (!isObject(config.map)) config.map = normalizedMap;
-    else Object.assign(config.map, normalizedMap);
+/**
+ * Canonical Lab apply path. Existing Map nested objects and the Hero object keep
+ * their identity, so reset, Project Save transitions and GUI bindings cannot
+ * retain stale references.
+ */
+export function applyWorldMapLabConfigInPlace(
+    target: WorldMapLabConfig,
+    value: WorldMapLabConfigSource | WorldMapLabConfig | null | undefined,
+) {
+    const defaults = createWorldMapLabDefaults();
+    const source = isObject(value) ? value : {};
+    const rawMap = isObject(source.map) ? source.map : {};
+    const rawHero: Record<string, unknown> = isObject(source.hero)
+        ? source.hero
+        : {};
 
-    const rawHero: Record<string, unknown> = isObject(config.hero) ? config.hero : {};
-    if (!isObject(config.hero)) config.hero = createWorldMapLabDefaults().hero;
-    config.hero.representation = readRepresentation(rawHero.representation);
-    config.hero.world_source = readWorldSource(rawHero.world_source);
-    config.hero.view_camera = readViewCamera(rawHero.view_camera);
-    config.hero.input_owner = readInputOwner(rawHero.input_owner);
+    target.show_production_visuals = hasOwn(source, "show_production_visuals")
+        ? source.show_production_visuals === true
+        : target.show_production_visuals === true;
 
-    // Inspect управляет только Development Camera. Hero Camera не может
-    // одновременно принимать второй camera/navigation owner.
-    if (config.hero.view_camera === "hero" && config.hero.input_owner === "inspect") {
-        config.hero.input_owner = "none";
+    if (!isObject(target.map)) target.map = createWorldMapConfig();
+    applyWorldMapConfigInPlace(target.map, rawMap as Partial<WorldMapConfig>);
+
+    // Old Lab saves used hero.* as the runtime truth. Presence of either field
+    // identifies that schema, so migrate it once into map.editor and then delete
+    // both legacy keys from the canonical Hero object before the next save.
+    const hasLegacyView = hasOwn(rawHero, "view_camera");
+    const hasLegacyInput = hasOwn(rawHero, "input_owner");
+    if (hasLegacyView || hasLegacyInput) {
+        const migratedView = hasLegacyView
+            ? readViewCamera(rawHero.view_camera)
+            : target.map.editor.view_camera;
+        const migratedInput = hasLegacyInput
+            ? readInputOwner(rawHero.input_owner, migratedView)
+            : target.map.editor.input_owner;
+        applyWorldMapConfigInPlace(target.map, {
+            editor: {
+                view_camera: migratedView,
+                input_owner: migratedInput,
+            },
+        });
     }
-    return config;
+
+    if (!isObject(target.hero)) target.hero = createWorldMapLabHeroDefaults();
+    target.hero.representation = readRepresentation(
+        hasOwn(rawHero, "representation")
+            ? rawHero.representation
+            : target.hero.representation ?? defaults.hero.representation,
+    );
+    target.hero.world_source = readWorldSource(
+        hasOwn(rawHero, "world_source")
+            ? rawHero.world_source
+            : target.hero.world_source ?? defaults.hero.world_source,
+    );
+    delete (target.hero as unknown as Record<string, unknown>).view_camera;
+    delete (target.hero as unknown as Record<string, unknown>).input_owner;
+    return target;
+}
+
+export function normalizeWorldMapLabConfigInPlace(config: WorldMapLabConfig) {
+    return applyWorldMapLabConfigInPlace(config, config);
 }
 
 export function normalizeWorldMapLabConfig(
-    value: Partial<WorldMapLabConfig> | null | undefined,
+    value: WorldMapLabConfigSource | null | undefined,
 ): WorldMapLabConfig {
-    const defaults = createWorldMapLabDefaults();
-    const source = isObject(value) ? value : {};
-    const config = {
-        show_production_visuals: source.show_production_visuals === true,
-        map: isObject(source.map) ? source.map : defaults.map,
-        hero: isObject(source.hero) ? source.hero : defaults.hero,
-    } as WorldMapLabConfig;
-    return normalizeWorldMapLabConfigInPlace(config);
+    return applyWorldMapLabConfigInPlace(createWorldMapLabDefaults(), value);
+}
+
+/** Plain canonical snapshot used by storage and live Project Save transitions. */
+export function captureWorldMapLabConfig(config: WorldMapLabConfig): WorldMapLabConfig {
+    return applyWorldMapLabConfigInPlace(createWorldMapLabDefaults(), config);
 }

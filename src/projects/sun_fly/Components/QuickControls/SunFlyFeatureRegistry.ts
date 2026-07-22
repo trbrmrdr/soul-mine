@@ -17,13 +17,12 @@ import {
 import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
-import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 
 /**
- * Quick CAM режимы: три runtime-режима рига + "observe" — играем героем,
- * камера-наблюдатель следует за ним, риг рисует свою реакцию (debug preview).
+ * Quick CAM управляет только владельцем view/input. Debug preview и world
+ * camera gizmo — независимые toggles, а не четвёртый режим камеры.
  */
-export type SunFlyQuickCameraMode = HeroCameraRuntimeMode | "observe";
+export type SunFlyQuickCameraMode = "game" | "observe" | "off";
 import type { FieldControllerMode, HeroFlightControlMode, HeroPoseHeadingMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type { IslandField } from "../IslandField/IslandField";
@@ -80,6 +79,8 @@ export type SunFlyFeatureSnapshot = {
     cameraMode: SunFlyQuickCameraMode;
     /** Ввод отдан герою при виде зрителя (тильда / Observe) — «управление героем». */
     cameraHeroControl: boolean;
+    /** World-space helper camera rig; GPU preview хранится в debugMaps.heroCamera. */
+    cameraWorldDebug: boolean;
     flightControlMode: HeroFlightControlMode;
     poseHeadingMode: HeroPoseHeadingMode;
     physics: {
@@ -491,8 +492,7 @@ export class SunFlyFeatureRegistry {
         const debugMapDock = this._sources.debugMapDock();
         const skyVolume = skyBox?.config.sky.volume;
         const cameraMode = this._sources.cameraMode?.get()
-            ?? hero?.getCameraRuntimeMode()
-            ?? "observer";
+            ?? (hero?.getCameraRuntimeMode() === "game" ? "game" : "off");
         const cameraHeroControl = this._sources.cameraMode?.heroControlActive?.() ?? false;
         const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
@@ -534,6 +534,7 @@ export class SunFlyFeatureRegistry {
         return {
             cameraMode,
             cameraHeroControl,
+            cameraWorldDebug: hero?.confCamera.debug.camera === true,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
             poseHeadingMode: hero?.getPoseHeadingMode() ?? "INTENT",
             physics: {
@@ -871,9 +872,15 @@ export class SunFlyFeatureRegistry {
         if (this._sources.cameraMode) {
             this._sources.cameraMode.set(mode);
         } else {
-            // Без host-адаптера "observe" недостижим — рига хватает на debug.
-            this._sources.hero()?.setCameraRuntimeMode(mode === "observe" ? "debug" : mode);
+            // Без host-адаптера нет Development Camera ownership: Game остаётся
+            // игровой камерой, Observer/Off только освобождают scene-camera.
+            this._sources.hero()?.setCameraRuntimeMode(mode === "game" ? "game" : "observer");
         }
+        this._changed();
+    }
+
+    setCameraWorldDebug(enabled: boolean) {
+        this._sources.hero()?.setCameraWorldDebugEnabled(enabled);
         this._changed();
     }
 

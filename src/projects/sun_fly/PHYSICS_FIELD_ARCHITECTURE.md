@@ -701,8 +701,10 @@ fallback до его удаления.
   callback-ов нет. Это только legacy-диагностика существующего layout, а не
   production owner, новый spatial runtime или новый слой карты.
 - В header `Field · Legacy Diagnostic` находятся owner-owned `D`, цветовая
-  легенда, локальный Reset и Info. Внутренние строки `D · trace`, production
-  Enable и inline drawer запрещены; callbacks семи существующих каналов
+  легенда, локальный Reset и Info в порядке `[legend][D][↺][ⓘ]`. Корневой `▦`
+  только раскрывает/сворачивает и фокусирует эту уже существующую Folder.
+  Внутренние строки `D · trace`, production Enable и второй drawer запрещены;
+  callbacks семи существующих каналов
   сохраняются без изменения их runtime-семантики.
 - Верхняя `D`-легенда содержит семь самостоятельных отображений:
   `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`.

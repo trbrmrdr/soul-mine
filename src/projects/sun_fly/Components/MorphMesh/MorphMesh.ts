@@ -11,6 +11,7 @@ import {
     addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
+    addTweakpaneCanonicalFolderToggle,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
@@ -124,6 +125,7 @@ import {
     type MorphWorldLayerAggregateState,
 } from "./MorphMeshWorldLayerAdapter";
 import { MorphMeshMapProjectionAdapter } from "./MorphMeshMapProjection";
+import { MorphMeshAuthoredSchematicSource } from "./MorphMeshAuthoredSchematicSource";
 
 type MorphMeshHeroLike = unknown;
 export type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
@@ -142,6 +144,36 @@ export type MorphMeshGuiContext = {
     worldSystemsAncestors?: FolderApi[];
     worldScaleFolder?: FolderApi;
 };
+
+function createMorphMeshConfigDefaults() {
+    return {
+        enable: true,
+        lod: createMorphMeshLodConfig(),
+        representation: createMorphMeshRepresentationConfig(),
+        environment: createMorphMeshEnvironmentConfig(),
+        shaderMat: {
+            dTime: -1,
+            display: "flat" as MorphMeshSurfaceDisplayMode,
+            opacity: 1,
+            wirframe: false,
+            doubleSide: true,
+            diffuse: "#1978d1",
+            roughness: 0.5,
+            metalness: 0.1,
+            amplitude: 0.4,
+            frequency: 0.5,
+            speed: new THREE.Vector2(0, 0.5),
+            cameraDens: 1.52,
+            cameraDensDepth: 0.75,
+            cameraDensSize: 1,
+            cameraRad: 3.03,
+            uDistortionFrequency: 1.5,
+            uDistortionStrength: 0.65,
+            uDisplacementFrequency: 2.120,
+            uDisplacementStrength: 0.152,
+        },
+    };
+}
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() {
@@ -213,6 +245,11 @@ export class MorphMesh extends THREE.Group {
         isEnabled: () => this.config.enable === true,
         getMetersPerWorldUnit: () => this.config.environment.scale.meters_per_unit,
     })
+    /** Owner-authored neutral source; Map remains a read-only consumer. */
+    readonly authoredSchematicSource = new MorphMeshAuthoredSchematicSource({
+        getWorldField: () => this.worldField,
+        getEnvironmentConfig: () => this.config.environment,
+    })
     private _worldWind: WorldWind | null = null
     private readonly _worldWindSurfaceState: WorldWindResolvedState = {
         velocity: new Vector3(),
@@ -265,36 +302,7 @@ export class MorphMesh extends THREE.Group {
     private _verticalLodTier: SurfaceVerticalLod = "near";
     private readonly _verticalCameraPosition = new Vector3();
 
-    config = {
-        enable: true,
-        lod: createMorphMeshLodConfig(),
-        representation: createMorphMeshRepresentationConfig(),
-        environment: createMorphMeshEnvironmentConfig(),
-        shaderMat: {
-            dTime: -1,
-            display: "flat" as MorphMeshSurfaceDisplayMode,
-            opacity: 1,
-            wirframe: false,
-            // false → FrontSide: terrain видно сверху, обратные грани не растеризуем.
-            doubleSide: true,
-            diffuse: '#1978d1',
-            roughness: 0.5,
-            metalness: 0.1,
-            amplitude: 0.4,
-            frequency: 0.5,
-            speed: new THREE.Vector2(0, .5),
-
-            cameraDens: 1.52,
-            cameraDensDepth: 0.75,
-            cameraDensSize: 1,
-            cameraRad: 3.03,
-
-            uDistortionFrequency: 1.5,
-            uDistortionStrength: 0.65,
-            uDisplacementFrequency: 2.120,
-            uDisplacementStrength: 0.152,
-        }
-    };
+    config = createMorphMeshConfigDefaults();
 
     /** Неизменяемый срез для локального и центрального Chunk-представления. */
     readonly chunkRepresentationProvider = new MorphMeshChunkRepresentationAdapter({
@@ -1995,6 +2003,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 camera,
             );
             this._scaleReference.visible = false;
+            this._surfaceChunkLayerControl?.refreshRepresentation();
+            this._surfaceObjectChunkLayerControl?.refreshRepresentation();
             return;
         }
 
@@ -2027,6 +2037,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this.worldField.bindMaterialUniforms(shared);
             shared.cameraPos.value.copy(this.tmpCameraPos);
         }
+        this._surfaceChunkLayerControl?.refreshRepresentation();
+        this._surfaceObjectChunkLayerControl?.refreshRepresentation();
     }
 
     // Phase 2c: bounding volume секторов считается по плоской геометрии (Y=0),
@@ -2721,6 +2733,23 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             expanded: false,
         });
         this.addChunkLayoutGui(surfaceChunkFolder, true);
+        addTweakpaneCanonicalFolderToggle({
+            folder: folderWaver,
+            target: surfaceChunkFolder,
+            tooltip: "Открыть Chunks · Morph",
+        });
+        addConfigResetButton({
+            folder: folderWaver,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshConfigDefaults() as unknown as Record<string, any>,
+            tooltip: "Сбросить весь MorphMesh к значениям по умолчанию",
+            onReset: () => {
+                this._applyEnvironmentConfig(true, false);
+                this.applyEnabledChange();
+                this._surfaceChunkLayerControl?.refresh();
+                this._surfaceObjectChunkLayerControl?.refresh();
+            },
+        });
         const displayBinding = folderWaver.addInput(this.config.shaderMat, 'display', {
             label: "display type",
             options: {
@@ -3023,6 +3052,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             expanded: false,
         });
         this.addSurfaceObjectChunkLayoutGui(surfaceObjectChunkFolder, true);
+        addTweakpaneCanonicalFolderToggle({
+            folder: scatterFolder,
+            target: surfaceObjectChunkFolder,
+            tooltip: "Открыть Chunks · Objects",
+        });
         addConfigResetButton({
             folder: scatterFolder,
             target: scatter as unknown as Record<string, any>,

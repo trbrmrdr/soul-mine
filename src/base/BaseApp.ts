@@ -389,6 +389,7 @@ export class BaseApp {
         this.keyboard.configureDevelopmentCameraDoubleClick({
             surface: this.canvas,
             onResetToActor: () => this.resetDevelopmentCameraFromDoubleClick(),
+            isEnabled: () => this.isDevelopmentCameraActive(),
             isBlocked: (event) => this.suppressDevelopmentCameraDoubleClick(event),
         });
         //from override initcamera()+++!!!
@@ -2237,8 +2238,7 @@ export class BaseApp {
 
     protected suppressDevelopmentCameraDoubleClick(_event: PointerEvent) {
         const transform = this.transformControls;
-        return this.suppressDevelopmentCameraInput()
-            || transform?.dragging === true
+        return transform?.dragging === true
             || transform?.axis != null;
     }
 
@@ -2278,15 +2278,20 @@ export class BaseApp {
         );
         if (config.enabled) {
             const suppressed = this.suppressDevelopmentCameraInput();
+            // Observe + Shift временно отдаёт pointer/wheel игровому camera-rig.
+            // Внешний OrbitControls при этом не должен принять тот же drag
+            // (Shift+LMB у него является pan) и сдвинуть observer camera.
+            // Follow остаётся активным ниже через DevelopmentCameraController.
+            const actorGrabsCameraInput = !config.captureInput && Keyboard.hasShift;
             // Пока dev-камера владеет view, орбита и пан активны всегда
             // (Observe: мышь вращает вокруг актора); WASD-перемещение камеры —
-            // только когда input у камеры (captureInput).
-            this.keyboard.controlEnabled = !suppressed;
+            // только когда input у камеры (captureInput). Во время remote
+            // управления героем observer orbit полностью заморожен.
+            this.keyboard.controlEnabled = !suppressed && !actorGrabsCameraInput;
             this.keyboard.movementEnabled = config.captureInput && !suppressed;
             // Зум зрителя выключаем, только когда актор перехватывает ввод камеры
             // (Observe + зажатый Shift → hero remote control). Тогда колесо зумит
-            // камеру героя. Без Shift зумится зритель, в Off/Debug — всегда зритель.
-            const actorGrabsCameraInput = !config.captureInput && Keyboard.hasShift;
+            // камеру героя. Без Shift зумится зритель, в свободном режиме — всегда зритель.
             this.keyboard.zoomEnabled = !suppressed && !actorGrabsCameraInput;
             // Orbit controls нужны всегда, когда dev-камера владеет ракурсом:
             // в Observe/Follow (captureInput=false) мышь тоже вращает вокруг

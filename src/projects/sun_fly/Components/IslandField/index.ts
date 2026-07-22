@@ -55,6 +55,13 @@ export type {
 export { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 export type { IslandFieldTraceBand } from "./IslandFieldVolumeTraceView";
 export {
+    IslandFieldAuthoredSchematicSource,
+    ISLAND_FIELD_AUTHORED_LAYER_ID,
+    ISLAND_FIELD_AUTHORED_OWNER_ID,
+    ISLAND_FIELD_AUTHORED_SCHEMATIC_CHANNELS,
+    ISLAND_FIELD_AUTHORED_VOLUMES_CHANNEL_ID,
+} from "./IslandFieldAuthoredSchematicSource";
+export {
     ISLAND_FIELD_GUI,
     ISLAND_FIELD_ISLAND_TYPE_OPTIONS,
     ISLAND_FIELD_RESIDENCY_COLORS,

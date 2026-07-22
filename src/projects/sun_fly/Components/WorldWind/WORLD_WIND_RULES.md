@@ -8,7 +8,7 @@ config, интегрированную фазу, аналитическое по
 ## Владелец и пространство
 
 - Canonical config сохраняется владельцем `WorldWind` под ключом
-  `world_wind_config_v1`; Tweakpane, Quick Control и runtime меняют один и тот же объект
+  `world_wind_config`; Tweakpane, Quick Control и runtime меняют один и тот же объект
   через apply/commit владельца.
 - `WorldWindSystem` вычисляет поле в logical world-space. В `WORLD_SCROLL` все
   потребители передают позиции через общий контракт `WorldField`, а не ведут свою
@@ -230,9 +230,10 @@ XYZ-подрешётку и поэтому не перенумеровывает
 
 - `Wind Particles` — единственный production Enable particle-owner-а, его rendering и
   appearance. В корне нет второго chunk-D или legend;
-- обычная вложенная Folder `Chunks · Wind` — без Enable и без inline drawer. Header
-  содержит один `D`, одну legend, локальный Reset и Info; тот же `ChunkLayerControl`
-  монтируется в центральную `Chunks → Wind` проекцию;
+- обычная вложенная Folder `Chunks · Wind` — без Enable. Корневой `▦` только
+  раскрывает/сворачивает и фокусирует эту уже созданную Folder, не создавая второй
+  drawer или builder. Header содержит `[legend][D][↺][ⓘ]`; тот же
+  `ChunkLayerControl` монтируется в центральную `Chunks → Wind` проекцию;
 - `Chunks · Wind / Debug Display` — единственная canonical debug-секция перед
   `Window Bands`; расширенные selector-ы Region Grid trace живут в
   `Advanced / Region Grid Trace Options` и не создают второй `Debug Display`;
@@ -347,6 +348,22 @@ World Wind не нужен.
   но оставляет самостоятельные карты доступными в Tabs/Stack.
 - Когда World Wind выключен, включённый map-канал остаётся виден в Stack/Tabs как
   недоступный с причиной. Sampler при этом не вызывается.
+
+## Authored source для World Map
+
+- WorldWind публикует нейтральный source без импорта `WorldMap`. Availability
+  deterministic Region registry не зависит от production Enable, particle pool,
+  Camera, frustum или текущей residency;
+- source перечисляет максимум три fixed `Ground/Mid/Sky` AABB в стабильном порядке.
+  Bounded region берёт authored cell bounds из config/grid; `world_stratum` берёт
+  только XZ consumer-document, сохраняя fixed authored Y;
+- каждый AABB рендерится Map как ровно 12 внешних рёбер без диагоналей. Цвета и
+  channels `Ground/Mid/Sky/Vectors` публикуются owner metadata;
+- Vectors default Off. При Off source не вызывает sampler. При On Map передаёт hard
+  budget и детерминированную lattice; source использует canonical `sampleWorld`-
+  capability без camera-local focus и не создаёт отдельное wind field;
+- Near/Mid/Far/Preload, packed ranges и active fragments принадлежат только owner D и
+  default-off Runtime Diagnostics, но не обычному authored Map слою.
 
 ## Grass adapter
 

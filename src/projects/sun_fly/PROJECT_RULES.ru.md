@@ -7,10 +7,15 @@
 
 1. Прочитать корневой `RULES.txt`.
 2. Прочитать этот файл.
-3. Открыть только профильные документы той системы, с которой идёт работа.
-4. Если задача меняет архитектуру системы, обновить её профильный md.
-5. Создавать work log рядом с системой только когда без него действительно теряется состояние задачи; после завершения переносить в правила лишь устойчивый итог.
-6. Dev target id проекта — `sun-fly`; URL и runtime-поля брать из effective Dev Control manifest. Всеми процессами и пересборкой владеет пользователь, агент только подключается к уже запущенной странице по `AGENTS.md`.
+3. Прочитать `GAME_VISION.ru.md` перед задачей, меняющей gameplay, мир, прогрессию,
+   художественное направление или публичную презентацию: это каноническая продуктовая
+   цель SunFly, и техническая задача не должна незаметно менять её.
+4. `GAME_VISION_DRAFTS/` не читать автоматически: это непринятые пожелания и варианты,
+   а не правила. Открывать только конкретный черновик, относящийся к задаче пользователя.
+5. Открыть только профильные документы той системы, с которой идёт работа.
+6. Если задача меняет архитектуру системы, обновить её профильный md.
+7. Создавать work log рядом с системой только когда без него действительно теряется состояние задачи; после завершения переносить в правила лишь устойчивый итог.
+8. Dev target id проекта — `sun-fly`; URL и runtime-поля брать из effective Dev Control manifest. Всеми процессами и пересборкой владеет пользователь, агент только подключается к уже запущенной странице по `AGENTS.md`.
 
 ## Главная структура
 
@@ -22,6 +27,7 @@
 - `Components/MorphMesh` - визуальная поверхность мира.
 - `Components/IslandField` - opt-in sparse XYZ owner закрытых летающих островов.
 - `Components/Grass`, `Particle.ts`, `Components/Three` - локальные визуальные слои поверх общего поля.
+- `Components/EnergyFlow` - opt-in CPU-owner логических энергетических скоплений между contact Hero, canonical roots Grass и будущим единым GPU-представлением.
 - `Components/WorldVisualLab` - экспериментальные визуальные слои мира.
 - `Components/WorldMap` - read-only 3D-проекция production world-layer/actor snapshots.
 - `Labs/WorldMapLab` - лаборатория сборки Morph/Grass/Trees/Hero в общей карте.
@@ -30,6 +36,9 @@
 
 ## Основные документы
 
+- `GAME_VISION.ru.md` - обязательное продуктовое видение: авторское желание, обещание
+  игроку, core loop, вертикальный путь мира, визуальный язык, этапы прототипа и границы
+  будущих идей.
 - `CHUNK_SYSTEM.md` - текущая XZ chunk-архитектура, surface texture и проектируемый
   контракт мировой XYZ-residency для объёмных владельцев.
 - `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md` - реализованный read-only
@@ -54,6 +63,7 @@
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
+- `Components/EnergyFlow/ENERGY_FLOW_RULES.ru.md` - state machine энергии, chunk-stable identity, порты Grass/Hero, canonical timing ownership и sparse debug budget.
 - `LAB_RUNTIME.md` - обязательный главный контракт и канонический prompt создания лабораторий: `BaseApp`, composition production-объектов, storage isolation, capability-варианты debug/chunks, zero/no-op границы и visible build version.
 - `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
@@ -65,9 +75,21 @@
 - `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.
 - `CHARACTER_WORK_LOG.md` - рабочий лог персонажей; новые записи вести на русском.
 
+## Черновики видения — не правила
+
+- `GAME_VISION_DRAFTS/README.ru.md` описывает отдельное хранилище непринятых желаний,
+  исследований и возможных технических решений.
+- Черновики не входят в обязательное чтение, не доказывают наличие функции и не дают
+  разрешения на реализацию.
+- После принятия продуктовый смысл переносится в `GAME_VISION.ru.md`, а подтверждённый
+  технический контракт — в профильный `*_RULES.md` рядом с runtime-владельцем.
+
 ## Рабочие инварианты SunFly
 
 - SunFly строится как игра/мир, а не как набор отдельных демо-объектов.
+- `GAME_VISION.ru.md` задаёт продуктовое направление, но не подменяет профильные
+  технические контракты. Изменение обещания игроку или core loop сначала явно
+  согласовать с пользователем и затем отразить в vision.
 - Главный runtime должен оставаться модульным: каждый слой можно выключить или перенести в другой проект.
 - Мир основан на едином `WorldField`: поверхность, герой, трава, частицы, деревья и debug должны читать общий источник.
 - Каждый компонент самодостаточен: мир и соседние системы он получает через узкий port-интерфейс с neutral/static заглушкой, а не через прямой импорт concrete `WorldField`/`MorphMesh`/`WorldWind`. Без поверхности объект не падает и рисуется; без ветра — рисуется без ветра. Эталоны: `Components/Hero/HeroWorldContext.ts` (`NEUTRAL_SURFACE`, `HERO_STATIC_WORLD_CONTEXT`, `HERO_MOTION_DEBUG_RULES.ru.md` §5.1) и `Components/ParticleWorldContext.ts` (`PARTICLE_STATIC_WORLD_CONTEXT` + production-мост `MorphMesh/MorphMeshParticleWorldAdapter.ts`). Grass использует `GrassWorldContext` и отдельный `GrassWindContext`; production-композиция находится в `MorphMeshGrassWorldAdapter`, `MorphMeshGrassWindAdapter` и `WorldWindGrassAdapter`. Trees использует `TreesWorldContext` и отдельный `TreesWindContext` с neutral plane/static wind; production-мосты находятся в `MorphMeshTreesWorldAdapter` и `WorldWindTreesAdapter`. Опциональные островные consumers Grass/Trees читают общий read-only `IslandFieldSurfaceContext` с no-record stub, а не concrete `IslandField`. Объекты переводятся на порты по одному, общий switch запрещён.
@@ -88,7 +110,7 @@
 
 ## GUI, config и Tweakpane
 
-- SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order; фактический состав и номера shortcut вычисляются каталогом, поэтому в правилах не дублируются. Вложенные папки не входят в активный каталог. `hero_spirit_config_v5`, `island_field_config_v1` и `world_map_config_v1` являются полноценными runtime owners Project Save; если ключ отсутствует в старом варианте, prepare подставляет его актуальный code default. Выбор физического save применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
+- SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order; фактический состав и номера shortcut вычисляются каталогом, поэтому в правилах не дублируются. Вложенные папки не входят в активный каталог. Runtime-owner использует один стабильный storage key без версии в имени; версии структуры живут только внутри config как `schema_version`, а общий сброс выполняется release `settingsRevision`. `hero_spirit_config`, `energy_flow_config`, `island_field_config` и `world_map_config` являются полноценными runtime owners Project Save; если ключ отсутствует в старом варианте, prepare подставляет его актуальный code default. Выбор физического save применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
 
 - Общие `Loader & transitions`, source/reload control и `Tools` принадлежат framework и отображаются только внутри `Base`: SunFly получает их через `BaseApp`, специальные standalone-лаборатории — через тот же `ProjectRuntimeTools`. В multisite loader/scene transition использует глобальный `SITE` config launcher, а `presetTransition` остаётся project config. Собственные или корневые копии запрещены.
 - Слева корневого Base header находятся save-shortcuts `01/02…` и Copy Project JSON; справа — source-state, `FPS` и `↺`. Standalone показывает `AUTO/LOCKED`, multisite отдельно показывает `SITE LIVE` и `JS BUNDLE` с `APPLY/HOLD`. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
@@ -107,10 +129,12 @@
    builder/config → обычная вложенная `Chunks · <Owner>` без Enable → центральная
    проекция `Chunks` тем же builder-ом → Representation evidence → navigation
    targets/dispose. Единственный production `⏻` остаётся в owner root; header chunk
-   Folder содержит `D`, legend, локальный `↺` и `ⓘ`, а первая строка —
+   Folder содержит `[legend][D][↺][ⓘ]`, а первая строка —
    `↗ Чанк · <Owner>`. Новый owner-level `CHK` не создаётся; уже существующий общий
    Quick `CHK` остаётся только короткой проекцией того же config. Force/preview LOD
    допустим только как реальная owner capability с apply/save path, не из самого LOD count.
+   Корневой owner получает `▦`, который только раскрывает/сворачивает и фокусирует
+   уже созданную локальную chunk Folder; второй drawer/config/builder запрещён.
    Production owner дополнительно публикует `WorldLayerSnapshot`; retained-record
    слой использует `ChunkPresenceLifecycle`, не смешивая его с LOD/frustum/spawn.
 5. Если нужна карта, выполнить checklist `DEBUG_MAP_DOCK.md`: production provider/records → owner flag → availability → Dock → точная кнопка и ссылка в `DBG`. 2D/GPU map и 3D trace остаются независимыми.

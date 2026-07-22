@@ -14,7 +14,7 @@ import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, linkTweakpaneNumberBindings, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneCanonicalFolderToggle, addTweakpaneFolderLink, linkTweakpaneNumberBindings, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -40,8 +40,10 @@ import { getGrassIslandReachWorld } from "./GrassInteractionMath";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import {
 	createGrassConfigDefaults,
+	GRASS_ENERGY_TRANSFER_LIMITS,
 	GRASS_PER_CHUNK_MAX,
 	GRASS_TOTAL_INSTANCE_MAX,
+	GRASS_VISUAL_DEPTH_LIMITS,
 	normalizeGrassConfig,
 	type GrassConfigRoot,
 	type GrassIslandSurfaceConfig,
@@ -88,11 +90,13 @@ import {
 	GRASS_ISLAND_SURFACE_INFO,
 	GRASS_ISLAND_SURFACE_MONITORS,
 	GRASS_DENSITY_MAP_INFO,
+	GRASS_ENERGY_TRANSFER_INFO,
 	GRASS_GROUND_MASK_INFO,
 	GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND,
 	GRASS_ROOT_INFO,
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
+	GRASS_VISUAL_DEPTH_INFO,
 	GRASS_WIND_ADVANCED_INFO,
 	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INFO,
@@ -101,11 +105,27 @@ import {
 	GRASS_WIND_RESPONSE_INFO,
 } from "./GrassGuiMeta";
 import {
+	applyGrassVisualDepthUniforms,
+	createGrassVisualDepthUniforms,
+	GRASS_FRAGMENT_SRC,
+	GRASS_ROOT_DENSITY_ATTRIBUTE,
+	GRASS_VERTEX_SRC,
+} from "./GrassBladeMaterial";
+import {
 	GRASS_GUI_TARGETS,
 	type GrassGuiFolderHandle,
 	type GrassGuiTargetId,
 	type GrassGuiTargetRegistrar,
 } from "./GrassGuiNavigation";
+import {
+	GrassEnergySurfaceState,
+	createGrassEnergyTargetPort,
+	type GrassEnergySurfacePort,
+	type GrassEnergyTarget,
+	type GrassEnergyTargetHandle,
+	type GrassEnergyTargetPort,
+	type GrassEnergyTargetRequest,
+} from "./GrassEnergyPorts";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
@@ -123,28 +143,13 @@ import {
 	type GrassWindInput,
 } from "./GrassWindContext";
 import { GrassChunkRepresentationAdapter } from "./GrassChunkRepresentation";
+import { GrassAuthoredSchematicSource } from "./GrassAuthoredSchematicSource";
 import {
 	computeSurfaceRepresentationWeight,
 	resolveSurfaceVerticalLod,
 	type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 
-// Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
-// компилируются из одного текста, различаясь #define CAMERA_TILE.
-const GRASS_VERTEX_SRC = `
-
-${require('./../shaders/MorphMesh/noise.glsl')}
-${require('./../shaders/helper/ease.glsl')}
-${require('./../shaders/partials/perlin3d.glsl')}
-${require('./../shaders/partials/perlin4d.glsl')}
-${require('./../shaders/WorldField/field_core.glsl')}
-
-${require('./../shaders/MorphMesh/displace.glsl')}
-${require('./../shaders/MorphMesh/displace_text.glsl')}
-
-			${require("./../shaders/grass/vertex.glsl")}
-			`;
-const GRASS_FRAGMENT_SRC = require("./../shaders/grass/fragment.glsl");
 const GRASS_LOD_CURVE_SAMPLES = 64;
 
 const GRASS_LAYOUT_STYLE_ID = "grass-render-layout-compact-style";
@@ -278,6 +283,18 @@ export default class Grass extends Group {
 	};
 
 	config: GrassConfigRoot = createGrassConfigDefaults();
+	private readonly _energySurfaceState = new GrassEnergySurfaceState();
+	readonly energySurfacePort: GrassEnergySurfacePort = this._energySurfaceState;
+	readonly energyTargetPort: GrassEnergyTargetPort = createGrassEnergyTargetPort({
+		isAvailable: () => this.config.tree.enabled !== false
+			&& this._cameraTileRenderer?.isEnergyTargetLookupAvailable() === true,
+		getUnavailableReason: () => this.config.tree.enabled === false
+			? "Grass is disabled"
+			: this._cameraTileRenderer?.getEnergyTargetLookupUnavailableReason()
+				?? "Grass camera-tile roots are not allocated",
+		findTarget: (request, out) => this._findEnergyTarget(request, out),
+		resolveTarget: (handle, out) => this._resolveEnergyTarget(handle, out),
+	});
 	readonly worldLayerSnapshotProviders: readonly WorldLayerSnapshotProvider[];
 	readonly debugGizmoProvider: DebugGizmoOwnerProvider;
 	private _guiFolder: FolderApi | null = null;
@@ -287,6 +304,7 @@ export default class Grass extends Group {
 	private _guiAncestors: FolderApi[] = [];
 	private _guiTargetRegistrar: GrassGuiTargetRegistrar | null = null;
 	private _islandSurfaceGuiHandle: GrassGuiFolderHandle | null = null;
+	private _energyTransferGuiHandle: GrassGuiFolderHandle | null = null;
 
 	saveConfig() {
 		this._normalizeConfig();
@@ -350,6 +368,12 @@ export default class Grass extends Group {
 		const tree = this.config.tree;
 		const nextTree = next.tree;
 		const outline = tree.outline;
+		const visualDepth = tree.visual_depth ?? { ...nextTree.visual_depth };
+		const visualDepthHeightScale = visualDepth.height_scale ?? { ...nextTree.visual_depth.height_scale };
+		const visualDepthWidthScale = visualDepth.width_scale ?? { ...nextTree.visual_depth.width_scale };
+		const visualDepthNaturalEdgeDensity = visualDepth.natural_edge_density
+			?? { ...nextTree.visual_depth.natural_edge_density };
+		const energyTransfer = tree.energy_transfer ?? { ...nextTree.energy_transfer };
 		const animation = tree.animation;
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
 		const wind = tree.wind ?? { ...nextTree.wind };
@@ -372,6 +396,16 @@ export default class Grass extends Group {
 		Object.assign(tree, nextTree);
 		Object.assign(outline, nextTree.outline);
 		tree.outline = outline;
+		Object.assign(visualDepthHeightScale, nextTree.visual_depth.height_scale);
+		Object.assign(visualDepthWidthScale, nextTree.visual_depth.width_scale);
+		Object.assign(visualDepthNaturalEdgeDensity, nextTree.visual_depth.natural_edge_density);
+		Object.assign(visualDepth, nextTree.visual_depth);
+		visualDepth.height_scale = visualDepthHeightScale;
+		visualDepth.width_scale = visualDepthWidthScale;
+		visualDepth.natural_edge_density = visualDepthNaturalEdgeDensity;
+		tree.visual_depth = visualDepth;
+		Object.assign(energyTransfer, nextTree.energy_transfer);
+		tree.energy_transfer = energyTransfer;
 		Object.assign(animation, nextTree.animation);
 		tree.animation = animation;
 		Object.assign(windGlow, nextTree.wind_glow);
@@ -410,11 +444,15 @@ export default class Grass extends Group {
 		tree.interaction = interaction;
 	}
 
-	constructor() {
+	constructor(worldInput: GrassWorldInput = null) {
 		super()
 		// this.saveConfig();
 		this.config = normalizeGrassConfig(options.Read('gras_config', createGrassConfigDefaults()));
 		this._normalizeConfig();
+		const initialWorld = resolveGrassWorldContext(worldInput);
+		if (initialWorld.worldField) {
+			this.authoredSchematicSource.setWorldContext(initialWorld);
+		}
 		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		// Persist normalized/back-filled per-chunk settings immediately. Раньше
 		// миграция жила только в памяти до первого ручного GUI change.
@@ -506,6 +544,8 @@ export default class Grass extends Group {
 		getFarPerChunk: () => this.config.tree.camera_tiles.far_per_chunk,
 		getTopologyRevision: () => this._cameraTileMonitor.rebuilds,
 	});
+	/** Owner-authored density source; independent from production Enable/records. */
+	readonly authoredSchematicSource = new GrassAuthoredSchematicSource(() => this.config);
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
@@ -722,9 +762,48 @@ export default class Grass extends Group {
 			: null;
 	}
 
+	/** Каноническая Grass-owned Folder переноса энергии для cross-owner ссылок `↗`. */
+	get energyTransferGuiHandle() {
+		return this._energyTransferGuiHandle;
+	}
+
 	/** Точная локальная подпапка `Grass on Islands` внутри `Chunks · Grass`. */
 	get islandSurfaceGuiHandle() {
 		return this._islandSurfaceGuiHandle;
+	}
+
+	private _findEnergyTarget(request: GrassEnergyTargetRequest, out: GrassEnergyTarget) {
+		if (this.config.tree.enabled === false
+			|| !this._cameraTileRenderer?.findEnergyTarget(request, out)) {
+			return false;
+		}
+		this._applyEnergyTargetTransfer(out);
+		return true;
+	}
+
+	private _resolveEnergyTarget(handle: GrassEnergyTargetHandle, out: GrassEnergyTarget) {
+		if (this.config.tree.enabled === false
+			|| !this._cameraTileRenderer?.resolveEnergyTarget(handle, out)) {
+			return false;
+		}
+		this._applyEnergyTargetTransfer(out);
+		return true;
+	}
+
+	private _applyEnergyTargetTransfer(out: GrassEnergyTarget) {
+		const transfer = this.config.tree.energy_transfer;
+		out.transferDurationSeconds = transfer.duration;
+		out.bladeFlow = transfer.flow;
+		out.meetAt = transfer.meet_at;
+		// CameraTileRenderer возвращает production-root через прежний `position`.
+		// Порт публикует три caller-owned Vector3; аллокаций на target query нет.
+		out.rootPosition.copy(out.position);
+		out.tipPosition.copy(out.rootPosition);
+		out.tipPosition.y += Math.max(0, this.config.tree.h);
+		// Первый production target остаётся статической точкой вдоль blade. Точный
+		// wind/contact-bent tip будет общим GLSL helper на следующем этапе.
+		const bladePoint = transfer.flow === "meet" ? transfer.meet_at : 1;
+		out.position.copy(out.rootPosition).lerp(out.tipPosition, bladePoint);
 	}
 
 	/** Host сообщает, способен ли он потреблять asset-free schematic density. */
@@ -1260,6 +1339,7 @@ export default class Grass extends Group {
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		this._islandSurfaceQuickTargetRegistered = false;
 		this._islandSurfaceGuiHandle = null;
+		this._energyTransferGuiHandle = null;
 		var gui = this._guiFolder = Grass.guiFolder = parentFolder.addFolder({
 			title: GRASS_GUI.folder,
 			expanded: false
@@ -1279,6 +1359,11 @@ export default class Grass extends Group {
 			expanded: false,
 		});
 		this.addChunkLayoutGui(chunksFolder, true);
+		addTweakpaneCanonicalFolderToggle({
+			folder: gui,
+			target: chunksFolder,
+			tooltip: "Открыть Chunks · Grass",
+		});
 		addConfigResetButton({
 			folder: gui,
 			target: this.config.tree as unknown as Record<string, any>,
@@ -1302,6 +1387,7 @@ export default class Grass extends Group {
 		});
 		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: GRASS_BLADE_RENDERER_INFO });
 		let syncBladeRenderMode = () => {};
+		let syncVisualDepthControls = () => {};
 		addConfigResetButton({
 			folder: bladeRenderFolder,
 			target: this.config.tree as unknown as Record<string, any>,
@@ -1314,14 +1400,21 @@ export default class Grass extends Group {
 					color_b: defaults.color_b,
 					color_t: defaults.color_t,
 					outline: { ...defaults.outline },
+					visual_depth: {
+						...defaults.visual_depth,
+						height_scale: { ...defaults.visual_depth.height_scale },
+						width_scale: { ...defaults.visual_depth.width_scale },
+						natural_edge_density: { ...defaults.visual_depth.natural_edge_density },
+					},
 				};
 			},
 			tooltip: "Reset Blade Renderer",
-			onReset: () => {
-				this.changeSizeWeed();
-				this.saveConfig();
-				syncBladeRenderMode();
-			},
+				onReset: () => {
+					this.changeSizeWeed();
+					this.saveConfig();
+					syncBladeRenderMode();
+					syncVisualDepthControls();
+				},
 		});
 		addConfigSectionBlade({
 			folder: bladeRenderFolder,
@@ -1351,6 +1444,139 @@ export default class Grass extends Group {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
+		const visualDepthFolder = bladeRenderFolder.addFolder({
+			title: "Visual Depth",
+			expanded: false,
+		});
+		addConfigDescriptionList({
+			folder: visualDepthFolder,
+			expanded: false,
+			items: GRASS_VISUAL_DEPTH_INFO,
+		});
+		addConfigResetButton({
+			folder: visualDepthFolder,
+			target: this.config.tree.visual_depth as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.visual_depth as unknown as Record<string, any>,
+			tooltip: "Reset Grass Visual Depth",
+			onReset: () => {
+				this.saveConfig();
+				syncVisualDepthControls();
+			},
+		});
+		const visualDepthEnabledInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'enabled',
+			{ label: 'enabled' },
+		).on('change', () => {
+			this.saveConfig();
+			syncVisualDepthControls();
+		});
+		addConfigEnableToggle({
+			folder: visualDepthFolder,
+			getEnabled: () => this.config.tree.visual_depth.enabled === true,
+			setEnabled: (enabled) => {
+				this.config.tree.visual_depth.enabled = enabled;
+				this.saveConfig();
+				syncVisualDepthControls();
+			},
+			tooltip: "Включает A1 shape, natural edge и fake lighting без изменения roots",
+			sourceBinding: visualDepthEnabledInput,
+		});
+		addConfigSectionBlade({
+			folder: visualDepthFolder,
+			title: "Shape & Orientation",
+			accent: GRASS_GUI.accent,
+		});
+		const fastOrientationInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'fast_orientation',
+			{ label: 'fast_orientation' },
+		).on('change', () => this.saveConfig());
+		const heightScaleInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'height_scale',
+			{ label: 'height_scale', ...GRASS_VISUAL_DEPTH_LIMITS.height_scale },
+		).on('change', () => this.saveConfig());
+		const widthScaleInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'width_scale',
+			{ label: 'width_scale', ...GRASS_VISUAL_DEPTH_LIMITS.width_scale },
+		).on('change', () => this.saveConfig());
+		addConfigSectionBlade({
+			folder: visualDepthFolder,
+			title: "Natural Edge",
+			accent: GRASS_GUI.accent,
+		});
+		const naturalEdgeEnabledInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'natural_edge_enabled',
+			{ label: 'natural_edge' },
+		).on('change', () => {
+			this.saveConfig();
+			syncVisualDepthControls();
+		});
+		const naturalEdgeDensityInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'natural_edge_density',
+			{ label: 'density_range', ...GRASS_VISUAL_DEPTH_LIMITS.natural_edge_density },
+		).on('change', () => this.saveConfig());
+		const naturalEdgeMinHeightInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'natural_edge_min_height',
+			{ label: 'min_height', ...GRASS_VISUAL_DEPTH_LIMITS.natural_edge_min_height },
+		).on('change', () => this.saveConfig());
+		addConfigSectionBlade({
+			folder: visualDepthFolder,
+			title: "Fake Lighting",
+			accent: GRASS_GUI.accent,
+		});
+		const textureContrastInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'texture_contrast',
+			{ label: 'texture_contrast', ...GRASS_VISUAL_DEPTH_LIMITS.texture_contrast },
+		).on('change', () => this.saveConfig());
+		const rootAoStrengthInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'root_ao_strength',
+			{ label: 'root_ao', ...GRASS_VISUAL_DEPTH_LIMITS.root_ao_strength },
+		).on('change', () => this.saveConfig());
+		const rootAoHeightInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'root_ao_height',
+			{ label: 'ao_height', ...GRASS_VISUAL_DEPTH_LIMITS.root_ao_height },
+		).on('change', () => this.saveConfig());
+		const sideLightStrengthInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'side_light_strength',
+			{ label: 'side_light', ...GRASS_VISUAL_DEPTH_LIMITS.side_light_strength },
+		).on('change', () => this.saveConfig());
+		const sideLightDirectionInput = visualDepthFolder.addInput(
+			this.config.tree.visual_depth,
+			'side_light_direction_deg',
+			{ label: 'light_direction', ...GRASS_VISUAL_DEPTH_LIMITS.side_light_direction_deg },
+		).on('change', () => this.saveConfig());
+		const visualDepthBindings = [
+			heightScaleInput,
+			widthScaleInput,
+			naturalEdgeEnabledInput,
+			naturalEdgeDensityInput,
+			naturalEdgeMinHeightInput,
+			textureContrastInput,
+			rootAoStrengthInput,
+			rootAoHeightInput,
+			sideLightStrengthInput,
+			sideLightDirectionInput,
+		];
+		syncVisualDepthControls = () => {
+			const enabled = this.config.tree.visual_depth.enabled === true;
+			visualDepthBindings.forEach((binding) => { binding.disabled = !enabled; });
+			const edgeEnabled = enabled && this.config.tree.visual_depth.natural_edge_enabled === true;
+			naturalEdgeDensityInput.disabled = !edgeEnabled;
+			naturalEdgeMinHeightInput.disabled = !edgeEnabled;
+			// A0 orientation остаётся независимой для точного Legacy/Fast A/B.
+			fastOrientationInput.disabled = false;
+		};
+		syncVisualDepthControls();
 		const baseStyleFolder = bladeRenderFolder.addFolder({
 			title: "Base Style",
 			expanded: false,
@@ -1430,6 +1656,61 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassFill, bladeStyleAncestors, baseStyleInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassBottomColor, bladeStyleAncestors, bottomColorInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassTopColor, bladeStyleAncestors, topColorInput);
+
+		const energyTransferFolder = gui.addFolder({
+			title: GRASS_GUI.energyTransferFolder,
+			expanded: false,
+		});
+		const energyTransfer = this.config.tree.energy_transfer;
+		let syncEnergyTransferMode = () => {};
+		const saveEnergyTransfer = () => {
+			this._normalizeConfig();
+			this.saveConfig();
+			syncEnergyTransferMode();
+		};
+		addConfigDescriptionList({
+			folder: energyTransferFolder,
+			expanded: false,
+			items: GRASS_ENERGY_TRANSFER_INFO,
+		});
+		addConfigResetButton({
+			folder: energyTransferFolder,
+			target: energyTransfer as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.energy_transfer as unknown as Record<string, any>,
+			tooltip: "Reset Grass Energy Transfer",
+			onReset: saveEnergyTransfer,
+		});
+		const energyTransferDurationInput = energyTransferFolder.addInput(energyTransfer, "duration", {
+			label: "duration",
+			...GRASS_ENERGY_TRANSFER_LIMITS.duration,
+		}).on("change", saveEnergyTransfer);
+		const energyTransferFlowInput = energyTransferFolder.addInput(energyTransfer, "flow", {
+			label: "flow",
+			options: {
+				"Tip → Root": "tip_to_root",
+				"Root → Tip": "root_to_tip",
+				Meet: "meet",
+			},
+		}).on("change", saveEnergyTransfer);
+		const energyTransferMeetAtInput = energyTransferFolder.addInput(energyTransfer, "meet_at", {
+			label: "meet_at",
+			...GRASS_ENERGY_TRANSFER_LIMITS.meet_at,
+		}).on("change", saveEnergyTransfer);
+		syncEnergyTransferMode = () => {
+			energyTransferFlowInput.refresh();
+			energyTransferMeetAtInput.hidden = energyTransfer.flow !== "meet";
+		};
+		syncEnergyTransferMode();
+		this._energyTransferGuiHandle = {
+			folder: energyTransferFolder,
+			ancestors: [...this._guiAncestors, gui],
+			beforeReveal: () => { gui.expanded = true; },
+		};
+		const energyTransferAncestors = [gui, energyTransferFolder];
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnergyTransferRoot, energyTransferAncestors, energyTransferFolder);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnergyTransferDuration, energyTransferAncestors, energyTransferDurationInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnergyTransferFlow, energyTransferAncestors, energyTransferFlowInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnergyTransferMeetAt, energyTransferAncestors, energyTransferMeetAtInput);
 
 		const renderModesFolder = gui.addFolder({
 			title: "Color Effects",
@@ -1571,7 +1852,7 @@ export default class Grass extends Group {
 		const interactionShapeFolder = interactionFolder.addFolder({ title: "Contact Footprint", expanded: false });
 		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Bounds & Response", expanded: false });
 		this._interactionActorGuiFolder = interactionActorFolder;
-		this._interactionActorGuiAncestors = [gui, interactionFolder];
+		this._interactionActorGuiAncestors = [...this._guiAncestors, gui, interactionFolder];
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
 		const interactionPulseFolder = renderModesFolder.addFolder({ title: "Pressure Pulse", expanded: false });
 		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
@@ -2258,6 +2539,8 @@ export default class Grass extends Group {
 		const orientationArray = new Float32Array(totalParticles * 4);
 		const regionRectArray = new Float32Array(totalParticles * 4);
 		const stretchArray = new Float32Array(totalParticles);
+		const rootDensityArray = new Uint8Array(totalParticles);
+		rootDensityArray.fill(255);
 		const halfRootAngleSinArray = new Float32Array(totalParticles);
 		const halfRootAngleCosArray = new Float32Array(totalParticles);
 
@@ -2356,6 +2639,7 @@ export default class Grass extends Group {
 		var offsetAttribute = new InstancedBufferAttribute(offsetArray, 3);
 		var regionRectAttribute = new InstancedBufferAttribute(regionRectArray, 4);
 		var stretchAttribute = new InstancedBufferAttribute(stretchArray, 1);
+		var rootDensityAttribute = new InstancedBufferAttribute(rootDensityArray, 1, true);
 		var halfRootAngleSinAttribute = new InstancedBufferAttribute(halfRootAngleSinArray, 1);
 		var halfRootAngleCosAttribute = new InstancedBufferAttribute(halfRootAngleCosArray, 1);
 		var orientationAttribute = new InstancedBufferAttribute(orientationArray, 4);
@@ -2364,6 +2648,7 @@ export default class Grass extends Group {
 		instanced_geometry.setAttribute('regionRect', regionRectAttribute);
 		instanced_geometry.setAttribute('orientation', orientationAttribute);
 		instanced_geometry.setAttribute('stretch', stretchAttribute);
+		instanced_geometry.setAttribute(GRASS_ROOT_DENSITY_ATTRIBUTE, rootDensityAttribute);
 		instanced_geometry.setAttribute('halfRootAngleSin', halfRootAngleSinAttribute);
 		instanced_geometry.setAttribute('halfRootAngleCos', halfRootAngleCosAttribute);
 
@@ -2417,6 +2702,7 @@ export default class Grass extends Group {
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
 					_h: { value: this.config.tree.h },
+					...createGrassVisualDepthUniforms(this.config.tree.visual_depth),
 
 					uInteractionRootOffset: { value: new Vector2() },
 					uInteractionWindowCenter: { value: new Vector2() },
@@ -2758,12 +3044,26 @@ export default class Grass extends Group {
 		islandInput: IslandSurfaceInput = null,
 	) {
 		const world = resolveGrassWorldContext(worldInput);
+		this.authoredSchematicSource.setWorldContext(world);
 		const wind = resolveGrassWindContext(windInput);
 		const islandField = resolveIslandSurfaceContext(islandInput);
 		this._syncWorldAvailability(world);
 		this._normalizeConfig();
 		this._syncLodTransitionCurveTexture();
 		const enabled = this._isEnabled();
+		const energyContactUnavailableReason = !enabled
+			? "Grass is disabled"
+			: !this.config.tree.interaction.enabled
+				? "Grass Interaction is disabled"
+				: !world.worldField
+					? "Grass world port is unavailable"
+					: !heroInteraction
+						? "No Grass contact producer attached"
+						: "Grass contact update has not completed";
+		this._energySurfaceState.beginFrame(
+			this.config.tree.energy_transfer,
+			energyContactUnavailableReason,
+		);
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
 		world.getAnchorPosition(this.position);
 		world.worldToFieldPosition(this.position, this._meshFieldCenter);
@@ -2836,7 +3136,7 @@ export default class Grass extends Group {
 				this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, false, tileRendererActive);
 			}
 			this.chunkRepresentationProvider.refresh();
-			this._chunkLayerControl?.refresh();
+			this._chunkLayerControl?.refreshRepresentation();
 			this._debugGizmoAdapter.sync(world.worldField, null, this._interactionField.debugState);
 			return;
 		}
@@ -2893,6 +3193,9 @@ export default class Grass extends Group {
 				nextInteractionWidth,
 				this.config.tree.interaction,
 				this.config.tree.h,
+			);
+			this._energySurfaceState.publishContact(
+				this._interactionField.getResolvedEnergyContact(),
 			);
 		} else {
 			this._interactionField.reset();
@@ -2985,6 +3288,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uOutlineWidth.value = this.config.tree.outline.width;
 		this.green_mat.uniforms.uOutlineColor.value = hexToVec4Color(this.config.tree.outline.color);
 		this.green_mat.uniforms.uOutlineGlowColor.value = hexToVec4Color(this.config.tree.outline.glowColor);
+		applyGrassVisualDepthUniforms(this.green_mat, this.config.tree.visual_depth);
 		this.green_mat.uniforms.uAnimationEnabled.value = this.config.tree.animation.enabled ? 1 : 0;
 		this.green_mat.uniforms.uAnimationColor.value = hexToVec4Color(this.config.tree.animation.color);
 		this.green_mat.uniforms.uAnimationMix.value = this.config.tree.animation.mix;
@@ -3071,7 +3375,7 @@ export default class Grass extends Group {
 			this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, true, tileRendererActive);
 		}
 		this.chunkRepresentationProvider.refresh();
-		this._chunkLayerControl?.refresh();
+		this._chunkLayerControl?.refreshRepresentation();
 		this._debugGizmoAdapter.sync(world.worldField, heroInteraction, this._interactionField.debugState);
 	}
 
@@ -3283,7 +3587,15 @@ export default class Grass extends Group {
 		const speedActivity = clamp01((Math.abs(this._smoothedWindSpeed) - 0.01) / 0.19);
 		const smoothSpeedActivity = speedActivity * speedActivity * (3 - 2 * speedActivity);
 		const bendActivity = clamp01(Math.abs(this._smoothedWindStrength) / (Math.PI / 3));
-		material.uniforms.uWindGlowActivity.value = smoothSpeedActivity * bendActivity;
+		const windGlowActivity = smoothSpeedActivity * bendActivity;
+		material.uniforms.uWindGlowActivity.value = windGlowActivity;
+		// В нулевой активности vertex shader не должен делать три noise sample
+		// только потому, что художественный Wind Glow разрешён в конфиге.
+		material.uniforms.uWindGlowEnabled.value = wind.enabled
+			&& this.config.tree.wind_glow.enabled
+			&& windGlowActivity > 0.0001
+			? 1
+			: 0;
 		this._windMonitor.source = source;
 		this._windMonitor.direction_deg = (
 			(this._smoothedWindDirectionRad * 180 / Math.PI) % 360 + 360
@@ -3519,6 +3831,7 @@ export default class Grass extends Group {
 		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		this._guiTargetRegistrar = null;
 		this._islandSurfaceGuiHandle = null;
+		this._energyTransferGuiHandle = null;
 		this._interactionActorGuiFolder = null;
 		this._interactionActorGuiAncestors = [];
 		if (this._renderLayoutApplyTimer !== null) {

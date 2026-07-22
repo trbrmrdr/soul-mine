@@ -34,7 +34,7 @@
 - Ключи сортируются детерминированно.
 - Не экспортируются и не импортируются `__release_settings_revision__`, `__tweakpane_ui_state__`, `__tweakpane_pane_width__` и character-scoped варианты Tweakpane state.
 - Target-specific prepare работает на клоне и одинаково применяется к Load/default и Copy/Save.
-- SunFly через один prepare удаляет только устаревшие gameplay-ключи и служебные метаданные Pane/release. Если в старом варианте отсутствуют first-class owners `hero_spirit_config_v5`, `island_field_config_v1` или `world_map_config_v1`, prepare добавляет их актуальные code defaults.
+- SunFly через один prepare переводит прежние version-suffixed aliases на стабильные ключи, удаляет устаревшие gameplay-ключи и служебные метаданные Pane/release. Активный Project Save содержит не более одного ключа на owner. Если в старом варианте отсутствуют first-class owners `hero_spirit_config`, `island_field_config` или `world_map_config`, prepare добавляет их актуальные code defaults.
 
 ## Изоляция и транзакция
 

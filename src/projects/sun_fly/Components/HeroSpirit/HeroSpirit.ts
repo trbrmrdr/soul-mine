@@ -66,6 +66,7 @@ import { HeroSpiritCloudCompositeLayer } from "./HeroSpiritCloudCompositeLayer";
 import { HeroSpiritSurfaceSource } from "./HeroSpiritSurfaceSource";
 import {
     HERO_SPIRIT_ACTIVATION_INFO,
+    HERO_SPIRIT_ACTIVATION_LEGEND,
     HERO_SPIRIT_ACTIVATION_MONITORS,
     HERO_SPIRIT_BIRD_MATERIAL_INFO,
     HERO_SPIRIT_CLOUD_INTERACTION_INFO,
@@ -88,8 +89,14 @@ import {
     HERO_SPIRIT_TRAIL_SPIRIT_INFO,
     HERO_SPIRIT_TRAIL_VOLUME_FLOW_INFO,
     HERO_SPIRIT_MOTION_SYNC_INFO,
+    HERO_SPIRIT_MOTION_SYNC_LEGEND,
     HERO_SPIRIT_MOTION_SYNC_MONITORS,
 } from "./HeroSpiritGuiMeta";
+import {
+    HeroSpiritDebugGizmoAdapter,
+    type HeroSpiritDebugCaptureRequest,
+    type HeroSpiritDebugFrame,
+} from "./HeroSpiritDebugGizmo";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
@@ -140,6 +147,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     static guiFolder: FolderApi | null = null;
 
     readonly config: HeroSpiritConfig;
+    private readonly _debugGizmoAdapter: HeroSpiritDebugGizmoAdapter;
+    private _debugGizmoHostAttached = false;
 
     private _simulationScene: Scene | null = null;
     private _simulationCamera: OrthographicCamera | null = null;
@@ -327,7 +336,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             && typeof rawStoredConfig === "object"
             ? { ...rawStoredConfig }
             : storageDefaults;
-        // В JSON v5 не было блоков activation/motion: сохраняем прежний
+        // В старой схеме не было блоков activation/motion: сохраняем прежний
         // бинарный полётный шлюз и решатель Stylized.
         if (rawStoredConfig && typeof rawStoredConfig === "object") {
             migrationSource.mode = rawStoredConfig.mode === "legacy"
@@ -357,6 +366,15 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         // Normalize the raw save. options.Read() deep-fills current-schema fields
         // first and would hide schema-9 lifecycle mirrors before migration.
         this.config = normalizeHeroSpiritConfig(migrationSource);
+        this._debugGizmoAdapter = new HeroSpiritDebugGizmoAdapter({
+            config: this.config,
+            captureFrame: (target, request) => this._copyDebugGizmoFrame(target, request),
+            onHostAttached: (attached) => {
+                this._debugGizmoHostAttached = attached;
+                this._syncEmitterDebug();
+                this._syncSurfaceFlowDebug();
+            },
+        });
         if (!rawStoredConfig || shouldPersistSchemaMigration) options.Set(HERO_SPIRIT_CONFIG_KEY, this.config);
         if (this.config.simulator.speed > 0.0001) {
             this._visualSimulationSpeed = this.config.simulator.speed;
@@ -411,6 +429,15 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     subscribeConfig(listener: () => void) {
         this._configListeners.add(listener);
         return () => this._configListeners.delete(listener);
+    }
+
+    /** Единый sparse provider для scene-wide DebugGizmoHost. */
+    getDebugGizmoProvider() {
+        return this._debugGizmoAdapter.provider;
+    }
+
+    setDebugGizmoHostAttached(attached: boolean) {
+        this._debugGizmoAdapter.setHostAttached(attached);
     }
 
     /**
@@ -655,7 +682,17 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             expanded: false,
             model: this._activationRuntime,
             monitors: HERO_SPIRIT_ACTIVATION_MONITORS,
+            lazyMonitors: true,
+            includeGraphs: true,
             items: HERO_SPIRIT_ACTIVATION_INFO,
+        });
+        addConfigDebugToggle({
+            folder: activation,
+            model: this.config.activation as unknown as Record<string, any>,
+            key: "debug",
+            tooltip: "Activation phase, speed gate and emission gizmos",
+            legend: HERO_SPIRIT_ACTIVATION_LEGEND,
+            onChange: () => onChange(),
         });
         addConfigResetButton({
             folder: activation,
@@ -707,7 +744,17 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             expanded: false,
             model: this._motionSyncRuntime,
             monitors: HERO_SPIRIT_MOTION_SYNC_MONITORS,
+            lazyMonitors: true,
+            includeGraphs: true,
             items: HERO_SPIRIT_MOTION_SYNC_INFO,
+        });
+        addConfigDebugToggle({
+            folder: motionSync,
+            model: this.config.motion_sync as unknown as Record<string, any>,
+            key: "debug",
+            tooltip: "Motion Sync world vectors and Trail guide",
+            legend: HERO_SPIRIT_MOTION_SYNC_LEGEND,
+            onChange: () => onChange(),
         });
         addConfigResetButton({
             folder: motionSync,
@@ -1811,6 +1858,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     dispose() {
+        this._debugGizmoAdapter.dispose();
         this._clearQuickControlTargets();
         this.releaseHeavyResources();
         this._surfaceSource.dispose();
@@ -1830,6 +1878,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this.config.enabled = next.enabled;
         this.config.flight_only = next.flight_only;
         this.config.mode = next.mode;
+        this.config.activation.debug = next.activation.debug;
         this.config.activation.mode = next.activation.mode;
         this.config.activation.speed_source = next.activation.speed_source;
         Object.assign(this.config.activation.speed_range, next.activation.speed_range);
@@ -2759,19 +2808,24 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             }
             const delayHashValue = Math.sin(seed * 47.73 + 3.19) * 43758.5453123;
             const delayRank = delayHashValue - Math.floor(delayHashValue);
-            const delayWindowHashValue = Math.sin(seed * 91.17 + 11.73) * 43758.5453123;
-            const delayWindowRank = delayWindowHashValue - Math.floor(delayWindowHashValue);
-            const selectedDelay = this.config.generator.spawn_delay.min
-                + (this.config.generator.spawn_delay.max - this.config.generator.spawn_delay.min) * delayWindowRank;
+            // M0: первое заполнение распределяем РАВНОМЕРНО по окну рождения, а не
+            // произведением двух рангов. Прежний `selectedDelay * delayRank` — это
+            // произведение двух uniform[0..1] (при spawn_delay.min=0), плотность
+            // которого резко концентрируется у нуля → непропорционально много texel
+            // рождается в первом кадре = стартовый «зонтик». Равномерный спред по
+            // окну даёт постоянный темп рождения и мягкую первую генерацию.
+            // Окно привязано к rise_time активации, чтобы «связать со временем».
+            const firstFillWindow = Math.max(
+                this.config.generator.spawn_delay.max,
+                this.config.activation.rise_time,
+                0.001,
+            );
             const initialWait = timedActivation
-                // The first fill deliberately starts at zero even when the
-                // repeat-cycle minimum is positive. start_delay remains the
-                // only explicit pre-birth pause for Smooth/Speed activation.
-                ? selectedDelay * delayRank
+                // start_delay остаётся единственной явной пред-birth паузой
+                // Smooth/Speed; repeat-циклы по-прежнему берут spawn_delay.min..max
+                // в шейдере (uniform spawnDelayRange).
+                ? firstFillWindow * delayRank
                 : seed * this.config.generator.start_ramp * this.config.generator.emission_rate;
-            // Timed modes stagger the first fill from frame zero through the
-            // configured birth window. Repeat cycles still honor min..max.
-            // This removes the umbrella burst without adding a hidden delay.
             initial[offset + 3] = -Math.max(
                 0.0001,
                 initialWait,
@@ -3395,7 +3449,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     private _syncEmitterDebug() {
-        this._emitterDebug.visible = this.config.enabled && !this._isSurfaceDissolve() && this.config.emitter.debug;
+        this._emitterDebug.visible = !this._debugGizmoHostAttached
+            && this.config.enabled
+            && !this._isSurfaceDissolve()
+            && this.config.emitter.debug;
     }
 
     private _applyVisualStyle(style: HeroSpiritVisualStyle) {
@@ -3440,7 +3497,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     private _syncSurfaceFlowDebug() {
-        const visible = this.config.enabled
+        const visible = !this._debugGizmoHostAttached
+            && this.config.enabled
             && this._isSurfaceDissolve()
             && this.config.surface_flow.debug
             && this._surfaceSource.count > 0;
@@ -3480,6 +3538,75 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         }
         this._surfaceDebugGeometry.setDrawRange(0, lineIndex * 2);
         (this._surfaceDebugGeometry.getAttribute("position") as Float32BufferAttribute).needsUpdate = true;
+    }
+
+    /**
+     * Allocation-free проекция авторитетного CPU-состояния Spirit. Она не
+     * читает GPU particle textures обратно и семплирует не больше одного
+     * cached surface anchor при включённом локальном D.
+     */
+    private _copyDebugGizmoFrame(
+        target: HeroSpiritDebugFrame,
+        request: HeroSpiritDebugCaptureRequest,
+    ) {
+        if (!this.config.enabled) return false;
+
+        target.emitterWorld.copy(this._emitterWorld);
+        target.emitterRadiusWorld = Math.max(0, this.config.simulator.radius * this._worldScale);
+        target.emitterVelocityWorld.copy(this._heroSceneVelocityWorld);
+        target.releaseVelocityWorld.copy(this._airVelocityWorld);
+        target.worldShiftWorld.copy(this._environmentFrameDeltaWorld);
+        target.activationActive = this._activationFlightActive;
+        target.activationProgress = this._activationResponseT;
+        target.activationEased = this._activationVisualStrength;
+        target.activationSpeed = Number(this._activationRuntime.activation_speed) || 0;
+        target.activationSpeedResponse = Number(this._activationRuntime.activation_speed_k) || 0;
+        target.emissionStrength = this._emissionStrength;
+        target.tailVisibility = this._activationVisibility;
+
+        const selectedAmount = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount];
+        const allocatedAmount = this._resourceAmount
+            ? HERO_SPIRIT_AMOUNT_MAP[this._resourceAmount]
+            : null;
+        target.poolCapacity = selectedAmount.width * selectedAmount.height;
+        target.poolAllocatedCount = this._positionTarget && allocatedAmount
+            ? allocatedAmount.width * allocatedAmount.height
+            : 0;
+
+        target.trailPathValid = false;
+        target.surfaceValid = false;
+        target.surfaceAnchorCount = this._surfaceSource.count;
+        target.solverHandoffValid = false;
+        target.solverHandoffActive = false;
+        target.solverHandoffProgress = 0;
+        target.solverHandoffElapsed = 0;
+        target.solverHandoffDuration = 0;
+
+        if (request.motion) {
+            this.updateWorldMatrix(true, false);
+            target.trailPathWorld[0].copy(this._trailP0).applyMatrix4(this.matrixWorld);
+            target.trailPathWorld[1].copy(this._trailP1).applyMatrix4(this.matrixWorld);
+            target.trailPathWorld[2].copy(this._trailP2).applyMatrix4(this.matrixWorld);
+            target.trailPathWorld[3].copy(this._trailP3).applyMatrix4(this.matrixWorld);
+            target.trailPathValid = this._particlesAlive || this._trailHistory.length > 0;
+        }
+
+        if (request.surface && this._surfaceSource.count > 0) {
+            const anchorIndex = Math.floor(this._surfaceSource.count * 0.5);
+            const hasPosition = this._surfaceSource.copyPosition(anchorIndex, target.surfaceAnchorWorld);
+            const hasNormal = this._surfaceSource.copyNormal(anchorIndex, target.surfaceNormalWorld);
+            const hasTangent = this._surfaceSource.copyTangent(anchorIndex, target.surfaceTangentWorld);
+            if (hasPosition && hasNormal) {
+                this.updateWorldMatrix(true, false);
+                target.surfaceAnchorWorld.applyMatrix4(this.matrixWorld);
+                target.surfaceNormalWorld.transformDirection(this.matrixWorld);
+                if (hasTangent) target.surfaceTangentWorld.transformDirection(this.matrixWorld);
+                else target.surfaceTangentWorld.set(0, 0, 0);
+                target.surfaceReleaseWorld.copy(this._airVelocityWorld);
+                target.surfaceValid = true;
+            }
+        }
+        return true;
     }
 
     private _writeSurfaceDebugLine(index: number, start: Vector3, direction: Vector3, length: number) {

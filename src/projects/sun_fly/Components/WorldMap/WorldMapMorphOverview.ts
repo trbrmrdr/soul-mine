@@ -13,8 +13,13 @@ import type {
     MorphMeshMapProjectionSample,
     MorphMeshMapProjectionSnapshot,
 } from "../MorphMesh/MorphMeshMapProjection";
+import type {
+    WorldAuthoredSchematicChannel,
+    WorldAuthoredSchematicSource,
+} from "../WorldField/WorldAuthoredSchematicSource";
 import type { WorldMapConfig, WorldMapMorphOverviewMode } from "./WorldMapConfig";
 import type { WorldMapBounds, WorldMapDocumentLayout } from "./WorldMapDocument";
+import { localizeWorldMapReason } from "./WorldMapRepresentationText";
 
 type SurfaceState = {
     readonly mesh: Mesh<BufferGeometry, MeshBasicMaterial>;
@@ -26,6 +31,14 @@ type SurfaceState = {
 export type WorldMapMorphOverviewRefresh = {
     provider: MorphMeshMapProjectionProvider | null;
     snapshot: Readonly<MorphMeshMapProjectionSnapshot> | null;
+    source: WorldAuthoredSchematicSource | null;
+    sourceAvailable: boolean;
+    sourceUnavailableReason: string;
+    sourceRevision: string | number;
+    channel: Readonly<WorldAuthoredSchematicChannel> | null;
+    channelEnabled: boolean;
+    displayOffsetCells: number;
+    documentRevision: string;
     layout: Readonly<WorldMapDocumentLayout> | null;
     config: Readonly<WorldMapConfig>;
     externalVisible: boolean;
@@ -35,6 +48,10 @@ export type WorldMapMorphOverviewResult = {
     readonly samples: number;
     readonly available: boolean;
     readonly unavailableReason: string;
+};
+
+type MutableWorldMapMorphOverviewResult = {
+    -readonly [Key in keyof WorldMapMorphOverviewResult]: WorldMapMorphOverviewResult[Key];
 };
 
 const createSurfaceState = (name: string, opacity: number): SurfaceState => {
@@ -67,12 +84,34 @@ export class WorldMapMorphOverview extends Group {
         worldZ: 0,
         density: 1,
     };
-    private readonly _heightLow = new Color(0x17354f);
-    private readonly _heightHigh = new Color(0x6fbf89);
-    private readonly _maskLow = new Color(0x151b24);
-    private readonly _maskHigh = new Color(0x8fdc9a);
-    private readonly _combinedEmpty = new Color(0x17202d);
+    private readonly _paletteLow = new Color(0x26313a);
+    private readonly _paletteHigh = new Color(0x9aa7ad);
+    private readonly _paletteEmpty = new Color(0x151a1e);
     private readonly _color = new Color();
+    private readonly _result: MutableWorldMapMorphOverviewResult = {
+        samples: 0,
+        available: false,
+        unavailableReason: "Map-проекция MorphMesh ещё не обновлялась.",
+    };
+    private _sampleCacheReady = false;
+    private _sampleCacheProvider: MorphMeshMapProjectionProvider | null = null;
+    private _sampleCacheSource: WorldAuthoredSchematicSource | null = null;
+    private _sampleCacheChannel: Readonly<WorldAuthoredSchematicChannel> | null = null;
+    private _sampleCacheDocumentRevision = "";
+    private _sampleCacheSourceRevision: string | number = "";
+    private _sampleCacheTopologyRevision: string | number = "";
+    private _sampleCacheDensityRevision = "";
+    private _sampleCacheDensityAvailable = false;
+    private _sampleCacheMode: WorldMapMorphOverviewMode = "combined";
+    private _sampleCacheOverviewResolution = 0;
+    private _sampleCacheDetailResolution = 0;
+    private _sampleCacheHeightExaggeration = 1;
+    private _sampleCachePageRingEnabled = false;
+    private _sampleCachePageRing = 0;
+    private _sampleCacheSamples = 0;
+    private _sampleCacheAvailable = false;
+    private _sampleCacheDetailVisible = false;
+    private _sampleCacheUnavailableReason = "";
 
     constructor(opacity = 0.72) {
         super();
@@ -84,26 +123,67 @@ export class WorldMapMorphOverview extends Group {
 
     refresh(input: WorldMapMorphOverviewRefresh): WorldMapMorphOverviewResult {
         const { provider, snapshot, layout, config } = input;
-        const requested = config.show_surface || input.externalVisible;
+        const mapRequested = config.enabled
+            && config.editor.enabled
+            && config.editor.view !== "production"
+            && config.show_surface
+            && input.channelEnabled;
+        // Временный owner-preview намеренно не зависит от сохранённых Map D/channel,
+        // но всё равно требует настоящий authored source.
+        const requested = mapRequested || input.externalVisible;
         const available = requested
             && provider != null
+            && input.source != null
+            && input.sourceAvailable
             && snapshot?.available === true
             && layout != null
             && (snapshot.enabled || config.show_disabled_layers || input.externalVisible);
+        this.position.y = layout && mapRequested
+            ? layout.reference.baseCellSize * (
+                config.layer_lift_cells + (config.layer_stack_enabled ? input.displayOffsetCells : 0)
+            )
+            : 0;
         if (!available || !provider || !snapshot || !layout) {
             this._overview.mesh.visible = false;
             this._detail.mesh.visible = false;
-            return {
-                samples: 0,
-                available: false,
-                unavailableReason: !requested
-                    ? "Morph overview is hidden by Map"
-                    : snapshot?.unavailableReason || "MorphMesh map projection is unavailable",
-            };
+            this._result.samples = 0;
+            this._result.available = false;
+            this._result.unavailableReason = !requested
+                ? config.editor.view === "production" && !input.externalVisible
+                    ? "Morph Overview скрыт в Production view."
+                    : !config.show_surface && !input.externalVisible
+                        ? "Morph Overview скрыт локальным Map D."
+                        : !input.channelEnabled && !input.externalVisible
+                            ? `Канал Morph ${config.surface_mode} выключен в Map.`
+                            : "Morph Overview скрыт выключенной Map-проекцией."
+                : !input.sourceAvailable || !input.source
+                    ? localizeWorldMapReason(
+                        input.sourceUnavailableReason,
+                        "Authored source MorphMesh недоступен.",
+                    )
+                    : localizeWorldMapReason(
+                        snapshot?.unavailableReason,
+                        "Map-проекция MorphMesh недоступна.",
+                    );
+            return this._result;
         }
 
-        this._overview.mesh.material.opacity = config.surface_opacity * 0.76;
-        this._detail.mesh.material.opacity = config.surface_opacity;
+        const muted = !snapshot.enabled && config.show_disabled_layers && !input.externalVisible;
+        const visibilityWeight = muted ? 0.32 : 1;
+        this._overview.mesh.material.opacity = config.surface_opacity * 0.76 * visibilityWeight;
+        this._detail.mesh.material.opacity = config.surface_opacity * visibilityWeight;
+        this._paletteLow.set(input.channel?.palette?.low ?? 0x26313a);
+        this._paletteHigh.set(input.channel?.palette?.high ?? input.channel?.color ?? 0x9aa7ad);
+        this._paletteEmpty.set(input.channel?.palette?.empty ?? 0x151a1e);
+        if (this._matchesSampleCache(input, provider, snapshot)) {
+            this._overview.mesh.visible = this._sampleCacheAvailable;
+            this._detail.mesh.visible = this._sampleCacheAvailable && this._sampleCacheDetailVisible;
+            this._result.samples = this._sampleCacheSamples;
+            this._result.available = this._sampleCacheAvailable;
+            this._result.unavailableReason = this._sampleCacheUnavailableReason;
+            return this._result;
+        }
+
         const overviewRange = this._sampleSurface({
             state: this._overview,
             provider,
@@ -117,11 +197,12 @@ export class WorldMapMorphOverview extends Group {
         if (overviewRange.samples <= 0) {
             this._overview.mesh.visible = false;
             this._detail.mesh.visible = false;
-            return {
-                samples: 0,
-                available: false,
-                unavailableReason: "MorphMesh map projection returned no document samples",
-            };
+            this._storeSampleCache(input, provider, snapshot, 0, false, false,
+                "Map-проекция MorphMesh не вернула samples документа.");
+            this._result.samples = 0;
+            this._result.available = false;
+            this._result.unavailableReason = this._sampleCacheUnavailableReason;
+            return this._result;
         }
 
         const detailBounds = this._resolveDetailBounds(layout, config);
@@ -139,13 +220,23 @@ export class WorldMapMorphOverview extends Group {
         });
         this._overview.mesh.visible = true;
         this._detail.mesh.visible = detailRange.samples > 0;
-        return {
-            samples: overviewRange.samples + detailRange.samples,
-            available: true,
-            unavailableReason: snapshot.densityAvailable || config.surface_mode === "height"
-                ? ""
-                : "Ground Height Mask is disabled; the neutral mask value is shown",
-        };
+        const samples = overviewRange.samples + detailRange.samples;
+        const unavailableReason = snapshot.densityAvailable || config.surface_mode === "height"
+            ? ""
+            : "Ground Height Mask выключена; показано нейтральное значение маски.";
+        this._storeSampleCache(
+            input,
+            provider,
+            snapshot,
+            samples,
+            true,
+            detailRange.samples > 0,
+            unavailableReason,
+        );
+        this._result.samples = samples;
+        this._result.available = true;
+        this._result.unavailableReason = unavailableReason;
+        return this._result;
     }
 
     dispose() {
@@ -181,6 +272,60 @@ export class WorldMapMorphOverview extends Group {
             sizeY: page.sizeY,
             sizeZ: Math.max(0.0001, maxZ - minZ),
         };
+    }
+
+    private _matchesSampleCache(
+        input: Readonly<WorldMapMorphOverviewRefresh>,
+        provider: MorphMeshMapProjectionProvider,
+        snapshot: Readonly<MorphMeshMapProjectionSnapshot>,
+    ) {
+        const config = input.config;
+        return this._sampleCacheReady
+            && this._sampleCacheProvider === provider
+            && this._sampleCacheSource === input.source
+            && this._sampleCacheChannel === input.channel
+            && this._sampleCacheDocumentRevision === input.documentRevision
+            && this._sampleCacheSourceRevision === input.sourceRevision
+            && this._sampleCacheTopologyRevision === snapshot.topologyRevision
+            && this._sampleCacheDensityRevision === snapshot.densityRevision
+            && this._sampleCacheDensityAvailable === snapshot.densityAvailable
+            && this._sampleCacheMode === config.surface_mode
+            && this._sampleCacheOverviewResolution === config.surface_resolution
+            && this._sampleCacheDetailResolution === config.surface_detail_resolution
+            && this._sampleCacheHeightExaggeration === config.height_exaggeration
+            && this._sampleCachePageRingEnabled === config.page_ring_enabled
+            && this._sampleCachePageRing === config.page_ring;
+    }
+
+    private _storeSampleCache(
+        input: Readonly<WorldMapMorphOverviewRefresh>,
+        provider: MorphMeshMapProjectionProvider,
+        snapshot: Readonly<MorphMeshMapProjectionSnapshot>,
+        samples: number,
+        available: boolean,
+        detailVisible: boolean,
+        unavailableReason: string,
+    ) {
+        const config = input.config;
+        this._sampleCacheReady = true;
+        this._sampleCacheProvider = provider;
+        this._sampleCacheSource = input.source;
+        this._sampleCacheChannel = input.channel;
+        this._sampleCacheDocumentRevision = input.documentRevision;
+        this._sampleCacheSourceRevision = input.sourceRevision;
+        this._sampleCacheTopologyRevision = snapshot.topologyRevision;
+        this._sampleCacheDensityRevision = snapshot.densityRevision;
+        this._sampleCacheDensityAvailable = snapshot.densityAvailable;
+        this._sampleCacheMode = config.surface_mode;
+        this._sampleCacheOverviewResolution = config.surface_resolution;
+        this._sampleCacheDetailResolution = config.surface_detail_resolution;
+        this._sampleCacheHeightExaggeration = config.height_exaggeration;
+        this._sampleCachePageRingEnabled = config.page_ring_enabled;
+        this._sampleCachePageRing = config.page_ring;
+        this._sampleCacheSamples = samples;
+        this._sampleCacheAvailable = available;
+        this._sampleCacheDetailVisible = detailVisible;
+        this._sampleCacheUnavailableReason = unavailableReason;
     }
 
     private _sampleSurface({
@@ -253,10 +398,10 @@ export class WorldMapMorphOverview extends Group {
                     worldZ,
                 );
                 if (mode === "noise_mask") {
-                    this._color.copy(this._maskLow).lerp(this._maskHigh, mask);
+                    this._color.copy(this._paletteLow).lerp(this._paletteHigh, mask);
                 } else {
-                    this._color.copy(this._heightLow).lerp(this._heightHigh, heightK);
-                    if (mode === "combined") this._color.lerp(this._combinedEmpty, 1 - mask);
+                    this._color.copy(this._paletteLow).lerp(this._paletteHigh, heightK);
+                    if (mode === "combined") this._color.lerp(this._paletteEmpty, 1 - mask);
                 }
                 colors.setXYZ(index, this._color.r, this._color.g, this._color.b);
             }

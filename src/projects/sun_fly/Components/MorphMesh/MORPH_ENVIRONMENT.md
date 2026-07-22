@@ -13,7 +13,10 @@ GUI намеренно разделён по ответственности, н�
 - spatial окна MorphMesh и Surface Objects строятся одним owner-builder-ом:
   локально как обычные вложенные Folder `Chunks · Morph` / `Chunks · Objects`
   и центрально в `Chunks / Morph` либо `Chunks / Objects`;
-  обе проекции меняют один config, а production Enable остаётся только в корне владельца;
+  обе проекции меняют один config, а production Enable остаётся только в корне
+  владельца. Корневой `▦` раскрывает/сворачивает и фокусирует уже созданную
+  локальную Folder; он не создаёт второй drawer или builder. Chunk header всегда
+  имеет порядок `[legend][D][↺][ⓘ]`;
 - runtime config по-прежнему принадлежит `MorphMesh`; перенос Folder не создаёт межкомпонентных копий состояния.
 
 ## Контракт

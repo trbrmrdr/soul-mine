@@ -46,6 +46,11 @@ export const HERO_CAMERA_DEBUG_COLORS = {
         operatorVolume: "#45c7ff",
         operatorLink: "#fff2a6",
     },
+    socket: {
+        boneOrigin: "#ff4fa3",
+        point: "#45ff86",
+        offsetLink: "#fff2a6",
+    },
     collision: {
         groundClamp: "#ff8a2b",
         groundIdle: "#8c6b52",

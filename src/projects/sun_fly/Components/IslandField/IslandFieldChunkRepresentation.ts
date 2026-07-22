@@ -17,21 +17,21 @@ export const ISLAND_FIELD_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentat
     {
         id: "production",
         title: "Closed island shells",
-        evidence: "Top/side/bottom shell meshes with camera-frustum allocation",
+        evidence: "Mesh верхней/боковой/нижней оболочек с размещением по camera frustum",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "simplified",
-        title: "Reduced shell resolution",
-        evidence: "The same records with Mid/Far per-tier shell resolutions",
+        title: "Reduced-resolution shell",
+        evidence: "Те же записи с отдельным разрешением оболочки для уровней Mid/Far",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "schematic",
-        title: "Bounds ellipsoid gizmo",
-        evidence: "getIslandFieldSurfaceBounds samples records without geometry",
+        title: "Gizmo эллипсоида границ",
+        evidence: "Authored generator и getIslandFieldSurfaceBounds вычисляют стабильные XYZ-объёмы документа без создания геометрии",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -59,6 +59,8 @@ export type IslandFieldChunkRepresentationSnapshot = ChunkRepresentationSnapshot
 /** Узкий source-порт: адаптер не тянет concrete renderer и records. */
 export type IslandFieldChunkRepresentationSource = {
     isEnabled(): boolean;
+    isSchematicSourceAvailable(): boolean;
+    getSchematicSourceUnavailableReason(): string;
     getRecordCount(): number;
     getShellMeshCount(): number;
     getVisibleShellCount(): number;
@@ -85,7 +87,7 @@ const positiveInt = (value: number, fallback = 1) => {
  */
 export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentationProvider {
     private _schematicHostAvailable = false;
-    private _schematicHostUnavailableReason = "Schematic representation host is not attached";
+    private _schematicHostUnavailableReason = "Хост Schematic-представления не подключён";
 
     private readonly _snapshot: IslandFieldChunkRepresentationSnapshot = {
         schemaVersion: ISLAND_FIELD_CHUNK_REPRESENTATION_SCHEMA_VERSION,
@@ -102,15 +104,15 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         requestedUnavailableReason: "",
         effectiveMode: "auto",
         effectiveAvailable: false,
-        effectiveUnavailableReason: "IslandField is disabled",
+        effectiveUnavailableReason: "IslandField выключен",
         productionAvailable: false,
-        productionUnavailableReason: "IslandField is disabled",
+        productionUnavailableReason: "IslandField выключен",
         schematicAvailable: false,
-        schematicUnavailableReason: "Schematic representation host is not attached",
+        schematicUnavailableReason: "Хост Schematic-представления не подключён",
         topologyRevision: "",
         stages: ISLAND_FIELD_CHUNK_REPRESENTATION_STAGES,
         simplifiedAvailable: false,
-        simplifiedUnavailableReason: "IslandField is disabled",
+        simplifiedUnavailableReason: "IslandField выключен",
         simplifiedActive: false,
         recordCount: 0,
         productionMeshCount: 0,
@@ -119,9 +121,9 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         midResolution: 1,
         farResolution: 1,
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: "IslandField is disabled",
+        schematicSourceUnavailableReason: "IslandField выключен",
         schematicHostAvailable: false,
-        schematicHostUnavailableReason: "Schematic representation host is not attached",
+        schematicHostUnavailableReason: "Хост Schematic-представления не подключён",
     };
 
     constructor(private readonly _source: IslandFieldChunkRepresentationSource) {}
@@ -131,7 +133,7 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         this._schematicHostAvailable = available === true;
         this._schematicHostUnavailableReason = this._schematicHostAvailable
             ? ""
-            : unavailableReason.trim() || "Schematic representation host is not attached";
+            : unavailableReason.trim() || "Хост Schematic-представления не подключён";
         this.refresh();
     }
 
@@ -161,9 +163,9 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
             ? ""
             : enabled
                 ? recordCount > 0
-                    ? "Shell meshes are not allocated yet (records are outside the camera frustum)"
-                    : "No island records inside the current XYZ windows"
-                : "IslandField is disabled";
+                    ? "Mesh оболочек ещё не размещены: записи находятся вне camera frustum"
+                    : "В текущих XYZ-окнах нет записей островов"
+                : "IslandField выключен";
         snapshot.simplifiedAvailable = snapshot.productionAvailable;
         snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
             ? ""
@@ -171,12 +173,11 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         snapshot.simplifiedActive = snapshot.simplifiedAvailable
             && (midResolution < nearResolution || farResolution < midResolution);
 
-        snapshot.schematicSourceAvailable = enabled && recordCount > 0;
+        snapshot.schematicSourceAvailable = source.isSchematicSourceAvailable();
         snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
             ? ""
-            : enabled
-                ? "No island records to project"
-                : "IslandField is disabled";
+            : source.getSchematicSourceUnavailableReason().trim()
+                || "Authored generator IslandField недоступен";
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable

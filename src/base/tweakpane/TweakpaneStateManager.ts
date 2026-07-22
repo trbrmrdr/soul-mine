@@ -1,6 +1,8 @@
 import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
 import { attachTweakpanePaneResizer } from "./TweakpanePaneResizer";
 import {
+    isEditableIntervalNumber,
+    isEditablePointNumber,
     isEditableScalarNumber,
     NumberSliderRange,
     TweakpaneNumberIncrementEditor,
@@ -321,7 +323,9 @@ export default class TweakpaneStateManager {
             this.meta.set(input, { localKey, path });
             this.folderClipboard.registerInput(input, model, key, path, parentPath);
             this.addDisposeCallback(input, () => this.folderClipboard.unregister(path));
-            if (isEditableScalarNumber(model, key, params)) {
+            if (isEditableScalarNumber(model, key, params)
+                || isEditableIntervalNumber(model, key, params)
+                || isEditablePointNumber(model, key, params)) {
                 this.registerNumberInput(input, model, key, params, path);
             }
             return input;

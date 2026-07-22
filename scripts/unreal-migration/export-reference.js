@@ -139,7 +139,7 @@ function isPortableStorageKey(key) {
     if (key === "__release_settings_revision__") return false;
     if (key === "__tweakpane_ui_state__" || key.endsWith("-__tweakpane_ui_state__")) return false;
     if (key === "__tweakpane_pane_width__" || key.endsWith("-__tweakpane_pane_width__")) return false;
-    if (key === "hero_spirit_config_v5") return false;
+    if (key === "hero_spirit_config") return false;
     return true;
 }
 
@@ -309,8 +309,8 @@ const worldConfig = parseStorageJson(sourceSave, "-world_config");
 const worldChunkConfig = parseStorageJson(sourceSave, "-world_chunk_config");
 const morphConfig = parseStorageJson(sourceSave, "morphMesh_config");
 const heroConfig = parseStorageJson(sourceSave, "character-bird-confHero");
-const windConfig = parseStorageJson(sourceSave, "world_wind_config_v1");
-const cloudFieldConfig = parseStorageJson(sourceSave, "cloud_field_config_v2");
+const windConfig = parseStorageJson(sourceSave, "world_wind_config");
+const cloudFieldConfig = parseStorageJson(sourceSave, "cloud_field_config");
 
 const selectedConfig = {
     world_mode: worldConfig,
@@ -499,11 +499,11 @@ writeJson("Config/sunfly-owner-manifest-v1.json", {
     schema: "soulmine.sunfly.owner-manifest",
     version: 1,
     projectId: "sun-fly",
-    sourceStorageValueSha256: sha256(sourceSave.cloud_field_config_v2),
+    sourceStorageValueSha256: sha256(sourceSave.cloud_field_config),
     owners: [
         {
             ownerId: "sunfly.cloud-field",
-            storageKey: "cloud_field_config_v2",
+            storageKey: "cloud_field_config",
             ownerSchemaVersion: 2,
             paths: [
                 {

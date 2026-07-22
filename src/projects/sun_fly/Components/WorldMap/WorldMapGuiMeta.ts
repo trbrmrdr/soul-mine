@@ -1,6 +1,14 @@
 import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
-import type { WorldMapConfig } from "./WorldMapConfig";
+import {
+    getWorldAuthoredSchematicChannelKey,
+    type WorldAuthoredSchematicChannel,
+} from "../WorldField/WorldAuthoredSchematicSource";
+import {
+    WORLD_MAP_REPRESENTATION_LAYER_KEYS,
+    type WorldMapConfig,
+} from "./WorldMapConfig";
+import type { WorldMapOwnerGroupId } from "./WorldMapSchematicLayers";
 
 export const WORLD_MAP_ACCENT = "#58d9ff";
 
@@ -19,36 +27,24 @@ export const WORLD_MAP_COLORS = {
     velocity: "#ff7bd5",
     heading: "#fff27a",
     origin: "#d7e4ef",
-    surface: "#7fc9a2",
-    surfaceHeightLow: "#17354f",
-    surfaceHeightHigh: "#6fbf89",
-    surfaceMaskLow: "#151b24",
-    surfaceMaskHigh: "#8fdc9a",
     zones: "#9fb7c9",
     records: "#c8d8e8",
     // Axis tokens color Document X/Y/Z labels; normal Map has no axis planes.
     axisX: "#ff5a52",
     axisY: "#36d66b",
     axisZ: "#ffd84a",
-    // Document-driven превью слоёв (не тиры и не owner-accent GUI-групп).
-    previewIsland: "#6fc4e8",
-    previewTree: "#4f9e5f",
-    previewGrass: "#8fce6f",
-    previewObjects: "#d4a56b",
-    previewWind: "#8ab8ff",
-    previewCloud: "#c4d7ef",
     landmark: "#ffcf5a",
     dockOverlay: "#d9a9ff",
 } as const;
 
 export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Назначение",
+        name: "Purpose",
         desc: "Read-only редакторская проекция существующего production world. Документ фиксирован в canonical 3D cells и не следует за Hero или Morph focus.",
         fieldHelp: false,
         bullets: [
             "Morph Height / Ground Height Mask / Combined используют весь документ и detail выбранной page/ring без PBR.",
-            "Map Document / Page Chunks — обычная вложенная Folder; её D не управляет production residency.",
+            "Map Document — direct Section Blade внутри единственной Folder Map; её D не управляет production residency.",
             "Near/Mid/Far/Preload — отдельная default-off runtime diagnostic, а не границы документа.",
             "Карта не создаёт chunks, physics, textures, models или второй owner lifecycle.",
             "Owner schematic layers читают существующие provider snapshots и реальные source descriptors.",
@@ -65,7 +61,7 @@ export const WORLD_MAP_EDITOR_INFO: ConfigDescriptionItem[] = [
     { name: "simulation", label: "Simulation", desc: "Paused замораживает simulation host-а; Live оставляет production update активным.", showInInfo: false },
     { name: "view", label: "View", desc: "Schematic, Mixed или Production composition; применяется интеграционным слоем SunFly.", showInInfo: false },
     { name: "view_camera", label: "View camera", desc: "Development Camera инспектирует карту; Hero Camera принимает игровой ракурс.", showInInfo: false },
-    { name: "input_owner", label: "Input owner", desc: "Единственный получатель input. Hero camera + Inspect нормализуется в None.", showInInfo: false },
+    { name: "input_owner", label: "Input owner", desc: "Пользовательский выбор содержит только Inspect или Hero. Legacy none мигрирует по выбранной камере и больше не сохраняется.", showInInfo: false },
     { name: "speed", label: "View speed", desc: "Скорость свободной Development Camera (units/сек) для перелётов по большой карте. Временный контрол: канонический дом — Base → Development Camera, в SunFly она скрыта external-owner контрактом.", showInInfo: false },
     { name: "boost", label: "Shift boost", desc: "Множитель скорости камеры при зажатом Shift. Работает в Map editor, потому что input отдан Inspect; вне карты Shift перехватывает Hero. Временный контрол до общего CameraCoordinator.", showInInfo: false },
 ];
@@ -96,25 +92,155 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
     { name: "page_ring", label: "Ring radius", desc: "Число соседних pages вокруг selected page для detail-проекции.", showInInfo: false },
 ];
 
-export const WORLD_MAP_MORPH_LEGEND: DebugLegendItem[] = [
-    { id: "map-morph-height", label: "Height", description: "Morph static height: тёмный low → зелёный high, одна шкала для overview/detail.", color: WORLD_MAP_COLORS.surfaceHeightHigh, shape: "area" },
-    { id: "map-morph-mask", label: "Ground Height Mask", description: "Точный Ground Height Mask: тёмный 0 → светло-зелёный 1; это не PBR texture.", color: WORLD_MAP_COLORS.surfaceMaskHigh, shape: "area" },
-    { id: "map-morph-combined", label: "Combined", description: "Height palette, ослабленная Ground Height Mask; те же samples и extent.", color: WORLD_MAP_COLORS.surface, shape: "area" },
-];
-
 export const WORLD_MAP_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Morph surface",
-        desc: "Read-only Morph overview: одинаковый full-document extent для Height, Ground Height Mask и Combined плюс более подробная selected page/ring. PBR и production geometry не копируются.",
+        name: "Morph Overview",
+        desc: "Read-only authored Morph projection over one fixed document extent, with additional detail for the selected page and ring. Channel names, colors and descriptions come from the owner source.",
         fieldHelp: false,
-        legend: WORLD_MAP_MORPH_LEGEND,
     },
-    { name: "surface_mode", label: "Mode", desc: "Height, точный Ground Height Mask или их Combined; это три вида одних samples.", showInInfo: false },
-    { name: "surface_resolution", label: "Overview resolution", desc: "Low-resolution samples всего документа на сторону.", showInInfo: false },
-    { name: "surface_detail_resolution", label: "Detail resolution", desc: "Samples выбранной page/ring на сторону.", showInInfo: false },
-    { name: "surface_opacity", label: "Opacity", desc: "Прозрачность только schematic surface proxy.", showInInfo: false },
-    { name: "height_exaggeration", label: "Height scale", desc: "Визуальный Y-scale относительно canonical World origin.", showInInfo: false },
+    { name: "surface_mode", label: "Mode", desc: "Selects the Morph overview composition without creating another Morph runtime.", showInInfo: false },
+    { name: "surface_resolution", label: "Overview resolution", desc: "Low-resolution samples per side for the whole authored document.", showInInfo: false },
+    { name: "surface_detail_resolution", label: "Detail resolution", desc: "Samples per side for the selected page and its detail ring.", showInInfo: false },
+    { name: "surface_opacity", label: "Opacity", desc: "Opacity of the Map-owned schematic surface only.", showInInfo: false },
+    { name: "height_exaggeration", label: "Height scale", desc: "Presentation-only Y scale relative to the canonical World origin.", showInInfo: false },
 ];
+
+export type WorldMapOwnerGroupMeta = {
+    readonly id: WorldMapOwnerGroupId;
+    readonly title: string;
+    readonly schematicKey: string;
+    readonly info: ConfigDescriptionItem[];
+    readonly defaultDebugEnabled: boolean;
+};
+
+const ownerInfo = (
+    name: string,
+    desc: string,
+    bullets: readonly string[] = [],
+): ConfigDescriptionItem[] => [{
+    name,
+    desc,
+    bullets: [...bullets],
+    fieldHelp: false,
+}];
+
+export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<WorldMapOwnerGroupId, WorldMapOwnerGroupMeta>> = {
+    morph: {
+        id: "morph",
+        title: "Morph Overview",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph,
+        info: WORLD_MAP_SURFACE_INFO,
+        defaultDebugEnabled: true,
+    },
+    grass: {
+        id: "grass",
+        title: "Grass",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.grass,
+        info: ownerInfo(
+            "Grass · Map schematic",
+            "The Map reads the owner's bounded authored source. Its renderer, production configuration and owner D remain independent.",
+        ),
+        defaultDebugEnabled: true,
+    },
+    objects: {
+        id: "objects",
+        title: "Objects",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
+        info: ownerInfo(
+            "Objects · Map schematic",
+            "The Map reads bounded authored Object channels without creating a second record renderer.",
+            ["The canonical 2D Surface Objects records view remains in DebugMapDock."],
+        ),
+        defaultDebugEnabled: true,
+    },
+    trees: {
+        id: "trees",
+        title: "Trees",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
+        info: ownerInfo(
+            "Trees · Map schematic",
+            "The Map reads the bounded authored Tree source without loading GLTF, textures or another lifecycle.",
+            ["The canonical 2D Tree records view remains in DebugMapDock."],
+        ),
+        defaultDebugEnabled: true,
+    },
+    wind: {
+        id: "wind",
+        title: "Wind",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.wind,
+        info: ownerInfo(
+            "Wind · Map schematic",
+            "The authored source publishes fixed Ground, Mid and Sky region bounds plus an optional deterministic vector channel. Runtime residency fragments and Legacy Slab are not Map channels.",
+        ),
+        defaultDebugEnabled: true,
+    },
+    islands: {
+        id: "islands",
+        title: "Islands",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.islands,
+        info: ownerInfo(
+            "Islands · Map schematic",
+            "The Map reads deterministic authored Island volumes. It does not create islands or control their production residency.",
+        ),
+        defaultDebugEnabled: true,
+    },
+    cloud: {
+        id: "cloud",
+        title: "Cloud",
+        schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud,
+        info: ownerInfo(
+            "Cloud · Map schematic",
+            "CloudField remains fullscreen_field. Until it publishes a bounded authored source, Map D stays unavailable with the source's exact reason and no fake geometry.",
+        ),
+        defaultDebugEnabled: false,
+    },
+};
+
+const worldMapLegendColor = (color: WorldAuthoredSchematicChannel["color"]) => {
+    if (typeof color === "string") return color;
+    const normalized = Math.max(0, Math.min(0xffffff, Math.round(color)));
+    return `#${normalized.toString(16).padStart(6, "0")}`;
+};
+
+/**
+ * Builds the Map legend directly from owner source metadata. Missing mask keys
+ * are seeded once in the existing config object so Tweakpane bindings never
+ * point at a replacement object.
+ */
+export function createWorldMapOwnerLegend({
+    ownerId,
+    layerId,
+    channels,
+    config,
+    onChange,
+}: {
+    ownerId: string;
+    layerId: string;
+    channels: readonly WorldAuthoredSchematicChannel[];
+    config: WorldMapConfig;
+    onChange?: () => void;
+}): DebugLegendItem[] {
+    return channels.map((sourceChannel) => {
+        const key = getWorldAuthoredSchematicChannelKey(ownerId, layerId, sourceChannel.id);
+        if (typeof config.schematic_channels[key] !== "boolean") {
+            config.schematic_channels[key] = sourceChannel.defaultEnabled;
+        }
+        return {
+            id: key,
+            label: sourceChannel.label,
+            description: sourceChannel.description,
+            color: worldMapLegendColor(sourceChannel.color),
+            shape: sourceChannel.shape === "vector" ? "line" : sourceChannel.shape,
+            channel: {
+                isEnabled: () => config.schematic_channels[key] === true,
+                setEnabled: (enabled: boolean) => {
+                    config.schematic_channels[key] = enabled;
+                    onChange?.();
+                },
+            },
+        };
+    });
+}
 
 export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
     {
@@ -129,10 +255,17 @@ export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
 export const WORLD_MAP_DISPLAY_INFO: ConfigDescriptionItem[] = [
     {
         name: "Display",
-        desc: "Локальная видимость Hero, canonical landmark, Dock overlay и недоступных owner layers.",
+        desc: "Map-only visibility and presentation of authored layers. These controls never enable or reconfigure a production owner.",
         fieldHelp: false,
+        bullets: [
+            "Show disabled layers reveals an available deterministic source in a muted style; it never bypasses unavailable sources.",
+            "Layer lift applies to every effective Map channel. Layer spacing only separates effective surface channels.",
+        ],
     },
-    { name: "refresh_interval_s", label: "Refresh", desc: "Интервал тяжёлого read-only resample. Hero proxy обновляется каждый кадр.", showInInfo: false },
+    { name: "layer_stack_enabled", label: "Layer stack", desc: "Enables compact presentation spacing for effective surface channels.", showInInfo: false },
+    { name: "layer_lift_cells", label: "Layer lift", desc: "Global authored layer lift measured in canonical base cells.", showInInfo: false },
+    { name: "layer_spacing_cells", label: "Layer spacing", desc: "Distance between effective surface slots measured in canonical base cells.", showInInfo: false },
+    { name: "refresh_interval_s", label: "Refresh", desc: "Interval for bounded read-only resampling. The Hero proxy may update separately.", showInInfo: false },
 ];
 
 export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [
@@ -157,7 +290,6 @@ export const WORLD_MAP_RUNTIME_LEGEND: DebugLegendItem[] = [
 export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     ...WORLD_MAP_DOCUMENT_TRACE_LEGEND,
     ...WORLD_MAP_RUNTIME_LEGEND,
-    ...WORLD_MAP_MORPH_LEGEND,
     { id: "map-hero", label: "Hero", description: "Отдельный actor marker; дальние координаты исправляются следующей задачей.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
     { id: "map-landmark", label: "Landmark", description: "Canonical authored AABB и page membership одного shared descriptor.", color: WORLD_MAP_COLORS.landmark, shape: "volume" },
     { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
@@ -236,16 +368,16 @@ export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "Capture from world — считывает текущие значения владельцев в рецепт.",
             "Apply to world — v1 применяет IslandField (seed/density/spacing/type); seeds Morph/Grass/Trees подключаются owner-патчами их паспортов, hero start применит live-режим (W2.5).",
-            "Рецепт сохраняется (world_recipe_v1) и входит в Project Save.",
+            "Рецепт сохраняется (world_recipe) и входит в Project Save.",
         ],
         fieldHelp: false,
     },
-    { name: "name", label: "Имя рецепта", desc: "Человеческое имя документа мира; в identity генерации не участвует.", showInInfo: false },
+    { name: "name", label: "Recipe name", desc: "Человеческое имя документа мира; в identity генерации не участвует.", showInInfo: false },
     { name: "terrain", label: "Seed рельефа", desc: "Seed terrain-слоёв MorphMesh (environment.terrain.seed).", showInInfo: false },
     { name: "grass_density", label: "Seed травы", desc: "Seed карты плотности травы (density_map.seed).", showInInfo: false },
     { name: "tree_density", label: "Seed деревьев", desc: "Seed карты плотности деревьев (trees.density_seed).", showInInfo: false },
     { name: "island", label: "Seed островов", desc: "Seed детерминированного hash-размещения IslandField.", showInInfo: false },
-    { name: "yaw_deg", label: "Курс героя", desc: "Начальное направление героя/камеры в градусах.", showInInfo: false },
+    { name: "yaw_deg", label: "Hero heading", desc: "Начальное направление героя/камеры в градусах.", showInInfo: false },
 ];
 
 export const WORLD_MAP_MONITORS: MonitorListItem[] = [
@@ -257,6 +389,8 @@ export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "representation_layers", label: "representation layers" },
     { key: "schematic_available", label: "schematic available" },
     { key: "schematic_shown", label: "schematic shown" },
+    { key: "schematic_edges", label: "schematic edge instances" },
+    { key: "schematic_vectors", label: "schematic vector instances" },
     { key: "surface_samples", label: "surface samples" },
     { key: "surface_status", label: "Morph overview" },
     { key: "base_cell_size", label: "base cell", format: (v: number) => Number(v || 0).toFixed(3) },

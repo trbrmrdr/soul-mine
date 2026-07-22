@@ -18,7 +18,7 @@ export const WORLD_MAP_LAB_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Camera / Input",
-        desc: "viewCamera и inputOwner независимы. development + hero допустим; hero + inspect автоматически становится none.",
+        desc: "Map → Editor Mode хранит единственные view camera, input owner и live/paused. Legacy hero camera/input мигрируют один раз и больше не сохраняются.",
     },
     {
         name: "Map legend",
@@ -47,16 +47,6 @@ export const WORLD_MAP_LAB_HERO_INFO: ConfigDescriptionItem[] = [
     {
         name: "world_source",
         desc: "morph использует explicit MorphMeshHeroWorldAdapter; neutral использует общий HERO_STATIC_WORLD_CONTEXT без поверхности y=0 и без движения мира.",
-        showInInfo: false,
-    },
-    {
-        name: "view_camera",
-        desc: "development оставляет активной Base camera; hero передаёт текущий ракурс production HeroCamera и доступен только в simulated.",
-        showInInfo: false,
-    },
-    {
-        name: "input_owner",
-        desc: "inspect управляет Development Camera, hero управляет simulated Hero, none освобождает оба input owner.",
         showInInfo: false,
     },
 ];

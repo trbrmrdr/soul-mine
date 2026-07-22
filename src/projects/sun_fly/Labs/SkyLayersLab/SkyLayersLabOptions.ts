@@ -6,10 +6,11 @@ import {
     loadSkyLayersLabProjectSaveCatalog,
     SKY_LAYERS_LAB_SAVE_DIRECTORY,
 } from "./saves/ProjectSaveCatalog";
+import { migrateSunFlyLocalStorageNamespace } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const CONFIG_KEY = "sky_layers_lab_config";
 const VIEW_STATE_KEY = "sky_layers_lab_view_state";
-const CAMERA_MIGRATION_KEY = "sky_layers_lab_base_camera_v1";
+const CAMERA_MIGRATION_KEY = "sky_layers_lab_base_camera_migrated";
 
 function copyVector(target: Vector3, source: any, fallback: Vector3) {
     const x = Number(source?.x);
@@ -79,6 +80,7 @@ export default class SkyLayersLabOptions extends BaseOptions {
     static init(): typeof SkyLayersLabOptions {
         if (this._inited) return this;
         this._inited = true;
+        migrateSunFlyLocalStorageNamespace(this.mainKey);
         this.characterConfigId = null;
         super.init(false, () => {
             this.clearCache(true);

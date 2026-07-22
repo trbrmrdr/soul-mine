@@ -3,6 +3,14 @@ import type {
     DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { createDebugGizmoLegend } from "../../../../base/debug/DebugGizmoAuto";
+import { HERO_SPIRIT_DEBUG_COLORS } from "./HeroSpiritDebugColors";
+import {
+    HERO_SPIRIT_ACTIVATION_GIZMO_META,
+    HERO_SPIRIT_EMITTER_GIZMO_META,
+    HERO_SPIRIT_MOTION_SYNC_GIZMO_META,
+    HERO_SPIRIT_SURFACE_FLOW_GIZMO_META,
+} from "./HeroSpiritDebugGizmo";
 
 const field = (name: string, label: string, desc: string, bullets?: readonly string[]): ConfigDescriptionItem => ({
     name,
@@ -31,7 +39,7 @@ type IntervalControlMeta = NumberControlMeta & {
 };
 
 export const HERO_SPIRIT_GUI = {
-    accent: "#76dfff",
+    accent: HERO_SPIRIT_DEBUG_COLORS.accent,
     root: {
         title: "The Spirit",
         mode: {
@@ -307,6 +315,9 @@ export const HERO_SPIRIT_ACTIVATION_MONITORS: MonitorListItem[] = [
         key: "activation_speed",
         label: "Speed (Скорость)",
         format: (value: number) => Number(value || 0).toFixed(3),
+        view: "graph",
+        min: 0,
+        max: 20,
     },
     {
         key: "activation_speed_k",
@@ -322,12 +333,18 @@ export const HERO_SPIRIT_ACTIVATION_MONITORS: MonitorListItem[] = [
         key: "activation_k",
         label: "Emission (Генерация)",
         format: (value: number) => Number(value || 0).toFixed(3),
+        view: "graph",
+        min: 0,
+        max: 1,
     },
     { key: "finish_mode", label: "Finish (Завершение)" },
     {
         key: "finish_k",
         label: "Tail visibility (Видимость шлейфа)",
         format: (value: number) => Number(value || 0).toFixed(3),
+        view: "graph",
+        min: 0,
+        max: 1,
     },
 ];
 
@@ -337,6 +354,9 @@ export const HERO_SPIRIT_MOTION_SYNC_MONITORS: MonitorListItem[] = [
         key: "external_speed",
         label: "External speed (Скорость среды)",
         format: (value: number) => Number(value || 0).toFixed(3),
+        view: "graph",
+        min: 0,
+        max: 50,
     },
     {
         key: "movement_mix",
@@ -357,40 +377,27 @@ export const HERO_SPIRIT_MOTION_SYNC_MONITORS: MonitorListItem[] = [
         key: "release_speed",
         label: "Release speed (Скорость отрыва)",
         format: (value: number) => Number(value || 0).toFixed(3),
+        view: "graph",
+        min: 0,
+        max: 50,
     },
 ];
 
-export const HERO_SPIRIT_EMITTER_LEGEND: readonly DebugLegendItem[] = [{
-    id: "spirit-emitter",
-    label: "Emitter",
-    description: "Текущая локальная точка fallback-emitter относительно птицы.",
-    color: "#ff2bd6",
-    shape: "point",
-}];
+export const HERO_SPIRIT_ACTIVATION_LEGEND: readonly DebugLegendItem[] = createDebugGizmoLegend({
+    setMeta: HERO_SPIRIT_ACTIVATION_GIZMO_META,
+});
 
-export const HERO_SPIRIT_SURFACE_FLOW_LEGEND: readonly DebugLegendItem[] = [
-    {
-        id: "spirit-surface-normal",
-        label: "Нормаль",
-        description: "Направление наружу от выбранного пера или участка поверхности.",
-        color: "#60e8ff",
-        shape: "line",
-    },
-    {
-        id: "spirit-surface-tangent",
-        label: "Ветер вдоль пера",
-        description: "Относительный ветер после проекции на касательную плоскость поверхности.",
-        color: "#ffb347",
-        shape: "line",
-    },
-    {
-        id: "spirit-surface-release",
-        label: "Выход в шлейф",
-        description: "Итоговое обратное направление после завершения поверхностной фазы.",
-        color: "#ff4fd8",
-        shape: "line",
-    },
-];
+export const HERO_SPIRIT_MOTION_SYNC_LEGEND: readonly DebugLegendItem[] = createDebugGizmoLegend({
+    setMeta: HERO_SPIRIT_MOTION_SYNC_GIZMO_META,
+});
+
+export const HERO_SPIRIT_EMITTER_LEGEND: readonly DebugLegendItem[] = createDebugGizmoLegend({
+    setMeta: HERO_SPIRIT_EMITTER_GIZMO_META,
+});
+
+export const HERO_SPIRIT_SURFACE_FLOW_LEGEND: readonly DebugLegendItem[] = createDebugGizmoLegend({
+    setMeta: HERO_SPIRIT_SURFACE_FLOW_GIZMO_META,
+});
 
 export const HERO_SPIRIT_ROOT_INFO: ConfigDescriptionItem[] = [
     group("The Spirit", "GPU-система частиц, рождающихся на анимированной поверхности птицы и уходящих в воздушный шлейф.", [
@@ -415,6 +422,7 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
             "Flight Smooth плавно включает полный поток по start_delay, rise/fall и MotionCurve, но не ограничивает его скоростью.",
             "Flight + Speed использует строгий speed_k: ниже начала speed_range генерация остаётся нулевой, а speed_mix меняет только форму нарастания.",
             "Огибающая не масштабирует simulation delta, поэтому физика и возраст существующего шлейфа не замирают при снижении генерации.",
+            "Локальный D показывает production phase, emission, speed interval и tail visibility; графики в Info используют те же read-only runtime-значения.",
         ],
     ),
     field(
@@ -496,6 +504,7 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
             "Stylized World соединяет ту же сглаженную траекторию с компенсацией WorldField.",
             "World Direct оставляет прежний прямой физический world-flow без художественного сглаживания.",
             "Настройки не меняют Coat/Peel: до отрыва частица продолжает следовать анимированной поверхности птицы.",
+            "Локальный D показывает world-space emitter/release/world-shift vectors и четыре production-точки Trail guide.",
         ],
     ),
     field(
@@ -635,7 +644,10 @@ export const HERO_SPIRIT_TRAIL_VOLUME_FLOW_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_SPIRIT_EMITTER_INFO: ConfigDescriptionItem[] = [
-    group("Источник поверхности", "Выбирает реальную анимированную поверхность птицы или диагностический point fallback."),
+    group("Источник поверхности", "Выбирает реальную анимированную поверхность птицы или диагностический point fallback.", [
+        "Локальный D публикует через общий Gizmo Contract только точку и радиус emitter и allocation GPU-пула; Activation и Motion Sync имеют собственные D.",
+        "Отладка не создаёт второй particle runtime и не читает position/velocity FBO обратно на CPU.",
+    ]),
     field("mode", "Источник", "Surface рождает частицы на перьях, крыльях, корпусе и хвосте; Point использует одну локальную точку.", ["Surface — основной рабочий режим.", "Point — fallback для диагностики ассета."]),
     field("follow", "Следовать за emitter", "Переносит fallback-emitter вместе с героем и сохраняет непрерывность между кадрами."),
     field("offset_right", "Сдвиг вправо", "Сдвигает fallback-emitter вдоль локальной правой оси птицы."),
@@ -696,11 +708,12 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
         "Использует тот же GPU particle pool и не создаёт вторую симуляцию частиц.",
         "Surface-параметры действуют только в режиме Surface Dissolve; Legacy-значения при этом сохраняются.",
         "Цвет, opacity и размер Coat → Trail настраиваются в Rendering → Visual lifecycle.",
+        "Локальный D показывает bounded representative anchor, реальные normal/tangent/release vectors, anchor budget и только авторитетный solver handoff; скрытый debug не семплирует поверхность.",
     ]),
     field("coverage_samples", "Покрытие поверхности", "Количество устойчивых samples анимированной поверхности, между которыми распределяется GPU-pool; это отдельное значение Surface Dissolve, поэтому старый Legacy surface_anchors не ухудшает новое покрытие."),
     field("source_offset", "Отступ источника", "Начальный сдвиг sampled-точки вдоль нормали до применения clearance; это отдельное значение Surface Dissolve и оно не перезаписывает Legacy surface_offset."),
-    field("scale", "Масштаб эффекта", "Масштабирует локальное пространство solver относительно текущего персонажа; изменение пересобирает ресурсы, чтобы surface atlas и движение оставались согласованными."),
-    field("reset_distance", "Порог телепорта", "Сбрасывает историю и GPU-state после большого скачка героя; предотвращает длинную соединительную полосу через сцену."),
+    field("scale", "Масштаб эффекта", "Ссылочная проекция canonical emitter.scale, а не отдельное число Surface: масштабирует локальное пространство solver относительно текущего персонажа и при изменении согласованно пересобирает surface atlas и движение."),
+    field("reset_distance", "Порог телепорта", "Ссылочная проекция canonical emitter.reset_distance: один порог сбрасывает историю и GPU-state после большого скачка героя, предотвращая длинную соединительную полосу через сцену."),
     field("duration", "Время отрыва", "Точная wall-time длительность Coat и Peel от фактического рождения до полного схода с поверхности; после неё отдельно начинается Flow handoff."),
     field("coat_fraction", "Фаза покрытия", "Доля точного wall-time интервала Surface, в течение которой частица повторяет skinned anchor; большее значение создаёт плотную оболочку, но откладывает видимый разлёт."),
     field("follow", "Следование перу", "Вес привязки позиции к анимированному anchor во время Coat/Peel; высокое значение удерживает точки на махающих крыльях, низкое разрешает раннее отставание."),

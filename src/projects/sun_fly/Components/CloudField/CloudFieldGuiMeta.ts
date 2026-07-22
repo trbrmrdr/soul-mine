@@ -42,12 +42,12 @@ export const CLOUD_FIELD_INTERVALS_INFO: ConfigDescriptionItem[] = [
 export const CLOUD_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     {
         name: "Representation (Стадии вида)",
-        desc: "Read-only декларация представлений CloudField для обычной Cloud Intervals Folder и карты мира; runtime она не переключает.",
+        desc: "Только для чтения: декларация представлений CloudField для обычной группы Cloud Intervals и карты мира; runtime она не переключает.",
         bullets: [
-            "production — fullscreen raymarch интервалов Upper/Island.",
-            "simplified — тот же pass на пониженных screen_scale/steps (качество, не LOD).",
-            "schematic — объёмы vertical bounds без GPU state field; хост отображения подключает карта.",
-            "maximumSupportedLodCount = 1: LOD-ступеней у облаков нет, force/preview не является capability.",
+            "Production — полноэкранный raymarch интервалов Upper/Island.",
+            "Simplified — тот же проход с пониженными screen_scale/steps (качество, не LOD).",
+            "Schematic — объёмы вертикальных границ без GPU state field; хост отображения подключает карта.",
+            "maximumSupportedLodCount = 1: LOD-ступеней у облаков нет, force/preview не является реальной возможностью.",
         ],
         fieldHelp: false,
     },

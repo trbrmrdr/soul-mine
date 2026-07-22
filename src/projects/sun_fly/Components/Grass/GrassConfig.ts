@@ -37,6 +37,60 @@ export type GrassAnimationConfig = {
     scatter: number;
 };
 
+export type GrassVisualDepthRange = {
+    min: number;
+    max: number;
+};
+
+/**
+ * A0/A1 material-only настройки. Они не входят в root/layout key: форма,
+ * natural edge и fake lighting меняются uniforms без пересоздания чанков.
+ */
+export type GrassVisualDepthConfig = {
+    enabled: boolean;
+    fast_orientation: boolean;
+    height_scale: GrassVisualDepthRange;
+    width_scale: GrassVisualDepthRange;
+    natural_edge_enabled: boolean;
+    natural_edge_density: GrassVisualDepthRange;
+    natural_edge_min_height: number;
+    texture_contrast: number;
+    root_ao_strength: number;
+    root_ao_height: number;
+    side_light_strength: number;
+    side_light_direction_deg: number;
+};
+
+export const GRASS_VISUAL_DEPTH_LIMITS = {
+    height_scale: { min: 0.2, max: 2.5, step: 0.01 },
+    width_scale: { min: 0.4, max: 2, step: 0.01 },
+    natural_edge_density: { min: 0, max: 1, step: 0.01 },
+    natural_edge_min_height: { min: 0.1, max: 1, step: 0.01 },
+    texture_contrast: { min: 0.5, max: 2, step: 0.01 },
+    root_ao_strength: { min: 0, max: 0.8, step: 0.01 },
+    root_ao_height: { min: 0.05, max: 1, step: 0.01 },
+    side_light_strength: { min: 0, max: 0.6, step: 0.01 },
+    side_light_direction_deg: { min: 0, max: 360, step: 1 },
+} as const;
+
+export type GrassEnergyTransferFlow = "tip_to_root" | "root_to_tip" | "meet";
+
+/**
+ * Канонический Grass-owned тайминг визуальной передачи энергии в одну травинку.
+ * EnergyFlow и будущие эффекты читают блок через surface port Grass и не хранят
+ * зеркальные значения в собственных конфигах.
+ */
+export type GrassEnergyTransferConfig = {
+    duration: number;
+    flow: GrassEnergyTransferFlow;
+    meet_at: number;
+};
+
+export const GRASS_ENERGY_TRANSFER_LIMITS = {
+    duration: { min: 0.05, max: 8, step: 0.01 },
+    meet_at: { min: 0, max: 1, step: 0.01 },
+} as const;
+
 export type GrassWindGlowConfig = {
     enabled: boolean;
     down_color: string;
@@ -139,6 +193,8 @@ export type GrassTreeConfig = {
     color_b: string;
     color_t: string;
     outline: GrassOutlineConfig;
+    visual_depth: GrassVisualDepthConfig;
+    energy_transfer: GrassEnergyTransferConfig;
     animation: GrassAnimationConfig;
     wind_glow: GrassWindGlowConfig;
     wind: GrassWindConfig;
@@ -165,6 +221,27 @@ const DEFAULT_ANIMATION: GrassAnimationConfig = {
     pause: 3.5,
     softness: 0.153,
     scatter: 0.775,
+};
+
+const DEFAULT_VISUAL_DEPTH: GrassVisualDepthConfig = {
+    enabled: true,
+    fast_orientation: true,
+    height_scale: { min: 0.65, max: 1.4 },
+    width_scale: { min: 0.85, max: 1.2 },
+    natural_edge_enabled: true,
+    natural_edge_density: { min: 0.15, max: 0.55 },
+    natural_edge_min_height: 0.45,
+    texture_contrast: 1.15,
+    root_ao_strength: 0.26,
+    root_ao_height: 0.36,
+    side_light_strength: 0.18,
+    side_light_direction_deg: 135,
+};
+
+const DEFAULT_ENERGY_TRANSFER: GrassEnergyTransferConfig = {
+    duration: 0.65,
+    flow: "tip_to_root",
+    meet_at: 1,
 };
 
 const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
@@ -298,6 +375,26 @@ const asRecord = (value: unknown): Record<string, any> => {
     return value as Record<string, any>;
 };
 
+const normalizeVisualDepthNumber = (
+    value: unknown,
+    fallback: number,
+    limits: { min: number; max: number },
+) => {
+    const number = Number(value);
+    return Math.max(limits.min, Math.min(limits.max, Number.isFinite(number) ? number : fallback));
+};
+
+const normalizeVisualDepthRange = (
+    value: unknown,
+    fallback: GrassVisualDepthRange,
+    limits: { min: number; max: number },
+): GrassVisualDepthRange => {
+    const raw = asRecord(value);
+    const min = normalizeVisualDepthNumber(raw.min, fallback.min, limits);
+    const max = normalizeVisualDepthNumber(raw.max, fallback.max, limits);
+    return min <= max ? { min, max } : { min: max, max: min };
+};
+
 const normalizeCurvePreset = (value: unknown, fallback: CurvePresetName): CurvePresetName => {
     if (value === "custom") return value;
     return typeof value === "string" && value in CURVE_PRESETS
@@ -336,6 +433,13 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             color_b: "#45412b",
             color_t: "#158435",
             outline: { ...DEFAULT_OUTLINE },
+            visual_depth: {
+                ...DEFAULT_VISUAL_DEPTH,
+                height_scale: { ...DEFAULT_VISUAL_DEPTH.height_scale },
+                width_scale: { ...DEFAULT_VISUAL_DEPTH.width_scale },
+                natural_edge_density: { ...DEFAULT_VISUAL_DEPTH.natural_edge_density },
+            },
+            energy_transfer: { ...DEFAULT_ENERGY_TRANSFER },
             animation: { ...DEFAULT_ANIMATION },
             wind_glow: { ...DEFAULT_WIND_GLOW },
             wind: { ...DEFAULT_WIND },
@@ -357,6 +461,83 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     tree.ch_size = normalizeChSize(tree.ch_size, 1);
     tree.ch_size_c = normalizeChSize(tree.ch_size_c, 1);
     tree.fill = tree.fill !== false;
+
+    const visualDepthRaw = asRecord(treeRaw.visual_depth);
+    tree.visual_depth = {
+        enabled: visualDepthRaw.enabled !== false,
+        fast_orientation: visualDepthRaw.fast_orientation !== false,
+        height_scale: normalizeVisualDepthRange(
+            visualDepthRaw.height_scale,
+            DEFAULT_VISUAL_DEPTH.height_scale,
+            GRASS_VISUAL_DEPTH_LIMITS.height_scale,
+        ),
+        width_scale: normalizeVisualDepthRange(
+            visualDepthRaw.width_scale,
+            DEFAULT_VISUAL_DEPTH.width_scale,
+            GRASS_VISUAL_DEPTH_LIMITS.width_scale,
+        ),
+        natural_edge_enabled: visualDepthRaw.natural_edge_enabled !== false,
+        natural_edge_density: normalizeVisualDepthRange(
+            visualDepthRaw.natural_edge_density,
+            DEFAULT_VISUAL_DEPTH.natural_edge_density,
+            GRASS_VISUAL_DEPTH_LIMITS.natural_edge_density,
+        ),
+        natural_edge_min_height: normalizeVisualDepthNumber(
+            visualDepthRaw.natural_edge_min_height,
+            DEFAULT_VISUAL_DEPTH.natural_edge_min_height,
+            GRASS_VISUAL_DEPTH_LIMITS.natural_edge_min_height,
+        ),
+        texture_contrast: normalizeVisualDepthNumber(
+            visualDepthRaw.texture_contrast,
+            DEFAULT_VISUAL_DEPTH.texture_contrast,
+            GRASS_VISUAL_DEPTH_LIMITS.texture_contrast,
+        ),
+        root_ao_strength: normalizeVisualDepthNumber(
+            visualDepthRaw.root_ao_strength,
+            DEFAULT_VISUAL_DEPTH.root_ao_strength,
+            GRASS_VISUAL_DEPTH_LIMITS.root_ao_strength,
+        ),
+        root_ao_height: normalizeVisualDepthNumber(
+            visualDepthRaw.root_ao_height,
+            DEFAULT_VISUAL_DEPTH.root_ao_height,
+            GRASS_VISUAL_DEPTH_LIMITS.root_ao_height,
+        ),
+        side_light_strength: normalizeVisualDepthNumber(
+            visualDepthRaw.side_light_strength,
+            DEFAULT_VISUAL_DEPTH.side_light_strength,
+            GRASS_VISUAL_DEPTH_LIMITS.side_light_strength,
+        ),
+        side_light_direction_deg: normalizeVisualDepthNumber(
+            visualDepthRaw.side_light_direction_deg,
+            DEFAULT_VISUAL_DEPTH.side_light_direction_deg,
+            GRASS_VISUAL_DEPTH_LIMITS.side_light_direction_deg,
+        ),
+    } as GrassVisualDepthConfig;
+
+    const energyTransferRaw = asRecord(treeRaw.energy_transfer);
+    tree.energy_transfer = {
+        duration: Math.max(
+            GRASS_ENERGY_TRANSFER_LIMITS.duration.min,
+            Math.min(
+                GRASS_ENERGY_TRANSFER_LIMITS.duration.max,
+                Number.isFinite(Number(energyTransferRaw.duration))
+                    ? Number(energyTransferRaw.duration)
+                    : DEFAULT_ENERGY_TRANSFER.duration,
+            ),
+        ),
+        flow: energyTransferRaw.flow === "root_to_tip" || energyTransferRaw.flow === "meet"
+            ? energyTransferRaw.flow
+            : "tip_to_root",
+        meet_at: Math.max(
+            GRASS_ENERGY_TRANSFER_LIMITS.meet_at.min,
+            Math.min(
+                GRASS_ENERGY_TRANSFER_LIMITS.meet_at.max,
+                Number.isFinite(Number(energyTransferRaw.meet_at))
+                    ? Number(energyTransferRaw.meet_at)
+                    : DEFAULT_ENERGY_TRANSFER.meet_at,
+            ),
+        ),
+    } as GrassEnergyTransferConfig;
 
     if (tree.prt_grass == null) tree.prt_grass = conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14;
     if (tree.prt_grass_out == null) tree.prt_grass_out = conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4;

@@ -102,6 +102,12 @@ coverage ledger. Ключи не переименовываются; новый 
   никогда не читают его обратно. Результаты композиции (`env`, `effective`,
   `total velocity`, итоговая позиция) не публикуются как «применённые силы» —
   правило границы Hero ↔ Space Field сохраняется.
+- **Editable helper не является stage-renderer-ом.** Если пользователь должен
+  двигать debug-точку, отдельный owner-adapter с `TransformControls` изменяет
+  только канонический config через live/commit contract. `DebugGizmoStage`, его
+  snapshot и renderer остаются read-only; source bone/mesh/simulation не
+  мутируются. Такой helper всё равно подчиняется локальному `D`, общей легенде
+  и правилу нулевой стоимости при `D Off`.
 - **`D` Off — строго ноль.** При выключенном debug владельца не выполняются
   sampling, update снапшота, обход истории и создание объектов; скрытый gizmo не
   обновляется (инварианты `DebugDrawGizmos.ts` и `FieldDebugSystem.update`).

@@ -155,6 +155,7 @@ export type ChunkLayerSnapshot = {
 export class ChunkLayerControl {
     readonly definition: ChunkLayerDefinition;
     private readonly _refreshers = new Set<() => void>();
+    private readonly _representationRefreshers = new Map<FolderApi, () => void>();
     private readonly _mountedFieldBindings = new Map<string, any>();
     private readonly _mountedTargets = new Map<string, ChunkLayerMountedTarget[]>();
 
@@ -183,6 +184,11 @@ export class ChunkLayerControl {
             title: "D",
             tooltip: definition.debug.tooltip,
             legend: definition.debug.legend,
+            // Local and Central folders are projections of one logical
+            // owner binding. Both must remain visible to their ancestor
+            // aggregates; the shared model/key state deduplicates them in the
+            // pane-wide root master.
+            propagateToAncestors: true,
             onChange: (enabled) => {
                 definition.debug.onChange(enabled);
                 this.refresh();
@@ -199,16 +205,18 @@ export class ChunkLayerControl {
             tooltip: definition.reset.tooltip,
         });
 
-        addLabeledSectionBlade({ folder, title: "Layer Status (Статус слоя)", accent: definition.accent });
+        addLabeledSectionBlade({ folder, title: "Layer Status", accent: definition.accent });
         const productionStatus = addTweakpaneTextRow({
             folder,
             label: "Production · read-only",
+            preserveRackOrder: true,
             getValue: () => definition.enabled.model[definition.enabled.key] === true ? "On" : "Off",
         });
         if (productionStatus) this._refreshers.add(productionStatus.refresh);
         const connectedData = addTweakpaneTextRow({
             folder,
             label: "Connected Data · read-only",
+            preserveRackOrder: true,
             getValue: () => definition.distributionSource,
         });
         if (connectedData) this._refreshers.add(connectedData.refresh);
@@ -216,14 +224,14 @@ export class ChunkLayerControl {
         if (definition.debug.heightOffset) {
             addLabeledSectionBlade({
                 folder,
-                title: "Debug Display (Отладочное отображение)",
+                title: "Debug Display",
                 accent: definition.accent,
             });
             this._addField(folder, definition.debug.heightOffset, folder, []);
         }
 
         if (definition.bands.length > 0) {
-            addLabeledSectionBlade({ folder, title: "Window Bands (Зоны окна)", accent: definition.accent });
+            addLabeledSectionBlade({ folder, title: "Window Bands", accent: definition.accent });
             const resolvedBands = this._resolveBandDimensions(definition.bands);
             const bands = addChunkWindowBandGui(folder, resolvedBands);
             resolvedBands.forEach((band, index) => {
@@ -245,9 +253,9 @@ export class ChunkLayerControl {
 
         const advancedSections = definition.sections?.filter((section) => section.advanced) ?? [];
         if ((definition.advancedBands?.length ?? 0) > 0 || advancedSections.length > 0) {
-            const advanced = folder.addFolder({ title: "Advanced (Дополнительно)", expanded: false });
+            const advanced = folder.addFolder({ title: "Advanced", expanded: false });
             if ((definition.advancedBands?.length ?? 0) > 0) {
-                addLabeledSectionBlade({ folder: advanced, title: "Preload Window (Предзагрузка)", accent: definition.accent });
+                addLabeledSectionBlade({ folder: advanced, title: "Preload Window", accent: definition.accent });
                 const resolvedBands = this._resolveBandDimensions(definition.advancedBands!);
                 const bands = addChunkWindowBandGui(advanced, resolvedBands);
                 resolvedBands.forEach((band, index) => {
@@ -398,6 +406,23 @@ export class ChunkLayerControl {
         this._refreshers.forEach((refresh) => refresh());
     }
 
+    /**
+     * Lightweight live path for owner adapters. Only the text rows of an open
+     * Representation Folder are updated; bindings and the rest of the chunk
+     * control are neither rebuilt nor pane-refreshed.
+     */
+    refreshRepresentation() {
+        this._representationRefreshers.forEach((refresh, host) => {
+            const element = (host as any).element;
+            if (typeof HTMLElement !== "undefined" && element instanceof HTMLElement && !element.isConnected) {
+                this._representationRefreshers.delete(host);
+                this._refreshers.delete(refresh);
+                return;
+            }
+            if (host.expanded === true) refresh();
+        });
+    }
+
     private _getBandDimensions(band: ChunkWindowBandDefinition): ChunkWindowDimensions {
         if (band.dimensions != null) return band.dimensions;
         if (this.definition.id === "islands") return 3;
@@ -417,66 +442,83 @@ export class ChunkLayerControl {
         folder: FolderApi,
         representation: ChunkLayerRepresentation,
     ) {
-        const host = folder.addFolder({ title: "Representation (Представление)", expanded: false });
+        const host = folder.addFolder({ title: "Representation", expanded: false });
         addConfigDescriptionList({
             folder: host,
             expanded: false,
             items: representation.info ? [...representation.info] : [{
                 name: "Representation",
                 fieldHelp: false,
-                desc: "Read-only паспорт реальных production, simplified и schematic стадий владельца. Редактируемый selector появляется только при настоящем owner apply/save capability.",
+                desc: "Паспорт только для чтения: реальные стадии Production, Simplified и Schematic этого владельца. Селектор появляется только при настоящем owner-пути применения и сохранения.",
             }],
         });
         if (representation.selector) {
             this._addField(host, representation.selector, folder, [host]);
         }
 
+        let snapshot = representation.getSnapshot();
+        const rowRefreshers: Array<() => void> = [];
         const addRow = (label: string, getValue: () => string) => {
-            const row = addTweakpaneTextRow({ folder: host, label, getValue });
-            if (row) this._refreshers.add(row.refresh);
+            const row = addTweakpaneTextRow({
+                folder: host,
+                label,
+                preserveRackOrder: true,
+                getValue,
+            });
+            if (row) rowRefreshers.push(row.refresh);
         };
         addRow("Owner / Layer", () => {
-            const snapshot = representation.getSnapshot();
             return `${snapshot.ownerId} / ${snapshot.layerId}`;
         });
         addRow("Spatial Type", () => {
-            const snapshot = representation.getSnapshot() as ChunkRepresentationSnapshot & {
+            const current = snapshot as ChunkRepresentationSnapshot & {
                 runtimeKind?: string;
             };
-            return snapshot.runtimeKind
-                ? `${snapshot.spatialType} · ${snapshot.runtimeKind}`
-                : snapshot.spatialType;
+            return current.runtimeKind
+                ? `${current.spatialType} · ${current.runtimeKind}`
+                : current.spatialType;
         });
         addRow("Maximum LOD", () => {
-            const snapshot = representation.getSnapshot();
             return `${snapshot.maximumSupportedLodCount} levels · max index ${snapshot.maximumSupportedLodIndex}`;
         });
         addRow("Active LOD", () => {
-            const snapshot = representation.getSnapshot();
             return `${snapshot.activeLodCount} levels · active max index ${snapshot.activeMaximumLodIndex}`;
         });
         addRow("Production", () => this._formatRepresentationStage(
-            representation.getSnapshot(),
+            snapshot,
             "production",
         ));
         addRow("Simplified", () => this._formatRepresentationStage(
-            representation.getSnapshot(),
+            snapshot,
             "simplified",
         ));
         addRow("Schematic", () => this._formatRepresentationStage(
-            representation.getSnapshot(),
+            snapshot,
             "schematic",
         ));
         addRow("Runtime Evidence", () => {
-            const snapshot = representation.getSnapshot();
             const requested = snapshot.requestedAvailable
                 ? snapshot.requestedMode
-                : `${snapshot.requestedMode} unavailable: ${snapshot.requestedUnavailableReason}`;
+                : `${snapshot.requestedMode} unavailable: ${this._formatRepresentationReason(snapshot.requestedUnavailableReason)}`;
             const effective = snapshot.effectiveAvailable
                 ? snapshot.effectiveMode
-                : `${snapshot.effectiveMode} unavailable: ${snapshot.effectiveUnavailableReason}`;
+                : `${snapshot.effectiveMode} unavailable: ${this._formatRepresentationReason(snapshot.effectiveUnavailableReason)}`;
             return `requested ${requested} · effective ${effective} · topology ${snapshot.topologyRevision}`;
         });
+        const refreshRepresentation = () => {
+            snapshot = representation.getSnapshot();
+            rowRefreshers.forEach((refresh) => refresh());
+        };
+        this._representationRefreshers.set(host, refreshRepresentation);
+        this._refreshers.add(refreshRepresentation);
+        try {
+            host.on("fold", () => {
+                if (host.expanded === true) refreshRepresentation();
+            });
+        } catch (_) {
+            // Tweakpane variants without fold events still refresh through the
+            // owner event path and the canonical control refresh.
+        }
     }
 
     private _formatRepresentationStage(
@@ -506,15 +548,36 @@ export class ChunkLayerControl {
             available = snapshot.productionAvailable;
             reason = available ? "" : snapshot.productionUnavailableReason;
         } else {
-            reason = "Owner does not publish a Simplified stage";
+            reason = "Владелец не публикует стадию Simplified";
         }
         const active = stageId === "schematic"
             ? snapshot.effectiveMode.includes("schematic")
             : stageId === "simplified"
                 ? extended.simplifiedActive === true
                 : snapshot.effectiveAvailable && !snapshot.effectiveMode.includes("schematic");
-        const status = available ? `available${active ? " · active" : ""}` : `unavailable · ${reason || "No runtime evidence"}`;
+        const status = available
+            ? `Available${active ? " · Active" : ""}`
+            : `Unavailable · ${this._formatRepresentationReason(reason)}`;
         return stage?.evidence ? `${status} · ${stage.evidence}` : status;
+    }
+
+    private _formatRepresentationReason(reason: string | undefined) {
+        const value = (reason ?? "").trim();
+        if (!value) return "Нет runtime-свидетельства";
+        const exact: Record<string, string> = {
+            "No runtime evidence": "Нет runtime-свидетельства",
+            "Schematic representation host is not attached": "Хост Schematic-представления не подключён",
+            "WorldField data is disabled": "Данные WorldField выключены",
+            "Owner does not publish a Simplified stage": "Владелец не публикует стадию Simplified",
+        };
+        if (exact[value]) return exact[value];
+        const disabled = value.match(/^(.+) is disabled$/i);
+        if (disabled) return `${disabled[1]} выключен`;
+        const pending = value.match(/^(.+) has not updated yet$/i);
+        if (pending) return `${pending[1]} ещё не обновлялся`;
+        const missingStage = value.match(/^Owner does not publish a (.+) stage$/i);
+        if (missingStage) return `Владелец не публикует стадию ${missingStage[1]}`;
+        return value;
     }
 
     private _addSection(
@@ -539,6 +602,7 @@ export class ChunkLayerControl {
                 const row = addTweakpaneTextRow({
                     folder: host,
                     label: item.label ?? item.key,
+                    preserveRackOrder: true,
                     getValue: () => String(model[item.key] ?? ""),
                 });
                 if (row) this._refreshers.add(row.refresh);

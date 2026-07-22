@@ -1,9 +1,7 @@
-import { Camera, Group, MathUtils, PerspectiveCamera, Vector2, Vector3 } from "three";
+import { Camera, Group, MathUtils, PerspectiveCamera, Quaternion, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
-import { clamp01 } from "../../../../helper/Easing";
-import { smoothDampVector3 } from "../../Physics/DampedVector3";
 import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
 import type { HeroInputMode } from "./BaseHero";
@@ -15,14 +13,19 @@ import { writeHorizontalControlAxes } from "./HeroControlFrame";
 import {
     getActiveHeroCameraCollisionStrategy,
     HeroCameraCollisionSolver,
-    HeroCameraRayResolveResult,
 } from "./HeroCameraCollision";
 import {
     applyHeroCameraConfig,
     createHeroCameraConfigDefaults,
+    type HeroCameraActorVolumeSeed,
     HeroCameraConfig,
-    HeroCameraDebugDrawMode,
 } from "./HeroCameraConfig";
+import {
+    HeroCameraActorVolumeResolver,
+    type HeroCameraActorEditorMode,
+    type HeroCameraActorFrameProvider,
+    type HeroCameraResolvedActorVolume,
+} from "./HeroCameraActorExclusion";
 import {
     HeroCameraDebugFactory,
     HeroCameraDebugRenderer,
@@ -34,19 +37,16 @@ import { HeroCameraFocusRail } from "./HeroCameraFocusRail";
 import { HeroCameraSpringArm } from "./HeroCameraSpringArm";
 import { HeroCameraSpringRig } from "./HeroCameraSpringRig";
 import { HeroCameraVerticalRig } from "./HeroCameraVerticalRig";
-import {
-    applyHeroCameraPreset,
-    HERO_CAMERA_PRESETS,
-    HeroCameraPresetId,
-} from "./HeroCameraPreset";
+import type { HeroCameraBonePicker } from "./HeroCameraBonePicker";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 
-export type HeroCameraRuntimeMode = "game" | "debug" | "observer";
+/** Runtime ownership only; debug display is an independent camera setting. */
+export type HeroCameraRuntimeMode = "game" | "observer";
 
-// HeroCamera — координатор операторского подвеса. Основной v7-путь:
+// HeroCamera — координатор операторского подвеса. Основной v8-путь:
 // raw socket -> независимые Focus/Operator bounded springs -> collision.
 // Spring Arm владеет ручными yaw/pitch/radius и input smoothing. Vertical Rig
 // подключается в Camera Lab только как optional Controlled/External эффект.
@@ -58,7 +58,10 @@ export type { HeroCameraRigMode } from "./HeroCameraVerticalRig";
 type HeroCameraGuiContext = {
     getSceneCamera: () => PerspectiveCamera;
     getFocusPoint: () => Vector3;
+    bonePicker: HeroCameraBonePicker | null;
 };
+
+export type HeroCameraSocketProvider = HeroCameraActorFrameProvider;
 
 type HeroCameraRefreshOptions = {
     save?: boolean;
@@ -73,6 +76,7 @@ type HeroCameraRuntimeOptions = Omit<HeroCameraRefreshOptions, "save">;
 export class HeroCamera {
     private _disposeQuickControlTarget: (() => void) | null = null;
     private _disposeCameraPreviewTarget: (() => void) | null = null;
+    private _disposeCameraWorldDebugTarget: (() => void) | null = null;
     conf: HeroCameraConfig = createHeroCameraConfigDefaults();
     readonly surfaceCollisionAvailability = {
         available: false,
@@ -116,30 +120,27 @@ export class HeroCamera {
     private readonly _worldUp = new Vector3(0, 1, 0);
     private readonly _tmpCameraFocus = new Vector3();
     private readonly _springRigSocket = new Vector3();
+    private readonly _socketFrameOrigin = new Vector3();
+    private readonly _socketFrameQuaternion = new Quaternion();
+    private readonly _socketOffset = new Vector3();
     private readonly _tmpOrbitTarget = new Vector3();
     private readonly _baseOrbitDesired = new Vector3();
-    private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpCollisionDesired = new Vector3();
-    private readonly _tmpGroundCamera = new Vector3();
-    private readonly _tmpRayCameraRaw = new Vector3();
-    private readonly _tmpCollisionResponseProjected = new Vector3();
-    private readonly _collisionResponsePos = new Vector3();
-    private readonly _collisionResponseOffset = new Vector3();
-    private readonly _tmpCollisionResponseTargetOffset = new Vector3();
-    private readonly _tmpCollisionAdoptTarget = new Vector3();
-    private readonly _tmpCollisionAdoptPos = new Vector3();
-    private readonly _collisionAdoptFrom = new Vector3();
-    private readonly _tmpCollisionAdoptFromWorld = new Vector3();
-    private readonly _collisionResponseVelocity = new Vector3();
     private readonly _pullInSafeTarget = new Vector3();
     private readonly _pullInDirection = new Vector3();
     private readonly _pullInRigFocus = new Vector3();
     private readonly _pullInRigDesired = new Vector3();
     private readonly _pullInRigSafeTarget = new Vector3();
     private readonly _lastCameraFocus = new Vector3();
-    private readonly _actorBoundsCenter = new Vector3();
-    private _actorBoundsRadiusXZ = 0;
-    private _actorBoundsRadiusY = 0;
+    private readonly _actorFallbackQuaternion = new Quaternion();
+    private readonly _actorVolumeResolver: HeroCameraActorVolumeResolver;
+    readonly actorExclusionRuntime = {
+        source: "ROOT" as "ROOT" | "BONES",
+        reason: "Ready",
+    };
+    readonly actorExclusionEditor = {
+        mode: "OFF" as HeroCameraActorEditorMode,
+    };
     private readonly _controlForward = new Vector3(0, 0, 1);
     private readonly _controlRight = new Vector3(-1, 0, 0);
     private readonly _controlViewForward = new Vector3(0, 0, 1);
@@ -157,26 +158,13 @@ export class HeroCamera {
     private readonly _lastRenderLookAtTarget = new Vector3();
     private readonly _motionVectorDrawScale = 0.08;
     private readonly _collisionDiag = {
-        view_angle: 0,
-        raw_jump: 0,
-        response_jump: 0,
-        final_jump: 0,
-        raw_to_response: 0,
-        response_to_final: 0,
-        reset: 0,
-        response_reset: 0,
-        adopt_reset: 0,
         constrained: 0,
-        solver_c: 0,
-        hold_t: 0,
-        base_c: 0,
         ground_c: 0,
         ray_c: 0,
         lift_c: 0,
         pull_c: 0,
         actor_c: 0,
         ground_clearance: 9,
-        adopt_c: 0,
         final_v: 0,
         target_step: 0,
         final_dist: 0,
@@ -227,7 +215,6 @@ export class HeroCamera {
     private _compositionIsDragging = false;
     private _orbitDeltaInputActive = false;
     private _rootDebugVisible = false;
-    private _cameraFolder: FolderApi | null = null;
     private _followFolder: FolderApi | null = null;
     private _collisionFolder: FolderApi | null = null;
     private _riderSoftCurveControl: CustomBezierControl | null = null;
@@ -235,12 +222,11 @@ export class HeroCamera {
     private _jumpReturnCurveControl: CustomBezierControl | null = null;
     private _syncRadiusRange: (() => void) | null = null;
     private _syncLegacyVisibility: (() => void) | null = null;
-    private _wasCollisionConstrained = false;
-    private _collisionResponseActive = false;
-    private _collisionResponseIdleT = 0;
-    private _collisionAdoptActive = false;
-    private _collisionAdoptElapsed = 0;
-    private _collisionConstraintHoldT = 0;
+    private _syncBonePickerGui: (() => void) | null = null;
+    private _syncSocketOffsetGui: (() => void) | null = null;
+    private _syncActorExclusionGui: (() => void) | null = null;
+    private _syncWorldDebugGui: (() => void) | null = null;
+    private _socketEditDragging = false;
     private _wasCollisionTargetConstrained = false;
     private _pullInCollisionActive = false;
     private _pullInArmLength = 0;
@@ -258,11 +244,21 @@ export class HeroCamera {
     constructor(
         owner: Group,
         debugFactory: HeroCameraDebugFactory,
+        private readonly _socketProvider: HeroCameraSocketProvider | null = null,
+        private readonly _actorBoundsSeed: HeroCameraActorVolumeSeed = {
+            center: new Vector3(0, 0.18, 0),
+            radiusXZ: 0.16,
+            radiusY: 0.175,
+        },
     ) {
+        this._actorVolumeResolver = new HeroCameraActorVolumeResolver(_socketProvider);
         this._debugRenderer = new HeroCameraDebugRenderer(debugFactory);
         // Камера сама мигрирует сырой save. SS.Read(..., true) подмешивал
         // defaults до normalize и навсегда сохранял legacy-поля рядом с новыми.
-        const loadedConfig = options.Get("confCamera", createHeroCameraConfigDefaults());
+        const loadedConfig = options.Get(
+            "confCamera",
+            createHeroCameraConfigDefaults(this._actorBoundsSeed),
+        );
         this._applyNormalizedConfig(loadedConfig);
         this._saveConfig();
         this._debugRenderer.group.visible = false;
@@ -282,24 +278,6 @@ export class HeroCamera {
 
     setTouchPinchEnabled(enabled: boolean) {
         this._springArm.setTouchPinchEnabled(enabled);
-    }
-
-    setActorBounds(center: Vector3, radiusXZ: number, radiusY: number) {
-        this._actorBoundsCenter.copy(center);
-        this._actorBoundsRadiusXZ = Math.max(0, Number(radiusXZ) || 0);
-        this._actorBoundsRadiusY = Math.max(0, Number(radiusY) || 0);
-    }
-
-    private _getActorExclusionRadiusXZ() {
-        const actor = this.conf.collision.actor_exclusion;
-        if (!actor.enable) return 0;
-        return Math.max(0.001, this._actorBoundsRadiusXZ * actor.radius_xz_k + actor.padding_xz);
-    }
-
-    private _getActorExclusionRadiusY() {
-        const actor = this.conf.collision.actor_exclusion;
-        if (!actor.enable) return 0;
-        return Math.max(0.001, this._actorBoundsRadiusY * actor.radius_y_k + actor.padding_y);
     }
 
     adoptLegacyJumpSignalConfig(source: unknown) {
@@ -322,8 +300,14 @@ export class HeroCamera {
         this._disposeQuickControlTarget = null;
         this._disposeCameraPreviewTarget?.();
         this._disposeCameraPreviewTarget = null;
+        this._disposeCameraWorldDebugTarget?.();
+        this._disposeCameraWorldDebugTarget = null;
         this._springArm.unbindInput();
         this._debugRenderer.dispose();
+        this._syncBonePickerGui = null;
+        this._syncSocketOffsetGui = null;
+        this._syncActorExclusionGui = null;
+        this._syncWorldDebugGui = null;
     }
 
     initRootGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
@@ -348,6 +332,12 @@ export class HeroCamera {
             jumpCameraDebug: this._verticalRig.jumpCameraDebug,
             jumpSignalDebug: this._verticalRig.jumpSignalDebug,
             surfaceCollisionAvailability: this.surfaceCollisionAvailability,
+            actorExclusionDefaults: createHeroCameraConfigDefaults(
+                this._actorBoundsSeed,
+            ).collision.actor_exclusion,
+            actorExclusionRuntime: this.actorExclusionRuntime,
+            actorExclusionEditor: this.actorExclusionEditor,
+            bonePicker: context.bonePicker,
             onCameraChange: () => {
                 // refresh сам нормализует конфиг перед сохранением
                 this.refresh({
@@ -356,14 +346,13 @@ export class HeroCamera {
                     debugVisible: true,
                 });
             },
+            onActorEditorModeChange: (mode) => {
+                this.setActorExclusionEditorMode(mode);
+            },
             onCameraFold: () => {
                 this.setDebugVisible(this._rootDebugVisible);
             },
-            onPresetSelect: (id) => {
-                this.applyPreset(id, context.getFocusPoint());
-            },
         });
-        this._cameraFolder = handles.cameraFolder;
         this._followFolder = handles.followFolder;
         this._collisionFolder = handles.collisionFolder;
         this._riderSoftCurveControl = handles.riderSoftCurveControl;
@@ -371,6 +360,10 @@ export class HeroCamera {
         this._jumpReturnCurveControl = handles.jumpReturnCurveControl;
         this._syncRadiusRange = handles.syncRadiusRange;
         this._syncLegacyVisibility = handles.syncLegacyVisibility;
+        this._syncBonePickerGui = handles.syncBonePicker;
+        this._syncSocketOffsetGui = handles.syncSocketOffset;
+        this._syncActorExclusionGui = handles.syncActorExclusion;
+        this._syncWorldDebugGui = handles.syncWorldDebug;
         this._disposeQuickControlTarget?.();
         this._disposeQuickControlTarget = registerSunFlyQuickControlTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
@@ -389,25 +382,15 @@ export class HeroCamera {
                 target: handles.previewBinding,
             },
         );
-    }
-
-    // Пресет заполняет существующий конфиг и сохраняется обычным путём в
-    // character-scoped confCamera. Enable-флаги/yaw/pitch/debug не трогаются.
-    applyPreset(id: HeroCameraPresetId, focus: Vector3 | null = null) {
-        const preset = HERO_CAMERA_PRESETS[id];
-        if (!preset) return;
-
-        applyHeroCameraPreset(this.conf, preset);
-        this.refresh({
-            save: true,
-            focus,
-            debugVisible: this._rootDebugVisible,
-        });
-        try {
-            (this._cameraFolder as any)?.refresh?.();
-        } catch (_) {
-            // noop
-        }
+        this._disposeCameraWorldDebugTarget?.();
+        this._disposeCameraWorldDebugTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cameraWorldDebug,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [rootFolder, handles.cameraFolder],
+                target: handles.worldDebugTarget,
+            },
+        );
     }
 
     refresh(options: HeroCameraRefreshOptions = {}) {
@@ -418,7 +401,170 @@ export class HeroCamera {
         this._jumpReturnCurveControl?.sync();
         this._syncRadiusRange?.();
         this._syncLegacyVisibility?.();
+        this._syncBonePickerGui?.();
+        this._syncActorExclusionGui?.();
+        this._syncWorldDebugGui?.();
         if (save) this._saveConfig();
+    }
+
+    setSocketBone(id: string) {
+        const next = typeof id === "string" ? id.trim() : "";
+        if (this.conf.socket_bone === next) {
+            this._syncBonePickerGui?.();
+            return;
+        }
+        this.conf.socket_bone = next;
+        this._normalizeConfig();
+        this._resetCollisionState();
+        // Смена anchor — явное монтажное действие, а не движение персонажа.
+        // Следующий frame уже знает актуальную authored pose выбранной кости.
+        this._runtimeSnapPending = true;
+        this._saveConfig();
+        this._syncBonePickerGui?.();
+    }
+
+    /** Live во время TransformControls drag; save выполняется один раз на отпускании. */
+    setSocketOffset(offset: Vector3, save = false) {
+        const x = Number(offset.x);
+        const y = Number(offset.y);
+        const z = Number(offset.z);
+        if (![x, y, z].every(Number.isFinite)) return;
+        this.conf.focus_offset.set(x, y, z);
+        this._syncSocketOffsetGui?.();
+        if (save) this._saveConfig();
+    }
+
+    setSocketEditDragging(active: boolean) {
+        const next = active === true;
+        if (this._socketEditDragging === next) return;
+        this._socketEditDragging = next;
+        if (!next) return;
+
+        // Один pointer-owner: монтаж socket отменяет camera orbit/composition,
+        // но не снапает внутренние пружины и не сохраняет промежуточный кадр.
+        this._endCameraDrag(false);
+        this._compositionIsDragging = false;
+        this._orbitDeltaInputActive = false;
+    }
+
+    isSocketEditDragging() {
+        return this._socketEditDragging;
+    }
+
+    setActorExclusionEditorMode(mode: HeroCameraActorEditorMode) {
+        const next: HeroCameraActorEditorMode = (
+            mode === "MOVE" || mode === "ROTATE" || mode === "SCALE"
+        ) ? mode : "OFF";
+        if (this.actorExclusionEditor.mode === next) return;
+        this.actorExclusionEditor.mode = next;
+        this._syncActorExclusionGui?.();
+    }
+
+    setActorExclusionBone(kind: "start" | "end", id: string) {
+        const next = typeof id === "string" ? id.trim() : "";
+        const boneVolume = this.conf.collision.actor_exclusion.bone_volume;
+        const key = kind === "start" ? "start_bone" : "end_bone";
+        if (boneVolume[key] === next) {
+            this._syncBonePickerGui?.();
+            this._syncActorExclusionGui?.();
+            return;
+        }
+        boneVolume[key] = next;
+        this._normalizeConfig();
+        this._resetCollisionState();
+        this._saveConfig();
+        this._syncBonePickerGui?.();
+        this._syncActorExclusionGui?.();
+    }
+
+    /** Live authored transform; persist выполняется только на pointerup. */
+    setActorExclusionTransform(
+        kind: "center" | "rotation" | "radius",
+        value: Vector3,
+        save = false,
+    ) {
+        const x = Number(value.x);
+        const y = Number(value.y);
+        const z = Number(value.z);
+        if (![x, y, z].every(Number.isFinite)) return;
+        const actor = this.conf.collision.actor_exclusion;
+        if (kind === "center") actor.center_offset.set(x, y, z);
+        else if (kind === "rotation") actor.rotation_offset.set(x, y, z);
+        else actor.radius.set(
+            Math.max(0.001, x),
+            Math.max(0.001, y),
+            Math.max(0.001, z),
+        );
+        this._syncActorExclusionGui?.();
+        if (save) this._saveConfig();
+    }
+
+    /**
+     * Единый frame raw socket. Выбранная кость возвращается в фактической
+     * визуальной pose; Object origin остаётся стабильным posHero + poseYaw.
+     */
+    resolveSocketFrame(
+        focus: Vector3,
+        poseYaw: number,
+        outOrigin: Vector3,
+        outQuaternion: Quaternion,
+    ) {
+        if (
+            this.conf.socket_bone
+            && this._socketProvider?.resolveBoneFrame(
+                this.conf.socket_bone,
+                outOrigin,
+                outQuaternion,
+            ) === true
+        ) {
+            return true;
+        }
+
+        outOrigin.copy(focus);
+        outQuaternion.setFromAxisAngle(this._worldUp, Number(poseYaw) || 0);
+        return false;
+    }
+
+    resolveActorExclusionBaseFrame(
+        focus: Vector3,
+        poseYaw: number,
+        outOrigin: Vector3,
+        outQuaternion: Quaternion,
+    ) {
+        this._actorFallbackQuaternion.setFromAxisAngle(
+            this._worldUp,
+            Number(poseYaw) || 0,
+        );
+        return this._actorVolumeResolver.resolveBaseFrame(
+            this.conf.collision.actor_exclusion,
+            focus,
+            this._actorFallbackQuaternion,
+            outOrigin,
+            outQuaternion,
+        );
+    }
+
+    private _resolveActorExclusionVolume(
+        focus: Vector3,
+        poseYaw: number,
+    ): HeroCameraResolvedActorVolume | null {
+        this._actorFallbackQuaternion.setFromAxisAngle(
+            this._worldUp,
+            Number(poseYaw) || 0,
+        );
+        const volume = this._actorVolumeResolver.resolve(
+            this.conf.collision.actor_exclusion,
+            focus,
+            this._actorFallbackQuaternion,
+        );
+        this.actorExclusionRuntime.source = volume?.source ?? "ROOT";
+        this.actorExclusionRuntime.reason = volume?.reason ?? "Ready";
+        return volume;
+    }
+
+    syncBonePickerGui() {
+        this._syncBonePickerGui?.();
+        this._syncActorExclusionGui?.();
     }
 
     applyRuntimeConfig({
@@ -454,6 +600,7 @@ export class HeroCamera {
             const previewCollisionOrbit = previewBaseOrbit.clone();
             const previewOrbit = (this.orbitPosPhys ?? previewCollisionOrbit).clone();
             const previewFinal = (this.posPhys ?? previewOrbit).clone();
+            const actorVolume = this._resolveActorExclusionVolume(cameraFocus, 0);
             this._syncDebugPreview({
                 rawFocus: cameraFocus.clone(),
                 visualFocus: cameraFocus.clone(),
@@ -485,11 +632,7 @@ export class HeroCamera {
                 riderMode: 0,
                 riderInside: true,
                 heroYaw: 0,
-                actorCenter: this._getActorExclusionRadiusXZ() > 0
-                    ? this._actorBoundsCenter.clone()
-                    : null,
-                actorRadiusXZ: this._getActorExclusionRadiusXZ(),
-                actorRadiusY: this._getActorExclusionRadiusY(),
+                actorVolume: this._copyActorVolumeForDebug(actorVolume),
                 springRig: null,
             }, showDebug);
         } else {
@@ -510,14 +653,8 @@ export class HeroCamera {
         return this._debugRenderer.previewCamera;
     }
 
-    isDevelopmentObserverRequested() {
-        if (this.conf.enable) return false;
-        return this.conf.debug.preview === true || this._isDebugVisible();
-    }
-
     getRuntimeMode(): HeroCameraRuntimeMode {
-        if (this.conf.enable) return "game";
-        return this.isDevelopmentObserverRequested() ? "debug" : "observer";
+        return this.conf.enable ? "game" : "observer";
     }
 
     setRuntimeMode(
@@ -527,30 +664,33 @@ export class HeroCamera {
     ) {
         this.resetCompositionOffset();
         this.conf.enable = mode === "game";
-        if (mode === "debug") {
-            this.conf.debug.camera = true;
-            this.conf.debug.preview = true;
-        } else {
-            this.conf.debug.camera = false;
-            this.conf.debug.preview = false;
-        }
         this.refresh({
             save,
             focus,
-            debugVisible: mode === "debug" || this._rootDebugVisible,
+            debugVisible: this._rootDebugVisible,
             resetCollision: true,
             snapRuntime: mode === "game",
         });
-    }
-
-    getDevelopmentObserverAnchor(focus: Vector3, out: Vector3) {
-        return out.copy(this._getCameraFocus(focus));
     }
 
     setDebugPreviewEnabled(enabled: boolean) {
         const next = enabled === true;
         if (this.conf.debug.preview === next) return;
         this.conf.debug.preview = next;
+        this.refresh({
+            save: true,
+            debugVisible: this._rootDebugVisible,
+            resetCollision: false,
+        });
+    }
+
+    setWorldDebugEnabled(enabled: boolean) {
+        const next = enabled === true;
+        if (this.conf.debug.camera === next) {
+            this._syncWorldDebugGui?.();
+            return;
+        }
+        this.conf.debug.camera = next;
         this.refresh({
             save: true,
             debugVisible: this._rootDebugVisible,
@@ -592,7 +732,10 @@ export class HeroCamera {
     } = {}) {
         // Read the raw character-scoped save. Read(..., true) merges defaults
         // before normalization and can preserve removed legacy keys.
-        const loadedConfig = options.Get("confCamera", createHeroCameraConfigDefaults());
+        const loadedConfig = options.Get(
+            "confCamera",
+            createHeroCameraConfigDefaults(this._actorBoundsSeed),
+        );
         this.resetCompositionOffset();
         this._applyNormalizedConfig(loadedConfig);
         this._saveConfig();
@@ -604,7 +747,7 @@ export class HeroCamera {
     }
 
     setRemoteControlEnabled(enabled: boolean, point: Vector2 | null = null, pointerDown = false) {
-        const next = !!enabled && !this.conf.enable;
+        const next = !!enabled && !this.conf.enable && !this._socketEditDragging;
         const wasRemote = this._remoteControlEnabled;
         this._remoteControlEnabled = next;
 
@@ -687,6 +830,7 @@ export class HeroCamera {
     }
 
     applyOrbitDelta(yawDelta: number, pitchDelta: number, save = false) {
+        if (this._socketEditDragging) return;
         const safeYaw = Number(yawDelta);
         const safePitch = Number(pitchDelta);
         if (!Number.isFinite(safeYaw) && !Number.isFinite(safePitch)) return;
@@ -712,7 +856,7 @@ export class HeroCamera {
     }
 
     applyCompositionPanDelta(xDelta: number, yDelta: number) {
-        if (!this.conf.enable) return;
+        if (!this.conf.enable || this._socketEditDragging) return;
         const x = Number(xDelta);
         const y = Number(yDelta);
         if (!Number.isFinite(x) && !Number.isFinite(y)) return;
@@ -735,7 +879,7 @@ export class HeroCamera {
     }
 
     beginOrbitDeltaInput() {
-        if (this._orbitDeltaInputActive) return;
+        if (this._socketEditDragging || this._orbitDeltaInputActive) return;
         this._syncConfigFromEffectiveCamera();
         this._orbitDeltaInputActive = true;
         this._resetCollisionAdoptState();
@@ -787,7 +931,9 @@ export class HeroCamera {
     }
 
     private _canUseInput() {
-        return this._inputEnabled && (this.conf.enable || this._remoteControlEnabled);
+        return !this._socketEditDragging
+            && this._inputEnabled
+            && (this.conf.enable || this._remoteControlEnabled);
     }
 
     private _getCameraFocus(focus: Vector3) {
@@ -795,14 +941,18 @@ export class HeroCamera {
     }
 
     private _getSpringRigSocket(focus: Vector3, poseYaw: number) {
-        const offset = this.conf.focus_offset;
-        const sin = Math.sin(poseYaw);
-        const cos = Math.cos(poseYaw);
-        return this._springRigSocket.set(
-            focus.x + offset.x * cos + offset.z * sin,
-            focus.y + offset.y,
-            focus.z - offset.x * sin + offset.z * cos,
+        this.resolveSocketFrame(
+            focus,
+            poseYaw,
+            this._socketFrameOrigin,
+            this._socketFrameQuaternion,
         );
+        this._socketOffset
+            .copy(this.conf.focus_offset)
+            .applyQuaternion(this._socketFrameQuaternion);
+        return this._springRigSocket
+            .copy(this._socketFrameOrigin)
+            .add(this._socketOffset);
     }
 
     private _applyCompositionOffset(focus: Vector3, camera: Camera) {
@@ -908,13 +1058,19 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
+        // На время редактирования socket сцена и camera-rig полностью
+        // заморожены. TransformControls отдельно удерживает render-camera pose;
+        // после отпускания пружины продолжают путь из прежнего состояния.
+        if (this._socketEditDragging) return;
         // teleported из контракта: spawn/загрузка профиля — смена системы
         // координат, а не движение; вся цепочка снапается, не интерполирует.
         const snapRuntime = this._runtimeSnapPending || motionState?.teleported === true;
         if (snapRuntime) {
             if (motionState?.teleported === true) this.resetCompositionOffset();
             this._runtimeSnapPending = false;
-            const resolvedCameraFocus = this._getCameraFocus(focus);
+            const resolvedCameraFocus = this.conf.spring_rig.enable
+                ? this._getSpringRigSocket(focus, motionState?.poseYaw ?? 0)
+                : this._getCameraFocus(focus);
             this._focusRail.snapTo(resolvedCameraFocus);
             this._lastCameraFocus.copy(resolvedCameraFocus);
             this._hasLastCameraFocus = true;
@@ -997,11 +1153,10 @@ export class HeroCamera {
         const pullInCollision = collisionStrategy === "PULL_IN";
         const riderHybridCollision = collisionStrategy === "RIDER_HYBRID";
         const collisionDebugExpanded = this._isCollisionDebugVisible();
-        const actorRadiusXZ = this._getActorExclusionRadiusXZ();
-        const actorRadiusY = this._getActorExclusionRadiusY();
-        const actorCenter = actorRadiusXZ > 0 && actorRadiusY > 0
-            ? this._actorBoundsCenter
-            : null;
+        const actorVolume = this._resolveActorExclusionVolume(
+            focus,
+            cameraMotionState?.poseYaw ?? 0,
+        );
         let baseOrbitTarget: Vector3 = baseOrbitDesired;
         let baseOrbitConstrained = false;
         let hybridGroundClamp = false;
@@ -1039,9 +1194,7 @@ export class HeroCamera {
                 collisionDesired,
                 this._pullInRigSafeTarget,
                 collisionDebugExpanded,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             );
             hybridActorConstraint = result.actorConstrained;
             baseOrbitConstrained = result.constrained;
@@ -1070,9 +1223,7 @@ export class HeroCamera {
                 cameraFocus,
                 visibilityFocus,
                 hybridRawDesired,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
                 this._pullInRigSafeTarget,
                 collisionDebugExpanded,
             );
@@ -1280,11 +1431,9 @@ export class HeroCamera {
                     collisionConstrained = true;
                 }
             }
-            if (actorCenter && this._collisionSolver.projectActorExclusionPoint(
+            if (actorVolume && this._collisionSolver.projectActorExclusionPoint(
                 renderCameraPos,
-                actorCenter,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume,
             )) {
                 hybridActorConstraint = true;
                 collisionConstrained = true;
@@ -1364,11 +1513,7 @@ export class HeroCamera {
                 riderMode: this._focusRail.riderModeNum,
                 riderInside: this._focusRail.riderInside,
                 heroYaw: cameraMotionState?.poseYaw ?? 0,
-                actorCenter: actorCenter
-                    ? this._actorBoundsCenter.clone()
-                    : null,
-                actorRadiusXZ,
-                actorRadiusY,
+                actorVolume: this._copyActorVolumeForDebug(actorVolume),
                 springRig: useSpringRig && (
                     this.conf.spring_rig.focus.debug
                     || this.conf.spring_rig.operator.debug
@@ -1405,6 +1550,7 @@ export class HeroCamera {
             radiusMax: this.confConst.radiusMax,
             pitchMin: this.confConst.pitchMin,
             pitchMax: this.confConst.pitchMax,
+            actorBounds: this._actorBoundsSeed,
         });
 
         this._applyCameraConfigGuides();
@@ -1449,6 +1595,22 @@ export class HeroCamera {
             motionVectorDrawScale: this._motionVectorDrawScale,
             lastScenePerspective: this._lastScenePerspective,
         });
+    }
+
+    private _copyActorVolumeForDebug(
+        volume: HeroCameraResolvedActorVolume | null,
+    ): HeroCameraResolvedActorVolume | null {
+        if (!volume) return null;
+        return {
+            center: volume.center.clone(),
+            quaternion: volume.quaternion.clone(),
+            radius: volume.radius.clone(),
+            source: volume.source,
+            reason: volume.reason,
+            startPoint: volume.startPoint.clone(),
+            endPoint: volume.endPoint.clone(),
+            hasBoneEndpoints: volume.hasBoneEndpoints,
+        };
     }
 
     private _isDebugVisible(_rootVisible = this._rootDebugVisible) {

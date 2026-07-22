@@ -1,27 +1,28 @@
-import { Vector2 } from "three";
-
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
 import type { IslandField } from "../IslandField/IslandField";
-import { forEachIslandFieldPreviewVolume } from "../IslandField/IslandFieldWorldLayerAdapter";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
+import {
+    UnavailableWorldAuthoredSchematicSource,
+    type WorldAuthoredSchematicSource,
+} from "../WorldField/WorldAuthoredSchematicSource";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type WorldWind from "../WorldWind/WorldWind";
-import { WORLD_WIND_REGION_COLORS } from "../WorldWind/WorldWindGuiMeta";
-import type { WorldWindResolvedRegionRange } from "../WorldWind/WorldWindRegionLayout";
-import { WORLD_MAP_COLORS } from "./WorldMapGuiMeta";
-import type {
-    WorldMapSchematicLayerDescriptor,
-    WorldMapSchematicPrimitive,
-    WorldMapSchematicPrimitiveVisitor,
-    WorldMapSchematicSourceContext,
-} from "./WorldMapSchematicLayers";
+import { WORLD_MAP_REPRESENTATION_LAYER_KEYS } from "./WorldMapConfig";
+import type { WorldMapSchematicLayerDescriptor } from "./WorldMapSchematicLayers";
+
+export const WORLD_MAP_OBJECTS_SCHEMATIC_UNAVAILABLE_REASON =
+    "Objects пока не публикует bounded authored source. Runtime records Surface Objects не используются как Map preview.";
+
+export const WORLD_MAP_TREES_SCHEMATIC_UNAVAILABLE_REASON =
+    "Trees пока не публикует bounded authored source. Runtime retained records деревьев не используются как Map preview.";
 
 export const WORLD_MAP_CLOUD_SCHEMATIC_UNAVAILABLE_REASON =
-    "CloudField remains fullscreen_field; bounded Map schematic source is deferred";
+    "CloudField остаётся fullscreen_field: bounded authored source для Map пока отсутствует, поэтому карта не создаёт fake Cloud chunks.";
 
 export type SunFlyWorldMapOwnerSources = {
+    /** Compatibility/integration reference; neutral sources own their transforms. */
     readonly worldField: WorldField | null | undefined;
     readonly morph: MorphMesh | null | undefined;
     readonly grass: Grass | null | undefined;
@@ -31,250 +32,99 @@ export type SunFlyWorldMapOwnerSources = {
     readonly cloud: CloudField | null | undefined;
 };
 
-const overlapsDocument = (
-    primitive: Readonly<WorldMapSchematicPrimitive>,
-    context: Readonly<WorldMapSchematicSourceContext>,
-) => {
-    const halfX = Math.abs(primitive.sizeX) * 0.5;
-    const halfY = Math.abs(primitive.sizeY) * 0.5;
-    const halfZ = Math.abs(primitive.sizeZ) * 0.5;
-    const bounds = context.bounds;
-    const overlapsY = primitive.surface === true
-        || (primitive.centerY + halfY >= bounds.minY
-            && primitive.centerY - halfY <= bounds.maxY);
-    return primitive.centerX + halfX >= bounds.minX
-        && primitive.centerX - halfX <= bounds.maxX
-        && overlapsY
-        && primitive.centerZ + halfZ >= bounds.minZ
-        && primitive.centerZ - halfZ <= bounds.maxZ;
-};
-
-const emitIfInsideDocument = (
-    primitive: Readonly<WorldMapSchematicPrimitive>,
-    context: Readonly<WorldMapSchematicSourceContext>,
-    visit: WorldMapSchematicPrimitiveVisitor,
-) => !overlapsDocument(primitive, context) || visit(primitive);
-
-const clipRangeToDocument = (
-    range: Readonly<WorldWindResolvedRegionRange>,
-    context: Readonly<WorldMapSchematicSourceContext>,
-    color: string,
-    presence: number,
-): WorldMapSchematicPrimitive | null => {
-    if (range.cellCount <= 0) return null;
-    const bounds = context.bounds;
-    const minX = Math.max(bounds.minX, range.minWorld.x);
-    const maxX = Math.min(bounds.maxX, range.maxWorld.x);
-    const minY = Math.max(bounds.minY, range.minWorld.y);
-    const maxY = Math.min(bounds.maxY, range.maxWorld.y);
-    const minZ = Math.max(bounds.minZ, range.minWorld.z);
-    const maxZ = Math.min(bounds.maxZ, range.maxWorld.z);
-    if (maxX <= minX || maxY <= minY || maxZ <= minZ) return null;
-    return {
-        kind: "region",
-        centerX: (minX + maxX) * 0.5,
-        centerY: (minY + maxY) * 0.5,
-        centerZ: (minZ + maxZ) * 0.5,
-        sizeX: maxX - minX,
-        sizeY: maxY - minY,
-        sizeZ: maxZ - minZ,
-        presence,
-        color,
-    };
+const createUnavailableSource = (
+    key: string,
+    reason: string,
+): WorldAuthoredSchematicSource => {
+    const separator = key.indexOf("/");
+    const ownerId = separator >= 0 ? key.slice(0, separator) : key;
+    const layerId = separator >= 0 ? key.slice(separator + 1) : "unknown";
+    return new UnavailableWorldAuthoredSchematicSource(ownerId, layerId, reason);
 };
 
 /**
- * Единственная SunFly composition-проекция owner schematic sources в World Map.
- * Она создаёт только descriptor callbacks: config, records, residency и owner
- * renderers остаются у владельцев, а Map владеет одним bounded pooled renderer.
+ * Единственная SunFly composition-точка. Она только соединяет owner-owned
+ * providers с Map-owned renderer: config, generation, records и lifecycle
+ * остаются у владельцев.
  */
 export function createSunFlyWorldMapSchematicLayers(
     sources: Readonly<SunFlyWorldMapOwnerSources>,
 ): readonly WorldMapSchematicLayerDescriptor[] {
     const result: WorldMapSchematicLayerDescriptor[] = [];
-    const field = sources.worldField;
-    const authoredField = new Vector2();
 
     if (sources.morph) {
         result.push({
-            key: "morph_mesh/surface",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph,
+            groupId: "morph",
             label: "Morph · Surface",
-            color: WORLD_MAP_COLORS.surface,
             representation: sources.morph.chunkRepresentationProvider,
-            source: { type: "morph_overview" },
+            source: sources.morph.authoredSchematicSource,
         });
         result.push({
-            key: "morph_mesh/environment_scatter",
-            label: "Surface Objects",
-            color: WORLD_MAP_COLORS.previewObjects,
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
+            groupId: "objects",
+            label: "Objects",
             representation: sources.morph.surfaceObjectChunkRepresentationProvider,
-            source: field
-                ? {
-                    type: "primitives",
-                    forEachPrimitive: (context, visit) => {
-                        let accepting = true;
-                        sources.morph!.surfaceObjectChunkRepresentationProvider.forEachSchematicPoint(
-                            (fieldX, fieldY, fieldZ, kind, _band, presence) => {
-                                if (!accepting) return;
-                                const primitiveKind = kind === "scrub"
-                                    ? "shrub"
-                                    : kind === "record"
-                                        ? "point"
-                                        : kind;
-                                accepting = emitIfInsideDocument({
-                                    kind: primitiveKind,
-                                    centerX: field.origin.x + fieldX,
-                                    centerY: field.origin.y + fieldY,
-                                    centerZ: field.origin.z + fieldZ,
-                                    sizeX: context.baseCellSize * 0.16,
-                                    sizeY: context.baseCellSize * 0.24,
-                                    sizeZ: context.baseCellSize * 0.16,
-                                    surface: true,
-                                    presence,
-                                }, context, visit);
-                            },
-                        );
-                    },
-                }
-                : { type: "unavailable", reason: "WorldField authored grid is unavailable" },
+            source: createUnavailableSource(
+                WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
+                WORLD_MAP_OBJECTS_SCHEMATIC_UNAVAILABLE_REASON,
+            ),
         });
     }
 
     if (sources.grass) {
         result.push({
-            key: "grass/ground_tiles",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.grass,
+            groupId: "grass",
             label: "Grass",
-            color: WORLD_MAP_COLORS.previewGrass,
             representation: sources.grass.chunkRepresentationProvider,
-            source: field
-                ? {
-                    type: "document_density",
-                    shape: "grass",
-                    sampleDensity: (worldX, worldZ, baseCellSize) => {
-                        field.worldToAuthoredFieldXZ(worldX, worldZ, authoredField);
-                        return sources.grass!.chunkRepresentationProvider.sampleSchematicDensity(
-                            authoredField.x,
-                            authoredField.y,
-                            baseCellSize,
-                        );
-                    },
-                }
-                : { type: "unavailable", reason: "WorldField authored grid is unavailable" },
+            source: sources.grass.authoredSchematicSource,
         });
     }
 
     if (sources.trees) {
         result.push({
-            key: "world_visual_lab_trees/ground",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
+            groupId: "trees",
             label: "Trees",
-            color: WORLD_MAP_COLORS.previewTree,
             representation: sources.trees.chunkRepresentationProvider,
-            source: field
-                ? {
-                    type: "primitives",
-                    forEachPrimitive: (context, visit) => {
-                        let accepting = true;
-                        sources.trees!.chunkRepresentationProvider.forEachSchematicPoint(
-                            (fieldX, fieldY, fieldZ, _band, presence, density) => {
-                                if (!accepting) return;
-                                const footprint = context.baseCellSize * (0.12 + density * 0.12);
-                                accepting = emitIfInsideDocument({
-                                    kind: "tree",
-                                    centerX: field.origin.x + fieldX,
-                                    centerY: field.origin.y + fieldY,
-                                    centerZ: field.origin.z + fieldZ,
-                                    sizeX: footprint,
-                                    sizeY: context.baseCellSize * (0.35 + density * 0.65),
-                                    sizeZ: footprint,
-                                    surface: true,
-                                    presence,
-                                }, context, visit);
-                            },
-                        );
-                    },
-                }
-                : { type: "unavailable", reason: "WorldField authored grid is unavailable" },
+            source: createUnavailableSource(
+                WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
+                WORLD_MAP_TREES_SCHEMATIC_UNAVAILABLE_REASON,
+            ),
         });
     }
 
     if (sources.wind) {
         result.push({
-            key: "world_wind/region_grid_particles",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.wind,
+            groupId: "wind",
             label: "Wind · XYZ Region Grid",
-            color: WORLD_MAP_COLORS.previewWind,
             representation: sources.wind.chunkRepresentationProvider,
-            source: {
-                type: "primitives",
-                forEachPrimitive: (context, visit) => {
-                    const layout = sources.wind!.particleRenderer.regionLayout;
-                    const residencyRanges = [
-                        ["near", WORLD_WIND_REGION_COLORS.near],
-                        ["mid", WORLD_WIND_REGION_COLORS.midResidency],
-                        ["far", WORLD_WIND_REGION_COLORS.far],
-                        ["preload", WORLD_WIND_REGION_COLORS.preload],
-                    ] as const;
-                    for (const region of layout.regions) {
-                        if (!region.enabled) continue;
-                        const planned = clipRangeToDocument(
-                            region.planned,
-                            context,
-                            WORLD_WIND_REGION_COLORS[region.id],
-                            0.28,
-                        );
-                        if (planned && !visit(planned)) return;
-                        for (const [rangeId, color] of residencyRanges) {
-                            const primitive = clipRangeToDocument(region[rangeId], context, color, 0.62);
-                            if (primitive && !visit(primitive)) return;
-                        }
-                    }
-                },
-            },
+            source: sources.wind.authoredSchematicSource,
         });
     }
 
     if (sources.islands) {
         result.push({
-            key: "island_field/islands",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.islands,
+            groupId: "islands",
             label: "Islands",
-            color: WORLD_MAP_COLORS.previewIsland,
             representation: sources.islands.chunkRepresentationProvider,
-            source: {
-                type: "primitives",
-                forEachPrimitive: (context, visit) => {
-                    const bounds = context.bounds;
-                    forEachIslandFieldPreviewVolume(
-                        sources.islands!,
-                        bounds.minX,
-                        bounds.minY,
-                        bounds.minZ,
-                        bounds.maxX,
-                        bounds.maxY,
-                        bounds.maxZ,
-                        (volume) => visit({
-                            kind: "island",
-                            centerX: volume.centerX,
-                            centerY: volume.centerY,
-                            centerZ: volume.centerZ,
-                            sizeX: volume.sizeX,
-                            sizeY: volume.sizeY,
-                            sizeZ: volume.sizeZ,
-                        }),
-                    );
-                },
-            },
+            source: sources.islands.authoredSchematicSource,
         });
     }
 
     if (sources.cloud) {
         result.push({
-            key: "cloud_field/screen_intervals",
+            key: WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud,
+            groupId: "cloud",
             label: "CloudField · Intervals",
-            color: WORLD_MAP_COLORS.previewCloud,
             representation: sources.cloud.chunkRepresentationProvider,
-            source: {
-                type: "unavailable",
-                reason: WORLD_MAP_CLOUD_SCHEMATIC_UNAVAILABLE_REASON,
-            },
+            source: createUnavailableSource(
+                WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud,
+                WORLD_MAP_CLOUD_SCHEMATIC_UNAVAILABLE_REASON,
+            ),
         });
     }
 
@@ -285,7 +135,7 @@ export function createSunFlyWorldMapSchematicLayers(
 export function setSunFlyWorldMapSchematicHostAvailability(
     sources: Readonly<SunFlyWorldMapOwnerSources>,
     attached: boolean,
-    unavailableReason = "World Map schematic host is not attached",
+    unavailableReason = "World Map schematic host is not connected.",
 ) {
     sources.morph?.chunkRepresentationProvider.setSchematicHostAvailability(
         attached,

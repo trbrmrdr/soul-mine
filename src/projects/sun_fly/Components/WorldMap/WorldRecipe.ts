@@ -1,4 +1,6 @@
-export const WORLD_RECIPE_STORAGE_KEY = "world_recipe_v1";
+import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
+
+export const WORLD_RECIPE_STORAGE_KEY = SUN_FLY_STORAGE_KEYS.worldRecipe;
 
 export type WorldRecipeIslandType = "balanced" | "plateau" | "spire";
 

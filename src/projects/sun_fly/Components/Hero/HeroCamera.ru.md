@@ -1,4 +1,4 @@
-# HeroCamera: Dual Spring Rig v7
+# HeroCamera: Bone Socket + Dual Spring Rig v9
 
 ## Цель
 
@@ -16,7 +16,7 @@
 ```text
 Character / Space Field
   -> CameraTargetFrame (фактическая позиция и motion facts)
-  -> raw socket (позиция героя + локальный focus_offset)
+  -> raw socket (object origin либо одна authored bone + focus_offset)
   -> Focus Spring -> focus point
 
 raw socket + yaw/pitch/radius
@@ -54,33 +54,78 @@ Arcade Flow не требует переделывать базовые пруж
 ### HeroCamera
 
 Владеет socket, ручной орбитой, двумя пружинами, художественными camera-only
-offset-ами, collision и debug. Размер модели получает через `setActorBounds`.
+offset-ами, единым Actor Volume, collision и debug. Actor Volume читает только
+фактические root/bone frames модели и не становится владельцем transform.
 
 Жёсткий инвариант: Camera никогда не ограничивает движение героя. Любая сфера
 камеры ограничивает только ошибку своей camera-point.
 
 ## Socket
 
-`focus_offset` задаёт точку у спины или головы модели. XZ-смещение вращается
-только устойчивым `poseYaw`; визуальные pitch/roll крыльев не качают socket.
+По умолчанию `socket_bone=""`: `focus_offset` строится от логического `posHero`,
+а XZ-смещение вращается только устойчивым `poseYaw`. Это прежний безопасный
+`Object origin`, доступный до загрузки GLTF.
+
+Опционально `socket_bone` хранит id ровно одной кости. В этом режиме позиция и
+локальные оси socket следуют фактической визуальной pose выбранной кости, а
+`focus_offset` становится её дополнительным локальным смещением в world units.
+Один вычисленный raw socket является общим источником для Focus Spring,
+Operator target и collision ray.
+
+Камера, экранный picker и editable helper читают один world-frame кости. Он
+включает authored animation, Model Mount, procedural `Heading & Bank`,
+`Vertical speed → Pitch` и surface-align родителей модели. Поэтому видимая
+кость и socket больше не расходятся при падении или наклоне поверхности.
+`Object origin` остаётся отдельным стабильным fallback и не получает эти
+визуальные наклоны.
+
+Локальный `Socket D` лениво создаёт origin/socket/link и `TransformControls`.
+Helper двигает proxy и пересчитывает только `focus_offset`; bone/skin не
+изменяются. Во время drag skeletal mixer и procedural pose фиксированы, а
+render-camera и внутреннее состояние Camera Rig удерживаются в прежнем кадре.
+Значение применяется live, но сохраняется один раз на отпускании; после этого
+Focus/Operator springs мягко идут к новой точке без runtime snap. Выключенный
+`D` не создаёт и не обновляет editor, а один только включённый `D` не ставит
+анимацию или мир на паузу.
 
 При spawn, загрузке профиля или `teleported=true` весь runtime state снапается.
 Обычное движение всегда проходит через пружины.
 
-Визуальная модель не является camera anchor. Логические `posHero` и socket
-существуют до загрузки GLTF, поэтому поздняя загрузка модели или текстур не
-снапает и не перезапускает камеру. Полный snap разрешён только при spawn,
-телепорте, явной смене runtime-mode или загрузке профиля, которая действительно
-меняет логический anchor.
+Визуальная модель не является обязательным camera anchor. Логические `posHero`
+и Object-origin socket существуют до загрузки GLTF. Неприсутствующая выбранная
+кость временно и без изменения save возвращает Object-origin fallback; поздняя
+загрузка модели сама по себе не снапает и не перезапускает камеру. Полный snap
+разрешён при spawn, телепорте, явной смене runtime-mode, загрузке профиля либо
+явном выборе другой кости пользователем.
 
 Procedural Pose `Heading & Bank` и `Vertical speed → Pitch` изменяют только
-transform визуальной модели. Они не добавляются в `posHero`, camera socket,
-Focus Spring или Operator Spring: иначе камера начинает догонять собственную
-анимацию и создаёт микрорывки.
+transform визуальной модели и не добавляются в логический `posHero`. Поэтому
+`Object origin` остаётся стабильным. Явно выбранный bone socket, напротив,
+осознанно читает итоговый bone world-frame вместе с этими parent transforms;
+в Focus/Operator они попадают ровно один раз через raw socket.
 
 `HeroCamera` активируется синхронно в `Hero.init`. Для нового или разреженного
 save `Camera.enable=true`; сохранённое явное значение пользователя сохраняется.
-Загрузка модели может уточнить Actor Bounds, но не меняет orbit/focus/operator.
+Загрузка модели уточняет доступность bone frames, но не меняет authored
+Actor Volume, orbit, focus или operator.
+
+## Actor Volume
+
+`Actor Exclusion` хранит одну ориентированную форму: `center_offset`,
+`rotation_offset`, `radius{x,y,z}`. Это camera-only эллипсоид; он выталкивает
+только endpoint оператора и никогда не перемещает героя, кость или skin.
+
+При `bone_volume.enable=false` authored transform считается в root-frame
+модели. При включении `start_bone/end_bone` midpoint двух костей становится
+origin, направление Start→End — локальной Z-осью, а roll берётся из фактической
+pose start-bone. Если кость ещё не загрузилась или выбор неполон, та же форма
+остаётся на root-frame: отдельного fallback-конфига и второй collision-ветки нет.
+
+`scene editor` переключает один общий camera `TransformControls`: Socket,
+Actor Move, Rotate или Scale не могут владеть pointer одновременно. Proxy
+пересчитывается обратно в local source-frame; skeletal/model source не
+мутируется. Во время drag блокируются обе камеры и input, visual pose фиксируется,
+live-значение не сохраняется, а commit выполняется один раз на pointerup.
 
 ## Две bounded spring
 
@@ -162,19 +207,16 @@ runtime anchor к текущему input, поэтому повторное вк
 
 ### Runtime mode и композиция кадра
 
-У Hero Camera есть три пользовательских состояния:
+У самого Hero Camera два runtime ownership-состояния:
 
-- `Game` — рассчитанные focus/operator/collision записываются в активную camera;
-- `Debug` — игровая камера продолжает рассчитываться и рисоваться, но внешней
-  scene-camera владеет development observer;
-- `Off` — Hero Camera не пишет scene-camera, а внешняя Orbit camera полностью
-  свободна и не следует за персонажем.
+- `game` — рассчитанные focus/operator/collision записываются в активную camera;
+- `observer` — риг продолжает рассчитываться, но scene-camera ему не принадлежит.
 
-`Debug` включается также комбинацией `Camera.enable=false` и любого видимого
-camera-debug (`Camera D`, Spring/Collision D либо GPU Preview). Development
-observer получает стабильный `hero position + focus_offset` как actor anchor,
-без procedural pose и внутренних пружин Hero Camera. В лаборатории этим observer
-всегда является единственная BaseApp Development Camera; локальные OrbitControls,
+Пользовательский Quick CAM поверх общего `CameraCoordinator` показывает
+`Game / Observer / Off`. В `Observer` единственная BaseApp Development Camera
+следует за стабильным логическим `posHero`; socket bone, `focus_offset`,
+procedural pose и внутренние пружины Hero Camera в её actor anchor не входят.
+`Off` использует ту же Development Camera без follow. Локальные OrbitControls,
 keyboard listeners и второй DevelopmentCameraController запрещены.
 HeroCameraDebugRenderer никогда не пишет transform внешней scene-camera: у неё
 остаётся один владелец.
@@ -192,15 +234,14 @@ HeroCameraDebugRenderer никогда не пишет transform внешней 
   Поэтому inspect и Hero не могут одновременно захватить WASD.
 
 `FREE_ORBIT` не является выключением камеры: это только frame управления
-персонажем, независимый от camera yaw. `Debug Preview` также не является
-runtime-mode и включается отдельно от `Game / Debug / Off` и world debug.
+персонажем, независимый от camera yaw. `Debug Preview` и `Camera D` также не
+являются runtime-mode и включаются отдельно от `Game / Observer / Off`.
 
-Временная композиция кадра сдвигает raw socket в плоскости Camera Right/Up до
-обеих пружин. В `Debug` тот же жест сдвигает отдельный character-relative anchor
-development observer и не меняет рассчитываемую Hero Camera. На desktop жест
-захватывается double-click-and-hold drag, на touch — double-tap-and-hold drag.
-Оба смещения runtime-only и сбрасываются при смене режима; игровое смещение
-дополнительно сбрасывается при загрузке config/profile и телепорте.
+Временная композиция игрового кадра сдвигает raw socket в плоскости Camera
+Right/Up до обеих пружин. Development Observer использует общий Base pan/reset
+contract и собственного character-relative composition offset не хранит.
+Игровое смещение runtime-only и сбрасывается при смене режима, загрузке
+config/profile и телепорте.
 
 ## Touch, iPad и viewport
 
@@ -254,7 +295,8 @@ adapter, а не Hero/HeroCamera.
 5. `external_motion`;
 6. `collision`.
 
-Дефолт v7: обе пружины и collision включены, Controlled и External выключены.
+Дефолт v9: Object origin, обе пружины и collision включены, Controlled и
+External выключены.
 Так базовую механику можно настроить без старых jump/field-таймеров.
 
 ## Controlled и External motion
@@ -287,7 +329,7 @@ Collision выполняется после Operator Spring. `collision.strategy
 Луч начинается в фактическом raw socket текущего кадра, endpoint берётся после
 Operator Spring. Пользовательский `radius_min` ограничивает zoom, но не мешает
 collision временно сократить плечо. Actor Exclusion остаётся жёсткой границей
-camera endpoint и не позволяет safety-точке войти в измеренный объём модели.
+camera endpoint и не позволяет safety-точке войти в ориентированный Actor Volume.
 
 Для `RIDER_HYBRID` raw endpoint ниже heightfield считается причиной collision,
 а не готовой точкой после вертикального clamp. Solver сначала ищет lift с той
@@ -332,7 +374,8 @@ Debug разделён по владельцам:
 - `Operator Spring > D`: target, operator point, lag и сфера max lag;
 - `Spring Arm > D`: пользовательские min/max radius;
 - `Collision > D`: desired/lift/pull/safe/final и ray samples;
-- `Actor Exclusion > D`: объём модели, закрытый только для camera endpoint.
+- `Actor Exclusion > D`: ориентированный объём, source-оси и bone endpoints,
+  закрытые только для camera endpoint.
 
 Строки легенды являются рабочими channel-toggle: каждая строка читает и меняет
 свой `debug.channels.*`, а renderer не обновляет выключенный канал. `Debug
@@ -341,6 +384,25 @@ Preview` синхронизирует отдельную GPU-camera незави
 
 Локальный `D` использует общие цветовые токены с легендой TwinPeek. Родительский
 `D` агрегируется общей системой и не дублируется feature-кодом.
+
+`Socket` и `Actor Exclusion / Bone Volume` используют один transient SVG-picker
+в существующем `GameHudRoot`. Main показывает центральную структурную цепь,
+All — весь скелет. Режимы и target (Socket/Start/End) взаимоисключающие;
+повторный клик закрывает picker. Клик заменяет ровно выбранный target, активная
+кость подсвечена зелёным. `Object origin` очищает Socket, Start/End имеют
+собственный Clear. Скрытый picker не обходит скелет и не участвует в frame
+update; отдельную camera, canvas, DOM input owner или полный список Tweakpane
+он не создаёт.
+
+`socket_bone` регистрируется как custom serializable value у Folder Clipboard:
+его нет в виде второго list-input, но Folder JSON переносит выбор вместе с
+`focus_offset`. Quick CAM показывает выбранную кость только read-only и даёт
+`↗` к канонической папке Socket.
+
+`Pause animation` доступна только при открытом picker и замораживает только
+skeletal mixer модели в текущей позе. Hero Motion, мир, физика и обе камеры не
+останавливаются. Закрытие picker, смена/уничтожение Hero всегда снимают эту
+runtime-паузу; она не сохраняется в `confCamera`.
 
 Collision не выводит числовые monitor/graph в GUI: его диагностика существует
 только как world geometry с channel-toggle в легенде. Мониторы пружин остаются
@@ -352,7 +414,7 @@ Collision не выводит числовые monitor/graph в GUI: его ди
 
 ## Конфиг и миграция
 
-Текущая схема: `schema_version=7`.
+Текущая схема: `schema_version=9`.
 
 Новые группы:
 
@@ -370,17 +432,35 @@ camera_lab
   controlled_motion
   external_motion
   collision
+
+socket_bone: string ("" = Object origin)
+
+collision.actor_exclusion
+  enable
+  center_offset: Vector3
+  rotation_offset: Vector3 (radians, XYZ)
+  radius: Vector3 (X width, Y height, Z length)
+  bone_volume
+    enable
+    start_bone
+    end_bone
+  debug
 ```
 
-Старый save нормализуется в v7 и получает новый базовый pipeline. Legacy-поля
-не удаляются: выключение `spring_rig.enable` возвращает прежний путь для
-сравнения. Объекты вложенного config обновляются in-place.
+Save v8 и старше один раз переводит Actor Exclusion из
+`radius_xz_k/radius_y_k + padding` в абсолютные `radius{x,y,z}`, а прежний
+центр bounds — в `center_offset` root-frame. Удалённые Actor-поля больше не
+записываются. Остальные Legacy camera-слои сохраняются: выключение
+`spring_rig.enable` возвращает прежний путь для сравнения. Объекты вложенного
+config обновляются in-place.
 
 ## Рабочий GUI
 
 ```text
 Camera
   Socket
+    selected_bone (read-only)
+    Main bones / All bones / Pause animation / Object origin
   Spring Arm
   Input
   Spring Rig
@@ -388,6 +468,10 @@ Camera
     Operator Spring
     Camera Lab
   Collision
+    Actor Exclusion
+      center / rotation / radius
+      scene editor: Off / Move / Rotate / Scale
+      Bone Volume: Start / End picker
 ```
 
 При активном Spring Rig старые `Rider Composition`, `Aim`, `Focus Rail`,
@@ -395,7 +479,8 @@ Camera
 
 ## Порядок настройки персонажа
 
-1. Выставить `Socket.focus_offset` у спины/головы.
+1. Оставить `Object origin` либо открыть `Main bones`/`All bones` и выбрать одну
+   кость на птице; затем уточнить `Socket.focus_offset`.
 2. Настроить `Spring Arm.radius_limits`, radius, yaw и pitch.
 3. Оставить в Camera Lab только Base без Controlled/External.
 4. Настроить Focus Spring по удержанию персонажа в кадре.

@@ -68,7 +68,6 @@ import {
 import {
 	addWorldMapGuiFolder,
 	addWorldRecipeFolder,
-	placeWorldMapGuiFolder,
 } from './Components/WorldMap/WorldMapGui';
 import {
 	applyWorldRecipe,
@@ -85,6 +84,17 @@ import { createIslandFieldConfig } from './Components/IslandField/IslandFieldCon
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { HeroSpirit } from './Components/HeroSpirit/HeroSpirit';
 import { HeroSpiritPostPass } from './Components/HeroSpirit/HeroSpiritPostPass';
+import {
+	EnergyFlow,
+	EnergyFlowDebugGizmoAdapter,
+	EnergyFlowHeroEnergyActionAdapter,
+	EnergyFlowParticleProjection,
+	ENERGY_FLOW_STORAGE_KEY,
+	addEnergyFlowGui,
+	createEnergyFlowConfigDefaults,
+	createGrassEnergyFlowPorts,
+	type EnergyFlowGuiControl,
+} from './Components/EnergyFlow';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
@@ -110,10 +120,6 @@ import {
 } from './Components/QuickControls/SunFlyQuickControlNavigation';
 import WorldWind, { type WorldWindResolvedState } from './Components/WorldWind/WorldWind';
 import GameHudRoot from '../../base/input/GameHudRoot';
-import {
-	DevelopmentCameraController,
-	type DevelopmentCameraActor,
-} from '../../base/camera/DevelopmentCameraController';
 import { CameraCoordinator } from '../../base/camera/CameraCoordinator';
 import { registerSunFlyPresetAdapters } from './RuntimeConfig/SunFlyPresetAdapters';
 import {
@@ -121,37 +127,7 @@ import {
 	type SunFlyUnrealBridgeRuntime,
 } from './RuntimeConfig/SunFlyUnrealBridgeRuntime';
 
-const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
-const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
 export default class SunFlyApp extends BaseApp {
-	private readonly _heroCameraDevelopmentObserver = new DevelopmentCameraController();
-	private readonly _heroCameraDevelopmentAnchor = new Vector3();
-	private readonly _heroCameraDevelopmentInitialPosition = new Vector3();
-	private readonly _heroCameraDevelopmentCompositionOffset = new Vector3();
-	private readonly _heroCameraDevelopmentForward = new Vector3();
-	private readonly _heroCameraDevelopmentRight = new Vector3();
-	private readonly _heroCameraDevelopmentUp = new Vector3();
-	private readonly _heroCameraDevelopmentActor: DevelopmentCameraActor = {
-		getAnchor: (out) => this._getHeroCameraDevelopmentAnchor(out),
-		handoffToGameplay: () => true,
-	};
-	private _heroCameraDevelopmentActive = false;
-	private _heroCameraDevelopmentNeedsFocus = false;
-	private _heroCameraDevelopmentInputBound = false;
-	private _heroCameraCompositionPointerId: number | null = null;
-	private _heroCameraTapPointerId: number | null = null;
-	private _heroCameraTapStartedAt = -Infinity;
-	private _heroCameraTapStartX = 0;
-	private _heroCameraTapStartY = 0;
-	private _heroCameraTapMoved = false;
-	private _lastHeroCameraTapAt = -Infinity;
-	private _lastHeroCameraTapX = 0;
-	private _lastHeroCameraTapY = 0;
-	private _heroCameraCompositionLastX = 0;
-	private _heroCameraCompositionLastY = 0;
-	private readonly _onHeroCameraDevelopmentComposition = (xDelta: number, yDelta: number) => {
-		this._applyHeroCameraDevelopmentCompositionPanDelta(xDelta, yDelta);
-	};
 	private readonly _cloudScreenFieldShift = new Vector3();
 	private readonly _cloudSunDirection = new Vector3();
 	private readonly _debugMapTravelDelta = new Vector3();
@@ -171,6 +147,8 @@ export default class SunFlyApp extends BaseApp {
 	private _disposeChunkControlPanel: (() => void) | null = null;
 	private readonly _islandNavigationDisposers: Array<() => void> = [];
 	private _worldMap: WorldMapRuntime | null = null;
+	/** Targeted custom-row/header refresh; never performs pane-wide refresh per frame. */
+	private _refreshWorldMapGuiLive: (() => void) | null = null;
 	/** Shared authored catalog: scene composition and Map receive this exact reference. */
 	private readonly _worldLandmarks = SUN_FLY_WORLD_LANDMARKS;
 	private readonly _worldMapCameraFlight = new WorldMapCameraFlight();
@@ -182,9 +160,9 @@ export default class SunFlyApp extends BaseApp {
 	private _worldRecipe: WorldRecipeConfig | null = null;
 	private readonly _worldRecipeStatus = { last_action: "—" };
 	/**
-	 * Единая машина владения камерой (CAMERA_RUNTIME_RULES.ru.md). Пока
-	 * usesExternalDevelopmentCameraControl=true она обслуживает только
-	 * контекст Map editor; герой/QuickControls/XR переезжают в фазе 3b.
+	 * Единая машина владения камерой (CAMERA_RUNTIME_RULES.ru.md).
+	 * Внешним observer-ракурсом и его input владеет только BaseApp;
+	 * координатор переключает Game / Observer / Off и временные контексты.
 	 */
 	private readonly _cameraCoordinator = new CameraCoordinator({
 		getDevelopmentConfig: () => this.getDevelopmentCameraConfig(),
@@ -270,7 +248,7 @@ export default class SunFlyApp extends BaseApp {
 			this.particle2 = new Particle("2", true),
 				this.skyBox = new SkyBox(),
 				this.cloudField = new CloudField(this.worldField),
-				this.grass = new Grass(),
+					this.grass = new Grass(this._grassWorldContext),
 			this.worldVisualLab = new WorldVisualLab(createMorphMeshTreesWorldContext(this.morph_mesh)),
 		]
 	}
@@ -287,6 +265,7 @@ export default class SunFlyApp extends BaseApp {
 	particle2: Particle | null;
 	hero: Hero | null;
 	heroSpirit: HeroSpirit | null;
+	energyFlow: EnergyFlow | null = null;
 	skyBox: SkyBox | null;
 	cloudField: CloudField | null;
 	grass: Grass | null;
@@ -294,6 +273,9 @@ export default class SunFlyApp extends BaseApp {
 	worldWind: WorldWind | null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
 	debugGizmoHost: DebugGizmoHost | null = null;
+	private _energyFlowDebugGizmo: EnergyFlowDebugGizmoAdapter | null = null;
+	private _energyFlowParticles: EnergyFlowParticleProjection | null = null;
+	private _energyFlowGui: EnergyFlowGuiControl | null = null;
 	/** Единый read-only каталог production world layers для Chunks/DebugMap/WorldMap. */
 	readonly worldLayerSnapshots = new WorldLayerSnapshotRegistry();
 	private readonly _worldLayerProviderDisposers: Array<() => void> = [];
@@ -366,6 +348,46 @@ export default class SunFlyApp extends BaseApp {
 		const mainChunkSize = Math.max(1, Number(this.worldField?.chunkConfig?.chunkSize ?? getChunkMainSize()) || 1);
 		try {
 			this._make_object();
+			const energyFlowPorts = this.grass
+				? createGrassEnergyFlowPorts({
+					surface: this.grass.energySurfacePort,
+					targets: this.grass.energyTargetPort,
+					readOwnerPosition: (out) => {
+						if (!this.hero) return false;
+						out.copy(this.hero.posHero);
+						return true;
+					},
+				})
+				: null;
+			this.energyFlow = new EnergyFlow({
+					config: options.Read(
+						ENERGY_FLOW_STORAGE_KEY,
+						createEnergyFlowConfigDefaults(),
+						true,
+					),
+					contact: energyFlowPorts?.contact,
+					grassTargets: energyFlowPorts?.grassTargets,
+				});
+			this._energyFlowDebugGizmo = new EnergyFlowDebugGizmoAdapter(this.energyFlow);
+			const particleHero = this.hero;
+			const particleMorph = this.morph_mesh;
+			this._energyFlowParticles = new EnergyFlowParticleProjection(this.energyFlow, {
+				kind: "energy_flow_particle_pose_port",
+				available: particleHero != null,
+				unavailableReason: particleHero ? null : "Hero collector is unavailable",
+				readPose: (position, forward) => {
+					if (!particleHero) return false;
+					position.copy(particleHero.posHero);
+					forward.copy(particleHero.getGrassInteractionState(particleMorph?.worldField).forward);
+					return true;
+				},
+			});
+			if (this.hero) {
+				this.hero.setEnergyActionPort(new EnergyFlowHeroEnergyActionAdapter({
+					flow: this.energyFlow,
+					getBoostCost: () => this.energyFlow?.config.charge.boost_cost ?? 0,
+				}));
+			}
 			this.hero?.setClosedSolidFieldSource(this.islandField);
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
@@ -386,14 +408,23 @@ export default class SunFlyApp extends BaseApp {
 				this.keyboard,
 				this._gameHudRoot,
 				this.touchControlsSettings,
+				"interactive",
+				this.div_click,
 				));
 			this.heroSpirit && this.mainGroup.add(this.heroSpirit);
+			this._energyFlowParticles && this.mainGroup.add(this._energyFlowParticles);
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
 		} catch (ex) {
+			this.hero?.setEnergyActionPort(null);
+			this._energyFlowParticles?.dispose();
+			this._energyFlowParticles = null;
+			this.energyFlow?.dispose();
+			this.energyFlow = null;
+			this._energyFlowDebugGizmo = null;
 				this.hero?.dispose?.();
 				this._releaseHudTweakpaneObstacle?.();
 				this._releaseHudTweakpaneObstacle = null;
@@ -480,9 +511,14 @@ export default class SunFlyApp extends BaseApp {
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
 			);
 			this._registerDebugGizmoProvider(
+				this.heroSpirit?.getDebugGizmoProvider(),
+				(attached) => this.heroSpirit?.setDebugGizmoHostAttached(attached),
+			);
+			this._registerDebugGizmoProvider(
 				this.grass?.debugGizmoProvider,
 				(attached) => this.grass?.setDebugGizmoHostAttached(attached),
 			);
+			this._registerDebugGizmoProvider(this._energyFlowDebugGizmo?.provider);
 			// Композиция double-click теперь общая: Keyboard double-click-hold
 			// pan (base). Старые observer-listeners не биндим — мёртвый код
 			// второго контроллера удаляется в чистке фазы 4.
@@ -558,10 +594,10 @@ export default class SunFlyApp extends BaseApp {
 			hero: () => this.hero,
 			cameraMode: {
 				get: () => {
-					const runtime = this.hero?.getCameraRuntimeMode() ?? "observer";
-					return runtime === "debug" && this._cameraCoordinator.state.inputOwner === "hero"
-						? "observe"
-						: runtime;
+					const mode = this._cameraCoordinator.getMode();
+					if (mode === "hero") return "game";
+					if (mode === "free") return "off";
+					return "observe";
 				},
 				set: (mode) => this._applyQuickCameraRuntimeMode(mode),
 				heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
@@ -608,6 +644,7 @@ export default class SunFlyApp extends BaseApp {
 				worldVisualLab: this.worldVisualLab,
 				worldWind: this.worldWind,
 				worldMap: this._worldMap,
+				energyFlow: this.energyFlow,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
 			});
 		}
@@ -1023,6 +1060,16 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	makeTransformKontrol() {
+		// Camera Socket имеет собственный canonical TransformControls. Старый
+		// scene-selector не должен накладывать второй gizmo на ту же птицу.
+		if (this.hero?.isCameraSocketEditorVisible()) {
+			this.transformControls?.detach?.();
+			this.transformControls?.getHelper()?.removeFromParent();
+			(this.transformControls as any)?.disconnect?.();
+			this.transformControls = null;
+			this.selectedObject = null;
+			return;
+		}
 		if (!this._checkMakeTransform()) return
 
 		this.transformControls = new TransformControls(this.camera, this.div_click)
@@ -1111,36 +1158,27 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	/**
-	 * Quick CAM: Game — риг героя; Debug — наблюдение со стороны, Shift+WASD
-	 * остаются у героя (Observe & Play); Off — полностью свободная камера,
-	 * клавиши и Shift-boost целиком у неё. Режим не персистится в сейв
-	 * персонажа (CAMERA_RUNTIME_RULES.ru.md §3).
+	 * Quick CAM: Game — риг героя; Observer — стабильная Development Camera
+	 * следует за героем, а Shift временно отдаёт orbit/zoom внутреннему ригу;
+	 * Off — полностью свободная камера. Debug display настраивается отдельно.
+	 * View/input режим не персистится в сейв персонажа.
 	 */
 	private _applyQuickCameraRuntimeMode(mode: SunFlyQuickCameraMode) {
 		const hero = this.hero;
 		if (!hero) return;
 		this._ensureCameraCoordinatorActor();
 		if (mode === "observe") {
-			// Observe: играем героем (клавиши/Shift/мышь у него), стабильная
-			// камера-наблюдатель на орбите следует за ним, риг считает и
-			// рисует свою реакцию (debug preview) — тест игровой камеры.
+			// Observer: Base Development Camera остаётся единственным внешним
+			// owner-ом и следует за логическим posHero; debug не включается.
 			this._cameraCoordinator.setMode("observe", { persist: false });
-			hero.setCameraRuntimeMode("debug", { save: false });
 			// Орбита сразу вокруг героя, дальше follow держит связку.
 			this.focusDevelopmentCameraActor();
 			return;
 		}
 		if (mode === "game") {
 			this._cameraCoordinator.setMode("hero", { persist: false });
-		} else if (mode === "debug") {
-			// Debug = Developer Follow: клавиши у камеры, камера следует за
-			// героем, риг продолжает считаться и рисует debug preview.
-			this._cameraCoordinator.setMode("follow", { persist: false });
 		} else {
 			this._cameraCoordinator.setMode("free", { persist: false });
-		}
-		if (mode !== "game" || hero.getCameraRuntimeMode() !== "game") {
-			hero.setCameraRuntimeMode(mode, { save: false });
 		}
 	}
 
@@ -1219,9 +1257,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this._cameraCoordinator.pushContext("map_editor", {
 			viewCamera: nextView,
-			inputOwner: editor.input_owner === "hero"
-				? "hero"
-				: editor.input_owner === "inspect" ? "inspect" : "none",
+			inputOwner: editor.input_owner === "hero" ? "hero" : "inspect",
 			followActor: false,
 		});
 		this._worldMapContextActive = true;
@@ -1588,6 +1624,7 @@ export default class SunFlyApp extends BaseApp {
 			this.heroSpirit,
 			this.particle,
 			this.particle2,
+			this._energyFlowParticles,
 		].forEach((object) => {
 			if (!object) return;
 			this._worldMapHiddenProduction.set(object, object.visible);
@@ -1609,20 +1646,13 @@ export default class SunFlyApp extends BaseApp {
 		}
 		this._unrealConfigBridge?.dispose();
 		this._unrealConfigBridge = null;
+		this._energyFlowGui?.dispose();
+		this._energyFlowGui = null;
 		this._disposePresetAdapters?.();
 		this._disposePresetAdapters = null;
 		this._disposeIslandConfigPersistence?.();
 		this._disposeIslandConfigPersistence = null;
 		this._syncXrHeroCameraMode(false);
-		this._unbindHeroCameraDevelopmentInput();
-		this.hero?.setCameraDevelopmentObserverCompositionHandler(null);
-		this._heroCameraDevelopmentObserver.setMode(
-			false,
-			false,
-			this._heroCameraDevelopmentActor,
-			this.camera,
-			this.keyboard.controls?.target ?? null,
-		);
 		this._quickControls?.dispose();
 		this._quickControls = null;
 		this._featureRegistry?.dispose();
@@ -1646,6 +1676,7 @@ export default class SunFlyApp extends BaseApp {
 		this._islandNavigationDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
+		this._refreshWorldMapGuiLive = null;
 		setSunFlyWorldMapSchematicHostAvailability(
 			this._getWorldMapOwnerSources(),
 			false,
@@ -1658,6 +1689,12 @@ export default class SunFlyApp extends BaseApp {
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
 		this._worldLayerProviderDisposers.splice(0).forEach((dispose) => dispose());
 		this.worldLayerSnapshots.clear();
+		this.hero?.setEnergyActionPort(null);
+		this._energyFlowParticles?.dispose();
+		this._energyFlowParticles = null;
+		this.energyFlow?.dispose();
+		this.energyFlow = null;
+		this._energyFlowDebugGizmo = null;
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.dispose?.();
@@ -1764,7 +1801,6 @@ export default class SunFlyApp extends BaseApp {
 				parentFolder: visualWorldFolder,
 				title: "🗺 Map",
 				expanded: false,
-				index: visualWorldFolder.children.indexOf(worldScaleFolder) + 1,
 				config: this._worldMap.config,
 				monitors: this._worldMap.monitors,
 				onChange: () => this._commitWorldMapConfig(),
@@ -1773,6 +1809,7 @@ export default class SunFlyApp extends BaseApp {
 				onCenterOnStart: () => this._centerWorldMapDocumentOnStart(),
 			});
 			worldMapGuiFolder = worldMapGui.folder;
+			this._refreshWorldMapGuiLive = worldMapGui.refreshLive;
 		}
 		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
 		this.cloudField?.initGUI(visualWorldFolder, [visualWorldFolder])
@@ -1856,6 +1893,18 @@ export default class SunFlyApp extends BaseApp {
 		) ?? null;
 		const heroSurfaceContactGui = this.hero?.getSurfaceContactGuiHandle() ?? null;
 		const grassActorContactGui = this.grass?.getInteractionActorGuiHandle() ?? null;
+		if (this.energyFlow) {
+			this._energyFlowGui?.dispose();
+			this._energyFlowGui = addEnergyFlowGui({
+				parent: Hero.guiFolder ?? this.options.gui as unknown as FolderApi,
+				runtime: this.energyFlow,
+				particleProjection: this._energyFlowParticles,
+				onCommit: () => options.Set(ENERGY_FLOW_STORAGE_KEY, this.energyFlow!.config),
+				grassSurface: this.grass?.energySurfacePort ?? null,
+				grassContactGui: grassActorContactGui,
+				grassTransferGui: this.grass?.energyTransferGuiHandle ?? null,
+			});
+		}
 		if (heroSurfaceContactGui && grassActorContactGui) {
 			addTweakpaneFolderLink({
 				folder: grassActorContactGui.folder,
@@ -1866,7 +1915,7 @@ export default class SunFlyApp extends BaseApp {
 			addTweakpaneFolderLink({
 				folder: heroSurfaceContactGui.folder,
 				target: grassActorContactGui.folder,
-				targetAncestors: [visualWorldFolder, surfaceContentFolder, ...grassActorContactGui.ancestors],
+				targetAncestors: grassActorContactGui.ancestors,
 				tooltip: "Open Grass / Interaction / Actor Auto consumer",
 			});
 		}
@@ -1950,11 +1999,12 @@ export default class SunFlyApp extends BaseApp {
 			});
 		}
 		this.worldField?.initGUI(chunksFolder);
-		// Рецепт монтируется после объявления папок владельцев: его секции несут
-		// ссылки `↗` на эти папки (map-заголовок к этому моменту уже создан).
+		// World Recipe is a sibling of Map. It is mounted after owner folders exist
+		// so its `↗` actions can target their canonical GUI homes.
 		if (this._worldRecipe && worldMapGuiFolder && this._worldMap) {
 			addWorldRecipeFolder({
-				parentFolder: worldMapGuiFolder,
+				parentFolder: visualWorldFolder,
+				title: "World Recipe",
 				recipe: this._worldRecipe,
 				status: this._worldRecipeStatus,
 				onCommit: () => this._commitWorldRecipe(),
@@ -2065,19 +2115,19 @@ export default class SunFlyApp extends BaseApp {
 			worldSurfaceFolder,
 			[morphFolder, worldWindFolder, islandFolder],
 		);
-		if (worldMapGuiFolder) {
-			placeWorldMapGuiFolder({
-				parentFolder: visualWorldFolder,
-				folder: worldMapGuiFolder,
-				afterFolder: worldScaleFolder,
-				followingFolders: [
-					skyBoxFolder,
-					cloudFolder,
-					worldSurfaceFolder,
-					surfaceContentFolder,
-				],
-			});
-		}
+		// Перемещаем весь canonical prefix вместе с anchor World Scale. Частичная
+		// перестановка только Map/последующих siblings рассинхронизирует rack и DOM.
+		placeTweakpaneFoldersInOrder(
+			visualWorldFolder,
+			[
+				worldScaleFolder,
+				worldMapGuiFolder,
+				skyBoxFolder,
+				cloudFolder,
+				worldSurfaceFolder,
+				surfaceContentFolder,
+			],
+		);
 		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
 		// 	this.options.saveBase();
 		// })
@@ -2213,235 +2263,11 @@ export default class SunFlyApp extends BaseApp {
 	_helperDragEnabled() { return this.transformControls?.dragging; }
 	_helperDragSelected() { return this.selectedObject != null; }
 
-	private _isHeroCameraDevelopmentObserverActive() {
-		return this.hero?.isCameraDevelopmentObserverActive() === true;
-	}
-
 	private _getHeroCameraDevelopmentAnchor(out: Vector3) {
 		if (!this.hero) return false;
 		this.hero.getCameraDevelopmentObserverAnchor(out);
 		return true;
 	}
-
-	private _applyHeroCameraDevelopmentCompositionPanDelta(xDelta: number, yDelta: number) {
-		if (!this._isHeroCameraDevelopmentObserverActive()) return;
-		const x = Number(xDelta);
-		const y = Number(yDelta);
-		if (!Number.isFinite(x) && !Number.isFinite(y)) return;
-
-		const camera = this.camera;
-		camera.getWorldDirection(this._heroCameraDevelopmentForward).normalize();
-		this._heroCameraDevelopmentRight.crossVectors(
-			this._heroCameraDevelopmentForward,
-			camera.up,
-		);
-		if (this._heroCameraDevelopmentRight.lengthSq() <= 0.000001) {
-			this._heroCameraDevelopmentRight.set(1, 0, 0);
-		} else {
-			this._heroCameraDevelopmentRight.normalize();
-		}
-		this._heroCameraDevelopmentUp.crossVectors(
-			this._heroCameraDevelopmentRight,
-			this._heroCameraDevelopmentForward,
-		).normalize();
-
-		const controlsTarget = this.keyboard.controls?.target;
-		const distance = Math.max(
-			0.05,
-			controlsTarget
-				? camera.position.distanceTo(controlsTarget)
-				: camera.position.distanceTo(this._heroCameraDevelopmentAnchor),
-		);
-		let visibleHeight = distance;
-		let visibleWidth = distance;
-		if (camera instanceof PerspectiveCamera) {
-			visibleHeight = 2 * Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) * 0.5) * distance;
-			visibleWidth = visibleHeight * Math.max(0.1, camera.aspect);
-		} else if (camera instanceof OrthographicCamera) {
-			visibleHeight = Math.abs(camera.top - camera.bottom) / Math.max(0.0001, camera.zoom);
-			visibleWidth = Math.abs(camera.right - camera.left) / Math.max(0.0001, camera.zoom);
-		}
-
-		if (Number.isFinite(x)) {
-			this._heroCameraDevelopmentCompositionOffset.addScaledVector(
-				this._heroCameraDevelopmentRight,
-				x * visibleWidth,
-			);
-		}
-		if (Number.isFinite(y)) {
-			this._heroCameraDevelopmentCompositionOffset.addScaledVector(
-				this._heroCameraDevelopmentUp,
-				y * visibleHeight,
-			);
-		}
-		const maxOffset = Math.max(1, distance * 1.5);
-		if (this._heroCameraDevelopmentCompositionOffset.lengthSq() > maxOffset * maxOffset) {
-			this._heroCameraDevelopmentCompositionOffset.setLength(maxOffset);
-		}
-	}
-
-	private _syncHeroCameraDevelopmentObserver() {
-		const active = this._isHeroCameraDevelopmentObserverActive();
-		if (active !== this._heroCameraDevelopmentActive) {
-			this._heroCameraDevelopmentActive = active;
-			this._heroCameraDevelopmentCompositionOffset.set(0, 0, 0);
-			this._heroCameraDevelopmentNeedsFocus = active;
-			this._lastHeroCameraTapAt = -Infinity;
-			if (!active) this._cancelHeroCameraDevelopmentComposition();
-		}
-
-		let controls = this.keyboard.controls;
-		this._heroCameraDevelopmentObserver.setMode(
-			active,
-			true,
-			this._heroCameraDevelopmentActor,
-			this.camera,
-			controls?.target ?? null,
-		);
-		if (!active) return;
-		if (this.keyboard.controlEnabled && !controls) {
-			this._heroCameraDevelopmentInitialPosition.copy(this.camera.position);
-			if (!this._getHeroCameraDevelopmentAnchor(this._heroCameraDevelopmentAnchor)) {
-				this.camera.getWorldDirection(this._heroCameraDevelopmentForward).normalize();
-				this._heroCameraDevelopmentAnchor.copy(this.camera.position).addScaledVector(
-					this._heroCameraDevelopmentForward,
-					Math.max(1, this.hero?.confCamera.radius ?? 1),
-				);
-			}
-			this.keyboard.setCamera(this.camera, {
-				position: this._heroCameraDevelopmentInitialPosition,
-				target: this._heroCameraDevelopmentAnchor,
-				zoom: Number((this.camera as PerspectiveCamera | OrthographicCamera).zoom) || 1,
-			});
-		}
-
-		controls = this.keyboard.controls;
-		if (this._heroCameraDevelopmentNeedsFocus && controls) {
-			if (this._heroCameraDevelopmentObserver.focusActor(
-				controls.target,
-				this._heroCameraDevelopmentActor,
-			)) {
-				controls.update();
-				controls.rememberOrbitState(this.camera);
-				this._heroCameraDevelopmentNeedsFocus = false;
-			}
-		}
-
-		this._heroCameraDevelopmentObserver.updateFollow(
-			this.camera,
-			controls?.target ?? null,
-			this._heroCameraDevelopmentActor,
-			true,
-		);
-		controls?.rememberOrbitState(this.camera);
-	}
-
-	private _bindHeroCameraDevelopmentInput() {
-		if (this._heroCameraDevelopmentInputBound) return;
-		this._heroCameraDevelopmentInputBound = true;
-		this.canvas.addEventListener("pointerdown", this._onHeroCameraDevelopmentPointerDown, true);
-		this.canvas.addEventListener("pointermove", this._onHeroCameraDevelopmentPointerMove, true);
-		this.canvas.addEventListener("pointerup", this._onHeroCameraDevelopmentPointerEnd, true);
-		this.canvas.addEventListener("pointercancel", this._onHeroCameraDevelopmentPointerEnd, true);
-	}
-
-	private _unbindHeroCameraDevelopmentInput() {
-		if (!this._heroCameraDevelopmentInputBound) return;
-		this._heroCameraDevelopmentInputBound = false;
-		this.canvas.removeEventListener("pointerdown", this._onHeroCameraDevelopmentPointerDown, true);
-		this.canvas.removeEventListener("pointermove", this._onHeroCameraDevelopmentPointerMove, true);
-		this.canvas.removeEventListener("pointerup", this._onHeroCameraDevelopmentPointerEnd, true);
-		this.canvas.removeEventListener("pointercancel", this._onHeroCameraDevelopmentPointerEnd, true);
-		this._cancelHeroCameraDevelopmentComposition();
-	}
-
-	private _stopHeroCameraDevelopmentPointer(event: PointerEvent) {
-		if (event.cancelable) event.preventDefault();
-		event.stopImmediatePropagation();
-	}
-
-	private _cancelHeroCameraDevelopmentComposition() {
-		const pointerId = this._heroCameraCompositionPointerId;
-		this._heroCameraCompositionPointerId = null;
-		this._heroCameraTapPointerId = null;
-		this._heroCameraTapMoved = false;
-		if (pointerId !== null && this.canvas.hasPointerCapture?.(pointerId)) {
-			this.canvas.releasePointerCapture?.(pointerId);
-		}
-	}
-
-	private readonly _onHeroCameraDevelopmentPointerDown = (event: PointerEvent) => {
-		if (
-			event.pointerType !== "mouse"
-			|| event.button !== 0
-			|| !this._isHeroCameraDevelopmentObserverActive()
-		) return;
-
-		const now = performance.now();
-		const dx = event.clientX - this._lastHeroCameraTapX;
-		const dy = event.clientY - this._lastHeroCameraTapY;
-		const isSecondTap = now - this._lastHeroCameraTapAt <= CAMERA_COMPOSITION_DOUBLE_CLICK_MS
-			&& dx * dx + dy * dy <= CAMERA_COMPOSITION_TAP_SLOP_PX * CAMERA_COMPOSITION_TAP_SLOP_PX;
-		if (isSecondTap) {
-			this._lastHeroCameraTapAt = -Infinity;
-			this._heroCameraTapPointerId = null;
-			this._heroCameraCompositionPointerId = event.pointerId;
-			this._heroCameraCompositionLastX = event.clientX;
-			this._heroCameraCompositionLastY = event.clientY;
-			this.canvas.setPointerCapture?.(event.pointerId);
-			this._stopHeroCameraDevelopmentPointer(event);
-			return;
-		}
-
-		this._heroCameraTapPointerId = event.pointerId;
-		this._heroCameraTapStartedAt = now;
-		this._heroCameraTapStartX = event.clientX;
-		this._heroCameraTapStartY = event.clientY;
-		this._heroCameraTapMoved = false;
-	};
-
-	private readonly _onHeroCameraDevelopmentPointerMove = (event: PointerEvent) => {
-		if (event.pointerId === this._heroCameraCompositionPointerId) {
-			const rect = this.canvas.getBoundingClientRect();
-			const width = Math.max(1, rect.width);
-			const height = Math.max(1, rect.height);
-			this._applyHeroCameraDevelopmentCompositionPanDelta(
-				(event.clientX - this._heroCameraCompositionLastX) / width,
-				-(event.clientY - this._heroCameraCompositionLastY) / height,
-			);
-			this._heroCameraCompositionLastX = event.clientX;
-			this._heroCameraCompositionLastY = event.clientY;
-			this._stopHeroCameraDevelopmentPointer(event);
-			return;
-		}
-		if (event.pointerId !== this._heroCameraTapPointerId || this._heroCameraTapMoved) return;
-		const dx = event.clientX - this._heroCameraTapStartX;
-		const dy = event.clientY - this._heroCameraTapStartY;
-		this._heroCameraTapMoved = dx * dx + dy * dy
-			> CAMERA_COMPOSITION_TAP_SLOP_PX * CAMERA_COMPOSITION_TAP_SLOP_PX;
-	};
-
-	private readonly _onHeroCameraDevelopmentPointerEnd = (event: PointerEvent) => {
-		if (event.pointerId === this._heroCameraCompositionPointerId) {
-			this._heroCameraCompositionPointerId = null;
-			if (this.canvas.hasPointerCapture?.(event.pointerId)) {
-				this.canvas.releasePointerCapture?.(event.pointerId);
-			}
-			this._stopHeroCameraDevelopmentPointer(event);
-			return;
-		}
-		if (event.pointerId !== this._heroCameraTapPointerId) return;
-		this._heroCameraTapPointerId = null;
-		if (
-			event.type === "pointerup"
-			&& !this._heroCameraTapMoved
-			&& performance.now() - this._heroCameraTapStartedAt <= CAMERA_COMPOSITION_DOUBLE_CLICK_MS
-		) {
-			this._lastHeroCameraTapAt = performance.now();
-			this._lastHeroCameraTapX = event.clientX;
-			this._lastHeroCameraTapY = event.clientY;
-		}
-	};
 
 	override checkIntersect(): boolean {
 		if (!options.hasDebug) return;
@@ -2522,6 +2348,7 @@ export default class SunFlyApp extends BaseApp {
 	// зовёт (кроме скрытых GUI-actions), после флипа base Development Camera
 	// получает якорь героя и handoff через координатор без второго контроллера.
 	protected override getDevelopmentCameraAnchor(out: Vector3) {
+		if (this.hero?.isCameraSocketEditorInteracting()) return false;
 		return this._getHeroCameraDevelopmentAnchor(out);
 	}
 
@@ -2534,6 +2361,7 @@ export default class SunFlyApp extends BaseApp {
 
 	protected override suppressDevelopmentCameraInput() {
 		if (this._helperDragEnabled()) return true;
+		if (this.hero?.isCameraSocketEditorInteracting()) return true;
 		return this.hero?.hasExternalInput === true;
 	}
 
@@ -2542,27 +2370,24 @@ export default class SunFlyApp extends BaseApp {
 		return super.suppressDevelopmentCameraDoubleClick(event)
 			|| this._recipeGizmoDragging
 			|| recipeGizmo?.dragging === true
-			|| recipeGizmo?.axis != null;
+			|| recipeGizmo?.axis != null
+			|| this.hero?.isCameraSocketEditorInteracting() === true;
 	}
 
 	protected override resetDevelopmentCameraFromDoubleClick() {
 		return this._cameraCoordinator.resetDevelopmentCameraToActor();
 	}
 
-	// TODO(camera-coordinator): временное external-owner исключение (фаза 3).
-	// SunFly — единственное приложение с собственным DevelopmentCameraController
-	// (_heroCameraDevelopmentObserver) вопреки правилу единственной Base
-	// Development Camera; снять после паритета CameraCoordinator
-	// (карта → герой/QuickControls → XR). См. src/base/camera/CAMERA_RUNTIME_RULES.ru.md.
-	// ФЛИП 3c (2026-07-20): base Development Camera владеет SunFly. Откат —
-	// вернуть true (второй контроллер ещё на месте до фазы чистки).
+	// Base Development Camera — единственный внешний camera/input owner.
+	// SunFly передаёт ему только actor capability и стабильный posHero anchor.
 	protected override usesExternalDevelopmentCameraControl() { return false; }
 
 	protected override beforeMainSceneRender(camera: THREE.Camera) {
 		const map = this._worldMap;
 		const controls = this.keyboard.controls;
 		if (
-			map
+			!this.hero?.isCameraSocketEditorInteracting()
+			&& map
 			&& !this._xrBridge?.isActive
 			&& this._worldMapContextActive
 			&& this._cameraCoordinator.state.viewCamera === "development"
@@ -2576,6 +2401,9 @@ export default class SunFlyApp extends BaseApp {
 			controls?.rememberOrbitState(camera);
 		}
 		const renderCamera = this._debugGizmoFrameCamera ?? camera;
+		// Последний writer перед render: editor socket удерживает тот же camera
+		// pose даже если внешний development-owner успел обновиться в этом кадре.
+		this.hero?.holdCameraSocketEditorCamera(renderCamera);
 		renderCamera.updateMatrixWorld(true);
 		this.debugGizmoHost?.prepareRender(renderCamera);
 	}
@@ -2749,9 +2577,6 @@ export default class SunFlyApp extends BaseApp {
 				allowBaseCameraControl = false;
 			}
 		}
-		if (this._heroCameraCompositionPointerId !== null) {
-			allowBaseCameraControl = false;
-		}
 		if (this._recipeGizmoDragging) {
 			// Перетаскивание креста старта не должно вращать камеру карты.
 			allowBaseCameraControl = false;
@@ -2868,6 +2693,11 @@ export default class SunFlyApp extends BaseApp {
 			this._grassWindContext,
 			this.islandField,
 		);
+		this.energyFlow?.update(frameDelta);
+		if (this._energyFlowParticles) {
+			this._energyFlowParticles.observeBurst(this.hero?.getBoostEventSnapshot());
+			this._energyFlowParticles.update(this.webGLRenderer, frameDelta);
+		}
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.hero);
 
@@ -2885,6 +2715,7 @@ export default class SunFlyApp extends BaseApp {
 			&& this._worldMap.config.enabled)
 			|| this._worldMap?.hasExternalRepresentationRequest() === true;
 		if (mapProjectionActive) this._worldMap?.update(elapsed);
+		this._refreshWorldMapGuiLive?.();
 		this._syncWorldMapDockOverlay(elapsed);
 		const schematicMapView = this._syncWorldMapPresentation();
 

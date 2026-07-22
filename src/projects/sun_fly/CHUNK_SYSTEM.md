@@ -551,15 +551,23 @@ MorphMesh не управляют сроком жизни этих production-д
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
 - Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands / Field`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально в обычной вложенной Folder `Chunks · <Owner>` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
-- Production Enable `⏻` находится только у корневой runtime Folder владельца. Ни локальная `Chunks · <Owner>`, ни центральная проекция не имеют собственного или агрегирующего Enable. `Layer Status` показывает production-state read-only.
-- Локальная chunk Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. В её header находятся единственные owner-owned `D`, цветовая легенда, локальный Reset и Info. Внутренняя строка `D · trace`, checkbox-копии каналов, inline drawer `▦` и беззаголовочная service Folder удаляются.
+- Production Enable `⏻` находится только у корневой runtime Folder владельца. Ни локальная `Chunks · <Owner>`, ни центральная проекция не имеют собственного или агрегирующего Enable. `Layer Status` показывает production-state read-only. Корневой header следует `[⏻][▦][ⓘ][↺]`: `▦` только раскрывает/сворачивает, фокусирует и подсвечивает уже существующую локальную canonical Folder; второй drawer, config, builder и проекция запрещены.
+- Локальная chunk Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. В её header инструменты идут строго `[legend][D][↺][ⓘ]`; легенда всегда слева от `D`. Они читают единственные owner-owned debug config/defaults/callbacks. Внутренняя строка `D · trace`, checkbox-копии каналов, старый inline drawer и беззаголовочная service Folder удаляются.
 - Первой строкой локальной chunk Folder остаётся `↗ Чанк · <Owner>` на точный tab/layout общих `Chunks`; обратная ссылка из `Chunks` к корневому owner остаётся `↗`. Новая owner-кнопка `CHK` в QuickPanel не создаётся. Уже существующий общий Quick `CHK` остаётся только компактным срезом того же config.
 - Если capability временно недоступна, сама Folder и конкретные controls остаются видимыми, а недоступные возможности получают disabled-состояние с owner-provided reason; пустая Folder и молчаливый no-op запрещены.
+- Availability debug binding не меняет сохранённый requested `D`: она гейтит только
+  effective visibility и кнопку. Недоступные bindings исключаются из aggregate/root
+  `D`, а возвращение source автоматически восстанавливает ранее выбранный режим.
+  Скрытая локальная aggregate-кнопка owner-а не обрывает обход доступных descendants
+  вышестоящим `Chunks`/World/root scope; локальная и центральная проекции используют
+  один и тот же binding/config.
 - `CloudField` имеет обычную вложенную Folder `Cloud Intervals` (demand-интервалы
   Upper/Island, Camera visibility, Quality и Representation read-only) и world-port
   с нулевой заглушкой. Отдельный central chunk-tab для него не создаётся:
   `fullscreen_field` не имеет чанковых окон, поэтому ложные Near/Mid/Far зоны и
-  projection в production `Chunks` запрещены.
+  projection в production `Chunks` запрещены. Корневой `▦` управляет fold/focus этой
+  Folder, а её `[legend][D][↺][ⓘ]` использует существующий screen-bounds channel;
+  fake residency palette не создаётся.
   `Field · Legacy Diagnostic` является локальной и центральной проекциями
   диагностического layout из `Space Field`; обе используют тот же
   `-field_debug_config`, сохраняют существующие callbacks и не становятся
@@ -583,17 +591,18 @@ MorphMesh не управляют сроком жизни этих production-д
 - Переход локальная Folder → `Chunks` выполняет компактная первая строка
   `↗ Чанк · <Owner>`; переход `Chunks` → owner использует `↗`. Обе
   навигационные команды не меняют enable, LOD, debug или runtime.
-- `Map` не является production layer-tab в общих `Chunks`. Внутри Map находится
-  собственная обычная вложенная Folder `Map Document / Page Chunks` с тем же Map
-  config и callback, но без Enable. Вторая `Chunks / Map`, mirror-config и второй
-  lifecycle запрещены.
+- `Map` не является production layer-tab в общих `Chunks`. Это одна Folder, внутри
+  которой `Map Document` и остальные Map-блоки являются direct Section Blade с тем
+  же Map config/callback и без Enable. Вложенные Map Folder, вторая `Chunks / Map`,
+  mirror-config и второй lifecycle запрещены. Header blade использует
+  `[legend][D][↺][ⓘ]`, где `D` включает только authored document/page trace карты.
 
 ### MorphMesh как эталон связности
 
 - Локальная проекция живёт в обычной вложенной Folder
   `~ World ~ / Layer / MorphMesh / Chunks · Morph`. Единственный production
-  `⏻` остаётся в header MorphMesh; chunk Folder имеет только `D`, легенду,
-  локальный `↺` и `ⓘ`.
+  `⏻` остаётся в header MorphMesh; соседний `▦` управляет fold/focus этой уже
+  созданной Folder, а chunk header имеет `[legend][D][↺][ⓘ]`.
 - Центральная проекция живёт в `Chunks / Morph / Chunks · Morph`. Она строится публичным builder-ом MorphMesh поверх того же объекта config и того же apply/save/rebuild callback; это не копия состояния и не второй Enable.
 - Компактная первая строка `↗ Чанк · Morph` выбирает страницу `Morph` и раскрывает
   центральную Folder; отдельная большая кнопка перехода в Map не создаётся.
@@ -654,11 +663,39 @@ Scatter-слой Surface Objects публикует отдельный descripto
   zones/records остаются отдельной default-off production-диагностикой. Это
   render-detail policy карты, а не residency; chunk lifecycle для Map не создаётся.
 - Schematic-содержимое страниц строится из `Representation`-стадий владельцев и
-  owner-declared source descriptors без создания production instances. Map читает
+  нейтральных owner-declared `WorldAuthoredSchematicSource` без создания production
+  instances. Контракт source живёт в `WorldField`, не импортирует `WorldMap`,
+  перечисляет bounded scalar/point/volume/edge/vector data в authored coordinates и
+  принимает жёсткий consumer budget. Map читает
   Morph, Grass, Objects, Trees, Wind, Islands и Cloud через их существующие
   providers; Field Legacy в этот каталог не входит. Отсутствующая стадия или
   bounded source disabled с точной owner/source reason. Fallback proxy допустим
   только когда сам owner объявляет его настоящим schematic source.
+- Direct Map Section Blade `Map Document / Morph Overview / Grass / Objects / Trees /
+  Wind / Islands / Cloud / Runtime Diagnostics` используют единый header
+  `[legend][D][↺][ⓘ]`. Их `D` — независимый Map-only master authored-документа:
+  он не меняет production Enable и owner runtime `D`. Каналы, цвета и описания
+  переиспользуются, но master-state не связывается.
+- В Map легенда является намеренным исключением общего owner-поведения: она всегда
+  стоит слева от `D`, остаётся видимой muted при `D Off`, а при unavailable становится
+  disabled/muted и показывает причину. Вне Map owner/chunk легенда при `D Off`
+  по-прежнему скрывается.
+- Per-owner строки `Representation` живут непосредственно в соответствующем
+  Map-blade без вложенной Folder, обновляются live по provider/event без покадровой
+  перестройки GUI или полного refresh. Labels сохраняют English/technical primary;
+  русское пояснение и точная причина следуют общему Info-контракту. При `Show disabled layers`
+  Off выключенный production owner скрыт; при On deterministic authored source
+  показывается muted. Отсутствующий source остаётся disabled с точной причиной и
+  не заменяется fake geometry.
+- Map хранит flat channel mask по стабильному `ownerId/layerId/channelId` и передаёт
+  его legend/renderer без mirror. `D` является master, но не переписывает channels;
+  unavailable сохраняет оба requested-state. Source availability не зависит от
+  Camera/frustum/focus/retained records/residency/production LOD.
+- Display stack выражается только в canonical base cells:
+  `layer_lift_cells` поднимает всю schematic-композицию, а
+  `layer_spacing_cells` раздвигает только доступные и включённые surface channels в
+  порядке `Morph Height → Morph Noise/Mask → Grass → Objects → Trees`. Wind и
+  Islands сохраняют authored relative Y; unavailable Cloud не занимает slot.
 
 ### Общий контракт слоя
 
@@ -729,7 +766,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   `↗ Чанк · <Owner>` (общий capability-стиль, не обычная кнопка). Единственный
   `D` и кликабельная легенда каналов (`DebugLegendItem.channel`) находятся в
   header этой Folder и читают тот же debug-config, что центральная проекция;
-  строки `D · trace` и checkbox-копии каналов внутри содержимого запрещены.
+  порядок всегда `[legend][D][↺][ⓘ]`; строки `D · trace` и checkbox-копии
+  каналов внутри содержимого запрещены.
 - Frustum submission — постоянный инвариант («шесть состояний»), а не
   пользовательская настройка: галочки в GUI не существует ни у одного владельца.
   Culling всегда считается по `optimizationCamera` (игровая debug-preview камера
@@ -795,9 +833,12 @@ Scatter-слой Surface Objects публикует отдельный descripto
    `Chunks · <Owner>` и центрально в `Chunks`. Coordinator создаёт только Folder/tab,
    первую локальную навигационную строку и обратный `↗`, не повторяя labels, limits
    или callbacks. Ни одна chunk Folder не регистрирует production Enable.
-5. Оставить единственный `⏻` в корневой runtime Folder владельца; в header chunk
-   Folder добавить owner-owned `D`, legend, локальный Reset и Info. Inline drawer
-   `▦`, беззаголовочная service Folder и строка `D · trace` запрещены. Новую
+5. Оставить единственный `⏻` в корневой runtime Folder владельца и добавить рядом
+   `▦`, который только раскрывает/сворачивает и фокусирует уже созданную локальную
+   Folder. Один клик проверяет effective visibility всей цепочки предков: сначала
+   раскрывает owner/ancestors/target и только при уже полностью видимой цепочке
+   сворачивает target. В chunk header добавить owner-owned `[legend][D][↺][ⓘ]`. Второй drawer,
+   беззаголовочная service Folder и строка `D · trace` запрещены. Новую
    owner-кнопку `CHK` в QuickPanel не создавать. Если владелец уже представлен в
    общем Quick `CHK`, descriptor читает snapshot/actions владельца и не создаёт
    config, mirror values или отдельный rebuild path.
@@ -807,8 +848,9 @@ Scatter-слой Surface Objects публикует отдельный descripto
 9. Сохранить disposer каждого Quick/Tweakpane target и navigation handle, затем
    освободить их при dispose/recreate owner GUI.
 10. Для сложного распределения/streaming создать профильный `*_RULES.md` рядом с объектом и добавить ссылку в `PROJECT_RULES.ru.md`; простой adapter отдельного rules не требует.
-11. Перед приёмкой проверить один `⏻` только у owner root, обычную вложенную chunk
-   Folder, header `D/legend/↺/ⓘ`, отсутствие `D · trace`, внутренний переход на
+11. Перед приёмкой проверить один `⏻` только у owner root, root `▦`, который
+   управляет единственной обычной вложенной chunk Folder, header
+   `legend/D/↺/ⓘ`, отсутствие `D · trace`, внутренний переход на
    точный tab, обратный `↗`, reset in-place, reload save,
    Representation evidence, trace при owner Off, availability карты и отсутствие
    rebuild/update при закрытом debug.
@@ -821,16 +863,18 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - все три owner descriptor имеют structural generic evidence и asset-free schematic
   source; WorldMap подключает каждый реальный source одним descriptor-ом, а
   composition без consumer-а публикует disabled с точной причиной;
-- owner root содержит единственный `⏻`, а вложенная `Chunks · <Owner>` соблюдает
-  header `D/legend/↺/ⓘ`, свёрнута по умолчанию и не дублирует `Enabled`.
+- owner root содержит единственный `⏻` и один fold/focus `▦`, а вложенная
+  `Chunks · <Owner>` соблюдает header `legend/D/↺/ⓘ`, свёрнута по умолчанию и не
+  дублирует `Enabled`.
 
 ## Field Debug: что переиспользуется
 
 - `FieldDebugSystem` не является отброшенной второй чанковой системой: он читает `WorldField.activeChunks`, общий `chunkSize` и общий field-space.
 - Его `render_chunk_window`, `render_chunk_resolution`, `vector_chunk_window` и `render_chunk_padding` управляют только диагностическим изображением и никогда не становятся источником production LOD.
 - Отдельная пользовательская папка `Field Debug` запрещена. Обычная вложенная
-  Folder называется `Field · Legacy Diagnostic`; её header содержит один `D`,
-  легенду, локальный Reset и Info, но не production Enable. Канонические каналы
+  Folder называется `Field · Legacy Diagnostic`; её header содержит
+  `[legend][D][↺][ⓘ]`, но не production Enable, а корневой `▦` только управляет
+  fold/focus этой же Folder. Канонические каналы
   остаются прежними: `Core / World Physics / Near / Collider / Capture / Layer
   hold / Surface follow`; общие бюджеты и focus history находятся в её
   `Debug rendering`.

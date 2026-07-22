@@ -29,6 +29,7 @@ import type {
 } from "./GrassTrailConfig";
 import { evaluateGrassPressure } from "./GrassInteractionMath";
 import { GrassInteractionContactDebugView } from "./GrassInteractionContactDebugView";
+import type { GrassResolvedEnergyContact } from "./GrassEnergyPorts";
 
 
 type TrailChunkState = {
@@ -149,6 +150,10 @@ type ResolvedInteractionContact = {
     actorSoftness: number;
     grassReactHeight: number;
     heightOverlap: number;
+};
+
+type MutableGrassResolvedEnergyContact = {
+    -readonly [Key in keyof GrassResolvedEnergyContact]: GrassResolvedEnergyContact[Key];
 };
 
 const EPS = 0.00001;
@@ -410,8 +415,26 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _lastPulseSoftness = 0.1;
     private _lastCloseTime = 3.5;
     private _lastContactElapsed = Number.NEGATIVE_INFINITY;
+    private _frameContactStrength = 0;
     private _sharedDebugGizmoActive = false;
     private readonly _pulseSeeds: number[] = [];
+    private readonly _resolvedEnergyContact: MutableGrassResolvedEnergyContact = {
+        revision: 0,
+        available: false,
+        active: false,
+        unavailableReason: "Grass Interaction has not published a contact sample",
+        worldPosition: new Vector3(),
+        forward: new Vector3(0, 0, 1),
+        fieldX: 0,
+        fieldZ: 0,
+        chunkX: 0,
+        chunkZ: 0,
+        radius: 0,
+        softness: 0,
+        pressure: 0,
+        strength: 0,
+        speed: 0,
+    };
     readonly debugState: TrailDebugState = {
         speed: 0,
         speed_blend: 0,
@@ -511,6 +534,54 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
     get texture() {
         return this._trailTexture;
+    }
+
+    /** Канонический production-контакт; debug views только отражают это состояние. */
+    getResolvedEnergyContact(): Readonly<GrassResolvedEnergyContact> {
+        return this._resolvedEnergyContact;
+    }
+
+    private _clearResolvedEnergyContact(unavailableReason: string) {
+        const contact = this._resolvedEnergyContact;
+        contact.revision++;
+        contact.available = false;
+        contact.active = false;
+        contact.unavailableReason = unavailableReason;
+        contact.worldPosition.set(0, 0, 0);
+        contact.forward.set(0, 0, 1);
+        contact.fieldX = 0;
+        contact.fieldZ = 0;
+        contact.chunkX = 0;
+        contact.chunkZ = 0;
+        contact.radius = 0;
+        contact.softness = 0;
+        contact.pressure = 0;
+        contact.strength = 0;
+        contact.speed = 0;
+        this._frameContactStrength = 0;
+    }
+
+    private _publishResolvedEnergyContact(
+        interactionState: GrassInteractionState,
+        worldField: GrassWorldFieldPort,
+        runtime: ResolvedInteractionContact,
+        motionSpeed: number,
+    ) {
+        const contact = this._resolvedEnergyContact;
+        contact.available = true;
+        contact.active = this._frameContactStrength > EPS;
+        contact.unavailableReason = null;
+        contact.worldPosition.copy(interactionState.position);
+        contact.forward.copy(interactionState.forward);
+        contact.fieldX = this._tmpCurrent.x;
+        contact.fieldZ = this._tmpCurrent.y;
+        contact.chunkX = worldField.generator.getChunkIndex(contact.fieldX, this._chunkSize);
+        contact.chunkZ = worldField.generator.getChunkIndex(contact.fieldZ, this._chunkSize);
+        contact.radius = runtime.radius;
+        contact.softness = runtime.softness;
+        contact.pressure = runtime.pressure;
+        contact.strength = this._frameContactStrength;
+        contact.speed = motionSpeed;
     }
 
     getWindowCenterField(out: Vector2 = new Vector2()) {
@@ -640,6 +711,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     reset() {
+        this._clearResolvedEnergyContact("Grass Interaction is inactive");
         this._prevHeroField = null;
         this._windowCenterField = null;
         this._windowCenterChunkX = null;
@@ -727,6 +799,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this.reset();
             return;
         }
+        this._clearResolvedEnergyContact("No Grass contact producer attached");
 
         if (
             this._windowChunks !== windowChunks ||
@@ -867,22 +940,29 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 interactionConfig,
                 worldField,
             );
-            if (this.debugState.stamp_force > EPS) this._lastContactElapsed = elapsed;
+            if (this._frameContactStrength > EPS) this._lastContactElapsed = elapsed;
 
             if (
                 interactionConfig.pulse.island.enabled === true
                 && evaluateGrassPressure(
-                    this.debugState.stamp_force,
+                    this._frameContactStrength,
                     interactionConfig.pulse.pressure_range,
                 ) > EPS
             ) {
                 this._pulseSeeds.push(
                     this._tmpCurrent.x,
                     this._tmpCurrent.y,
-                    this.debugState.stamp_force,
+                    this._frameContactStrength,
                     0,
                 );
             }
+
+            this._publishResolvedEnergyContact(
+                interactionState,
+                worldField,
+                contactRuntime,
+                motionSpeed,
+            );
 
             this._prevHeroField.copy(this._tmpCurrent);
         } else {
@@ -1220,7 +1300,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 const bendStamp = clamp01(sample.strength * heightFactor * contactRuntime.pressure);
                 if (bendStamp <= EPS) continue;
                 const contactStamp = clamp01(sample.contactStrength * heightFactor * contactRuntime.pressure);
-                this.debugState.stamp_force = Math.max(this.debugState.stamp_force, contactStamp);
+                this._frameContactStrength = Math.max(this._frameContactStrength, contactStamp);
+                this.debugState.stamp_force = this._frameContactStrength;
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
                 this._applyStampToPixel(
                     chunk.data,

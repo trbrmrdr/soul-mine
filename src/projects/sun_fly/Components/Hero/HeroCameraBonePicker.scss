@@ -1,0 +1,93 @@
+.hero-camera-bone-picker {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+}
+
+.hero-camera-bone-picker[hidden] {
+  display: none;
+}
+
+.hero-camera-bone-picker__svg {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hero-camera-bone-picker__line {
+  stroke: var(--hero-bone-idle, #ff4fa3);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  opacity: 0.56;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.hero-camera-bone-picker__line.is-selected {
+  stroke: var(--hero-bone-selected, #45ff86);
+  stroke-width: 2.5;
+  opacity: 1;
+}
+
+.hero-camera-bone-picker__marker {
+  color: var(--hero-bone-idle, #ff4fa3);
+  cursor: pointer;
+  outline: none;
+  pointer-events: all;
+}
+
+.hero-camera-bone-picker__hit {
+  fill: transparent;
+  stroke: transparent;
+  pointer-events: all;
+}
+
+.hero-camera-bone-picker__point {
+  fill: currentColor;
+  stroke: rgba(5, 10, 22, 0.92);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
+  transition: r 100ms ease, color 100ms ease;
+}
+
+.hero-camera-bone-picker__label {
+  fill: #fff;
+  stroke: rgba(5, 10, 22, 0.95);
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  font: 600 10px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.hero-camera-bone-picker__marker:hover,
+.hero-camera-bone-picker__marker:focus-visible {
+  color: var(--hero-bone-hover, #ffb547);
+}
+
+.hero-camera-bone-picker__marker:hover .hero-camera-bone-picker__point,
+.hero-camera-bone-picker__marker:focus-visible .hero-camera-bone-picker__point {
+  r: 6px;
+}
+
+.hero-camera-bone-picker__marker:hover .hero-camera-bone-picker__label,
+.hero-camera-bone-picker__marker:focus-visible .hero-camera-bone-picker__label,
+.hero-camera-bone-picker__marker.is-selected .hero-camera-bone-picker__label {
+  opacity: 1;
+}
+
+.hero-camera-bone-picker__marker.is-selected {
+  color: var(--hero-bone-selected, #45ff86);
+}
+
+.hero-camera-bone-picker__marker.is-selected .hero-camera-bone-picker__point {
+  r: 7px;
+  stroke-width: 2px;
+}
+

@@ -1,4 +1,3 @@
-import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { FieldControllerMode, HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import { HERO_POSE_HEADING_MODE_CONTROL } from "../Hero/HeroMotionGuiMeta";
 import type {
@@ -101,15 +100,13 @@ const QUICK_PANEL_LONG_PRESS_MOVE_PX = 9;
 const SUNFLY_CAMERA_MODE_COLOR: Record<SunFlyQuickCameraMode, string> = {
     game: "#36d66b",
     observe: "#c34bff",
-    debug: "#58d9ff",
-    observer: "#9aa0a8",
+    off: "#9aa0a8",
 };
 const SUNFLY_CAMERA_HERO_CONTROL_COLOR = "#c34bff";
 const SUNFLY_CAMERA_MODE_TITLE: Record<SunFlyQuickCameraMode, string> = {
     game: "Game — игровая камера, управляем героем",
-    observe: "Observe — играем героем, камера-наблюдатель вокруг него (Shift — зум/орбита камеры героя)",
-    debug: "Debug — камера следует за героем, клавиши у камеры",
-    observer: "Off — свободная камера (Shift — ускорение)",
+    observe: "Observer — камера-наблюдатель следует за героем; Shift управляет только камерой героя",
+    off: "Off — свободная камера (Shift — ускорение)",
 };
 type QuickToggleDefinition = {
     label: string;
@@ -141,11 +138,22 @@ export class SunFlyQuickControls {
     private _liveFrame = 0;
     private _pendingLiveApply: (() => void) | null = null;
     private readonly _onDocumentPointerDown = (event: PointerEvent) => {
-        if (this._activePanel == null) return;
+        const activePanel = this._activePanel;
+        if (activePanel == null) return;
         const target = event.target;
-        if (target instanceof Node && this._root.contains(target)) return;
-        this._activePanel = null;
-        this._render();
+        if (target instanceof Node) {
+            if (this._panel.contains(target)) return;
+            const targetElement = target instanceof Element ? target : target.parentElement;
+            const trigger = targetElement?.closest<HTMLElement>(".sunfly-quick-controls__item") ?? null;
+            // Любой Quick-trigger остаётся смонтирован до своего click/contextmenu.
+            // Активный считается внутренней областью, а другой сам переключит
+            // открытую панель в `_bindToolbarButton`.
+            if (trigger && this._toolbar.contains(trigger)) return;
+        }
+        // Keep the original pointer target mounted. Rebuilding the toolbar during
+        // capture would cancel the following click/contextmenu/long-press on a
+        // different trigger. Canvas and TwinPeek receive the same pointer event.
+        this._closePanel();
     };
 
     constructor(
@@ -316,6 +324,10 @@ export class SunFlyQuickControls {
                 event.preventDefault();
                 return;
             }
+            if (this._activePanel != null && this._activePanel !== panelId) {
+                this._openPanel(panelId);
+                return;
+            }
             this._toggleSimple(panelId, state);
         });
         button.addEventListener("contextmenu", (event) => {
@@ -343,8 +355,20 @@ export class SunFlyQuickControls {
         this._renderPanel(this._registry.snapshot());
     }
 
+    private _closePanel() {
+        if (this._activePanel == null) return;
+        this._activePanel = null;
+        this._panel.hidden = true;
+        this._panel.innerHTML = "";
+        this._toolbar.querySelectorAll<HTMLElement>(".sunfly-quick-controls__item").forEach((item) => {
+            item.classList.remove("is-open");
+            item.querySelector<HTMLButtonElement>(".sunfly-quick-controls__main")
+                ?.setAttribute("aria-expanded", "false");
+        });
+    }
+
     private _toggleSimple(id: string, state: SunFlyFeatureSnapshot) {
-        if (id === "camera") this._registry.setCameraMode(state.cameraMode === "observer" ? "game" : "observer");
+        if (id === "camera") this._registry.setCameraMode(state.cameraMode === "off" ? "game" : "off");
         if (id === "map") this._registry.setMapEditorEnabled(!state.mapEditor.enabled);
         if (id === "physics") this._registry.setWorldPhysicsEnabled(!state.physics.enabled);
         if (id === "lights") this._registry.setLights(!state.lights);
@@ -407,10 +431,7 @@ export class SunFlyQuickControls {
         close.className = "sunfly-quick-controls__close";
         close.textContent = "×";
         close.title = "Close (Закрыть)";
-        close.addEventListener("click", () => {
-            this._activePanel = null;
-            this._render();
-        });
+        close.addEventListener("click", () => this._closePanel());
         header.append(title, master);
         const settings = panelTarget
             ? this._createSettingsButton(title.textContent ?? panelId, panelTarget)
@@ -421,9 +442,23 @@ export class SunFlyQuickControls {
         this._panel.appendChild(header);
 
         if (panelId === "camera") {
-            this._addSegments<SunFlyQuickCameraMode>("Режим", state.cameraMode, [
-                ["game", "Game"], ["observe", "Observe"], ["debug", "Debug"], ["observer", "Off"],
+            this._addSegments<SunFlyQuickCameraMode>("View", state.cameraMode, [
+                ["game", "Game"], ["observe", "Observer"], ["off", "Off"],
             ], (value) => this._registry.setCameraMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel);
+            this._addToggleRow("Debug Display", [
+                {
+                    label: "GPU Preview",
+                    value: state.debugMaps.heroCamera,
+                    onChange: (value) => this._registry.setDebugHeroCameraMap(value),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cameraPreview,
+                },
+                {
+                    label: "World",
+                    value: state.cameraWorldDebug,
+                    onChange: (value) => this._registry.setCameraWorldDebug(value),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cameraWorldDebug,
+                },
+            ]);
             this._addSegments<HeroFlightControlMode>("Управление", state.flightControlMode, [
                 ["CAMERA_LEVEL", "Level"], ["CAMERA_3D", "3D"], ["FREE_ORBIT", "Free"],
             ], (value) => this._registry.setFlightControlMode(value), SUNFLY_QUICK_CONTROL_TARGETS.flightControlMode);
@@ -1550,7 +1585,7 @@ export class SunFlyQuickControls {
             this._addCollapsibleSection("debug-trees", "Trees", () => {
                 this._addToggleGrid([
                     { label: "2D Density", value: state.debugMaps.treeDensity, onChange: value => this._registry.setDebugTreeDensityMap(value), disabled: !state.trees.enabled, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity },
-                    { label: "2D Records", value: state.debugMaps.treeLod, onChange: value => this._registry.setDebugTreeLodMap(value), disabled: !state.trees.enabled, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod },
+                    { label: "2D Records", value: state.debugMaps.treeLod, onChange: value => this._registry.setDebugTreeLodMap(value), disabled: !state.trees.enabled, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees },
                     { label: "2D Wind", value: state.wind.debugMapTrees, onChange: value => this._registry.setWindConsumerDebugMap("trees", value), disabled: true, title: "Unavailable: tree renderer consumer is not connected (Недоступно: consumer деревьев не подключён)", settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapTrees },
                     { label: "3D Chunks", value: state.chunks.trees.debug, onChange: value => this._registry.setChunkLayerDebug("trees", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees },
                 ]);
@@ -1651,7 +1686,7 @@ export class SunFlyQuickControls {
             return state.effects.state;
         }
         const enabled = {
-            camera: state.cameraMode !== "observer",
+            camera: state.cameraMode !== "off",
             map: state.mapEditor.enabled,
             physics: state.physics.enabled,
             spirit: state.spirit,
@@ -1820,10 +1855,13 @@ export class SunFlyQuickControls {
         this._panel.appendChild(row);
     }
 
-    private _addToggleGrid(definitions: QuickToggleDefinition[]) {
+    private _addToggleGrid(
+        definitions: QuickToggleDefinition[],
+        parent: HTMLElement = this._panel,
+    ) {
         const grid = document.createElement("div");
         grid.className = "sunfly-quick-controls__toggle-grid";
-        this._panel.appendChild(grid);
+        parent.appendChild(grid);
         definitions.forEach((definition) => {
             const item = document.createElement("div");
             item.className = "sunfly-quick-controls__toggle-item";
@@ -1841,6 +1879,12 @@ export class SunFlyQuickControls {
             if (definition.settingsTarget) item.append(this._createSettingsButton(definition.label, definition.settingsTarget));
             grid.appendChild(item);
         });
+    }
+
+    private _addToggleRow(label: string, definitions: QuickToggleDefinition[]) {
+        const row = this._makeRow(label);
+        row.classList.add("sunfly-quick-controls__row--toggle-grid");
+        this._addToggleGrid(definitions, row);
     }
 
     private _addSegments<T extends string | boolean | number>(
@@ -2242,8 +2286,7 @@ export class SunFlyQuickControls {
         button.title = "Open setting (Открыть настройку). Right click: focus this group (Правый клик: оставить только эту группу).";
         const revealSettings = (mode: "reveal" | "focus") => {
             this._registry.revealQuickControlTarget(settingsTarget, mode);
-            this._activePanel = null;
-            this._render();
+            this._closePanel();
         };
         button.addEventListener("click", () => revealSettings("reveal"));
         button.addEventListener("contextmenu", (event) => {

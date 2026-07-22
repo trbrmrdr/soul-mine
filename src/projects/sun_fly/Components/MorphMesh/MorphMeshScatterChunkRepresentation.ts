@@ -9,7 +9,23 @@ export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_COUNT = 2 as const;
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_INDEX = 1 as const;
 
 const MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON =
-    "Surface Objects schematic representation host is not attached";
+    "Хост Schematic-представления Surface Objects не подключён";
+const MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON =
+    "Runtime Morph scatter ещё не обновлён";
+const MORPH_MESH_SCATTER_SOURCE_REASON_TRANSLATIONS: Readonly<Record<string, string>> = {
+    "Morph scatter runtime has not updated yet": MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
+    "MorphMesh surface is disabled": "Поверхность MorphMesh выключена",
+    "MorphMesh environment is disabled": "Окружение MorphMesh выключено",
+    "Surface Objects are disabled": "Surface Objects выключены",
+    "Surface Objects are hidden by Vertical LOD (off)": "Surface Objects скрыты настройкой Vertical LOD (off)",
+    "Surface Objects vertical detail has faded to zero": "Вертикальная детализация Surface Objects снизилась до нуля",
+    "WorldField data is disabled": "Данные WorldField выключены",
+};
+
+const localizeMorphMeshScatterSourceReason = (reason: string) => {
+    const normalized = reason.trim();
+    return MORPH_MESH_SCATTER_SOURCE_REASON_TRANSLATIONS[normalized] ?? normalized;
+};
 
 export type MorphMeshScatterSchematicPointKind = "rock" | "scrub" | "cover" | "record";
 export type MorphMeshScatterSchematicBand = "near" | "mid" | "preload";
@@ -26,22 +42,22 @@ export type MorphMeshScatterSchematicPointVisitor = (
 export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentationStage[] = [
     {
         id: "production",
-        title: "Production instanced surface objects",
-        evidence: "ChunkRecord meshes: THREE.InstancedMesh rocks and shrub/cover card batches; current carrier is not GLTF",
+        title: "Production-инстансы объектов поверхности",
+        evidence: "Mesh ChunkRecord: THREE.InstancedMesh для камней и card-batch для кустарников/покрытия; текущий carrier не использует GLTF",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "simplified",
-        title: "Near / Mid / Purple geometry and scale-fade",
-        evidence: "Near uses detail-1 rocks and crossed cards; Mid/Purple reuse detail-0 rocks and single cards with stable record transforms",
+        title: "Near / Mid / Purple geometry and scale fade",
+        evidence: "Near использует камни detail-1 и перекрёстные cards; Mid/Purple повторно используют камни detail-0 и одиночные cards со стабильными transform записей",
         usesProductionCarrier: true,
         pbrPolicy: "optional",
     },
     {
         id: "schematic",
         title: "Scatter record / density points",
-        evidence: "Retained record points or the same density/slope candidate sampler without geometry, materials or textures",
+        evidence: "Точки сохранённых записей либо тот же sampler кандидатов по плотности/уклону без геометрии, материалов и текстур",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -61,9 +77,9 @@ export type MorphMeshScatterChunkRepresentationSnapshot = ChunkRepresentationSna
     readonly activeBandCount: 3;
     readonly requestedMode: "auto";
     readonly effectiveMode: "auto";
-    readonly identityEvidence: "morph_mesh / environment_scatter";
-    readonly stageEvidence: "Production · Simplified · Schematic";
-    readonly lodEvidence: "Near LOD 0 · Mid/Purple LOD 1 · Purple scale-fade";
+    readonly identityEvidence: "Владелец morph_mesh · слой environment_scatter";
+    readonly stageEvidence: "Стадии: Production · Simplified · Schematic";
+    readonly lodEvidence: "LOD: Near 0 · Mid/Purple 1 · Purple использует scale-fade";
     readonly productionRecordCount: number;
     readonly productionInstanceCount: number;
     readonly simplifiedAvailable: boolean;
@@ -123,25 +139,25 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         requestedUnavailableReason: "",
         effectiveMode: "auto",
         effectiveAvailable: false,
-        effectiveUnavailableReason: "Morph scatter runtime has not updated yet",
+        effectiveUnavailableReason: MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
         productionAvailable: false,
-        productionUnavailableReason: "Morph scatter runtime has not updated yet",
+        productionUnavailableReason: MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
         schematicAvailable: false,
-        schematicUnavailableReason: "Morph scatter runtime has not updated yet",
+        schematicUnavailableReason: MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
         topologyRevision: 0,
-        identityEvidence: "morph_mesh / environment_scatter",
-        stageEvidence: "Production · Simplified · Schematic",
-        lodEvidence: "Near LOD 0 · Mid/Purple LOD 1 · Purple scale-fade",
+        identityEvidence: "Владелец morph_mesh · слой environment_scatter",
+        stageEvidence: "Стадии: Production · Simplified · Schematic",
+        lodEvidence: "LOD: Near 0 · Mid/Purple 1 · Purple использует scale-fade",
         productionRecordCount: 0,
         productionInstanceCount: 0,
         simplifiedAvailable: false,
-        simplifiedUnavailableReason: "Morph scatter runtime has not updated yet",
+        simplifiedUnavailableReason: MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
         simplifiedActive: false,
         retainedPointCount: 0,
         densitySamplerAvailable: false,
         schematicSource: "none",
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: "Morph scatter runtime has not updated yet",
+        schematicSourceUnavailableReason: MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
         schematicHostAvailable: false,
         schematicHostUnavailableReason: MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON,
         stages: MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_STAGES,
@@ -184,18 +200,18 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         snapshot.productionUnavailableReason = snapshot.productionAvailable
             ? ""
             : !enabled
-                ? source.getProductionDisabledReason()
+                ? localizeMorphMeshScatterSourceReason(source.getProductionDisabledReason())
                 : !worldDataAvailable
-                    ? source.getWorldDataUnavailableReason()
+                    ? localizeMorphMeshScatterSourceReason(source.getWorldDataUnavailableReason())
                     : !productionVisible
-                        ? source.getProductionVisibilityUnavailableReason()
+                        ? localizeMorphMeshScatterSourceReason(source.getProductionVisibilityUnavailableReason())
                         : !source.hasActiveChunks()
-                            ? "WorldField has no active scatter chunks"
+                            ? "В WorldField нет активных scatter-чанков"
                             : !source.hasEnabledPopulation()
-                                ? "No Surface Object population is enabled"
+                                ? "Не включена ни одна популяция Surface Objects"
                                 : retainedRecords <= 0
-                                    ? "Scatter chunk records have not been prepared yet"
-                                    : "Scatter records contain no accepted instances";
+                                    ? "Записи scatter-чанков ещё не подготовлены"
+                                    : "Scatter-записи не содержат принятых инстансов";
         snapshot.simplifiedAvailable = snapshot.productionAvailable;
         snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
             ? ""
@@ -212,10 +228,10 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
             ? ""
             : !worldDataAvailable
-                ? source.getWorldDataUnavailableReason()
+                ? localizeMorphMeshScatterSourceReason(source.getWorldDataUnavailableReason())
                 : !source.hasActiveChunks()
-                    ? "WorldField has no active scatter chunks"
-                    : "No Surface Object population is enabled";
+                    ? "В WorldField нет активных scatter-чанков"
+                    : "Не включена ни одна популяция Surface Objects";
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable
