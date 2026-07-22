@@ -6,9 +6,8 @@ import {
     addConfigDescriptionList,
     addConfigResetButton,
     addLabeledSectionBlade,
-    addTweakpaneInlineFolderDrawer,
+    addTweakpaneTextRow,
     type DebugLegendItem,
-    type TweakpaneInlineFolderDrawerControl,
 } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, createFieldDebugDefaults, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
@@ -148,7 +147,6 @@ export class FieldDebugSystem extends Group {
     private _guiRoot: FolderApi | null = null;
     private _chunkLayoutGuiFolder: FolderApi | null = null;
     private _localChunkLayoutGuiFolder: FolderApi | null = null;
-    private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
     private readonly _displayDebugProjection: Record<string, boolean>;
     private readonly _diagnosticMonitors: Record<string, number> = {
         sampling_requested: 0,
@@ -244,47 +242,46 @@ export class FieldDebugSystem extends Group {
         return this._chunkLayoutGuiFolder;
     }
 
-    /** Service-root локального drawer; App передаёт его chunk coordinator-у для `↗ Чанк · Field`. */
+    /** Локальная диагностическая Folder; App передаёт её coordinator-у для `↗ Чанк · Field`. */
     get localChunkLayoutGuiFolder(): FolderApi | null {
         return this._localChunkLayoutGuiFolder;
     }
 
-    addChunkLayoutGui(folder: FolderApi, inlineOwnerDrawer = false) {
-        if (inlineOwnerDrawer) this._localChunkLayoutGuiFolder = folder;
+    addChunkLayoutGui(folder: FolderApi, localOwnerFolder = false) {
+        if (localOwnerFolder) this._localChunkLayoutGuiFolder = folder;
         else this._chunkLayoutGuiFolder = folder;
         const onChange = () => this.applyChunkGuiConfig();
         const displayLegend = this._bindLegendChannels(FIELD_DEBUG_DISPLAY_LEGEND, onChange);
-        if (inlineOwnerDrawer) {
-            // Header service-root скрыт framework-ом, поэтому первая строка
-            // повторяет только stateless D-проекцию и реальные channel masks.
-            this._addInlineDrawerDebugRows(folder, displayLegend);
-        }
-        const statusFolder = folder.addFolder({ title: "Layer Status", expanded: false });
         addConfigDescriptionList({
-            folder: statusFolder,
+            folder,
             expanded: false,
             items: [...FIELD_DEBUG_LAYOUT_INFO, ...FIELD_DEBUG_FOCUS_INFO],
             model: this._diagnosticMonitors,
             monitors: FIELD_DEBUG_DIAGNOSTIC_MONITORS,
             lazyMonitors: true,
         });
-        if (!inlineOwnerDrawer) {
-            addConfigDebugToggle({
-                folder,
-                model: this._displayDebugProjection,
-                key: "enabled",
-                title: "D",
-                tooltip: "Все отображения Space Field diagnostics",
-                legend: displayLegend,
-            });
-            addConfigResetButton({
-                folder,
-                target: this.config as unknown as Record<string, any>,
-                getDefaults: () => createFieldDebugDefaults(this.worldField) as unknown as Record<string, any>,
-                tooltip: "Reset Space Field diagnostics",
-                onReset: onChange,
-            });
-        }
+        addConfigDebugToggle({
+            folder,
+            model: this._displayDebugProjection,
+            key: "enabled",
+            title: "D",
+            tooltip: "Все отображения Space Field diagnostics",
+            legend: displayLegend,
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createFieldDebugDefaults(this.worldField) as unknown as Record<string, any>,
+            tooltip: "Reset Space Field diagnostics",
+            onReset: onChange,
+        });
+
+        addLabeledSectionBlade({ folder, title: "Layer Status", accent: FIELD_DEBUG_GUI.accent });
+        addTweakpaneTextRow({
+            folder,
+            label: "Runtime · read-only",
+            getValue: () => "Legacy diagnostic · not a production map owner",
+        });
 
         addLabeledSectionBlade({ folder, title: "Debug Display", accent: FIELD_DEBUG_GUI.accent });
         folder.addInput(this.config, "surface_opacity", { label: "Surface Opacity", min: 0.01, max: 1, step: 0.01 }).on("change", onChange);
@@ -344,26 +341,6 @@ export class FieldDebugSystem extends Group {
         this.applyChunkGuiConfig();
     }
 
-    /** Первая строка drawer: stateless D-агрегат и семь реальных display-масок. */
-    private _addInlineDrawerDebugRows(folder: FolderApi, legend: readonly DebugLegendItem[]) {
-        folder.addInput(this._displayDebugProjection as any, "enabled", { label: "D · all" });
-        legend.forEach((item) => {
-            const channel = item.channel;
-            if (!channel) return;
-            const proxy = {} as Record<string, boolean>;
-            Object.defineProperty(proxy, "on", {
-                enumerable: true,
-                get: () => channel.isEnabled() === true,
-                set: (enabled: boolean) => channel.setEnabled(enabled === true),
-            });
-            const binding = folder.addInput(proxy as any, "on", { label: item.label });
-            const labelEl = binding.element?.querySelector?.(".tp-lblv_l") as HTMLElement | null;
-            if (labelEl) {
-                labelEl.style.color = typeof item.color === "function" ? item.color() : item.color;
-            }
-        });
-    }
-
     initGUI(mounts: FieldDebugGuiMounts) {
         if (this._guiRoot) return this._guiRoot;
 
@@ -378,16 +355,11 @@ export class FieldDebugSystem extends Group {
         this._addLocalDebugToggle(mounts.layerFolder, "layer_enable", FIELD_DEBUG_LAYER_LEGEND, "Layer hold diagnostics", onChange);
         this._addLocalDebugToggle(mounts.followFolder, "surface_follow_enable", FIELD_DEBUG_FOLLOW_LEGEND, "Surface follow diagnostics", onChange);
 
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder,
-            panelTitle: "Debug rendering",
-            label: "▦",
-            tooltip: "Показать настройки диагностических окон Space Field",
-            buildPanel: (panel) => {
-                this.addChunkLayoutGui(panel, true);
-            },
+        const legacyDiagnostic = folder.addFolder({
+            title: "Field · Legacy Diagnostic",
+            expanded: false,
         });
+        this.addChunkLayoutGui(legacyDiagnostic, true);
 
         return folder;
     }
@@ -653,8 +625,6 @@ export class FieldDebugSystem extends Group {
     }
 
     dispose() {
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = null;
         this._localChunkLayoutGuiFolder = null;
         this._chunkLayoutGuiFolder = null;
         this._guiRoot = null;

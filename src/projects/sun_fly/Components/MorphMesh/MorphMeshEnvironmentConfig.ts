@@ -3,6 +3,11 @@ import {
     normalizeMorphMeshTerrainTheme,
     type MorphMeshTerrainTheme,
 } from "./MorphMeshTerrainCatalog";
+import {
+    createSurfaceVerticalLodConfig,
+    normalizeSurfaceVerticalLodConfig,
+    type SurfaceVerticalLodConfig,
+} from "../WorldField/SurfaceVerticalLodPolicy";
 
 export type MorphMeshEnvironmentBiome = "temperate" | "desert";
 export type MorphMeshEnvironmentPreset = "legacy_off" | "temperate_balanced" | "desert_balanced";
@@ -28,7 +33,7 @@ export type MorphMeshTerrainHeightConfig = {
 };
 
 export type MorphMeshEnvironmentConfig = {
-    schema_version: 6;
+    schema_version: 7;
     enabled: boolean;
     biome: MorphMeshEnvironmentBiome;
     scale: {
@@ -98,6 +103,8 @@ export type MorphMeshEnvironmentConfig = {
         rock_per_chunk: number;
         scrub_per_chunk: number;
         cover_per_chunk: number;
+        /** Реальная вертикальная visibility/detail policy surface-shell records. */
+        vertical_lod: SurfaceVerticalLodConfig;
         // Legacy save key. Runtime keeps one stable object set across all LODs.
         mid_density: number;
         max_slope: number;
@@ -148,7 +155,7 @@ const bool = (value: unknown, fallback = false) => value == null ? fallback : va
 
 export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
     return {
-        schema_version: 6,
+        schema_version: 7,
         enabled: false,
         biome: "temperate",
         scale: {
@@ -229,6 +236,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             rock_per_chunk: 2,
             scrub_per_chunk: 24,
             cover_per_chunk: 96,
+            vertical_lod: createSurfaceVerticalLodConfig(),
             mid_density: 0.32,
             max_slope: 0.58,
             rock_size_m: 0.085,
@@ -332,7 +340,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         ? "environment"
         : "legacy";
     return {
-        schema_version: 6,
+        schema_version: 7,
         enabled: bool(raw?.enabled),
         biome,
         scale: {
@@ -425,6 +433,10 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             rock_per_chunk: Math.round(clamp(scatter.rock_per_chunk, defaults.scatter.rock_per_chunk, 0, 32)),
             scrub_per_chunk: Math.round(clamp(scatter.scrub_per_chunk, defaults.scatter.scrub_per_chunk, 0, 256)),
             cover_per_chunk: Math.round(clamp(scatter.cover_per_chunk, defaults.scatter.cover_per_chunk, 0, 512)),
+            vertical_lod: normalizeSurfaceVerticalLodConfig(
+                scatter.vertical_lod,
+                defaults.scatter.vertical_lod,
+            ),
             mid_density: clamp(scatter.mid_density, defaults.scatter.mid_density, 0, 1),
             max_slope: clamp(scatter.max_slope, defaults.scatter.max_slope, 0, 1),
             rock_size_m: clamp(scatter.rock_size_m, defaults.scatter.rock_size_m, 0.005, 10),
@@ -472,6 +484,7 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     const material = target.material;
     const wind = target.wind;
     const scatter = target.scatter;
+    const scatterVerticalLod = target.scatter.vertical_lod;
     const sun = target.sun;
     const shadows = target.sun.shadows;
     Object.assign(target, next);
@@ -480,6 +493,7 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     Object.assign(material, next.material);
     Object.assign(wind, next.wind);
     Object.assign(scatter, next.scatter);
+    Object.assign(scatterVerticalLod, next.scatter.vertical_lod);
     Object.assign(sun, next.sun);
     Object.assign(shadows, next.sun.shadows);
     target.terrain = terrain;
@@ -487,6 +501,7 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     target.material = material;
     target.wind = wind;
     target.scatter = scatter;
+    target.scatter.vertical_lod = scatterVerticalLod;
     target.sun = sun;
     target.sun.shadows = shadows;
     return target;

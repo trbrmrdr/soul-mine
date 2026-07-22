@@ -243,6 +243,8 @@ export class Keyboard {
 
     /** false — орбита/пан активны, но WASD-полёт камеры выключен (Observe). */
     movementEnabled = true;
+    /** false — зум зрителя выключен, колесо уходит камере актора (Observe). */
+    zoomEnabled = true;
     _cEnable = true;
     get controlEnabled() { return this._cEnable }
     set controlEnabled(value) {
@@ -410,6 +412,9 @@ export class Keyboard {
         } else if (this.controls) {
             this.controls.enableRotate = true;
         }
+        // Зум зрителя выключаем, когда ввод отдан актору (Observe): OrbitControls
+        // не глотает wheel-событие, и колесо доходит до камеры героя.
+        this.controls.enableZoom = this.zoomEnabled;
         this.controls.update();
 
         const configuredSpeed = this.options.base.developmentCamera?.speed ?? this.options.base.speed;

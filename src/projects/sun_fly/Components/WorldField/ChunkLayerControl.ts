@@ -18,6 +18,7 @@ import {
     type ChunkWindowBandDefinition,
     type ChunkWindowDimensions,
 } from "./ChunkWindowGui";
+import type { ChunkRepresentationSnapshot } from "./ChunkRepresentation";
 
 export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
 
@@ -56,8 +57,9 @@ export type ChunkLayerSection = {
 };
 
 export type ChunkLayerMountOptions = {
+    /** @deprecated Chunk Folder never projects the production Enable. */
     includeEnabled?: boolean;
-    /** Inline owner drawer reuses the owner's header tools. */
+    /** @deprecated Header tools always belong to every ordinary chunk Folder. */
     includeHeaderTools?: boolean;
 };
 
@@ -93,6 +95,14 @@ export type ChunkLayerReset = {
     tooltip: string;
 };
 
+export type ChunkLayerRepresentation = {
+    /** Read-only owner snapshot, reused in-place by the production adapter. */
+    getSnapshot: () => Readonly<ChunkRepresentationSnapshot>;
+    /** Only a real owner apply/commit/save capability may provide this selector. */
+    selector?: ChunkLayerField;
+    info?: readonly ConfigDescriptionItem[];
+};
+
 export type ChunkLayerDefinition = {
     id: ChunkLayerId;
     title: string;
@@ -110,6 +120,7 @@ export type ChunkLayerDefinition = {
     bands: readonly ChunkWindowBandDefinition[];
     advancedBands?: readonly ChunkWindowBandDefinition[];
     sections?: readonly ChunkLayerSection[];
+    representation?: ChunkLayerRepresentation;
 };
 
 export type ChunkLayerSnapshot = {
@@ -157,71 +168,55 @@ export class ChunkLayerControl {
         this.definition = definition;
     }
 
-    mount(folder: FolderApi, options: ChunkLayerMountOptions = {}) {
+    mount(folder: FolderApi, _options: ChunkLayerMountOptions = {}) {
         const definition = this.definition;
-        // Первая строка inline drawer (правило «Единообразие owner-групп»):
-        // дубль D и каналы конкретных отображений слоя; header-инструменты
-        // панели при этом остаются у владельца (includeHeaderTools: false).
-        if (options.includeHeaderTools === false) {
-            this._addInlineDrawerDebugRows(folder);
-        }
-        if (options.includeHeaderTools !== false) {
-            addConfigDescriptionList({
-                folder,
-                expanded: false,
-                items: definition.info,
-                model: definition.monitors?.model,
-                monitors: definition.monitors?.items,
-                lazyMonitors: true,
-            });
-            addConfigDebugToggle({
-                folder,
-                model: definition.debug.model,
-                key: definition.debug.key,
-                title: "D",
-                tooltip: definition.debug.tooltip,
-                legend: definition.debug.legend,
-                onChange: (enabled) => {
-                    definition.debug.onChange(enabled);
-                    this.refresh();
-                },
-            });
-            addConfigResetButton({
-                folder,
-                target: definition.reset.target,
-                getDefaults: definition.reset.getDefaults,
-                onReset: () => {
-                    definition.reset.onReset();
-                    this.refresh();
-                },
-                tooltip: definition.reset.tooltip,
-            });
-        }
+        // Обычная local/central chunk Folder всегда получает один набор
+        // owner-owned D/legend/Reset/Info. Production Enable живёт только в
+        // корневой runtime Folder владельца.
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: definition.info,
+            model: definition.monitors?.model,
+            monitors: definition.monitors?.items,
+            lazyMonitors: true,
+        });
+        addConfigDebugToggle({
+            folder,
+            model: definition.debug.model,
+            key: definition.debug.key,
+            title: "D",
+            tooltip: definition.debug.tooltip,
+            legend: definition.debug.legend,
+            onChange: (enabled) => {
+                definition.debug.onChange(enabled);
+                this.refresh();
+            },
+        });
+        addConfigResetButton({
+            folder,
+            target: definition.reset.target,
+            getDefaults: definition.reset.getDefaults,
+            onReset: () => {
+                definition.reset.onReset();
+                this.refresh();
+            },
+            tooltip: definition.reset.tooltip,
+        });
 
         addLabeledSectionBlade({ folder, title: "Layer Status (Статус слоя)", accent: definition.accent });
-        if (options.includeEnabled !== false) {
-            const enabledBinding = this._addField(folder, definition.enabled, folder, []);
-            const enabledDescription = definition.info.find((item) => (
-                item.name === definition.enabled.id || item.name === definition.enabled.key
-            ))?.desc;
-            addConfigEnableBinding({
-                folder,
-                model: definition.enabled.model,
-                key: definition.enabled.key,
-                tooltip: enabledDescription
-                    ? `${definition.enabled.label}: ${enabledDescription}`
-                    : `Включает production runtime ${definition.title}`,
-                sourceBinding: enabledBinding,
-                onChange: () => {
-                    definition.enabled.onChange({ last: true });
-                    this.refresh();
-                },
-            });
-        }
-        folder.addMonitor({ source: definition.distributionSource }, "source", {
-            label: "Connected Data · read-only (Источник)",
-            readonly: true,
+        const productionStatus = addTweakpaneTextRow({
+            folder,
+            label: "Production · read-only",
+            getValue: () => definition.enabled.model[definition.enabled.key] === true ? "On" : "Off",
         });
+        if (productionStatus) this._refreshers.add(productionStatus.refresh);
+        const connectedData = addTweakpaneTextRow({
+            folder,
+            label: "Connected Data · read-only",
+            getValue: () => definition.distributionSource,
+        });
+        if (connectedData) this._refreshers.add(connectedData.refresh);
 
         if (definition.debug.heightOffset) {
             addLabeledSectionBlade({
@@ -243,9 +238,15 @@ export class ChunkLayerControl {
             this._refreshers.add(bands.refresh);
         }
 
-        definition.sections?.filter((section) => !section.advanced).forEach((section) => {
+        definition.sections?.filter((section) => !section.advanced && (
+            definition.representation == null || section.id !== "representation"
+        )).forEach((section) => {
             this._addSection(folder, section, definition.accent, folder, []);
         });
+
+        if (definition.representation) {
+            this._addRepresentation(folder, definition.representation);
+        }
 
         const advancedSections = definition.sections?.filter((section) => section.advanced) ?? [];
         if ((definition.advancedBands?.length ?? 0) > 0 || advancedSections.length > 0) {
@@ -417,43 +418,108 @@ export class ChunkLayerControl {
             : band);
     }
 
-    /** Первая строка drawer: дубль `D` слоя и каналы конкретных отображений. */
-    private _addInlineDrawerDebugRows(folder: FolderApi) {
-        const debug = this.definition.debug;
-        const master = {} as Record<string, boolean>;
-        Object.defineProperty(master, "trace", {
-            enumerable: true,
-            get: () => debug.model[debug.key] === true,
-            set: (enabled: boolean) => {
-                debug.model[debug.key] = enabled === true;
-                debug.onChange(enabled === true);
-                this.refresh();
-            },
+    private _addRepresentation(
+        folder: FolderApi,
+        representation: ChunkLayerRepresentation,
+    ) {
+        const host = folder.addFolder({ title: "Representation (Представление)", expanded: false });
+        addConfigDescriptionList({
+            folder: host,
+            expanded: false,
+            items: representation.info ? [...representation.info] : [{
+                name: "Representation",
+                fieldHelp: false,
+                desc: "Read-only паспорт реальных production, simplified и schematic стадий владельца. Редактируемый selector появляется только при настоящем owner apply/save capability.",
+            }],
         });
-        const masterBinding = folder.addInput(master as any, "trace", { label: "D · trace" });
-        this._refreshers.add(() => masterBinding.refresh?.());
-        (debug.legend ?? []).forEach((item) => {
-            const channel = item.channel;
-            if (!channel) return;
-            const proxy = {} as Record<string, boolean>;
-            Object.defineProperty(proxy, "on", {
-                enumerable: true,
-                get: () => channel.isEnabled() === true,
-                set: (enabled: boolean) => {
-                    channel.setEnabled(enabled === true);
-                    // Каналы хранятся в config владельца; onChange проводит его
-                    // обычный apply/save путь без второго state.
-                    debug.onChange(debug.model[debug.key] === true);
-                    this.refresh();
-                },
-            });
-            const binding = folder.addInput(proxy as any, "on", { label: item.label });
-            const labelEl = binding.element?.querySelector?.(".tp-lblv_l") as HTMLElement | null;
-            if (labelEl) {
-                labelEl.style.color = typeof item.color === "function" ? item.color() : item.color;
-            }
-            this._refreshers.add(() => binding.refresh?.());
+        if (representation.selector) {
+            this._addField(host, representation.selector, folder, [host]);
+        }
+
+        const addRow = (label: string, getValue: () => string) => {
+            const row = addTweakpaneTextRow({ folder: host, label, getValue });
+            if (row) this._refreshers.add(row.refresh);
+        };
+        addRow("Owner / Layer", () => {
+            const snapshot = representation.getSnapshot();
+            return `${snapshot.ownerId} / ${snapshot.layerId}`;
         });
+        addRow("Spatial Type", () => {
+            const snapshot = representation.getSnapshot() as ChunkRepresentationSnapshot & {
+                runtimeKind?: string;
+            };
+            return snapshot.runtimeKind
+                ? `${snapshot.spatialType} · ${snapshot.runtimeKind}`
+                : snapshot.spatialType;
+        });
+        addRow("Maximum LOD", () => {
+            const snapshot = representation.getSnapshot();
+            return `${snapshot.maximumSupportedLodCount} levels · max index ${snapshot.maximumSupportedLodIndex}`;
+        });
+        addRow("Active LOD", () => {
+            const snapshot = representation.getSnapshot();
+            return `${snapshot.activeLodCount} levels · active max index ${snapshot.activeMaximumLodIndex}`;
+        });
+        addRow("Production", () => this._formatRepresentationStage(
+            representation.getSnapshot(),
+            "production",
+        ));
+        addRow("Simplified", () => this._formatRepresentationStage(
+            representation.getSnapshot(),
+            "simplified",
+        ));
+        addRow("Schematic", () => this._formatRepresentationStage(
+            representation.getSnapshot(),
+            "schematic",
+        ));
+        addRow("Runtime Evidence", () => {
+            const snapshot = representation.getSnapshot();
+            const requested = snapshot.requestedAvailable
+                ? snapshot.requestedMode
+                : `${snapshot.requestedMode} unavailable: ${snapshot.requestedUnavailableReason}`;
+            const effective = snapshot.effectiveAvailable
+                ? snapshot.effectiveMode
+                : `${snapshot.effectiveMode} unavailable: ${snapshot.effectiveUnavailableReason}`;
+            return `requested ${requested} · effective ${effective} · topology ${snapshot.topologyRevision}`;
+        });
+    }
+
+    private _formatRepresentationStage(
+        snapshot: Readonly<ChunkRepresentationSnapshot>,
+        stageId: "production" | "simplified" | "schematic",
+    ) {
+        const extended = snapshot as Readonly<ChunkRepresentationSnapshot> & {
+            simplifiedAvailable?: boolean;
+            simplifiedUnavailableReason?: string;
+            simplifiedActive?: boolean;
+        };
+        const stage = snapshot.stages.find((item) => item.id === stageId);
+        let available = false;
+        let reason = "";
+        if (stageId === "production") {
+            available = snapshot.productionAvailable;
+            reason = snapshot.productionUnavailableReason;
+        } else if (stageId === "schematic") {
+            available = snapshot.schematicAvailable;
+            reason = snapshot.schematicUnavailableReason;
+        } else if (typeof extended.simplifiedAvailable === "boolean") {
+            available = extended.simplifiedAvailable;
+            reason = extended.simplifiedUnavailableReason ?? "";
+        } else if (stage) {
+            // Некоторые carrier-owner-ы (Morph/Islands) публикуют Simplified как
+            // ту же production topology с меньшей детализацией.
+            available = snapshot.productionAvailable;
+            reason = available ? "" : snapshot.productionUnavailableReason;
+        } else {
+            reason = "Owner does not publish a Simplified stage";
+        }
+        const active = stageId === "schematic"
+            ? snapshot.effectiveMode.includes("schematic")
+            : stageId === "simplified"
+                ? extended.simplifiedActive === true
+                : snapshot.effectiveAvailable && !snapshot.effectiveMode.includes("schematic");
+        const status = available ? `available${active ? " · active" : ""}` : `unavailable · ${reason || "No runtime evidence"}`;
+        return stage?.evidence ? `${status} · ${stage.evidence}` : status;
     }
 
     private _addSection(

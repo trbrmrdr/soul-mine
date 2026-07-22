@@ -227,6 +227,8 @@ export class BaseApp {
     private _resizeFrame = 0
     private readonly _developmentCamera = new DevelopmentCameraController()
     private readonly _developmentCameraOwnerMonitor = { owner: "gameplay" }
+    private _developmentWasEnabled = false
+    private _developmentWasFollow = false
     private _handTracking: HandTrackingController | null = null
     private readonly _developmentCameraUp = new Vector3(0, 1, 0)
     private readonly _developmentCameraInitialPosition = new Vector3()
@@ -2263,7 +2265,16 @@ export class BaseApp {
             // только когда input у камеры (captureInput).
             this.keyboard.controlEnabled = !suppressed;
             this.keyboard.movementEnabled = config.captureInput && !suppressed;
-            if (config.captureInput && !this.keyboard.controls) {
+            // Зум зрителя выключаем, только когда актор перехватывает ввод камеры
+            // (Observe + зажатый Shift → hero remote control). Тогда колесо зумит
+            // камеру героя. Без Shift зумится зритель, в Off/Debug — всегда зритель.
+            const actorGrabsCameraInput = !config.captureInput && Keyboard.hasShift;
+            this.keyboard.zoomEnabled = !suppressed && !actorGrabsCameraInput;
+            // Orbit controls нужны всегда, когда dev-камера владеет ракурсом:
+            // в Observe/Follow (captureInput=false) мышь тоже вращает вокруг
+            // актора. Раньше блок гейтился captureInput — орбита в этих режимах
+            // не создавалась, и камера смотрела в стороннюю точку.
+            if (!suppressed && !this.keyboard.controls) {
                 this._developmentCameraInitialPosition.copy(this.camera.position);
                 if (!this.getDevelopmentCameraAnchor(this._developmentCameraInitialTarget)) {
                     this.camera.getWorldDirection(this._developmentCameraInitialForward).normalize();
@@ -2279,9 +2290,18 @@ export class BaseApp {
                 });
             }
         }
+        // Наведение орбиты на актора при входе в follow-ракурс (включение
+        // dev-камеры ИЛИ переключение Off→Observe, где followActor встаёт в
+        // true). Так камера сразу вращается вокруг героя, а не вокруг старой цели.
+        const followGained = config.enabled && config.followActor
+            && (!this._developmentWasEnabled || !this._developmentWasFollow);
         if (transition === "enabled" && config.focusOnEnable) {
             this.resetDevelopmentCameraToActor();
+        } else if (followGained) {
+            this.focusDevelopmentCameraActor();
         }
+        this._developmentWasEnabled = config.enabled;
+        this._developmentWasFollow = config.followActor;
         if (!config.enabled) this.keyboard.controlEnabled = false;
         this._developmentCameraOwnerMonitor.owner = config.enabled
             ? (config.captureInput ? "development · input" : "development · view")

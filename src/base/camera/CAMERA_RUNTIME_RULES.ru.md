@@ -34,6 +34,16 @@
 Observe & Play — легитимный вспомогательный режим (смотреть со стороны, играя),
 но он не называется «Debug» и не подменяет Developer Follow.
 
+Разделение ввода в Observe (view=development, input=actor): WASD/прыжок/дайв
+всегда у актора (герой летает, а зритель показывает сбоку); мышь-орбита всегда
+вращает зрителя вокруг актора; **колесо зума** маршрутизируется по Shift —
+зажат Shift → зумится камера актора (hero remote control, `_canUseInput`
+через `_remoteControlEnabled = !confCamera.enable && hasShift`), отпущен →
+зумится зритель. Реализовано через `Keyboard.zoomEnabled` (BaseApp гасит зум
+зрителя при `!captureInput && Keyboard.hasShift`, тогда OrbitControls не глотает
+wheel и он доходит до spring-arm героя). В Free/Debug (captureInput=true) колесо
+всегда зумит зрителя, Shift там — ускорение зрителя (boost).
+
 Hotkey **`` ` `` (тильда)** — `CameraCoordinator.toggleActorInput()`: в
 developer-view переключает владельца ввода inspect ⇄ hero (клавиши, Shift и
 мышь целиком уходят актору и возвращаются камере). Заменяет старый

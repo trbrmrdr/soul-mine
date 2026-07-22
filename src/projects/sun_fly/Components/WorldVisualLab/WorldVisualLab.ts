@@ -37,9 +37,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
-    addTweakpaneInlineFolderDrawer,
     syncConfigDebugToggles,
-    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
@@ -225,7 +223,6 @@ export class WorldVisualLab extends Group {
     private _legacyEffectsGuiFolder: FolderApi | null = null;
     private _treeGuiFolder: FolderApi | null = null;
     private _treeChunkGuiFolder: FolderApi | null = null;
-    private _treeChunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
     private _treeChunkLayerControl: ChunkLayerControl | null = null;
     private _cloudLayoutKey = "";
     private _dustLayoutKey = "";
@@ -513,7 +510,11 @@ export class WorldVisualLab extends Group {
     }
 
     setTreeChunkDrawerAvailability(available: boolean, unavailableReason = "") {
-        this._treeChunkDrawer?.setAvailability(available, unavailableReason);
+        // Compatibility hook for the central coordinator. The canonical local
+        // chunk Folder is always usable; only its optional navigation link
+        // depends on the central Chunks host.
+        void available;
+        void unavailableReason;
     }
 
     private _applyGuiChange(rebuild = false) {
@@ -542,7 +543,6 @@ export class WorldVisualLab extends Group {
     getTreeChunkLayerControl() {
         if (this._treeChunkLayerControl) return this._treeChunkLayerControl;
         const trees = this.config.trees;
-        const representation = this.chunkRepresentationProvider as unknown as Record<string, any>;
         const schedule = (event?: { last?: boolean }) => this._scheduleTreeLodChange(event, () => this._treeChunkLayerControl?.refresh());
         const apply = () => this._applyGuiChange();
         this._treeChunkLayerControl = new ChunkLayerControl({
@@ -605,6 +605,10 @@ export class WorldVisualLab extends Group {
             advancedBands: [
                 { band: "preload", title: "Preload (Предзагрузка)", min: 1, max: 97, getInnerWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks + trees.preload_chunks), setOuterWindow: value => { trees.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - trees.far_chunks); }, onChange: schedule },
             ],
+            representation: {
+                getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+                info: WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
+            },
             sections: [
                 {
                     id: "vertical_lod",
@@ -664,17 +668,6 @@ export class WorldVisualLab extends Group {
                     ],
                 },
                 {
-                    id: "representation",
-                    title: "Representation (Представление)",
-                    foldable: true,
-                    info: WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
-                    fields: [
-                        { id: "representation_production", label: "Production · read-only (Три GLTF LOD)", model: representation, key: "productionStatus", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_simplified", label: "Simplified · read-only (Legacy Far Proxy)", model: representation, key: "simplifiedStatus", kind: "monitor", onChange: () => undefined },
-                        { id: "representation_schematic", label: "Schematic · read-only (Records + Density)", model: representation, key: "schematicStatus", kind: "monitor", onChange: () => undefined },
-                    ],
-                },
-                {
                     id: "legacy", title: "Special Cases (Особые случаи)", advanced: true,
                     info: WORLD_VISUAL_LAB_TREE_SPECIAL_INFO,
                     reset: {
@@ -702,12 +695,9 @@ export class WorldVisualLab extends Group {
     addTreeChunkLayoutGui(
         folder: FolderApi,
         registerLocal = false,
-        inlineOwnerDrawer = false,
     ) {
         if (registerLocal) this._treeChunkGuiFolder = folder;
-        this.getTreeChunkLayerControl().mount(folder, inlineOwnerDrawer
-            ? { includeEnabled: false, includeHeaderTools: false }
-            : undefined);
+        this.getTreeChunkLayerControl().mount(folder);
         return folder;
     }
 

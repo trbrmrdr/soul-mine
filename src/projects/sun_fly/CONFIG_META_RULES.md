@@ -85,7 +85,7 @@ Folder и Section Blade показывают исходный English/technical 
 - загрузку/сохранение options;
 - shader math.
 
-Если нужна вторая UI-проекция, она не имеет собственного `GuiMeta`-набора полей и config: обе проекции вызывают один builder владельца. Для chunk-aware объектов этот builder оформляется через `ChunkLayerControl` и монтируется локально в inline drawer, открываемом `▦`, и центрально в `Chunks`; Quick `CHK` читает snapshot/actions того же объекта. Первая компактная строка drawer `↗ Чанк · <owner>` ведёт к точному central target; header `↗` используется для возврата `Chunks → owner`. Все drawer/navigation handles освобождаются вместе с GUI owner-а.
+Если нужна вторая UI-проекция, она не имеет собственного `GuiMeta`-набора полей и config: обе проекции вызывают один builder владельца. Для chunk-aware объектов этот builder оформляется через `ChunkLayerControl` и монтируется локально в обычную вложенную Folder `Chunks · <Owner>` без Enable и центрально в `Chunks`; Quick `CHK` читает snapshot/actions того же объекта. Первая компактная строка локальной Folder `↗ Чанк · <Owner>` ведёт к точному central target; header `↗` используется для возврата `Chunks → owner`. Единственные debug config/legend/defaults/callbacks принадлежат owner-у, а все navigation handles освобождаются вместе с его GUI.
 
 Quick Control также не заводит параллельную metadata-копию. Его descriptor получает из owner `GuiMeta` или общего owner-builder:
 - label и короткий `desc`/tooltip;

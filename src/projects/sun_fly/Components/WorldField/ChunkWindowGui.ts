@@ -49,11 +49,48 @@ export function addChunkWindowBandGui(
     const model: Record<string, number> = {};
     const bindings: any[] = [];
 
-    const readOuterWindows = () => definitions.map((definition) => normalizeOuterWindow(
-        definition.getOuterWindow(),
-        definition.min,
-        definition.max,
-    ));
+    const readOuterWindows = () => {
+        let previousOuter = 0;
+        return definitions.map((definition, index) => {
+            const declaredInner = index === 0
+                ? normalizeOuterWindow(
+                    definition.getInnerWindow?.() ?? 1,
+                    1,
+                    definition.max,
+                )
+                : previousOuter;
+            const outer = normalizeOuterWindow(
+                Math.max(definition.getOuterWindow(), declaredInner),
+                definition.min,
+                definition.max,
+            );
+            previousOuter = outer;
+            return outer;
+        });
+    };
+
+    const writeMonotonicOuterWindows = (changedIndex: number, requested: number) => {
+        const current = readOuterWindows();
+        const definition = definitions[changedIndex];
+        const inner = changedIndex === 0
+            ? normalizeOuterWindow(definition.getInnerWindow?.() ?? 1, 1, definition.max)
+            : current[changedIndex - 1];
+        let previousOuter = normalizeOuterWindow(
+            Math.max(requested, inner),
+            definition.min,
+            definition.max,
+        );
+        definition.setOuterWindow(previousOuter);
+        for (let index = changedIndex + 1; index < definitions.length; index++) {
+            const next = definitions[index];
+            previousOuter = normalizeOuterWindow(
+                Math.max(next.getOuterWindow(), previousOuter),
+                next.min,
+                next.max,
+            );
+            next.setOuterWindow(previousOuter);
+        }
+    };
 
     const refresh = () => {
         const outerWindows = readOuterWindows();
@@ -73,7 +110,7 @@ export function addChunkWindowBandGui(
         });
     };
 
-    definitions.forEach((definition) => {
+    definitions.forEach((definition, definitionIndex) => {
         const key = definition.band;
         model[key] = normalizeOuterWindow(definition.getOuterWindow(), definition.min, definition.max);
         const binding = folder.addInput(model, key, {
@@ -82,7 +119,7 @@ export function addChunkWindowBandGui(
             max: definition.max,
             step: definition.step ?? 2,
         }).on("change", (event) => {
-            definition.setOuterWindow(normalizeOuterWindow(model[key], definition.min, definition.max));
+            writeMonotonicOuterWindows(definitionIndex, model[key]);
             definition.onChange(event);
             refresh();
         });

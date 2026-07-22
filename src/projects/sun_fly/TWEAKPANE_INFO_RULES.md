@@ -641,90 +641,84 @@ addConfigSectionBlade({
 
 Этот вариант допустим только при прямом запросе пользователя на такое размещение.
 
-## 6.4 Связанные canonical-проекции и inline capability-панели
+## 6.4 Связанные canonical-проекции пространственных владельцев
 
 Связанная секция принадлежит одному component owner и строится его публичным
-builder-методом. Chunk-aware owner использует один `ChunkLayerControl`, один config
-и один apply/save path для локальной панели объекта и центральной проекции
-`Chunks`. Это две проекции одного владельца, а не два runtime-а и не mirror-config.
+builder-методом. Chunk-aware owner использует один `ChunkLayerControl`, один config,
+один debug-state и один apply/save path для локальной Folder объекта и центральной
+проекции `Chunks`. Это две проекции одного владельца, а не два runtime-а и не
+mirror-config.
 
 Обязательный контракт:
 
-- header chunk-aware Folder имеет слева строгий порядок `[⏻][▦]`: `⏻` меняет
-  production master владельца, `▦` только раскрывает его локальную chunk-панель;
-- `D`, `↺` и `ⓘ` остаются справа и не подменяются capability-кнопкой;
-- `▦` создаётся через `addTweakpaneInlineFolderDrawer(...)`. Он не телепортирует
-  пользователя, не выбирает tab и не меняет runtime-state;
-- у non-chunk owner кнопка `▦` не создаётся. У chunk-aware owner с временно
-  недоступным runtime/host она остаётся в позиции `[⏻][▦]`, но disabled;
-  `setAvailability(false, reason)` сворачивает открытый drawer, а tooltip/ARIA показывает
-  owner-provided reason. Скрывать capability, открывать пустой drawer или делать no-op запрещено;
-- раскрытая chunk-панель закрепляется в верхней service-area Folder: сначала она,
-  затем `Description`, затем обычные inputs. Header вложенной service Folder скрыт,
-  а нижняя граница и отступ рисуются framework-стилем самой панели: добавлять
-  separator blade или служебный control в builder ради границы запрещено;
-- service Folder строго беззаголовочная: иерархические `⏻`/`D` не создают на ней
-  агрегаты, а `ⓘ`, легенда, `↺`, вторая `▦` и header-ссылки не показываются. Это
-  относится только к service-root; реальные дочерние Folder сохраняют собственные
-  инструменты. CSS является страховкой, а hierarchy/runtime не должны создавать
-  бесполезные интерактивные controls для скрытого header;
-- локальная панель вызывает тот же публичный builder владельца, например
-  `addChunkLayoutGui(folder)`. Если root уже содержит Enable/Info/D/Reset, builder
-  может не дублировать только эти header tools; секции, limits и callbacks остаются
-  теми же;
-- внутри локальной панели компактная строка
-  `↗ Чанк · <owner>` создаётся через
-  `addTweakpaneFolderNavigationButton({ ..., placement: "first" })` и остаётся
-  первым обычным control после верхней service-area. Только эта внутренняя команда
-  выбирает точный tab/layout, раскрывает родителей, прокручивает и подсвечивает target;
-- короткая подпись владельца берётся из общего chunk coordinator (`Morph`, `Grass`,
-  `Objects`, `Trees`, `Wind`, `Islands`, `Field`). Индивидуальные фразы вида
-  `Открыть в Chunks → ...`, собственные размеры и локальный CSS запрещены;
-- центральная проекция строится тем же builder-ом. Её `↗` возвращает к корневой
-  Folder владельца и не раскрывает локальный drawer автоматически;
-- списки переходов к owner/source, включая `Debug Maps / Owner Links`, используют
-  `addTweakpaneCompactNavigationButton(...)`; полноразмерные локальные `addButton`
-  для той же навигации, собственные размеры и отдельный CSS запрещены;
-- полная центральная проекция поднимает `definition.enabled` в собственный header
-  `⏻` через `sourceBinding`: это второй UI-target того же owner-state, а не новый
-  config или runtime. Поэтому optional section masters не подменяют смысл кнопки
-  корня проекции и не делают её `mixed`;
-- coordinator создаёт tab/Folder и навигацию, но не повторяет labels, ranges,
-  callbacks или `addInput(...)`;
-- config object и вложенные объекты не заменяются после создания bindings:
-  normalize/reset работают in-place;
-- canonical и объектная Folder используют один accent из `*GuiMeta.ts`;
-- каждый drawer/link handle освобождается вместе с GUI owner-а;
-- новая owner-кнопка `CHK` в QuickPanel ради этой навигации запрещена. Существующий
-  общий Quick `CHK` остаётся только короткой проекцией того же config;
-- `Map` является исключением по владению: его `▦` открывает локальную панель
-  `Map Document / Page Chunks`. Map Document не является production owner-tab в
-  общих `Chunks`, поэтому внутренней ссылки `Chunks / Map` у него нет;
-- две ручные версии списка controls, перенос DOM/`FolderApi` между родителями и
-  отдельный coordinator-config запрещены.
-
-`Description` любой Folder также относится к верхней service-area. Порядок его
-создания в коде не должен отправлять описание вниз под обычные inputs.
+- Production Enable `⏻` находится только в корневой runtime Folder владельца.
+  Обычная вложенная Folder `Chunks · <Owner>` не имеет собственного и не получает
+  агрегирующий Enable. Центральная проекция `Chunks → <Owner>` также не дублирует
+  Enable и показывает production-state только read-only строкой `Layer Status`;
+- inline drawer `[⏻][▦]`, беззаголовочная service Folder и
+  `addTweakpaneInlineFolderDrawer(...)` для chunk capability больше не используются.
+  Chunk-настройки создаются обычным `folder.addFolder(...)`; большой
+  `TweakpaneTools.ts` ради этого не переписывается;
+- в header каждой chunk Folder находятся один `D`, его кликабельная цветовая
+  легенда, локальный `↺` и `ⓘ`. Они строятся из единственных owner-owned debug
+  config, legend, defaults и callbacks. Строка `D · trace` и отдельные checkbox-копии
+  каналов внутри содержимого запрещены;
+- локальная Folder начинается компактной строкой `↗ Чанк · <Owner>`, созданной
+  через общий navigation helper с `placement: "first"`. Она выбирает точную
+  центральную страницу, раскрывает родителей, прокручивает и подсвечивает target,
+  но не меняет enable, LOD, debug или runtime;
+- центральная проекция строится тем же builder-ом. Её header-ссылка `↗` возвращает
+  к корневой Folder владельца; coordinator создаёт только Folder/tab/navigation и
+  не повторяет labels, ranges, callbacks или `addInput(...)`;
+- canonical порядок секций един:
+  `Layer Status → Debug Display → Window Bands → Vertical LOD →
+  Distribution / Generation → Quality → Edge Transition → Representation → Advanced`.
+  Пустая секция не создаётся; уникальная owner-секция занимает ближайшее по смыслу
+  место и не переименовывает общий канон;
+- `Window Bands` показывает полные нечётные окна. Всегда выполняется
+  `near ≤ mid ≤ far ≤ preload`; внутренняя граница каждой зоны равна внешней
+  границе предыдущей, поэтому зоны не пересекаются и не оставляют промежутков.
+  Radius-based config продолжает хранить radius, но GUI показывает полный размер
+  окна (`radius 6 → 13×13`);
+- `Representation` единообразно показывает `ownerId/layerId`, `spatialType`,
+  `maximumSupportedLodCount/index`, активный LOD, `Production`, `Simplified`,
+  `Schematic`, availability/unavailable reason и runtime evidence. Selector
+  допустим только если owner публикует настоящую apply/commit/save capability;
+  фиктивные force/preview режимы из одного лишь LOD count запрещены;
+- config object и его вложенные объекты не заменяются после создания bindings:
+  normalize/reset работают in-place. Локальный chunk Reset сбрасывает только
+  spatial/chunk параметры владельца, а не весь runtime-owner;
+- canonical и объектная Folder используют один accent из `*GuiMeta.ts`; все
+  navigation handles освобождаются вместе с GUI owner-а;
+- новая owner-кнопка `CHK` в QuickPanel ради навигации запрещена. Существующий
+  общий Quick `CHK` остаётся короткой проекцией того же snapshot/actions;
+- `Map` является исключением по владению: обычная вложенная Folder
+  `Map Document / Page Chunks` живёт только внутри Map, не имеет Enable и не
+  создаёт `Chunks / Map`, второй config или второй lifecycle;
+- `CloudField` остаётся `fullscreen_field`: локальная Folder `Cloud Intervals`
+  показывает demand/visibility/quality/Representation без выдуманных
+  Near/Mid/Far и без центральной production chunk-вкладки;
+- две ручные версии controls, перенос DOM/`FolderApi` между родителями и отдельный
+  coordinator-config запрещены.
 
 Стандартный вызов:
 
 ```ts
-const drawer = addTweakpaneInlineFolderDrawer({
-    folder: visualFolder,
-    panelTitle: "MorphMesh Chunks",
-    label: "▦",
-    buildPanel: (panel) => owner.addChunkLayoutGui(panel),
+const localChunks = visualFolder.addFolder({
+    title: "Chunks · Morph",
+    expanded: false,
 });
+owner.addChunkLayoutGui(localChunks);
 
-const centralLayout = morphPage.addFolder({
-    title: "Surface Layout",
+const centralChunks = morphPage.addFolder({
+    title: "Chunks · Morph",
     expanded: true,
 });
-owner.addChunkLayoutGui(centralLayout);
+owner.addChunkLayoutGui(centralChunks);
 
 addTweakpaneFolderNavigationButton({
-    folder: drawer!.panel,
-    target: centralLayout,
+    folder: localChunks,
+    target: centralChunks,
     targetAncestors: [chunksRoot],
     beforeReveal: () => { morphPage.selected = true; },
     title: "↗ Чанк · Morph",
@@ -733,11 +727,11 @@ addTweakpaneFolderNavigationButton({
 });
 
 addTweakpaneFolderLink({
-    folder: centralLayout,
+    folder: centralChunks,
     target: visualFolder,
     targetAncestors: visualAncestors,
     title: "↗",
-    tooltip: "Open MorphMesh visual settings",
+    tooltip: "Open MorphMesh settings",
 });
 ```
 

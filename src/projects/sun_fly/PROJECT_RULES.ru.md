@@ -104,11 +104,12 @@
 2. Построить canonical Tweakpane владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
 3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
 4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: один owner
-   builder/config → локальный inline drawer `▦` после Enable → центральная проекция
-   `Chunks` → Representation evidence → navigation targets/dispose. Новый owner-level
-   `CHK` не создаётся; уже существующий общий Quick `CHK` остаётся только короткой
-   проекцией того же config. Non-chunk owner не получает `▦`; временно
-   недоступный chunk-aware owner показывает disabled `▦` с причиной. Force/preview LOD
+   builder/config → обычная вложенная `Chunks · <Owner>` без Enable → центральная
+   проекция `Chunks` тем же builder-ом → Representation evidence → navigation
+   targets/dispose. Единственный production `⏻` остаётся в owner root; header chunk
+   Folder содержит `D`, legend, локальный `↺` и `ⓘ`, а первая строка —
+   `↗ Чанк · <Owner>`. Новый owner-level `CHK` не создаётся; уже существующий общий
+   Quick `CHK` остаётся только короткой проекцией того же config. Force/preview LOD
    допустим только как реальная owner capability с apply/save path, не из самого LOD count.
    Production owner дополнительно публикует `WorldLayerSnapshot`; retained-record
    слой использует `ChunkPresenceLifecycle`, не смешивая его с LOD/frustum/spawn.

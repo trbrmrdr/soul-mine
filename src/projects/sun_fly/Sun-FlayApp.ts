@@ -569,6 +569,8 @@ export default class SunFlyApp extends BaseApp {
 						: runtime;
 				},
 				set: (mode) => this._applyQuickCameraRuntimeMode(mode),
+				heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
+					&& this._cameraCoordinator.state.viewCamera === "development",
 			},
 			lights: () => this.lights ?? null,
 			spirit: () => this.heroSpirit,
@@ -1127,6 +1129,8 @@ export default class SunFlyApp extends BaseApp {
 		if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
 		if (this._cameraCoordinator.hasContext("map_editor")) return;
 		this._cameraCoordinator.toggleActorInput();
+		// Обновляем баннер «управление героем» над QuickControls сразу по тильде.
+		this._featureRegistry?.refresh();
 	};
 
 	/** Ленивая регистрация production Hero в координаторе с runtime-снапшотом. */

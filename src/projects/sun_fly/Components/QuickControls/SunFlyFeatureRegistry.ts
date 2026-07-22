@@ -78,6 +78,8 @@ export type CloudQuickSkyTimeMode = "day" | "cycle" | "night";
 
 export type SunFlyFeatureSnapshot = {
     cameraMode: SunFlyQuickCameraMode;
+    /** Ввод отдан герою при виде зрителя (тильда / Observe) — «управление героем». */
+    cameraHeroControl: boolean;
     flightControlMode: HeroFlightControlMode;
     poseHeadingMode: HeroPoseHeadingMode;
     physics: {
@@ -372,6 +374,8 @@ type SunFlyFeatureSources = {
     cameraMode?: {
         get: () => SunFlyQuickCameraMode;
         set: (mode: SunFlyQuickCameraMode) => void;
+        /** true — ввод у героя при виде зрителя (тильда/Observe): режим управления героем. */
+        heroControlActive?: () => boolean;
     };
     lights: () => Lights | null;
     spirit: () => HeroSpirit | null;
@@ -489,6 +493,7 @@ export class SunFlyFeatureRegistry {
         const cameraMode = this._sources.cameraMode?.get()
             ?? hero?.getCameraRuntimeMode()
             ?? "observer";
+        const cameraHeroControl = this._sources.cameraMode?.heroControlActive?.() ?? false;
         const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
@@ -528,6 +533,7 @@ export class SunFlyFeatureRegistry {
 
         return {
             cameraMode,
+            cameraHeroControl,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
             poseHeadingMode: hero?.getPoseHeadingMode() ?? "INTENT",
             physics: {
@@ -1447,5 +1453,10 @@ export class SunFlyFeatureRegistry {
 
     private _emit() {
         this._listeners.forEach((listener) => listener());
+    }
+
+    /** Принудительный ре-рендер QuickControls (например после тильды-тоггла). */
+    refresh() {
+        this._emit();
     }
 }

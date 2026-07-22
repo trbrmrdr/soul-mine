@@ -545,19 +545,12 @@ MorphMesh не управляют сроком жизни этих production-д
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
 - Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands / Field`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
-- Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
-- Локальная объектная Folder обязана оставаться полной: количество, окна и
-  специфичные chunk-параметры доступны рядом с объектом. Слева после `⏻` находится
-  `▦`; он раскрывает верхнюю inline-панель чанков этого владельца и сам никуда не
-  переходит. Внутри панели находится обычная ссылка на точный tab/layout общих
-  `Chunks`; обратная ссылка из `Chunks` к корневому owner остаётся `↗`. Новая
-  owner-кнопка `CHK` в QuickPanel не создаётся: capability принадлежит Tweakpane.
-  Уже существующий общий Quick `CHK` остаётся только компактным срезом того же
-  config и не заменяет локальную панель.
-- Non-chunk owner не получает `▦`. Если chunk capability объявлена, но её
-  runtime/host временно недоступен, `▦` остаётся видимой disabled и показывает
-  owner-provided reason; пустой drawer и молчаливый no-op запрещены.
-- `CloudField` имеет локальный drawer `▦` (`Cloud Intervals`: demand-интервалы
+- Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально в обычной вложенной Folder `Chunks · <Owner>` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
+- Production Enable `⏻` находится только у корневой runtime Folder владельца. Ни локальная `Chunks · <Owner>`, ни центральная проекция не имеют собственного или агрегирующего Enable. `Layer Status` показывает production-state read-only.
+- Локальная chunk Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. В её header находятся единственные owner-owned `D`, цветовая легенда, локальный Reset и Info. Внутренняя строка `D · trace`, checkbox-копии каналов, inline drawer `▦` и беззаголовочная service Folder удаляются.
+- Первой строкой локальной chunk Folder остаётся `↗ Чанк · <Owner>` на точный tab/layout общих `Chunks`; обратная ссылка из `Chunks` к корневому owner остаётся `↗`. Новая owner-кнопка `CHK` в QuickPanel не создаётся. Уже существующий общий Quick `CHK` остаётся только компактным срезом того же config.
+- Если capability временно недоступна, сама Folder и конкретные controls остаются видимыми, а недоступные возможности получают disabled-состояние с owner-provided reason; пустая Folder и молчаливый no-op запрещены.
+- `CloudField` имеет обычную вложенную Folder `Cloud Intervals` (demand-интервалы
   Upper/Island, edge transition 150 ms и Representation read-only) и world-port с
   нулевой заглушкой, но отдельный central chunk-tab остаётся отложенным:
   fullscreen_field не имеет чанковых окон, и ложные Near/Mid/Far зоны для него
@@ -574,28 +567,29 @@ MorphMesh не управляют сроком жизни этих production-д
   не попадают в Quick Control.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta` либо из общего chunk-builder, поэтому config/runtime остаются у владельца.
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
-- Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
+- Near/Mid/Far/Preload показываются единым интервалом внешних полных нечётных окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда равна внешней границе предыдущей зоны и не хранится вторым значением. Нормализация обязана сохранять `near ≤ mid ≤ far ≤ preload`, поэтому зоны не пересекаются и не оставляют промежутков.
 - Для radius-based config (`Trees`, `Surface Objects`) GUI честно переводит радиус в полный размер окна: radius `6` показывается как `13×13`. Сохранённый radius key и production-семантика не меняются.
 - Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Planned-layout trace всегда показывает полную effective-сетку зон, независимо от production enable, density, количества, frustum, fade и готовности ассетов. Точки поверх сетки остаются специализированным evidence фактически принятых объектов; trace не создаёт травинки, деревья, кусты, ассеты или отдельный игровой мир.
 - При остановленной птице production-результат остаётся статичным. Изменение config пересобирает выбранный слой, а движение снова показывает его штатное появление и уход на краях; debug trace не подменяет fade/streaming.
-- `▦` только открывает локальный drawer. Переход drawer → `Chunks` выполняет
-  компактная строка `↗ Чанк · <owner>`; переход `Chunks` → owner использует
-  `↗`. Обе навигационные команды не меняют enable, LOD, debug или runtime.
-- `Map` не является production layer-tab в общих `Chunks`. Его `▦` открывает
-  собственную верхнюю панель `Map Document / Page Chunks` с тем же Map config и
-  callback. Вторая `Chunks / Map`, mirror-config и второй lifecycle запрещены.
+- Переход локальная Folder → `Chunks` выполняет компактная первая строка
+  `↗ Чанк · <Owner>`; переход `Chunks` → owner использует `↗`. Обе
+  навигационные команды не меняют enable, LOD, debug или runtime.
+- `Map` не является production layer-tab в общих `Chunks`. Внутри Map находится
+  собственная обычная вложенная Folder `Map Document / Page Chunks` с тем же Map
+  config и callback, но без Enable. Вторая `Chunks / Map`, mirror-config и второй
+  lifecycle запрещены.
 
 ### MorphMesh как эталон связности
 
-- Локальная проекция живёт в верхнем drawer-е корневой
-  `~ World ~ / Layer / MorphMesh`, открываемом кнопкой `▦` после `⏻`. Отдельная
-  видимая Folder `Chunk Layout` внутри объекта не создаётся.
-- Центральная проекция живёт в `Chunks / Morph / Surface Layout`. Она строится публичным builder-ом MorphMesh поверх того же объекта config и того же apply/save/rebuild callback; это не копия состояния.
-- `▦` раскрывает локальные настройки. Компактная внутренняя строка
-  `↗ Чанк · Morph` выбирает страницу `Morph` и раскрывает `Surface Layout`;
-  отдельная большая кнопка перехода в Map не создаётся. `Map · Schematic Gizmo`
-  выбирается в общем Representation selector-е; `↗` центральной проекции
-  возвращает к корневой MorphMesh Folder.
+- Локальная проекция живёт в обычной вложенной Folder
+  `~ World ~ / Layer / MorphMesh / Chunks · Morph`. Единственный production
+  `⏻` остаётся в header MorphMesh; chunk Folder имеет только `D`, легенду,
+  локальный `↺` и `ⓘ`.
+- Центральная проекция живёт в `Chunks / Morph / Chunks · Morph`. Она строится публичным builder-ом MorphMesh поверх того же объекта config и того же apply/save/rebuild callback; это не копия состояния и не второй Enable.
+- Компактная первая строка `↗ Чанк · Morph` выбирает страницу `Morph` и раскрывает
+  центральную Folder; отдельная большая кнопка перехода в Map не создаётся.
+  `Map · Schematic Gizmo` выбирается в общем Representation selector-е; `↗`
+  центральной проекции возвращает к корневой MorphMesh Folder.
 - 3D planned trace MorphMesh показывает Near/Mid/Far относительно production focus/camera контракта владельца. Реальные retained/accepted records и density/frustum evidence остаются отдельными каналами и не вырезают planned layout.
 - `World Map / Map Document` использует только канонические `WorldField origin + base cell size` из Morph adapter-а как метрическую ссылку. Размер документа, страницы X/Y/Z и выбранная страница принадлежат карте и не двигаются вслед за Hero или Near/Mid/Far MorphMesh.
 - Дешёвая Morph map-проекция семплирует height/density только на выбранной XZ-странице, без PBR, второго texture owner и второго Morph lifecycle. Выключение Map Editor возвращает обычный MorphMesh без изменения его production config.
@@ -608,7 +602,7 @@ MorphMesh не управляют сроком жизни этих production-д
 - `Simplified` — те же sector identities и material path с меньшим Mid/Far
   resolution, а не отдельная модель;
 - `Mesh Display` остаётся канонической визуальной настройкой MorphMesh и не
-  дублируется внутри chunk-панели;
+  дублируется внутри chunk Folder;
 - `Representation = auto / near / mid / far / map_schematic` — один сохраняемый
   owner-side selector. В `auto` carrier mesh использует штатные
   зоны; в `near / mid / far` все сектора реально пересобираются с
@@ -664,7 +658,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
 
 Обязательная одинаковая часть каждого нового chunk-aware объекта:
 
-- `Layer Status` — production master владельца;
+- `Layer Status` — read-only состояние production master владельца; production
+  `⏻` остаётся только в корневой runtime Folder и не дублируется в chunk Folder;
 - `Window Bands` — Near/Mid/Far как полные нечётные окна; одноуровневый слой может объявить одно нечётное `Active Window` без фиктивных LOD-зон;
 - `Population` — количество или budget, если слой создаёт instances;
 - `Connected Data / Distribution Source` — read-only monitor реального источника
@@ -672,13 +667,14 @@ Scatter-слой Surface Objects публикует отдельный descripto
   select-ом. Selector появляется только после реализации двух или более реальных
   provider-ов и owner-owned apply/save path;
 - `Edge Transition` — fade/blend, если он поддержан runtime владельца;
-- `Representation` — стабильная декларация возможностей владельца:
+- `Representation` — стабильная декларация возможностей владельца и единый
+  полноширинный набор строк:
   `ownerId/layerId`, `spatialType`, `runtimeKind`, реальный
-  `maximumSupportedLodCount/index`, активные ступени и стадии
+  `maximumSupportedLodCount/index`, активный LOD и стадии
   `production / simplified / schematic` с evidence и unavailable reason.
   Generic-типы контракта живут в `Components/WorldField/ChunkRepresentation.ts`;
   owner-снапшот может нести свои поля, но обязан структурно удовлетворять общей
-  форме (эталон MorphMesh закреплён compile-time assert-ом), а drawer и карта
+  форме (эталон MorphMesh закреплён compile-time assert-ом), а общий builder и карта
   читают только её.
   `Production` и `Simplified` обязаны ссылаться на действительно существующие
   mesh/model/records. `Schematic` строится из тех же records и production-сэмплеров
@@ -688,9 +684,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   capability: допустимые ступени, availability и реальный apply/commit/save path.
   Production force меняет каноническую LOD-политику owner-а. Preview override меняет только
   явно объявленный owner preview-path и не выдаётся за текущий production LOD.
-  Read-only evidence/status остаётся в descriptor/ledger и показывается monitor-ом
-  только когда пользователю действительно нужна эта диагностика. Если редактируемая
-  capability временно недоступна,
+  Runtime evidence включает фактический effective/requested mode, topology revision
+  и owner-provided доказательство стадии. Если редактируемая capability временно недоступна,
   настоящий control остаётся disabled с причиной; скрытый fake mode запрещён.
   Нереализованная стадия показывается disabled с причиной,
   а карта читает descriptor владельца и не создаёт свою копию;
@@ -703,7 +698,7 @@ Scatter-слой Surface Objects публикует отдельный descripto
 одинаковая подпись, расхождения считаются багом контракта):
 
 - Канонический порядок и названия секций: `Layer Status → Debug Display →
-  Window Bands → Vertical LOD → Distribution/Generation → Quality →
+  Window Bands → Vertical LOD → Distribution / Generation → Quality →
   Edge Transition → Representation → Advanced`. Локальные синонимы одинаковых
   секций и полей запрещены; новое имя допустимо только для действительно
   уникальной возможности владельца.
@@ -724,14 +719,11 @@ Scatter-слой Surface Objects публикует отдельный descripto
   и причина недоступности занимают всю ширину строки и читаются целиком. Узкая
   правая monitor-колонка допустима только как временный фолбэк до общего
   text-row helper и считается техдолгом.
-- Первая строка drawer-панели `▦` стандартна: стилизованная кнопка-ссылка
-  `↗ Чанк · <Owner>` (общий capability-стиль, не обычная кнопка) и дубль
-  `D`-переключателя слоя. Кроме master `D`, из drawer доступны переключатели
-  КОНКРЕТНЫХ отображений слоя: та же кликабельная легенда каналов
-  (`DebugLegendItem.channel`), что и в центральных `Chunks`, — включить одно
-  нужное отображение можно прямо из раскрытого списка объекта, не включая всю
-  область и не покидая её. Это те же channel-маски config владельца, второй
-  state не создаётся.
+- Первая строка локальной chunk Folder стандартна: стилизованная кнопка-ссылка
+  `↗ Чанк · <Owner>` (общий capability-стиль, не обычная кнопка). Единственный
+  `D` и кликабельная легенда каналов (`DebugLegendItem.channel`) находятся в
+  header этой Folder и читают тот же debug-config, что центральная проекция;
+  строки `D · trace` и checkbox-копии каналов внутри содержимого запрещены.
 - Frustum submission — постоянный инвариант («шесть состояний»), а не
   пользовательская настройка: галочки в GUI не существует ни у одного владельца.
   Culling всегда считается по `optimizationCamera` (игровая debug-preview камера
@@ -760,8 +752,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   объёмная XYZ-решётка островов — `IslandFieldVolumeTraceView`, тот же канон.
 - Не-chunk владельцы (SkyBox, погодные и другие глобальные/полноэкранные
   эффекты) используют тот же канон заголовка и подписей (`⏻ / ⓘ / D / ↺`,
-  naming, цвета токенов), но без chunk-осей: Window Bands, Representation,
-  drawer `▦` и chunk-группы у них не создаются вовсе.
+  naming, цвета токенов), но без chunk-осей: Window Bands, Representation и
+  chunk-группы у них не создаются вовсе.
 
 Дополнительные возможности объявляются самим владельцем:
 
@@ -792,21 +784,25 @@ Scatter-слой Surface Objects публикует отдельный descripto
    Edge Transition / Representation / D / Trace Height Offset`. Capability descriptor
    указывает реальный maximum LOD и доказательство каждой стадии; отсутствующие
    возможности не выдумываются.
-4. Смонтировать один и тот же builder в локальном inline drawer и центрально в
-   `Chunks`. Coordinator создаёт только Folder/tab, внутреннюю навигационную строку и
-   обратный `↗`, не повторяя labels, limits или callbacks.
-5. Добавить Tweakpane drawer `▦` сразу после header Enable владельца. Новую
+4. Смонтировать один и тот же builder в обычной локальной Folder
+   `Chunks · <Owner>` и центрально в `Chunks`. Coordinator создаёт только Folder/tab,
+   первую локальную навигационную строку и обратный `↗`, не повторяя labels, limits
+   или callbacks. Ни одна chunk Folder не регистрирует production Enable.
+5. Оставить единственный `⏻` в корневой runtime Folder владельца; в header chunk
+   Folder добавить owner-owned `D`, legend, локальный Reset и Info. Inline drawer
+   `▦`, беззаголовочная service Folder и строка `D · trace` запрещены. Новую
    owner-кнопку `CHK` в QuickPanel не создавать. Если владелец уже представлен в
    общем Quick `CHK`, descriptor читает snapshot/actions владельца и не создаёт
    config, mirror values или отдельный rebuild path.
 6. Явно назвать реальный `Distribution Source`: `Off / Height / Density / Height×Density / custom production sampler`. Ground Height читает общий `WorldField`/Morph Terrain Alpha; debug-представление не создаёт вторую texture/map.
 7. `D` показывает полную planned-layout trace независимо от production master. Density, frustum, accepted records и fade не вырезают planned cells; отдельная evidence-карта retained records получает свой owner-флаг.
 8. Если нужен 2D/GPU preview, зарегистрировать provider по checklist `DEBUG_MAP_DOCK.md` и отдельную кнопку/точную ссылку в Quick `DBG`. 2D map и 3D trace не включают друг друга.
-9. Сохранить disposer каждого drawer, Quick/Tweakpane target и navigation handle,
-   затем освободить их при dispose/recreate owner GUI.
+9. Сохранить disposer каждого Quick/Tweakpane target и navigation handle, затем
+   освободить их при dispose/recreate owner GUI.
 10. Для сложного распределения/streaming создать профильный `*_RULES.md` рядом с объектом и добавить ссылку в `PROJECT_RULES.ru.md`; простой adapter отдельного rules не требует.
-11. Перед приёмкой проверить порядок `[⏻][▦]`, верхний drawer перед Description,
-   внутренний переход на точный tab, обратный `↗`, reset in-place, reload save,
+11. Перед приёмкой проверить один `⏻` только у owner root, обычную вложенную chunk
+   Folder, header `D/legend/↺/ⓘ`, отсутствие `D · trace`, внутренний переход на
+   точный tab, обратный `↗`, reset in-place, reload save,
    Representation evidence, trace при owner Off, availability карты и отсутствие
    rebuild/update при закрытом debug.
 
@@ -817,8 +813,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - retained snapshots публикуют логические `phase/presenceRender` отдельно от production fade;
 - все три owner descriptor имеют structural generic evidence и asset-free schematic
   source; отсутствие generic consumer в WorldMap публикуется disabled с причиной;
-- owner-папки соблюдают `[⏻][▦][ⓘ][D][↺]`, drawer свёрнут по умолчанию, а его mount
-  исключает дубли `Enabled` и header tools.
+- owner root содержит единственный `⏻`, а вложенная `Chunks · <Owner>` соблюдает
+  header `D/legend/↺/ⓘ`, свёрнута по умолчанию и не дублирует `Enabled`.
 
 ## Field Debug: что переиспользуется
 

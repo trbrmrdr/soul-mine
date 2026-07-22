@@ -16,9 +16,8 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addLabeledSectionBlade,
-    addTweakpaneInlineFolderDrawer,
+    addTweakpaneTextRow,
     decorateTweakpaneFolder,
-    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import options from "../../options";
@@ -156,7 +155,13 @@ const CLOUD_RENDER_BUDGET_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "center_chunk_window",
     "screen_lod_chunks",
     "screen_far_chunks",
-    "screen_bounds_debug",
+    "chunk_window",
+    "edge_fade_chunks",
+];
+const CLOUD_INTERVAL_SPATIAL_RESET_KEYS: (keyof CloudFieldConfig)[] = [
+    "center_chunk_window",
+    "screen_lod_chunks",
+    "screen_far_chunks",
     "chunk_window",
     "edge_fade_chunks",
 ];
@@ -325,7 +330,6 @@ export class CloudField extends Group {
         getScreenSteps: () => this.config.screen_steps,
         getTopologyRevision: () => `${this.config.screen_mode}|${this.config.island_clouds.mode}|${this.config.volume_appearance.experimental_enabled ? 1 : 0}`,
     });
-    private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
 
     constructor(worldField: CloudFieldWorldInput = null) {
         super();
@@ -569,14 +573,6 @@ export class CloudField extends Group {
             model: this._runtime,
             monitors: CLOUD_FIELD_SCREEN_MONITORS,
         });
-        addConfigDebugToggle({
-            folder,
-            model: this.config as unknown as Record<string, any>,
-            key: "screen_bounds_debug",
-            tooltip: "CloudField Far and Shadow / LOD world bounds",
-            legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
-            onChange: () => this.applyGuiConfig(),
-        });
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_debug_view", {
             label: "shader view",
             options: {
@@ -639,21 +635,22 @@ export class CloudField extends Group {
             syncStateGui();
             syncSkyGui();
         };
-        addConfigSectionBlade({
+        addConfigDescriptionList({
             folder,
-            title: "Runtime / mode",
-            accent: CLOUD_FIELD_GUI.accent,
-            info: { items: CLOUD_FIELD_ROOT_INFO },
-            reset: {
-                target: this.config as unknown as Record<string, any>,
-                getDefaults: () => pickCloudFieldDefaults(["enabled", "screen_enabled", "screen_clouds_enabled", "screen_mode"]),
-                tooltip: "Reset CloudField runtime mode",
-                onReset: () => {
-                    onChange();
-                    syncModeGui();
-                },
+            expanded: false,
+            items: CLOUD_FIELD_ROOT_INFO,
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults(["enabled", "screen_enabled", "screen_clouds_enabled", "screen_mode"]),
+            tooltip: "Reset CloudField runtime mode",
+            onReset: () => {
+                onChange();
+                syncModeGui();
             },
         });
+        addLabeledSectionBlade({ folder, title: "Runtime / mode", accent: CLOUD_FIELD_GUI.accent });
         const cloudEnabledBinding = cloudFolder.addInput(this.config, "enabled", { label: CLOUD_FIELD_GUI.enabled }).on("change", onChange);
         addConfigEnableBinding({
             folder,
@@ -663,16 +660,13 @@ export class CloudField extends Group {
             tooltip: "Создаёт или освобождает основной runtime CloudField",
             sourceBinding: cloudEnabledBinding,
         });
-        // Chunk capability владельца: `▦` после `⏻` раскрывает панель интервалов.
-        // CloudField — fullscreen_field: чанковых окон нет, ложные Near/Mid/Far
-        // не изображаются; панель показывает demand-интервалы и Representation.
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder,
-            panelTitle: "Cloud Intervals",
-            tooltip: "Показать интервалы и стадии CloudField",
-            buildPanel: (panel) => this._buildIntervalsPanel(panel),
+        // CloudField остаётся fullscreen_field: обычная вложенная Folder
+        // показывает demand/visibility/quality без выдуманных Near/Mid/Far.
+        const cloudIntervals = folder.addFolder({
+            title: "Cloud Intervals",
+            expanded: false,
         });
+        this._buildIntervalsPanel(cloudIntervals);
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
@@ -2248,48 +2242,104 @@ export class CloudField extends Group {
         this._updateBoundsDebug();
     }
 
-    /** Содержимое drawer-панели: demand-интервалы и Representation, read-only. */
+    /** Обычная fullscreen-field Folder: demand-интервалы и Representation. */
     private _buildIntervalsPanel(panel: FolderApi) {
         decorateTweakpaneFolder(panel, CLOUD_FIELD_GUI.accent);
-        addLabeledSectionBlade({ folder: panel, title: "Layer Status (Статус слоя)", accent: CLOUD_FIELD_GUI.accent });
-        panel.addMonitor(this._runtime, "screen_pass_enabled", { label: "screen pass" });
-        panel.addMonitor(this._runtime, "upper_camera_visible", { label: "upper in camera" });
-        panel.addMonitor(this._runtime, "island_requested", { label: "island requested" });
-        panel.addMonitor(this._runtime, "island_active", { label: "island active" });
-        panel.addMonitor(this._runtime, "cloud_march_culled", { label: "march culled" });
         addConfigDescriptionList({ folder: panel, expanded: false, items: CLOUD_FIELD_INTERVALS_INFO });
-        addLabeledSectionBlade({ folder: panel, title: "Representation", accent: CLOUD_FIELD_GUI.accent });
-        // Getter-модель дёргает pull-refresh дескриптора только при чтении.
+        addConfigDebugToggle({
+            folder: panel,
+            model: this.config as unknown as Record<string, any>,
+            key: "screen_bounds_debug",
+            tooltip: "CloudField Far and Shadow / LOD world bounds",
+            legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
+            onChange: () => this.applyGuiConfig(),
+        });
+        addConfigResetButton({
+            folder: panel,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults(CLOUD_INTERVAL_SPATIAL_RESET_KEYS),
+            tooltip: "Reset only CloudField demand and spatial intervals",
+            onReset: () => this.applyGuiConfig(),
+        });
+
         const representation = this.chunkRepresentationProvider;
-        const representationStatus = {
-            get production() {
+        const intervalStatus = {
+            get upperDemand() {
                 const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-                return snapshot.productionAvailable
-                    ? `ready · upper ${snapshot.upperPlanned ? "on" : "off"} / island ${snapshot.islandRequested ? "on" : "off"}`
-                    : snapshot.productionUnavailableReason;
+                return snapshot.upperPlanned ? "planned" : "off by mode / experiment";
             },
-            get simplified() {
+            get islandDemand() {
                 const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-                return snapshot.simplifiedActive
-                    ? `active · scale ${snapshot.screenScale} / steps ${snapshot.screenSteps}`
-                    : "full quality pass";
+                if (!snapshot.islandRequested) return "not requested";
+                return snapshot.islandAvailable ? "requested · source available" : "requested · source unavailable";
             },
-            get schematic() {
+            get quality() {
                 const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
-                return snapshot.schematicAvailable
-                    ? "ready · vertical bounds volumes"
-                    : snapshot.schematicUnavailableReason;
+                return `${snapshot.screenScale} scale · ${snapshot.screenSteps} steps`;
             },
         };
-        panel.addMonitor(representationStatus as any, "production", { label: "production" });
-        panel.addMonitor(representationStatus as any, "simplified", { label: "simplified" });
-        panel.addMonitor(representationStatus as any, "schematic", { label: "schematic" });
-        addConfigDescriptionList({ folder: panel, expanded: false, items: CLOUD_FIELD_REPRESENTATION_INFO });
+
+        addLabeledSectionBlade({ folder: panel, title: "Upper / Island demand", accent: CLOUD_FIELD_GUI.accent });
+        panel.addMonitor(intervalStatus as any, "upperDemand", { label: "Upper demand · read-only" });
+        panel.addMonitor(intervalStatus as any, "islandDemand", { label: "Island demand · read-only" });
+        panel.addMonitor(this._runtime, "screen_pass_enabled", { label: "screen pass · read-only" });
+        panel.addMonitor(this._runtime, "island_active", { label: "island active · read-only" });
+
+        addLabeledSectionBlade({ folder: panel, title: "Camera visibility", accent: CLOUD_FIELD_GUI.accent });
+        panel.addMonitor(this._runtime, "upper_camera_visible", { label: "Upper visible · read-only" });
+        panel.addMonitor(this._runtime, "island_camera_visible", { label: "Island visible · read-only" });
+        panel.addMonitor(this._runtime, "cloud_march_culled", { label: "March culled · read-only" });
+
+        addLabeledSectionBlade({ folder: panel, title: "Quality", accent: CLOUD_FIELD_GUI.accent });
+        panel.addMonitor(intervalStatus as any, "quality", { label: "screen quality · read-only" });
+        panel.addMonitor(this.config as any, "screen_far_chunks", { label: "far demand, cells · read-only" });
+        panel.addMonitor(this.config as any, "screen_lod_chunks", { label: "LOD demand, cells · read-only" });
+
+        const representationFolder = panel.addFolder({ title: "Representation", expanded: false });
+        addConfigDescriptionList({ folder: representationFolder, expanded: false, items: CLOUD_FIELD_REPRESENTATION_INFO });
+        const addRepresentationRow = (label: string, getValue: () => string) => {
+            addTweakpaneTextRow({ folder: representationFolder, label, getValue });
+        };
+        addRepresentationRow("Owner / Layer", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            return `${snapshot.ownerId} / ${snapshot.layerId}`;
+        });
+        addRepresentationRow("Spatial Type", () => representation.getCloudFieldChunkRepresentationSnapshot().spatialType);
+        addRepresentationRow("Maximum LOD", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            return `${snapshot.maximumSupportedLodCount} level · max index ${snapshot.maximumSupportedLodIndex}`;
+        });
+        addRepresentationRow("Active LOD", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            return `${snapshot.activeLodCount} level · active max index ${snapshot.activeMaximumLodIndex}`;
+        });
+        addRepresentationRow("Production", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            return snapshot.productionAvailable
+                ? `available · ${snapshot.stages.find(stage => stage.id === "production")?.evidence ?? "fullscreen pass"}`
+                : `unavailable · ${snapshot.productionUnavailableReason}`;
+        });
+        addRepresentationRow("Simplified", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            if (!snapshot.productionAvailable) return `unavailable · ${snapshot.productionUnavailableReason}`;
+            return `${snapshot.simplifiedActive ? "available · active" : "available"} · ${snapshot.stages.find(stage => stage.id === "simplified")?.evidence ?? "same reduced-quality pass"}`;
+        });
+        addRepresentationRow("Schematic", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            return snapshot.schematicAvailable
+                ? `available · ${snapshot.stages.find(stage => stage.id === "schematic")?.evidence ?? "vertical bounds"}`
+                : `unavailable · ${snapshot.schematicUnavailableReason}`;
+        });
+        addRepresentationRow("Runtime Evidence", () => {
+            const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
+            const effective = snapshot.effectiveAvailable
+                ? snapshot.effectiveMode
+                : `${snapshot.effectiveMode} unavailable: ${snapshot.effectiveUnavailableReason}`;
+            return `effective ${effective} · topology ${snapshot.topologyRevision}`;
+        });
     }
 
     dispose() {
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = null;
         if (this._stateObstacleApplyTimer !== null) {
             clearTimeout(this._stateObstacleApplyTimer);
             this._stateObstacleApplyTimer = null;

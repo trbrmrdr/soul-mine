@@ -42,7 +42,7 @@ export const CLOUD_FIELD_INTERVALS_INFO: ConfigDescriptionItem[] = [
 export const CLOUD_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     {
         name: "Representation (Стадии вида)",
-        desc: "Read-only декларация представлений CloudField для drawer и карты мира; runtime она не переключает.",
+        desc: "Read-only декларация представлений CloudField для обычной Cloud Intervals Folder и карты мира; runtime она не переключает.",
         bullets: [
             "production — fullscreen raymarch интервалов Upper/Island.",
             "simplified — тот же pass на пониженных screen_scale/steps (качество, не LOD).",

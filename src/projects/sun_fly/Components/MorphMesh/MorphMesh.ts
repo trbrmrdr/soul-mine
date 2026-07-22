@@ -7,13 +7,10 @@ import {
     windowModeToSize,
 } from "../../config";
 import {
-    addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
-    addTweakpaneInlineFolderDrawer,
-    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
@@ -181,10 +178,6 @@ export class MorphMesh extends THREE.Group {
     private _surfaceLayoutGuiFolder: FolderApi | null = null
     private _localSurfaceLayoutGuiFolder: FolderApi | null = null
     private _localSurfaceObjectLayoutGuiFolder: FolderApi | null = null
-    private _surfaceChunkDrawer: TweakpaneInlineFolderDrawerControl | null = null
-    private _surfaceObjectChunkDrawer: TweakpaneInlineFolderDrawerControl | null = null
-    private _surfaceObjectChunkHostAvailable = false
-    private _surfaceObjectChunkHostUnavailableReason = "Центральная страница Chunks → Objects не подключена"
     private _surfaceChunkLayerControl: ChunkLayerControl | null = null
     private _surfaceObjectChunkLayerControl: ChunkLayerControl | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()

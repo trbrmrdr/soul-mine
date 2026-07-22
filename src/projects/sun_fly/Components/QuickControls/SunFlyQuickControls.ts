@@ -92,6 +92,25 @@ const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
 const QUICK_SECTION_AUTO_OPEN_MAX = 9;
 const QUICK_PANEL_LONG_PRESS_MS = 480;
 const QUICK_PANEL_LONG_PRESS_MOVE_PX = 9;
+
+/**
+ * Активный режим камеры показываем цветом иконки/кода кнопки CAM. Код «CAM»
+ * остаётся стабильным (§3 SUNFLY_QUICK_CONTROLS_RULES); состояние — цветом (§3.1).
+ * Активное управление героем (Observe / тильда) переопределяет цвет на magenta.
+ */
+const SUNFLY_CAMERA_MODE_COLOR: Record<SunFlyQuickCameraMode, string> = {
+    game: "#36d66b",
+    observe: "#c34bff",
+    debug: "#58d9ff",
+    observer: "#9aa0a8",
+};
+const SUNFLY_CAMERA_HERO_CONTROL_COLOR = "#c34bff";
+const SUNFLY_CAMERA_MODE_TITLE: Record<SunFlyQuickCameraMode, string> = {
+    game: "Game — игровая камера, управляем героем",
+    observe: "Observe — играем героем, камера-наблюдатель вокруг него (Shift — зум/орбита камеры героя)",
+    debug: "Debug — камера следует за героем, клавиши у камеры",
+    observer: "Off — свободная камера (Shift — ускорение)",
+};
 type QuickToggleDefinition = {
     label: string;
     value: boolean;
@@ -235,6 +254,17 @@ export class SunFlyQuickControls {
                 code.className = "sunfly-quick-controls__main-code";
                 code.setAttribute("aria-hidden", "true");
                 code.textContent = item.label;
+                if (item.id === "camera") {
+                    // Код «CAM» стабилен; режим показываем цветом иконки+кода,
+                    // а активное управление героем — акцентным magenta.
+                    group.dataset.cameraMode = state.cameraMode;
+                    const camColor = state.cameraHeroControl
+                        ? SUNFLY_CAMERA_HERO_CONTROL_COLOR
+                        : SUNFLY_CAMERA_MODE_COLOR[state.cameraMode];
+                    icon.style.color = camColor;
+                    code.style.color = camColor;
+                    main.title = `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}\nClick: On/Off · Right click or hold: все режимы`;
+                }
                 main.append(icon, code);
                 this._bindToolbarButton(main, item.id, state);
                 group.append(main);
