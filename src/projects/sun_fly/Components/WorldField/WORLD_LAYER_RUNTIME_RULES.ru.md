@@ -3,8 +3,9 @@
 Этот документ фиксирует общий production-контракт слоёв мира между владельцем,
 чанковой системой, debug, Debug Map Dock и World Map Laboratory.
 
-Статус: фундамент и первая Morph/Grass/Trees/Hero map-проекция реализованы;
-остальные owners подключаются по тому же контракту отдельно.
+Статус: фундамент, owner adapters и единая World Map-проекция реализованы для
+Morph/Grass/Objects/Trees/Wind/Islands/Cloud; Field остаётся только Legacy
+Diagnostic, а Hero — отдельным actor marker.
 
 - агрегированный snapshot: `WorldLayerSnapshot.ts`;
 - scene-level каталог providers: `WorldLayerSnapshotRegistry.ts`;
@@ -186,13 +187,22 @@ Backend задаётся явно: `gizmo`, `map`, `dense`, `monitor`, `legend`,
 backend `none`; рабочее поле не может скрываться под `none`. Audit запускается в
 tests/dev audit, но никогда не входит в update/render loop.
 
-## 8. Первая World Map Laboratory
+## 8. World Map Laboratory
 
-Карта читает те же snapshots и production-классы. Она не загружает тяжёлые
-модели и PBR только ради дальнего обзора:
+Карта читает те же snapshots и owner-declared schematic sources. Она не загружает
+тяжёлые модели и PBR только ради дальнего обзора:
 
-- Morph surface показывается дешёвым carrier/density proxy;
-- Grass/Trees/Islands вдали показываются картой/records proxy;
+- Morph Height/Noise·Mask/Combined имеет low-resolution overview всего документа
+  и detail выбранной page/ring из того же provider-а;
+- Morph, Grass, Objects, Trees, Wind, Islands и Cloud представлены ровно одним
+  `WorldMapSchematicLayerDescriptor` на реальный owner layer;
+- единственный bounded Map-owned pooled renderer читает descriptor callbacks, но
+  не создаёт owner records, config, production renderer или второй lifecycle;
+- Wind читает настоящие XYZ Ground/Mid/Sky Region Grid AABB; Cloud остаётся
+  `fullscreen_field` и, пока bounded source отложен, disabled с точной причиной;
+- production zones/records являются отдельной default-off runtime diagnostics,
+  а не authored preview или fallback отсутствующей Schematic;
+- Field Legacy не регистрируется как map owner;
 - Hero по умолчанию показывается bounds-блоком, heading и velocity; полная модель
   включается отдельным preview-флагом;
 - free observer использует единственную BaseApp Development Camera; production
@@ -206,7 +216,7 @@ tests/dev audit, но никогда не входит в update/render loop.
   pass своей камеры.
 
 Morph публикует `mapProjectionProvider` рядом с world-layer snapshots. Provider
-возвращает только bounds/scale и low-resolution height/density sampling; он не
+возвращает только bounds/scale и low-resolution Height/Mask sampling; он не
 создаёт PBR material, geometry, texture, update loop или второй config. Мировой
 scale читается из единственного Morph `environment.scale.meters_per_unit`.
 
@@ -226,8 +236,10 @@ scale читается из единственного Morph `environment.scale.
    (`screenRuntimeSnapshot`), `fullscreen_pass/interval_demand`, без records и
    без выдуманных chunks; renderer-off публикуется как
    `Cloud bounds retained · renderer off`.
-8. Wind/Space Field специализированными adapters после миграции Region Grid
-   (`world_regions_v1`), без выдуманных chunks.
+8. **Готово:** WorldWind read-only Representation adapter поверх существующего
+   packed XYZ Region Grid (`world_regions_v1`), без второй grid/renderer/runtime.
+   Space Field остаётся `Field · Legacy Diagnostic`: новый production adapter и
+   map owner для него запрещены.
 
 Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхний Tweakpane
 меняет один integration owner. Component-задачи создают provider/adapter внутри
@@ -241,17 +253,18 @@ Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхни�
 
 Статусы: `✅` готово · `⚠️` частично · `❌` нет · `n/a` не применимо.
 
-| Владелец | World-port | Snapshot | Drawer `▦` | Representation | LOD | Debug `D` |
-|---|---|---|---|---|---|---|
-| MorphMesh | ✅ источник портов | ✅ | ✅ эталон; owner-группы по канону | ✅ эталон | ⚠️ vertical есть (tier→разрешения секторов), без preload | ✅ tier tokens; frustum-control удалён |
-| Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ |
-| Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | ⚠️ |
-| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle; owner-группы по канону | ✅ Blade / N-M-F blend / `GrassDensityField.sample`; host disabled с причиной | ⚠️ N/M/F + vertical (weight→coverage, off→draw 0), без preload | ✅ tier tokens; без frustum-галочки |
-| Trees | ✅ `TreesWorldContext`/`TreesWindContext`/island surface port + neutral/static/no-record stubs | ✅ logical retained presence, ground+island | ✅ `[⏻][▦][ⓘ][D][↺]`, exact island handle; owner-группы по канону | ✅ GLTF / Legacy Far Proxy / records + `TreeDensityField`; host disabled с причиной | ✅ preload + vertical | ✅ tier tokens; без frustum-галочки |
-| Surface Objects | n/a — внутренний scatter-слой Morph, отдельный port/owner запрещён | n/a — provider уже у Morph (`morph_mesh/environment_scatter`) | ✅ `[⏻][▦][ⓘ][D][↺]`; owner-группы по канону | ✅ отдельный generic descriptor + records/density sampler; host disabled с причиной | ⚠️ Near/Mid/Purple preload готовы, vertical altitude policy не подключена | ✅ tier tokens; без frustum-галочки |
-| IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ inline drawer; owner-группы по канону | ✅ стадии + status-monitors | ✅ XYZ + preload, без vertical | ✅ tier tokens; без frustum-галочки |
-| CloudField | ✅ порт + нулевая заглушка | ✅ | ✅ drawer `Cloud Intervals` (central tab отложен — fullscreen_field) | ✅ maxLod 1, стадии + status-monitors | n/a интервалы demand | ⚠️ свой debug |
-| WorldWind | ❌ concrete WorldField | ❌ после Region Grid | ⚠️ compat-ссылка; owner-группы по канону | ❌ | ✅ XYZ + preload, без vertical | ✅ tier tokens; без frustum-галочки |
+| Владелец | World-port | Snapshot | Chunk Folder | Representation | LOD | Map consumer | Debug `D` |
+|---|---|---|---|---|---|---|---|
+| MorphMesh | ✅ источник портов | ✅ | ✅ `Chunks · Morph`, root-only Enable | ✅ реальный сохранённый selector | ⚠️ Near/Mid/Far + vertical, без preload | ✅ full-document overview + page/ring detail | ✅ header D/legend; frustum-control удалён |
+| Hero | ✅ эталон | n/a actor snapshot | n/a actor | ⚠️ actor proxy/model | n/a actor | ✅ отдельный marker | ✅ |
+| Particle (legacy) | ✅ эталон | n/a legacy-слой | n/a legacy | n/a legacy | n/a | n/a | ⚠️ |
+| Grass | ✅ world/wind/island ports + neutral/static/no-record stubs; Quick registrar injected | ✅ logical retained presence, ground+island | ✅ `Chunks · Grass`, root-only Enable | ✅ Production/Simplified/Schematic read-only, без fake selector | ⚠️ N/M/F + vertical, без preload | ✅ descriptor + GrassDensityField | ✅ один header D/legend |
+| Trees | ✅ `TreesWorldContext`/`TreesWindContext`/island surface port + neutral/static/no-record stubs | ✅ logical retained presence, ground+island | ✅ `Chunks · Trees`, root-only Enable | ✅ GLTF / реальный Legacy Far Proxy / schematic records | ✅ N/M/F/Preload + vertical | ✅ descriptor + retained schematic points | ✅ один header D/legend |
+| Surface Objects | n/a — внутренний scatter-слой Morph, отдельный port/owner запрещён | ✅ provider Morph `morph_mesh/environment_scatter` | ✅ `Chunks · Objects`, root-only Morph scatter Enable | ✅ Production/Simplified/Schematic read-only, без fake selector | ✅ реальные Near/Mid/Preload + camera-height vertical apply path | ✅ descriptor + owner scatter source | ✅ один header D/legend; Records Map input удалён |
+| IslandField | ✅ identity-заглушка + resolve | ✅ | ✅ `Chunks · Islands`, root-only Enable | ✅ Production/lower-resolution Simplified/Schematic read-only | ✅ XYZ N/M/F/Preload, без vertical | ✅ descriptor + canonical document hash | ✅ один header D/legend |
+| CloudField | ✅ порт + нулевая заглушка | ✅ | ✅ `Cloud Intervals`, без Enable; central tab n/a для `fullscreen_field` | ✅ maxLod 1, точные read-only стадии | n/a — demand/visibility интервалы | ✅ descriptor, bounded source unavailable с причиной | ✅ существующий `screen_bounds_debug` |
+| WorldWind | n/a — аналитическое поле не стримится; packed Region Grid является visual runtime | ✅ реальный XYZ Region Grid/GPU pool | ✅ `Chunks · Wind`, root-only Enable | ✅ Production + Schematic; Simplified честно отсутствует, без selector | ✅ XYZ N/M/F/Preload + Ground/Mid/Sky records | ✅ descriptor + реальные XYZ AABB | ✅ один header D/legend |
+| Field · Legacy Diagnostic | n/a — новый port запрещён | n/a — читает существующий `WorldField` layout | ✅ одноимённая локальная/центральная Folder без Enable | n/a — новая Representation запрещена | n/a — только diagnostic windows | n/a — map owner запрещён | ✅ существующие семь callbacks сохранены |
 
 ## 10. Приёмка owner adapter
 

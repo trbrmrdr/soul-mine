@@ -88,7 +88,7 @@ export const DEBUG_MAP_OWNER_COLORS: Readonly<Record<DebugMapOwnerId, string>> =
 export const DEBUG_MAP_DEFINITIONS: readonly DebugMapDefinition[] = [
     { id: "world", owner: "morph", title: "World / Morph", shortTitle: "World", kind: "cpu", coordinateSpace: "world-xz", order: 10, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugWorld },
     { id: "ground", owner: "morph", title: "Ground Height", shortTitle: "Height", kind: "cpu", coordinateSpace: "world-xz", order: 20, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGround },
-    { id: "surface-objects", owner: "surface-objects", title: "Surface Object Records", shortTitle: "Records", kind: "cpu", coordinateSpace: "world-xz", order: 30, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterMapDebug },
+    { id: "surface-objects", owner: "surface-objects", title: "Surface Object Records", shortTitle: "Records", kind: "cpu", coordinateSpace: "world-xz", order: 30, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects },
     { id: "wind-surface", owner: "surface-objects", title: "Surface Resolved Wind", shortTitle: "Wind", kind: "cpu", coordinateSpace: "world-xz", order: 40, channel: "surface", settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapSurface },
     { id: "grass", owner: "grass", title: "Grass Density", shortTitle: "Density", kind: "cpu", coordinateSpace: "world-xz", order: 50, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrass },
     { id: "grass-lod", owner: "grass", title: "Grass LOD Transition", shortTitle: "LOD", kind: "cpu", coordinateSpace: "world-xz", order: 55, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrassLod },

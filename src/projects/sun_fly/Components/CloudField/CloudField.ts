@@ -18,6 +18,7 @@ import {
     addLabeledSectionBlade,
     addTweakpaneTextRow,
     decorateTweakpaneFolder,
+    type TweakpaneTextRowControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import options from "../../options";
@@ -60,7 +61,6 @@ import {
 } from "./CloudFieldSkyTimeState";
 import {
     CLOUD_FIELD_BOUNDS_DEBUG_COLORS,
-    CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
     CLOUD_FIELD_APPEARANCE_ROOT_INFO,
     CLOUD_FIELD_APPEARANCE_INFO,
     CLOUD_FIELD_DAY_SKY_COLORS_INFO,
@@ -248,6 +248,8 @@ export class CloudField extends Group {
     private _skyTimeGuiFolder: FolderApi | null = null;
     private _skyGuiFolder: FolderApi | null = null;
     private _nightSkyGuiFolder: FolderApi | null = null;
+    private _intervalRepresentationFolder: FolderApi | null = null;
+    private readonly _intervalPanelTextRows: TweakpaneTextRowControl[] = [];
     private _skyTimeHourDraftHandler: CloudFieldSkyTimeHourDraftHandler | null = null;
     private readonly _worldGuiItems: any[] = [];
     private readonly _legacyStarGuiItems: any[] = [];
@@ -555,7 +557,10 @@ export class CloudField extends Group {
         if (!this.config.enabled) {
             this.releaseHeavyResources();
         }
-        if (refreshGui) (options.gui as any)?.refresh?.();
+        if (refreshGui) {
+            (options.gui as any)?.refresh?.();
+            this._refreshIntervalPanelTextRows();
+        }
     }
 
     private _trackWorldGuiItem(api: any) {
@@ -2194,6 +2199,9 @@ export class CloudField extends Group {
         this._runtime.upper_camera_visible = state.upperCameraVisible !== false;
         this._runtime.island_camera_visible = state.islandCameraVisible === true;
         this._runtime.cloud_march_culled = state.cloudMarchCulled === true;
+        if (this._intervalRepresentationFolder?.expanded === true) {
+            this._refreshIntervalPanelTextRows();
+        }
     }
 
     getStateMapWorldSize() {
@@ -2244,6 +2252,7 @@ export class CloudField extends Group {
 
     /** Обычная fullscreen-field Folder: demand-интервалы и Representation. */
     private _buildIntervalsPanel(panel: FolderApi) {
+        this._intervalPanelTextRows.splice(0).forEach((row) => row.dispose());
         decorateTweakpaneFolder(panel, CLOUD_FIELD_GUI.accent);
         addConfigDescriptionList({ folder: panel, expanded: false, items: CLOUD_FIELD_INTERVALS_INFO });
         addConfigDebugToggle({
@@ -2251,7 +2260,6 @@ export class CloudField extends Group {
             model: this.config as unknown as Record<string, any>,
             key: "screen_bounds_debug",
             tooltip: "CloudField Far and Shadow / LOD world bounds",
-            legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
             onChange: () => this.applyGuiConfig(),
         });
         addConfigResetButton({
@@ -2296,9 +2304,14 @@ export class CloudField extends Group {
         panel.addMonitor(this.config as any, "screen_lod_chunks", { label: "LOD demand, cells · read-only" });
 
         const representationFolder = panel.addFolder({ title: "Representation", expanded: false });
+        this._intervalRepresentationFolder = representationFolder;
+        representationFolder.on("fold", () => {
+            if (representationFolder.expanded) this._refreshIntervalPanelTextRows();
+        });
         addConfigDescriptionList({ folder: representationFolder, expanded: false, items: CLOUD_FIELD_REPRESENTATION_INFO });
         const addRepresentationRow = (label: string, getValue: () => string) => {
-            addTweakpaneTextRow({ folder: representationFolder, label, getValue });
+            const row = addTweakpaneTextRow({ folder: representationFolder, label, getValue });
+            if (row) this._intervalPanelTextRows.push(row);
         };
         addRepresentationRow("Owner / Layer", () => {
             const snapshot = representation.getCloudFieldChunkRepresentationSnapshot();
@@ -2339,12 +2352,18 @@ export class CloudField extends Group {
         });
     }
 
+    private _refreshIntervalPanelTextRows() {
+        this._intervalPanelTextRows.forEach((row) => row.refresh());
+    }
+
     dispose() {
         if (this._stateObstacleApplyTimer !== null) {
             clearTimeout(this._stateObstacleApplyTimer);
             this._stateObstacleApplyTimer = null;
         }
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+        this._intervalPanelTextRows.splice(0).forEach((row) => row.dispose());
+        this._intervalRepresentationFolder = null;
         this._configListeners.clear();
         this._disposeBoundsDebug();
         if (this._solarPathDebug) {

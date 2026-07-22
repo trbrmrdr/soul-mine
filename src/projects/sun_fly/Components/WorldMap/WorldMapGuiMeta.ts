@@ -8,6 +8,8 @@ export const WORLD_MAP_COLORS = {
     document: "#203849",
     pages: "#38627b",
     selectedPage: "#58d9ff",
+    pageRing: CHUNK_TIER_COLORS.mid,
+    baseCells: "#31556a",
     // Цвета тиров — общий токен; локальные HEX запрещены правилом единообразия.
     near: CHUNK_TIER_COLORS.near,
     mid: CHUNK_TIER_COLORS.mid,
@@ -18,10 +20,13 @@ export const WORLD_MAP_COLORS = {
     heading: "#fff27a",
     origin: "#d7e4ef",
     surface: "#7fc9a2",
+    surfaceHeightLow: "#17354f",
+    surfaceHeightHigh: "#6fbf89",
+    surfaceMaskLow: "#151b24",
+    surfaceMaskHigh: "#8fdc9a",
     zones: "#9fb7c9",
     records: "#c8d8e8",
-    // Единый источник осевых цветов карты: X красный, Y зелёный, Z жёлтый.
-    // Их используют панели документа (лейблы осей) и плоскости-перекрестия.
+    // Axis tokens color Document X/Y/Z labels; normal Map has no axis planes.
     axisX: "#ff5a52",
     axisY: "#36d66b",
     axisZ: "#ffd84a",
@@ -29,6 +34,10 @@ export const WORLD_MAP_COLORS = {
     previewIsland: "#6fc4e8",
     previewTree: "#4f9e5f",
     previewGrass: "#8fce6f",
+    previewObjects: "#d4a56b",
+    previewWind: "#8ab8ff",
+    previewCloud: "#c4d7ef",
+    landmark: "#ffcf5a",
     dockOverlay: "#d9a9ff",
 } as const;
 
@@ -38,10 +47,11 @@ export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
         desc: "Read-only редакторская проекция существующего production world. Документ фиксирован в canonical 3D cells и не следует за Hero или Morph focus.",
         fieldHelp: false,
         bullets: [
-            "Morph height/density — первая дешёвая XZ-проекция выбранной страницы без PBR.",
-            "Near/Mid/Far/Preload — отдельный live overlay, а не границы документа.",
+            "Morph Height / Ground Height Mask / Combined используют весь документ и detail выбранной page/ring без PBR.",
+            "Map Document / Page Chunks — обычная вложенная Folder; её D не управляет production residency.",
+            "Near/Mid/Far/Preload — отдельная default-off runtime diagnostic, а не границы документа.",
             "Карта не создаёт chunks, physics, textures, models или второй owner lifecycle.",
-            "Кнопка ▦ открывает локальные Map Document / Page Chunks; центральной Chunks / Map нет.",
+            "Owner schematic layers читают существующие provider snapshots и реальные source descriptors.",
         ],
     },
 ];
@@ -67,7 +77,7 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
         fieldHelp: false,
         bullets: [
             "X/Z используются surface owners; Y заранее резервирует Islands, Clouds, Wind и Space.",
-            "Dense grid рисуется только одним XZ slice; page volumes — дешёвыми линиями.",
+            "D показывает document bounds, page grid, selected page/ring/address и base cells на реальной Y-высоте page.",
             "World Scale и base cell read-only приходят из общего WorldFrame; Hero focus документ не двигает.",
         ],
     },
@@ -82,15 +92,26 @@ export const WORLD_MAP_DOCUMENT_INFO: ConfigDescriptionItem[] = [
     { name: "selected_page_x", label: "Selected X", desc: "Активная страница по X; не меняет production focus.", showInInfo: false },
     { name: "selected_page_y", label: "Selected Y", desc: "Активная volume-page и высота XZ slice.", showInInfo: false },
     { name: "selected_page_z", label: "Selected Z", desc: "Активная страница по Z; Morph proxy семплирует её XZ bounds.", showInInfo: false },
+    { name: "page_ring_enabled", label: "Detail page ring", desc: "Добавляет соседние XZ pages к detail Morph overview и document trace; это не residency window.", showInInfo: false },
+    { name: "page_ring", label: "Ring radius", desc: "Число соседних pages вокруг selected page для detail-проекции.", showInInfo: false },
+];
+
+export const WORLD_MAP_MORPH_LEGEND: DebugLegendItem[] = [
+    { id: "map-morph-height", label: "Height", description: "Morph static height: тёмный low → зелёный high, одна шкала для overview/detail.", color: WORLD_MAP_COLORS.surfaceHeightHigh, shape: "area" },
+    { id: "map-morph-mask", label: "Ground Height Mask", description: "Точный Ground Height Mask: тёмный 0 → светло-зелёный 1; это не PBR texture.", color: WORLD_MAP_COLORS.surfaceMaskHigh, shape: "area" },
+    { id: "map-morph-combined", label: "Combined", description: "Height palette, ослабленная Ground Height Mask; те же samples и extent.", color: WORLD_MAP_COLORS.surface, shape: "area" },
 ];
 
 export const WORLD_MAP_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
         name: "Morph surface",
-        desc: "Read-only height + Ground Height Mask выбранной XZ-страницы. PBR, production geometry и density texture не копируются.",
+        desc: "Read-only Morph overview: одинаковый full-document extent для Height, Ground Height Mask и Combined плюс более подробная selected page/ring. PBR и production geometry не копируются.",
         fieldHelp: false,
+        legend: WORLD_MAP_MORPH_LEGEND,
     },
-    { name: "surface_resolution", label: "Resolution", desc: "Low-resolution samples на сторону, не production mesh resolution.", showInInfo: false },
+    { name: "surface_mode", label: "Mode", desc: "Height, точный Ground Height Mask или их Combined; это три вида одних samples.", showInInfo: false },
+    { name: "surface_resolution", label: "Overview resolution", desc: "Low-resolution samples всего документа на сторону.", showInInfo: false },
+    { name: "surface_detail_resolution", label: "Detail resolution", desc: "Samples выбранной page/ring на сторону.", showInInfo: false },
     { name: "surface_opacity", label: "Opacity", desc: "Прозрачность только schematic surface proxy.", showInInfo: false },
     { name: "height_exaggeration", label: "Height scale", desc: "Визуальный Y-scale относительно canonical World origin.", showInInfo: false },
 ];
@@ -98,57 +119,90 @@ export const WORLD_MAP_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
     {
         name: "Runtime overlay",
-        desc: "Подвижные production residency windows и retained record proxy. Они диагностируют runtime и не определяют документ.",
+        desc: "Default-off production residency windows и retained-record markers. Они диагностируют runtime и не являются authored owner layers.",
         fieldHelp: false,
     },
     { name: "selected_layer", label: "Owner", desc: "Фильтрует record proxy и выбирает owner live-зон.", showInInfo: false },
-    { name: "page_ring_enabled", label: "Кольцо страниц", desc: "Внутри документа записи выбранной страницы и кольца соседей рисуются в полную яркость, дальние страницы ПРИГЛУШАЮТСЯ (но не прячутся — карта всегда показывает все слои). Поверхностные слои (трава, деревья) кольцо режет только по XZ. Записи ВНЕ документа кольцо не трогает. Приглушённое считает монитор ring dimmed.", showInInfo: false },
-    { name: "page_ring", label: "Радиус кольца", desc: "Сколько страниц-соседей вокруг выбранной входят в полную детализацию; 0 — только выбранная страница.", showInInfo: false },
-    { name: "record_limit", label: "Proxy limit", desc: "Общий предел pooled box-proxy; production records не меняются.", showInInfo: false },
+    { name: "record_limit", label: "Marker limit", desc: "Общий предел pooled diagnostic markers; production records не меняются.", showInInfo: false },
 ];
 
 export const WORLD_MAP_DISPLAY_INFO: ConfigDescriptionItem[] = [
     {
         name: "Display",
-        desc: "Локальная видимость grid, origin, Hero и недоступных production layers.",
+        desc: "Локальная видимость Hero, canonical landmark, Dock overlay и недоступных owner layers.",
         fieldHelp: false,
     },
     { name: "refresh_interval_s", label: "Refresh", desc: "Интервал тяжёлого read-only resample. Hero proxy обновляется каждый кадр.", showInInfo: false },
 ];
 
-export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
+export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [
+    { id: "map-document-bounds", label: "Document bounds", description: "Неподвижный authored XYZ AABB всего документа.", color: WORLD_MAP_COLORS.document, shape: "volume" },
+    { id: "map-page-grid", label: "Page grid", description: "XYZ-разбиение документа на pages с реальной page-height/Y.", color: WORLD_MAP_COLORS.pages, shape: "line" },
+    { id: "map-selected-page", label: "Selected page", description: "Точный AABB и клеточные грани выбранной XYZ page.", color: WORLD_MAP_COLORS.selectedPage, shape: "volume" },
+    { id: "map-page-ring", label: "Page ring", description: "XZ-кольцо detail вокруг selected page; не residency window.", color: WORLD_MAP_COLORS.pageRing, shape: "line" },
+    { id: "map-page-address", label: "Page address", description: "XYZ page address и canonical first-cell address в monitor.", color: WORLD_MAP_COLORS.selectedPage, shape: "point" },
+    { id: "map-base-cells", label: "Base cells", description: "Canonical base-cell XZ grid на фактической высоте выбранной page.", color: WORLD_MAP_COLORS.baseCells, shape: "line" },
+    { id: "map-origin", label: "World origin", description: "Canonical World origin; axis planes в обычной Map отсутствуют.", color: WORLD_MAP_COLORS.origin, shape: "line" },
+];
+
+export const WORLD_MAP_RUNTIME_LEGEND: DebugLegendItem[] = [
     { id: "map-near", label: "Near", description: "Ближняя production-зона.", color: WORLD_MAP_COLORS.near, shape: "volume" },
     { id: "map-mid", label: "Mid", description: "Средняя production-зона.", color: WORLD_MAP_COLORS.mid, shape: "volume" },
     { id: "map-far", label: "Far", description: "Дальняя production-зона.", color: WORLD_MAP_COLORS.far, shape: "volume" },
     { id: "map-preload", label: "Preload", description: "Подготовленная невидимая production-зона.", color: WORLD_MAP_COLORS.preload, shape: "volume" },
-    { id: "map-hero", label: "Hero", description: "Actor bounds и направления.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
-    { id: "map-grid", label: "Grid", description: "Сетка cells, рамки страниц и кольцо полной детализации.", color: WORLD_MAP_COLORS.pages, shape: "line" },
-    { id: "map-origin", label: "Origin", description: "Оси canonical World origin.", color: WORLD_MAP_COLORS.origin, shape: "line" },
-    { id: "map-surface", label: "Surface", description: "Morph height-проекция выбранной страницы.", color: WORLD_MAP_COLORS.surface, shape: "area" },
     { id: "map-zones", label: "Zones", description: "Контуры live-зон выбранного owner (красятся тирами).", color: WORLD_MAP_COLORS.zones, shape: "line" },
-    { id: "map-records", label: "Records", description: "Box/schematic-прокси retained records (красятся тирами).", color: WORLD_MAP_COLORS.records, shape: "volume" },
-    { id: "map-axis", label: "Axis planes", description: "Полупрозрачные плоскости-перекрестия XYZ через выбранную страницу: видно разбиение документа по трём осям.", color: WORLD_MAP_COLORS.axisY, shape: "area" },
+    { id: "map-records", label: "Records", description: "Отдельные diagnostic markers retained records; не authored preview.", color: WORLD_MAP_COLORS.records, shape: "point" },
+];
+
+export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
+    ...WORLD_MAP_DOCUMENT_TRACE_LEGEND,
+    ...WORLD_MAP_RUNTIME_LEGEND,
+    ...WORLD_MAP_MORPH_LEGEND,
+    { id: "map-hero", label: "Hero", description: "Отдельный actor marker; дальние координаты исправляются следующей задачей.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
+    { id: "map-landmark", label: "Landmark", description: "Canonical authored AABB и page membership одного shared descriptor.", color: WORLD_MAP_COLORS.landmark, shape: "volume" },
     { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
 ];
 
-/** Каналы отображения карты: id легенды → boolean-флаг WorldMapConfig. */
-const WORLD_MAP_DISPLAY_CHANNELS = {
-    "map-hero": "show_hero",
-    "map-grid": "show_grid",
-    "map-origin": "show_origin",
-    "map-surface": "show_surface",
+const WORLD_MAP_DOCUMENT_TRACE_CHANNELS = {
+    "map-document-bounds": "bounds",
+    "map-page-grid": "page_grid",
+    "map-selected-page": "selected_page",
+    "map-page-ring": "page_ring",
+    "map-page-address": "page_address",
+    "map-base-cells": "base_cells",
+    "map-origin": "origin",
+} as const;
+
+export function createWorldMapDocumentLegend(
+    config: WorldMapConfig,
+    onChange?: () => void,
+): DebugLegendItem[] {
+    return WORLD_MAP_DOCUMENT_TRACE_LEGEND.map((item) => {
+        const key = WORLD_MAP_DOCUMENT_TRACE_CHANNELS[item.id as keyof typeof WORLD_MAP_DOCUMENT_TRACE_CHANNELS];
+        return {
+            ...item,
+            channel: {
+                isEnabled: () => config.document_trace[key] === true,
+                setEnabled: (enabled: boolean) => {
+                    config.document_trace[key] = enabled;
+                    onChange?.();
+                },
+            },
+        };
+    });
+}
+
+const WORLD_MAP_RUNTIME_CHANNELS = {
     "map-zones": "show_zones",
     "map-records": "show_records",
-    "map-axis": "show_axis_planes",
-    "map-dock": "show_dock_overlay",
 } as const;
 
 export function createWorldMapRuntimeLegend(
     config: WorldMapConfig,
     onChange?: () => void,
 ): DebugLegendItem[] {
-    return WORLD_MAP_LEGEND.map(item => {
-        const displayKey = WORLD_MAP_DISPLAY_CHANNELS[item.id as keyof typeof WORLD_MAP_DISPLAY_CHANNELS];
+    return WORLD_MAP_RUNTIME_LEGEND.map(item => {
+        const displayKey = WORLD_MAP_RUNTIME_CHANNELS[item.id as keyof typeof WORLD_MAP_RUNTIME_CHANNELS];
         if (displayKey) {
             return {
                 ...item,
@@ -200,12 +254,23 @@ export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "retained_records", label: "retained records" },
     { key: "shown_records", label: "shown proxies" },
     { key: "ring_culled", label: "ring dimmed" },
-    { key: "preview_proxies", label: "preview proxies" },
+    { key: "representation_layers", label: "representation layers" },
+    { key: "schematic_available", label: "schematic available" },
+    { key: "schematic_shown", label: "schematic shown" },
     { key: "surface_samples", label: "surface samples" },
+    { key: "surface_status", label: "Morph overview" },
     { key: "base_cell_size", label: "base cell", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "document_pages", label: "document pages" },
     { key: "document_cells", label: "document cells" },
     { key: "selected_page", label: "selected page" },
+    { key: "selected_page_address", label: "page address" },
+    { key: "selected_page_height", label: "page Y / height" },
+    { key: "landmark_id", label: "landmark id" },
+    { key: "landmark_archetype", label: "archetype id" },
+    { key: "landmark_position", label: "authored XYZ" },
+    { key: "landmark_aabb", label: "authored AABB" },
+    { key: "landmark_page", label: "landmark page" },
+    { key: "landmark_membership", label: "AABB membership" },
     { key: "document_size_x", label: "document X", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "document_size_y", label: "document Y", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "document_size_z", label: "document Z", format: (v: number) => Number(v || 0).toFixed(2) },

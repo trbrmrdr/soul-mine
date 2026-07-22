@@ -289,9 +289,9 @@ export class FieldDebugSystem extends Group {
         folder.addInput(this.config, "focus_enable", { label: "Focus History" }).on("change", onChange);
 
         addLabeledSectionBlade({ folder, title: "Window Bands", accent: FIELD_DEBUG_GUI.accent });
-        folder.addInput(this.config, "render_chunk_window", { label: "Surface Window, cells", min: 1, max: 31, step: 1 }).on("change", onChange);
+        folder.addInput(this.config, "render_chunk_window", { label: "Surface Window, cells", min: 1, max: 31, step: 2 }).on("change", onChange);
         folder.addInput(this.config, "render_chunk_padding", { label: "Surface Padding, cells", min: 0, max: 8, step: 1 }).on("change", onChange);
-        folder.addInput(this.config, "vector_chunk_window", { label: "Vector Window, cells", min: 1, max: 15, step: 1 }).on("change", onChange);
+        folder.addInput(this.config, "vector_chunk_window", { label: "Vector Window, cells", min: 1, max: 15, step: 2 }).on("change", onChange);
         folder.addInput(this.config, "focus_surface_radius", { label: "Surface Radius, cells", min: 0, max: 8, step: 1 }).on("change", onChange);
         folder.addInput(this.config, "focus_vector_radius", { label: "Vector Radius, cells", min: 0, max: 8, step: 1 }).on("change", onChange);
 

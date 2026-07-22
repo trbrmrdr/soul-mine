@@ -26,6 +26,23 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
 - Island является отдельным opt-in shader interval. Выключение общего volume
   experiment полностью возвращает прежний результат screen-pass.
 
+## Tweakpane-контракт Cloud Intervals
+
+- Корневая Folder `CloudField` остаётся единственным production owner и содержит
+  единственный `⏻`, корневые Info и Reset. `CloudField` сохраняет
+  `spatialType = fullscreen_field`: fake chunks и Near/Mid/Far окна запрещены.
+- Обычная вложенная Folder `Cloud Intervals` имеет в header существующий канал
+  `D`, локальный Reset и Info без отдельной chunk-легенды. `D` управляет только
+  настоящим `screen_bounds_debug`; внутренней строки `D · trace`, inline drawer
+  и второго Enable нет.
+- Содержимое `Cloud Intervals` идёт в порядке `Upper / Island demand`, `Camera
+  visibility`, `Quality`, `Representation`. Representation читает
+  `CloudFieldChunkRepresentationAdapter`, показывает точную недоступность стадии
+  и не создаёт selector или preview/force mode.
+- Локальный Reset `Cloud Intervals` сбрасывает только demand/spatial параметры
+  интервалов и не сбрасывает палитру, sky-time, material, весь CloudField или
+  production Enable.
+
 ## Island underside
 
 - `shape variant` переключает два корпуса внутри того же Island interval:
@@ -98,8 +115,9 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
 - World debug показывает сферу вокруг героя, толстую полную 24-часовую
   траекторию и marker текущего часа. Геометрия пути пересобирается только при
   изменении его параметров; при выключенном `D` нет per-frame rebuild.
-- Все новые controls следуют `TWEAKPANE_INFO_RULES.md`: локальный Info, header
-  Enable/Debug, `DebugLegendItem` с независимыми channel и Reset in-place.
+- Все новые controls следуют `TWEAKPANE_INFO_RULES.md`: production Enable
+  находится только в header корневого `CloudField`, а `Cloud Intervals` содержит
+  локальные Info, `D`, `DebugLegendItem` с независимым channel и Reset in-place.
 
 ## Производительность
 

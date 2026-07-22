@@ -21,7 +21,7 @@ export type GrassChunkRepresentationStage = {
 /**
  * Статическая декларация реально существующих представлений Grass. Она не
  * переключает runtime: у Grass нет force/preview-режима, поэтому selector не
- * создаётся, а drawer и карта читают только этот read-only descriptor.
+ * создаётся, а Chunk Folder и карта читают только этот read-only descriptor.
  */
 export const GRASS_CHUNK_REPRESENTATION_STAGES: readonly GrassChunkRepresentationStage[] = [
     {
@@ -111,7 +111,7 @@ const clamp01 = (value: number) => {
 };
 
 /**
- * Маленький read-only adapter для Chunk drawer/карты по эталону
+ * Маленький read-only adapter для Chunk Folder/карты по эталону
  * MorphMeshChunkRepresentationAdapter. Snapshot сохраняет identity; adapter не
  * создаёт mesh, texture, config или update-loop.
  */
@@ -241,7 +241,7 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         return clamp01(this._source.sampleSchematicDensity(fieldX, fieldZ, chunkWorld));
     }
 
-    /** Generic-контракт `WorldField/ChunkRepresentation` для drawer и карты. */
+    /** Generic-контракт `WorldField/ChunkRepresentation` для Chunk Folder и карты. */
     getChunkRepresentationSnapshot(): Readonly<ChunkRepresentationSnapshot> {
         return this.refresh();
     }

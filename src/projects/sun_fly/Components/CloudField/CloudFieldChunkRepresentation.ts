@@ -73,7 +73,7 @@ type MutableSnapshot = {
 };
 
 /**
- * Маленький read-only adapter для drawer и карты. Snapshot сохраняет identity и
+ * Маленький read-only adapter для `Cloud Intervals` и карты. Snapshot сохраняет identity и
  * обновляется in-place; adapter не создаёт pass, texture, config или update-loop.
  */
 export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentationProvider {
@@ -183,7 +183,7 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         return this.refresh();
     }
 
-    /** Generic-контракт `WorldField/ChunkRepresentation` для drawer и карты. */
+    /** Generic-контракт `WorldField/ChunkRepresentation` для Folder и карты. */
     getChunkRepresentationSnapshot(): Readonly<ChunkRepresentationSnapshot> {
         return this.refresh();
     }

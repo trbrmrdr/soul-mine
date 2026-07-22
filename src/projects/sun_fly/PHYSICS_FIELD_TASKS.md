@@ -77,8 +77,9 @@ Double Jump. После release обычная Character physics продолж�
 - [x] Канонические owner-D сведены к семи отображениям:
   `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`;
   detailed active/applied channel-маски не пересекаются между владельцами.
-- [x] Локальный drawer `Space Field / ▦` и `Chunks / Field` используют один
-  builder и один `-field_debug_config`, без mirror-state и второго save-path.
+- [x] Локальная и центральная Folder `Field · Legacy Diagnostic` используют
+  один builder и один `-field_debug_config`, без mirror-state, второго save-path
+  и production/map-owner семантики.
 - [x] Оконные и focus-пороги показываются как целые `…, cells` с шагом 1;
   legacy frustum/sub-chunk/fill controls в GUI отсутствуют.
 - [x] Общий D-off gate предшествует layout, sampling, history и render update;

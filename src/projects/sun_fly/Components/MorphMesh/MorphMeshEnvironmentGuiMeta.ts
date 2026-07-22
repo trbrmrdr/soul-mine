@@ -79,7 +79,6 @@ export const MORPH_ENV_SCATTER_INFO: ConfigDescriptionItem[] = [
         ],
     ),
     fieldInfo("enable surface objects", "Объекты поверхности", "Включает весь scatter-слой окружения."),
-    fieldInfo("Records Map", "Карта records", "Показывает retained scatter records в общем DebugMapDock; не включает 3D chunk trace."),
     fieldInfo("Trace Height Offset, world", "Смещение высоты trace", "Сдвигает только 3D planned-layout trace по мировой оси Y."),
     fieldInfo("rocks", "Камни", "Разрешает генерацию камней."),
     fieldInfo("desert shrubs", "Пустынные кусты", "Разрешает desert scrub независимо от текущего biome; preset только выбирает стартовый набор."),
@@ -103,6 +102,22 @@ export const MORPH_ENV_SCATTER_POPULATION_INFO: ConfigDescriptionItem[] = [
     fieldInfo("rock_per_chunk", "Камней на чанк", "Число детерминированных rock-candidates до фильтра Ground Height Mask и slope."),
     fieldInfo("scrub_per_chunk", "Кустов на чанк", "Число детерминированных shrub-candidates до production-фильтров."),
     fieldInfo("cover_per_chunk", "Покрова на чанк", "Число детерминированных ground-cover candidates до production-фильтров."),
+];
+
+export const MORPH_ENV_SCATTER_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Реальная vertical visibility/detail policy Surface Objects: высота камеры над фактической Morph-поверхностью меняет geometry tier и draw visibility без пересева XZ records.",
+        [
+            "Near оставляет owner bands, Fit понижает Near до simplified geometry, Far/Off используют самую дешёвую геометрию.",
+            "Между Fit и Far production scale плавно уменьшается; в Off records остаются retained, но draw не submit-ится.",
+        ],
+    ),
+    fieldInfo("vertical_enabled", "Vertical LOD", "Включает camera-height apply path Surface Objects."),
+    fieldInfo("vertical_near_end", "Near end", "Верхняя граница полной детализации в базовых клетках."),
+    fieldInfo("vertical_fit_end", "Fit end", "Граница simplified-качества перед плавным уменьшением detail weight."),
+    fieldInfo("vertical_far_end", "Far end", "Верхняя граница видимости; выше начинается Off."),
+    fieldInfo("vertical_hysteresis", "Hysteresis", "Мёртвая зона вокруг tier-границ против мигания."),
+    fieldInfo("vertical_smoothing", "Smoothing", "Время экспоненциального применения detail weight."),
 ];
 
 export const MORPH_ENV_SCATTER_TRANSITION_INFO: ConfigDescriptionItem[] = [

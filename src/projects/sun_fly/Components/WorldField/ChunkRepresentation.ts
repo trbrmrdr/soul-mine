@@ -6,7 +6,8 @@ import type { MorphMeshChunkRepresentationSnapshot } from "../MorphMesh/MorphMes
  *
  * Owner-снапшоты (эталон — MorphMeshChunkRepresentationSnapshot) могут нести
  * дополнительные поля, но обязаны структурно удовлетворять этой общей форме:
- * drawer `▦` и карта читают только её и не знают owner-специфику.
+ * обычная `Chunks · Owner` Folder и карта читают только её и не знают
+ * owner-специфику.
  */
 export const CHUNK_REPRESENTATION_STAGE_IDS = ["production", "simplified", "schematic"] as const;
 export type ChunkRepresentationStageId = (typeof CHUNK_REPRESENTATION_STAGE_IDS)[number];
@@ -43,6 +44,10 @@ export type ChunkRepresentationSnapshot = {
     readonly effectiveUnavailableReason: string;
     readonly productionAvailable: boolean;
     readonly productionUnavailableReason: string;
+    /** Owner может уточнить Simplified отдельно от production carrier. */
+    readonly simplifiedAvailable?: boolean;
+    readonly simplifiedUnavailableReason?: string;
+    readonly simplifiedActive?: boolean;
     readonly schematicAvailable: boolean;
     readonly schematicUnavailableReason: string;
     readonly topologyRevision: string | number;

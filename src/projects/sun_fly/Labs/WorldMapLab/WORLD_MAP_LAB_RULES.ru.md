@@ -9,8 +9,14 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
   webpack replacement;
 - `WorldLayerSnapshotRegistry` принадлежит App и регистрирует готовые production
   providers без копирования snapshots;
-- `WorldMapRuntime` читает registry, `MorphMesh.mapProjectionProvider` и
+- `WorldMapRuntime` читает registry, `MorphMesh.mapProjectionProvider`, owner
+  `schematicLayers`, canonical `SUN_FLY_WORLD_LANDMARKS` и
   `Hero.getMapActorSnapshot()`; fake chunks, плоскость y=0 и local records запрещены;
+- GUI карты монтируется ровно одним вызовом общего `addWorldMapGuiFolder`:
+  лаборатория не создаёт собственные Map Enable, D, legend, Reset или копии
+  контролов документа;
+- `Map Document / Page Chunks` остаётся обычной вложенной Folder общего Map GUI,
+  не попадает в production `Chunks` и не получает отдельный Enable;
 - central `Chunks` и local Morph/Grass/Trees folders монтируют один и тот же
   `ChunkLayerControl`; это GUI-проекции, а не mirror config.
 

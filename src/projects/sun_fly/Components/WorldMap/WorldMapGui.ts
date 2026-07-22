@@ -7,7 +7,7 @@ import {
     addConfigResetButton,
     addLabeledSectionBlade,
     addTweakpaneFolderNavigationButton,
-    addTweakpaneInlineFolderDrawer,
+    addTweakpaneTextRow,
     refreshTweakpaneBindings,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { CHUNK_GUI_COLORS } from "../WorldField/ChunkGuiCoordinator";
@@ -24,6 +24,7 @@ import {
 import { options } from "../../options";
 import type { DevelopmentCameraConfig } from "../../../../base/camera/DevelopmentCameraController";
 import {
+    createWorldMapDocumentLegend,
     createWorldMapRuntimeLegend,
     WORLD_MAP_ACCENT,
     WORLD_MAP_COLORS,
@@ -36,11 +37,15 @@ import {
     WORLD_MAP_SURFACE_INFO,
     WORLD_RECIPE_INFO,
 } from "./WorldMapGuiMeta";
+import {
+    resolveWorldMapRepresentationStage,
+    type WorldMapRepresentationLayerGuiEntry,
+} from "./WorldMapSchematicLayers";
 
 export type BuildWorldMapGuiOptions = {
     /** Existing owner folder: Visual World / Map. */
     folder: FolderApi;
-    /** Exact runtime/save config shared by root controls and the local drawer. */
+    /** Exact runtime/save config shared by root controls and the ordinary nested chunk Folder. */
     config: WorldMapConfig;
     monitors?: Record<string, any>;
     onChange: (config: WorldMapConfig) => void;
@@ -49,6 +54,8 @@ export type BuildWorldMapGuiOptions = {
      * Ручной список owners запрещён; fallback остаётся только как compat.
      */
     layerOptions?: Record<string, string>;
+    /** Read-only owner stage descriptors; Map never applies owner modes. */
+    representationLayers?: readonly WorldMapRepresentationLayerGuiEntry[];
 };
 
 export type AddWorldMapGuiFolderOptions = Omit<BuildWorldMapGuiOptions, "folder"> & {
@@ -69,16 +76,16 @@ export type PlaceWorldMapGuiFolderOptions = {
 
 const SURFACE_DEFAULT_KEYS = [
     "show_surface",
+    "surface_mode",
     "surface_resolution",
+    "surface_detail_resolution",
     "surface_opacity",
     "height_exaggeration",
 ] as const;
 
 const DISPLAY_DEFAULT_KEYS = [
-    "show_grid",
-    "show_origin",
     "show_hero",
-    "show_axis_planes",
+    "show_landmarks",
     "show_dock_overlay",
     "show_disabled_layers",
     "refresh_interval_s",
@@ -89,8 +96,6 @@ const RUNTIME_OVERLAY_DEFAULT_KEYS = [
     "show_zones",
     "show_records",
     "record_limit",
-    "page_ring_enabled",
-    "page_ring",
 ] as const;
 
 const VISUAL_ROOT_DEFAULT_KEYS = [
@@ -108,6 +113,14 @@ const DOCUMENT_MONITOR_KEYS = new Set([
     "document_pages",
     "document_cells",
     "selected_page",
+    "selected_page_address",
+    "selected_page_height",
+    "landmark_id",
+    "landmark_archetype",
+    "landmark_position",
+    "landmark_aabb",
+    "landmark_page",
+    "landmark_membership",
     "document_size_x",
     "document_size_y",
     "document_size_z",
@@ -133,9 +146,114 @@ function getVisualRootDefaults() {
     };
 }
 
+function buildWorldMapRepresentationPanel({
+    folder,
+    config,
+    entries,
+    commit,
+}: {
+    folder: FolderApi;
+    config: WorldMapConfig;
+    entries: readonly WorldMapRepresentationLayerGuiEntry[];
+    commit: () => void;
+}) {
+    const host = folder.addFolder({ title: "Owner Representation", expanded: false });
+    addConfigDescriptionList({
+        folder: host,
+        expanded: false,
+        items: [{
+            name: "Owner Representation",
+            fieldHelp: false,
+            desc: "Read-only existing provider snapshots. Map toggles only its schematic consumer; it never applies or saves an owner mode.",
+        }],
+    });
+    entries.forEach((entry) => {
+        if (typeof config.schematic_layers[entry.key] !== "boolean") {
+            config.schematic_layers[entry.key] = true;
+        }
+        const layer = host.addFolder({ title: entry.label, expanded: false });
+        const visibility = (layer as any).addInput(
+            config.schematic_layers,
+            entry.key,
+            { label: "Map schematic" },
+        ).on("change", commit);
+        const rows = [
+            addTweakpaneTextRow({
+                folder: layer,
+                label: "Owner / Layer",
+                color: typeof entry.color === "string" ? entry.color : undefined,
+                getValue: () => {
+                    const snapshot = entry.getSnapshot();
+                    return `${snapshot.ownerId} / ${snapshot.layerId}`;
+                },
+            }),
+            addTweakpaneTextRow({
+                folder: layer,
+                label: "Spatial Type",
+                getValue: () => {
+                    const snapshot = entry.getSnapshot() as ReturnType<typeof entry.getSnapshot> & { runtimeKind?: string };
+                    return snapshot.runtimeKind
+                        ? `${snapshot.spatialType} · ${snapshot.runtimeKind}`
+                        : snapshot.spatialType;
+                },
+            }),
+            addTweakpaneTextRow({
+                folder: layer,
+                label: "Maximum / Active LOD",
+                getValue: () => {
+                    const snapshot = entry.getSnapshot();
+                    return `max ${snapshot.maximumSupportedLodCount} levels / index ${snapshot.maximumSupportedLodIndex} · active ${snapshot.activeLodCount} / index ${snapshot.activeMaximumLodIndex}`;
+                },
+            }),
+            ...(["production", "simplified", "schematic"] as const).map((stageId) => (
+                addTweakpaneTextRow({
+                    folder: layer,
+                    label: stageId[0].toUpperCase() + stageId.slice(1),
+                    getValue: () => {
+                        const snapshot = entry.getSnapshot();
+                        const stage = resolveWorldMapRepresentationStage(snapshot, stageId);
+                        const mapAvailability = stageId === "schematic"
+                            ? entry.getSchematicMapAvailability()
+                            : null;
+                        const available = mapAvailability ? mapAvailability.available : stage.available;
+                        const reason = mapAvailability && !mapAvailability.available
+                            ? mapAvailability.reason
+                            : stage.reason;
+                        return available
+                            ? `available${stage.active ? " · active" : ""} · ${stage.evidence}`
+                            : `unavailable · ${reason || "No runtime evidence"}`;
+                    },
+                })
+            )),
+            addTweakpaneTextRow({
+                folder: layer,
+                label: "Runtime Evidence",
+                getValue: () => {
+                    const snapshot = entry.getSnapshot();
+                    const effective = snapshot.effectiveAvailable
+                        ? snapshot.effectiveMode
+                        : `${snapshot.effectiveMode} unavailable: ${snapshot.effectiveUnavailableReason}`;
+                    return `requested ${snapshot.requestedMode} · effective ${effective} · topology ${snapshot.topologyRevision}`;
+                },
+            }),
+        ].filter((row): row is NonNullable<typeof row> => row != null);
+        const refresh = () => {
+            const availability = entry.getSchematicMapAvailability();
+            visibility.disabled = !availability.available;
+            visibility.element.title = availability.available
+                ? "Show/hide this existing schematic source on Map"
+                : availability.reason;
+            rows.forEach((row) => row.refresh());
+        };
+        layer.on("fold", () => { if (layer.expanded) refresh(); });
+        refresh();
+    });
+    return host;
+}
+
 /**
- * Canonical Map owner builder. Map Document topology is mounted into its own
- * inline chunk drawer by addWorldMapGuiFolder(), never into production Chunks.
+ * Canonical Map owner builder. Map Document topology is an ordinary nested
+ * Folder created by addWorldMapGuiFolder(), never a production Chunks owner.
  */
 export function buildWorldMapGui({
     folder,
@@ -143,6 +261,7 @@ export function buildWorldMapGui({
     monitors,
     onChange,
     layerOptions,
+    representationLayers,
 }: BuildWorldMapGuiOptions) {
     const commit = () => {
         applyWorldMapConfigInPlace(config, {});
@@ -178,16 +297,6 @@ export function buildWorldMapGui({
         },
         tooltip: "Включает Map editor mode; runtime camera/input переключает host",
     });
-    addConfigDebugToggle({
-        folder,
-        model: config.runtime_overlay as unknown as Record<string, any>,
-        key: "enabled",
-        title: "D",
-        tooltip: "Runtime Near / Mid / Far overlay",
-        legend: createWorldMapRuntimeLegend(config, commit),
-        onChange: commit,
-    });
-
     addConfigSectionBlade({
         folder,
         title: "Editor mode",
@@ -242,24 +351,35 @@ export function buildWorldMapGui({
         step: 0.1,
     }).on("change", saveDevelopmentCameraTravel);
 
-    addConfigSectionBlade({
-        folder,
-        title: "Runtime chunk overlay",
-        accent: WORLD_MAP_ACCENT,
-        info: { items: WORLD_MAP_RUNTIME_INFO },
-        reset: {
-            target: config as unknown as Record<string, any>,
-            getDefaults: () => {
-                const defaults = createWorldMapConfig();
-                return {
-                    ...pickDefaults(RUNTIME_OVERLAY_DEFAULT_KEYS),
-                    runtime_overlay: defaults.runtime_overlay,
-                } as unknown as Record<string, any>;
-            },
-            tooltip: "Reset runtime overlay channels",
-            onReset: commit,
+    const runtimeFolder = folder.addFolder({ title: "Runtime Diagnostics", expanded: false });
+    addConfigDescriptionList({ folder: runtimeFolder, expanded: false, items: WORLD_MAP_RUNTIME_INFO });
+    addConfigResetButton({
+        folder: runtimeFolder,
+        target: config as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = createWorldMapConfig();
+            return {
+                ...pickDefaults(RUNTIME_OVERLAY_DEFAULT_KEYS),
+                runtime_overlay: defaults.runtime_overlay,
+            } as unknown as Record<string, any>;
         },
+        tooltip: "Reset Map runtime diagnostics only",
+        onReset: commit,
     });
+    addConfigDebugToggle({
+        folder: runtimeFolder,
+        model: config.runtime_overlay as unknown as Record<string, any>,
+        key: "enabled",
+        title: "D",
+        tooltip: "Production residency diagnostics (default Off)",
+        legend: createWorldMapRuntimeLegend(config, commit),
+        onChange: commit,
+    });
+    const addRuntimeInput = (
+        model: Record<string, any>,
+        key: string,
+        params: Record<string, any> = {},
+    ) => (runtimeFolder as any).addInput(model, key, params).on("change", commit);
     const resolvedLayerOptions: Record<string, string> = layerOptions
         ? { ...layerOptions }
         : {
@@ -273,23 +393,52 @@ export function buildWorldMapGui({
     if (!Object.values(resolvedLayerOptions).includes(config.selected_layer)) {
         resolvedLayerOptions[`Saved: ${config.selected_layer}`] = config.selected_layer;
     }
-    addInput(config as unknown as Record<string, any>, "selected_layer", {
+    addRuntimeInput(config as unknown as Record<string, any>, "selected_layer", {
         label: "owner",
         options: resolvedLayerOptions,
     });
-    addInput(config as unknown as Record<string, any>, "show_zones", { label: "zone outlines" });
-    addInput(config as unknown as Record<string, any>, "show_records", { label: "record proxies" });
-    addInput(config.runtime_overlay as unknown as Record<string, any>, "near", { label: "Near" });
-    addInput(config.runtime_overlay as unknown as Record<string, any>, "mid", { label: "Mid" });
-    addInput(config.runtime_overlay as unknown as Record<string, any>, "far", { label: "Far" });
-    addInput(config.runtime_overlay as unknown as Record<string, any>, "preload", { label: "Preload" });
-    addInput(config as unknown as Record<string, any>, "record_limit", { label: "proxy limit", min: 0, max: 8192, step: 32 });
-    addInput(config as unknown as Record<string, any>, "page_ring_enabled", { label: "page ring (кольцо страниц)" });
-    addInput(config as unknown as Record<string, any>, "page_ring", { label: "ring, pages", min: 0, max: 3, step: 1 });
+    addRuntimeInput(config as unknown as Record<string, any>, "show_zones", { label: "zone outlines" });
+    addRuntimeInput(config as unknown as Record<string, any>, "show_records", { label: "record markers" });
+    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "near", { label: "Near" });
+    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "mid", { label: "Mid" });
+    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "far", { label: "Far" });
+    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "preload", { label: "Preload" });
+    addRuntimeInput(config as unknown as Record<string, any>, "record_limit", { label: "marker limit", min: 0, max: 8192, step: 32 });
 
-    // Morph surface projection переехала в секцию Terrain рецепта мира
-    // (просьба пользователя): поля те же (WorldMapConfig), корень Map держит
-    // только отображение и runtime-диагностику.
+    const morphFolder = folder.addFolder({ title: "Morph Overview", expanded: false });
+    addConfigDescriptionList({ folder: morphFolder, expanded: false, items: WORLD_MAP_SURFACE_INFO });
+    addConfigResetButton({
+        folder: morphFolder,
+        target: config as unknown as Record<string, any>,
+        getDefaults: () => pickDefaults(SURFACE_DEFAULT_KEYS),
+        tooltip: "Reset Map-only Morph overview",
+        onReset: commit,
+    });
+    const addMorphInput = (key: string, params: Record<string, any>) => (
+        (morphFolder as any).addInput(config as unknown as Record<string, any>, key, params)
+            .on("change", commit)
+    );
+    addMorphInput("show_surface", { label: "visible" });
+    addMorphInput("surface_mode", {
+        label: "layer",
+        options: { Height: "height", "Noise / Mask": "noise_mask", Combined: "combined" },
+    });
+    addMorphInput("surface_resolution", { label: "document resolution", min: 3, max: 65, step: 2 });
+    addMorphInput("surface_detail_resolution", { label: "page detail resolution", min: 3, max: 129, step: 2 });
+    addMorphInput("surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
+    addMorphInput("height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
+
+    if (representationLayers && representationLayers.length > 0) {
+        buildWorldMapRepresentationPanel({
+            folder,
+            config,
+            entries: representationLayers,
+            commit,
+        });
+    }
+
+    // Остальные Map-only каналы остаются в Display. Dock overlay выбирается
+    // через единственный Overlay Stack в Quick Panel и не получает второй state.
     addConfigSectionBlade({
         folder,
         title: "Map display",
@@ -302,9 +451,8 @@ export function buildWorldMapGui({
             onReset: commit,
         },
     });
-    // Каналы show_* живут поканальной легендой первой строки панели Map
-    // Document / Page Chunks (те же config-поля, канон drawer).
     addInput(config as unknown as Record<string, any>, "show_hero", { label: "Hero proxy" });
+    addInput(config as unknown as Record<string, any>, "show_landmarks", { label: "canonical landmarks" });
     addInput(config as unknown as Record<string, any>, "show_disabled_layers", { label: "disabled layers" });
     addInput(config as unknown as Record<string, any>, "refresh_interval_s", { label: "refresh, sec", min: 0.05, max: 2, step: 0.05 });
 
@@ -332,32 +480,35 @@ export function buildWorldMapDocumentChunkPanel({
         (folder as any).addInput(config.document as unknown as Record<string, any>, key, params)
             .on("change", commit)
     );
-    addConfigSectionBlade({
+    addConfigDescriptionList({
         folder,
-        title: "Map Document / Page Chunks",
-        accent: WORLD_MAP_ACCENT,
-        info: {
-            items: WORLD_MAP_DOCUMENT_INFO,
-            model: monitors,
-            monitors: monitors ? WORLD_MAP_DOCUMENT_MONITORS : undefined,
-        },
-        reset: {
-            target: config.document as unknown as Record<string, any>,
-            getDefaults: () => createWorldMapConfig().document as unknown as Record<string, any>,
-            tooltip: "Reset fixed Map document",
-            onReset: commit,
-        },
+        expanded: false,
+        items: WORLD_MAP_DOCUMENT_INFO,
+        model: monitors,
+        monitors: monitors ? WORLD_MAP_DOCUMENT_MONITORS : undefined,
     });
-    // Канон drawer «Единообразие owner-групп»: дубль D карты на заголовке
-    // панели + та же кликабельная легенда каналов, что в header корня Map
-    // (никаких отдельных boolean-строк в теле панели).
+    addConfigResetButton({
+        folder,
+        target: config as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = createWorldMapConfig();
+            return {
+                document: defaults.document,
+                document_trace: defaults.document_trace,
+                page_ring_enabled: defaults.page_ring_enabled,
+                page_ring: defaults.page_ring,
+            } as unknown as Record<string, any>;
+        },
+        tooltip: "Reset Map document/page topology and its trace only",
+        onReset: commit,
+    });
     addConfigDebugToggle({
         folder,
-        model: config.runtime_overlay as unknown as Record<string, any>,
+        model: config.document_trace as unknown as Record<string, any>,
         key: "enabled",
         title: "D",
-        tooltip: "Runtime Near / Mid / Far overlay",
-        legend: createWorldMapRuntimeLegend(config, commit),
+        tooltip: "Fixed document/page trace (not WorldField residency)",
+        legend: createWorldMapDocumentLegend(config, commit),
         onChange: commit,
     });
     // 2D-пад сдвига документа по миру (вперёд/вправо-влево; высота — first cell Y).
@@ -405,6 +556,15 @@ export function buildWorldMapDocumentChunkPanel({
     paintAxisLabel(addInput("selected_page_x", { label: "selected X", min: 0, max: 31, step: 1 }), "x");
     paintAxisLabel(addInput("selected_page_y", { label: "selected Y", min: 0, max: 31, step: 1 }), "y");
     paintAxisLabel(addInput("selected_page_z", { label: "selected Z", min: 0, max: 31, step: 1 }), "z");
+    (folder as any).addInput(config as unknown as Record<string, any>, "page_ring_enabled", {
+        label: "detail page ring",
+    }).on("change", commit);
+    (folder as any).addInput(config as unknown as Record<string, any>, "page_ring", {
+        label: "ring, pages",
+        min: 0,
+        max: 3,
+        step: 1,
+    }).on("change", commit);
     return folder;
 }
 
@@ -430,11 +590,6 @@ export type AddWorldRecipeFolderOptions = {
         grass?: WorldRecipeOwnerLink;
         trees?: WorldRecipeOwnerLink;
     };
-    /** Display-поля Morph-проекции карты, живущие в секции Terrain рецепта. */
-    mapProjection?: {
-        config: WorldMapConfig;
-        commit: () => void;
-    };
 };
 
 /** Папка рецепта мира внутри Map: поля документа + Capture/Apply (W2.4). */
@@ -447,7 +602,6 @@ export function addWorldRecipeFolder({
     onApply,
     onTeleport,
     ownerLinks,
-    mapProjection,
 }: AddWorldRecipeFolderOptions) {
     const folder = parentFolder.addFolder({ title: "Recipe (Рецепт мира)", expanded: false });
     addConfigDescriptionList({ folder, expanded: false, items: WORLD_RECIPE_INFO });
@@ -501,17 +655,6 @@ export function addWorldRecipeFolder({
 
     ownerSection("Terrain · MorphMesh", CHUNK_GUI_COLORS.morph, ownerLinks?.morph);
     add(recipe.seeds, "terrain", { label: "terrain seed", min: 1, max: 999999, step: 1 });
-    if (mapProjection) {
-        // Display-поля Morph-проекции карты: те же поля WorldMapConfig, без
-        // второго state — просто живут в «мировой» секции рецепта.
-        const mp = (key: string, params: Record<string, any>) => (folder as any)
-            .addInput(mapProjection.config as unknown as Record<string, any>, key, params)
-            .on("change", mapProjection.commit);
-        mp("show_surface", { label: "surface proxy" });
-        mp("surface_resolution", { label: "resolution", min: 3, max: 65, step: 2 });
-        mp("surface_opacity", { label: "opacity", min: 0, max: 1, step: 0.01 });
-        mp("height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 });
-    }
 
     ownerSection("Islands · IslandField", CHUNK_GUI_COLORS.islands, ownerLinks?.islands);
     add(recipe.seeds, "island", { label: "island seed", min: -2147483648, max: 2147483647, step: 1 });
@@ -556,21 +699,19 @@ export function addWorldMapGuiFolder({
     ...options
 }: AddWorldMapGuiFolderOptions) {
     const folder = parentFolder.addFolder({ title, expanded, index });
-    const root = buildWorldMapGui({ folder, ...options });
-    const chunkDrawer = addTweakpaneInlineFolderDrawer({
-        folder,
-        panelTitle: "Map Document Chunks",
-        label: "▦",
-        tooltip: "Показать Map Document / Page Chunks",
-        buildPanel: (panel) => buildWorldMapDocumentChunkPanel({
-            folder: panel,
-            config: options.config,
-            monitors: options.monitors,
-            onChange: options.onChange,
-            onCenterOnStart,
-        }),
+    const documentFolder = folder.addFolder({
+        title: "Map Document / Page Chunks",
+        expanded: false,
     });
-    return { ...root, chunkDrawer };
+    buildWorldMapDocumentChunkPanel({
+        folder: documentFolder,
+        config: options.config,
+        monitors: options.monitors,
+        onChange: options.onChange,
+        onCenterOnStart,
+    });
+    const root = buildWorldMapGui({ folder, ...options });
+    return { ...root, documentFolder };
 }
 
 /**

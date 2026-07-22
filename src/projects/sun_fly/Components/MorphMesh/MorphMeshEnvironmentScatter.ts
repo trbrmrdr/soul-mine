@@ -7,6 +7,11 @@ import {
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
+import {
+    computeSurfaceRepresentationWeight,
+    resolveSurfaceVerticalLod,
+    type SurfaceVerticalLod,
+} from "../WorldField/SurfaceVerticalLodPolicy";
 import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import { MORPH_MESH_TERRAIN_ASSET_ROOT, MORPH_MESH_TERRAIN_THEMES } from "./MorphMeshTerrainCatalog";
@@ -115,6 +120,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         visible_instances: 0,
         transitions: 0,
         ground_mask_source: "Off",
+        vertical_lod: "Off",
+        altitude_cells: 0,
+        vertical_detail: 1,
     };
 
     private readonly _loader = new THREE.TextureLoader();
@@ -144,6 +152,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _lastElapsed = -1;
     private _windPhase = 0;
     private _windPhaseInitialized = false;
+    private _verticalLodTier: SurfaceVerticalLod = "near";
+    private _verticalDetail = 1;
+    private readonly _verticalCameraPosition = new THREE.Vector3();
     private _worldLayerWorldField: WorldField | null = null;
     private _worldLayerEnvironment: MorphMeshEnvironmentConfig | null = null;
     private _worldLayerMorphEnabled = false;
@@ -202,6 +213,12 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     readonly chunkRepresentationProvider = new MorphMeshScatterChunkRepresentationAdapter({
         isProductionEnabled: () => this._isProductionEnabled(),
         getProductionDisabledReason: () => this._getProductionDisabledReason(),
+        isProductionVisible: () => this._verticalDetail > 0.001,
+        getProductionVisibilityUnavailableReason: () => this._verticalLodTier === "off"
+            ? "Surface Objects are hidden by Vertical LOD (off)"
+            : "Surface Objects vertical detail has faded to zero",
+        isSimplifiedActive: () => this._verticalLodTier !== "near"
+            || this.runtime.mid_chunks + this.runtime.preload_chunks > 0,
         isWorldDataAvailable: () => this._isWorldDataAvailable(),
         getWorldDataUnavailableReason: () => this._getWorldDataUnavailableReason(),
         hasActiveChunks: () => (this._worldLayerWorldField?.activeChunks.size ?? 0) > 0,
@@ -231,6 +248,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         environment: MorphMeshEnvironmentConfig,
         morphEnabled: boolean,
         worldWind: MorphScatterWindRuntime | null = null,
+        camera: THREE.Camera | null = null,
     ) {
         this._forcedReleaseRecords = 0;
         this._worldLayerWorldField = worldField;
@@ -241,10 +259,15 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
         const traceDataEnabled = traceEnabled || config.map_debug_enabled === true;
+        const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
+        this._lastElapsed = elapsed;
+        if (this._syncVerticalLod(worldField, environment, camera, dt)) {
+            this._syncRecordGeometryForVerticalTier();
+        }
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
-        this.visible = enabled || traceEnabled;
+        this.visible = (enabled && this._verticalDetail > 0.001) || traceEnabled;
         this._debugRoot.visible = traceEnabled;
         if (!traceEnabled) this._chunkTrace.hide();
         this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
@@ -260,7 +283,6 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 this._resetDebugGeometry();
             }
             this.chunkRepresentationProvider.refresh();
-            this._lastElapsed = elapsed;
             return;
         }
 
@@ -291,8 +313,6 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             this._chunkTrace.hide();
         }
         this._syncChunkRecords(desired, worldField, environment);
-        const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
-        this._lastElapsed = elapsed;
         this._updateTransitions(dt, worldField, environment);
         this._updateWind(elapsed, dt, environment, worldWind);
         this._syncRuntime();
@@ -413,6 +433,53 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (!environment.enabled) return "MorphMesh environment is disabled";
         if (!environment.scatter.enabled) return "Surface Objects are disabled";
         return "";
+    }
+
+    /**
+     * Реальный XYZ apply-path Surface Objects: вертикальная высота над
+     * фактической Morph-поверхностью меняет draw visibility и используемую
+     * geometry tier, но не пересеивает XZ identities и retained records.
+     */
+    private _syncVerticalLod(
+        worldField: WorldField,
+        environment: MorphMeshEnvironmentConfig,
+        camera: THREE.Camera | null,
+        delta: number,
+    ) {
+        const config = environment.scatter.vertical_lod;
+        const previousTier = this._verticalLodTier;
+        if (!config.enabled || !camera) {
+            this._verticalLodTier = "near";
+            this._verticalDetail = 1;
+            this.runtime.vertical_lod = config.enabled ? "No camera" : "Off";
+            this.runtime.altitude_cells = 0;
+            this.runtime.vertical_detail = 1;
+            return previousTier !== this._verticalLodTier;
+        }
+
+        camera.getWorldPosition(this._verticalCameraPosition);
+        const surfaceY = worldField.sampleHeightWorld(this._verticalCameraPosition);
+        const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
+        const chunkSize = Math.max(0.0001, Number(worldField.chunkDebug.chunkSize) || 1);
+        const altitudeCells = altitudeWorld / chunkSize;
+        this._verticalLodTier = resolveSurfaceVerticalLod(
+            altitudeCells,
+            this._verticalLodTier,
+            config,
+        );
+        const targetDetail = computeSurfaceRepresentationWeight(altitudeCells, config);
+        const smoothing = Math.max(0, config.smoothing_s);
+        const response = smoothing <= 0.0001
+            ? 1
+            : 1 - Math.exp(-Math.max(0, delta) / smoothing);
+        this._verticalDetail += (targetDetail - this._verticalDetail) * response;
+        if (Math.abs(targetDetail - this._verticalDetail) < 0.001) {
+            this._verticalDetail = targetDetail;
+        }
+        this.runtime.vertical_lod = this._verticalLodTier;
+        this.runtime.altitude_cells = altitudeCells;
+        this.runtime.vertical_detail = this._verticalDetail;
+        return previousTier !== this._verticalLodTier;
     }
 
     private _isWorldDataAvailable() {
@@ -555,6 +622,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const cover: MatrixEntry[] = [];
         const c = environment.scatter;
         const baseSeed = c.seed ^ Math.imul(chunk.chunkX, 73856093) ^ Math.imul(chunk.chunkZ, 19349663);
+        const geometryBand = this._getGeometryBand(band);
 
         if (c.rocks) this._populateChunk(rocks, worldField, chunk, c.rock_per_chunk, baseSeed, 101, c.max_slope, "rock", environment);
         if (c.scrub) {
@@ -566,13 +634,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             this._populateChunk(cover, worldField, chunk, c.cover_per_chunk, baseSeed, 307, c.max_slope, "cover", environment);
         }
 
-        if (rocks.length) meshes.push(this._makeMesh(rocks, "rock", band, this._material(`rock:${environment.material.theme}`, environment), c.cast_shadows, group));
+        if (rocks.length) meshes.push(this._makeMesh(rocks, "rock", geometryBand, this._material(`rock:${environment.material.theme}`, environment), c.cast_shadows, group));
         if (c.scrub) {
             ["sagebrush", "blackbrush", "creosote"].forEach((species, index) => {
-                if (scrub[index].length) meshes.push(this._makeMesh(scrub[index], "card", band, this._material(`card:${species}`, environment), c.cast_shadows, group));
+                if (scrub[index].length) meshes.push(this._makeMesh(scrub[index], "card", geometryBand, this._material(`card:${species}`, environment), c.cast_shadows, group));
             });
         }
-        if (cover.length) meshes.push(this._makeMesh(cover, "card", band, this._material("card:grass_tuft", environment), c.cast_shadows, group));
+        if (cover.length) meshes.push(this._makeMesh(cover, "card", geometryBand, this._material("card:grass_tuft", environment), c.cast_shadows, group));
         const debugPoints = [...rocks, ...scrub.flat(), ...cover].flatMap(entry => {
             const elements = entry.matrix.elements;
             return [elements[12], elements[13], elements[14]];
@@ -590,11 +658,26 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _setRecordBand(record: ChunkRecord, band: MorphScatterBand) {
         record.band = band;
         record.group.name = `MorphScatterChunk:${record.sourceKey}:${band}`;
+        this._applyRecordGeometryBand(record);
+    }
+
+    private _getGeometryBand(band: MorphScatterBand): MorphScatterBand {
+        if (this._verticalLodTier === "near") return band;
+        if (this._verticalLodTier === "fit") return band === "near" ? "mid" : band;
+        return "preload";
+    }
+
+    private _applyRecordGeometryBand(record: ChunkRecord) {
+        const geometryBand = this._getGeometryBand(record.band);
         record.meshes.forEach(mesh => {
             const kind = mesh.userData.scatterGeometryKind as "rock" | "card";
-            mesh.geometry = this._geometry(`${kind}:${band}`);
+            mesh.geometry = this._geometry(`${kind}:${geometryBand}`);
             mesh.computeBoundingSphere();
         });
+    }
+
+    private _syncRecordGeometryForVerticalTier() {
+        this._records.forEach(record => this._applyRecordGeometryBand(record));
     }
 
     private _populateChunk(
@@ -771,8 +854,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 : 0;
             if (record.fade < record.targetFade) record.fade = Math.min(record.targetFade, record.fade + dt * speed);
             else if (record.fade > record.targetFade) record.fade = Math.max(record.targetFade, record.fade - dt * speed);
-            record.group.visible = record.fade > 0.001;
-            record.meshes.forEach(mesh => { mesh.userData.scatterFade = record.fade; });
+            const displayFade = record.fade * this._verticalDetail;
+            record.group.visible = displayFade > 0.001;
+            record.meshes.forEach(mesh => { mesh.userData.scatterFade = displayFade; });
             if (!record.retained && record.fade <= 0.001) remove.push(record.id);
         });
         remove.forEach(id => this._removeRecord(id));
@@ -848,8 +932,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 retainedPoints += Math.floor(record.debugPoints.length / 3);
             }
             instances += record.instances;
-            visibleInstances += record.instances * record.fade;
-            if (record.fade > 0.001 && record.fade < 0.999) transitions++;
+            const displayFade = record.fade * this._verticalDetail;
+            visibleInstances += record.instances * displayFade;
+            if (displayFade > 0.001 && displayFade < 0.999) transitions++;
         });
         this.runtime.active_chunks = active;
         this.runtime.near_chunks = near;
@@ -928,12 +1013,45 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             .map((chunk) => `${chunk.key}:${chunk.band}`)
             .sort()
             .join("|");
+        const yOffset = 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
+            + environment.scatter.debug_height_offset;
         this._chunkTrace.updateCells(true, cells, {
             stateKey,
-            yOffset: 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
-                + environment.scatter.debug_height_offset,
+            yOffset,
             sampleHeight: (x, z) => worldField.sampleHeightField(x, z),
         });
+        const verticalLod = environment.scatter.vertical_lod;
+        if (verticalLod.enabled && cells.length > 0) {
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let minZ = Infinity;
+            let maxZ = -Infinity;
+            let maxSize = 0;
+            cells.forEach((cell) => {
+                minX = Math.min(minX, cell.centerX);
+                maxX = Math.max(maxX, cell.centerX);
+                minZ = Math.min(minZ, cell.centerZ);
+                maxZ = Math.max(maxZ, cell.centerZ);
+                maxSize = Math.max(maxSize, cell.size);
+            });
+            const centerX = (minX + maxX) * 0.5;
+            const centerZ = (minZ + maxZ) * 0.5;
+            const chunkSize = Math.max(0.0001, Number(worldField.chunkDebug.chunkSize) || maxSize || 1);
+            const halfExtent = Math.max(maxX - minX, maxZ - minZ) * 0.5 + maxSize * 0.5;
+            this._chunkTrace.updateVerticalLevels(
+                [
+                    { id: "near_end", height: verticalLod.near_end_cells * chunkSize, color: CHUNK_TIER_COLORS.near, alpha: 0.85 },
+                    { id: "fit_end", height: verticalLod.fit_end_cells * chunkSize, color: CHUNK_TIER_COLORS.mid, alpha: 0.6 },
+                    { id: "far_end", height: verticalLod.far_end_cells * chunkSize, color: CHUNK_TIER_COLORS.far, alpha: 0.4 },
+                ],
+                halfExtent,
+                worldField.sampleHeightField(centerX, centerZ) + yOffset,
+                centerX,
+                centerZ,
+            );
+        } else {
+            this._chunkTrace.updateVerticalLevels([], 0, 0, 0, 0);
+        }
     }
 
     private _replaceDebugPointGeometry(points: number[], pointColors: number[]) {

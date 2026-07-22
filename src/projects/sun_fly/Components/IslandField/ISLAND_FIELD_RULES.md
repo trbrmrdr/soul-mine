@@ -200,6 +200,22 @@
 
 ## Публичный API интеграции
 
+Tweakpane-контракт владельца:
+
+- `IslandField` хранит единственный production Enable, owner Info и owner-wide Reset.
+- `Chunks · Islands` — обычная вложенная Folder без Enable и без inline drawer. Её
+  header содержит один `D`, одну residency legend, локальный Reset и Info; локальная и
+  центральная проекции монтируют один `ChunkLayerControl` поверх того же config/runtime.
+- Chunk Reset сбрасывает только generation/shape/residency/transition/debug и не
+  меняет `enabled`, `appearance` или `physics`. Physics имеет собственный section
+  Reset; полный root Reset остаётся отдельным действием.
+- Representation читает существующий `IslandFieldChunkRepresentationAdapter` без
+  selector-а: Production — реальные closed shell meshes, Simplified — те же records с
+  фактическими Mid/Far resolutions, Schematic — существующий bounds source. Недоступность
+  всегда публикуется с runtime-причиной.
+- Ни GUI, ни Representation/Map adapters не создают islands/proxies вокруг active camera;
+  camera используется только для frustum allocation уже детерминированных XYZ records.
+
 - `update(activeCamera, frameDelta)` — residency, O(1) world-root transform,
   frustum и детерминированные time transitions.
 - `applyConfig(config?)` — normalize/apply существующего config object.

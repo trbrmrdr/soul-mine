@@ -1016,6 +1016,18 @@ export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescript
     field("color_high", "Цвет сильного ветра", "Цвет областей с высоким strength01."),
 ];
 
+export const WORLD_WIND_CHUNK_REPRESENTATION_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "Representation contract",
+        "Read-only evidence from the existing Wind Region Grid runtime. Production is the single packed XYZ particle pool; Schematic is the existing Region Grid trace.",
+        [
+            "Ground/Mid/Sky and Near/Mid/Far are records and residency bands, not separate renderers.",
+            "Tracers, Density and Hybrid are Presentation policies of the same production carrier.",
+            "Legacy Slab is migration-only and is not reported as Region Grid production.",
+        ],
+    ),
+];
+
 /** Compatibility export for callers that still expect one combined metadata list. */
 export const WORLD_WIND_VISUALIZATION_INFO: readonly ConfigDescriptionItem[] = [
     ...WORLD_WIND_PARTICLE_ROOT_INFO,

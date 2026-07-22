@@ -287,18 +287,6 @@ export const WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO: ConfigDescriptionItem[] 
     fieldInfo("schematicStatus", "Schematic status", "Показывает готовность retained records + TreeDensityField и подключение внешнего schematic host."),
 ];
 
-export const WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO: ConfigDescriptionItem[] = [
-    groupInfo(
-        "LOD Records Map (Карта records)",
-        "Независимая 2D-проекция retained tree records в общем DebugMapDock; она не включает 3D chunk trace и не меняет production LOD.",
-        [
-            "Header D меняет только lod_map_debug; 3D planned-layout trace принадлежит корневому Trees D и canonical Chunks → Trees.",
-            "Карта читает те же records и fade, не создавая второй tree lifecycle, texture или config.",
-        ],
-    ),
-    fieldInfo("lod_map_debug", "LOD records map", "Включает только 2D retained-record overlay Trees в общем DebugMapDock."),
-];
-
 export const WORLD_VISUAL_LAB_TREE_SPECIAL_INFO: ConfigDescriptionItem[] = [
     groupInfo(
         "Особые случаи",

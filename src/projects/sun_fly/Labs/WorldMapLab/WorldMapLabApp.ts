@@ -8,8 +8,6 @@ import {
 } from "../../../../base/debug/DebugGizmoHost";
 import {
     addConfigDescriptionList,
-    addConfigDebugToggle,
-    addConfigEnableToggle,
     addConfigResetButton,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
@@ -29,11 +27,13 @@ import { initChunkControlPanel } from "../../Components/WorldField/ChunkGuiCoord
 import { WorldLayerSnapshotRegistry } from "../../Components/WorldField/WorldLayerSnapshotRegistry";
 import type { WorldLayerSnapshotProvider } from "../../Components/WorldField/WorldLayerSnapshot";
 import { WorldMapRuntime } from "../../Components/WorldMap/WorldMapRuntime";
+import { addWorldMapGuiFolder } from "../../Components/WorldMap/WorldMapGui";
+import { WORLD_MAP_MONITORS } from "../../Components/WorldMap/WorldMapGuiMeta";
 import {
-    WORLD_MAP_INFO,
-    WORLD_MAP_LEGEND,
-    WORLD_MAP_MONITORS,
-} from "../../Components/WorldMap/WorldMapGuiMeta";
+    createSunFlyWorldMapSchematicLayers,
+    setSunFlyWorldMapSchematicHostAvailability,
+} from "../../Components/WorldMap/SunFlyWorldMapSources";
+import { SUN_FLY_WORLD_LANDMARKS } from "../../Components/WorldMap/WorldLandmark";
 import { WorldVisualLab } from "../../Components/WorldVisualLab/WorldVisualLab";
 import {
     createWorldMapLabDefaults,
@@ -47,7 +47,6 @@ import {
     WORLD_MAP_LAB_ACCENT,
     WORLD_MAP_LAB_HERO_INFO,
     WORLD_MAP_LAB_INFO,
-    WORLD_MAP_LAB_MAP_INFO,
     WORLD_MAP_LAB_RUNTIME_MONITORS,
 } from "./WorldMapLabGuiMeta";
 import WorldMapLabOptions from "./WorldMapLabOptions";
@@ -156,27 +155,27 @@ export class WorldMapLabApp extends BaseApp {
         this._registerProviders(this._grass.worldLayerSnapshotProviders);
         this._registerProviders(this._worldVisualLab.worldLayerSnapshotProviders);
 
+        const mapOwnerSources = {
+            worldField: this._worldField,
+            morph: this._morphMesh,
+            grass: this._grass,
+            trees: this._worldVisualLab,
+            wind: null,
+            islands: null,
+            cloud: null,
+        };
         this._map = new WorldMapRuntime({
             registry: this._registry,
             morphSurface: this._morphMesh.mapProjectionProvider,
             hero: this._hero,
+            schematicLayers: createSunFlyWorldMapSchematicLayers(mapOwnerSources),
+            landmarks: SUN_FLY_WORLD_LANDMARKS,
         }, this._config.map);
         // WorldMapRuntime owns normalization/apply; the lab config points to
         // that exact object instead of maintaining a mirror copy.
         this._config.map = this._map.config;
         this.mainGroup.add(this._map);
-        this._morphMesh.setSurfaceObjectSchematicHostAvailability(
-            false,
-            "World Map generic schematic-point consumer is not connected",
-        );
-        this._grass.setGrassSchematicHostAvailability(
-            false,
-            "World Map generic schematic-point consumer is not connected",
-        );
-        this._worldVisualLab.setTreeSchematicHostAvailability(
-            false,
-            "World Map generic schematic-point consumer is not connected",
-        );
+        setSunFlyWorldMapSchematicHostAvailability(mapOwnerSources, true);
 
         this._applyConfig(false);
         options.Set(CONFIG_KEY, this._config);
@@ -193,12 +192,15 @@ export class WorldMapLabApp extends BaseApp {
         this._debugProviderDisposers.splice(0).forEach(dispose => dispose());
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = null;
-        this._morphMesh.setSurfaceObjectSchematicHostAvailability(false, "World Map host disposed");
-        this._grass.setGrassSchematicHostAvailability(
-            false,
-            "World Map host disposed",
-        );
-        this._worldVisualLab.setTreeSchematicHostAvailability(false, "World Map host disposed");
+        setSunFlyWorldMapSchematicHostAvailability({
+            worldField: this._worldField,
+            morph: this._morphMesh,
+            grass: this._grass,
+            trees: this._worldVisualLab,
+            wind: null,
+            islands: null,
+            cloud: null,
+        }, false, "World Map host disposed");
         this._registry.clear();
         this._debugHost.dispose();
         this._map.dispose();
@@ -235,59 +237,18 @@ export class WorldMapLabApp extends BaseApp {
             tooltip: "Reset World Map Lab",
             onReset: () => this._applyConfig(true),
         });
-        addConfigDebugToggle({
-            folder: root,
-            model: this._config.map as unknown as Record<string, any>,
-            key: "show_zones",
-            title: "D",
-            tooltip: "World Map zone debug",
-            legend: WORLD_MAP_LEGEND.filter(item => item.id !== "map-hero"),
+        // World Map Lab mounts the canonical Map owner GUI exactly once. The
+        // shared builder owns Map Enable/D/Info/Reset and its nested Document /
+        // Page Chunks folder; the lab must not mirror those controls.
+        addWorldMapGuiFolder({
+            parentFolder: root,
+            config: this._config.map,
+            monitors: this._map.monitors,
+            layerOptions: this._map.getLayerOwnerOptions(),
+            representationLayers: this._map.getRepresentationLayerGuiEntries(),
             onChange: () => this._applyConfig(true),
+            expanded: true,
         });
-
-        addConfigSectionBlade({
-            folder: root,
-            title: "Map projection",
-            accent: WORLD_MAP_LAB_ACCENT,
-            info: {
-                items: [...WORLD_MAP_INFO, ...WORLD_MAP_LAB_MAP_INFO],
-                model: this._map.monitors,
-                monitors: WORLD_MAP_MONITORS,
-            },
-            reset: {
-                target: this._config.map as unknown as Record<string, any>,
-                getDefaults: () => createWorldMapLabDefaults().map as unknown as Record<string, any>,
-                tooltip: "Reset map projection",
-                onReset: () => this._applyConfig(true),
-            },
-        });
-        const mapEnabledBinding = root.addInput(this._config.map, "enabled", { label: "map enabled" })
-            .on("change", () => this._applyConfig(true));
-        addConfigEnableToggle({
-            folder: root,
-            getEnabled: () => this._config.map.enabled,
-            setEnabled: (enabled) => {
-                this._config.map.enabled = enabled;
-                this._applyConfig(true);
-            },
-            sourceBinding: mapEnabledBinding,
-            tooltip: "Включает read-only World Map",
-        });
-        root.addInput(this._config.map, "selected_layer", {
-            label: "selected layer",
-            options: this._map.getLayerOwnerOptions(),
-        }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_surface", { label: "surface proxy" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_records", { label: "record proxies" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_hero", { label: "hero proxy" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_grid", { label: "map grid" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_origin", { label: "map origin" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "show_disabled_layers", { label: "disabled layers" }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "surface_resolution", { label: "surface resolution", min: 3, max: 65, step: 2 }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "surface_opacity", { label: "surface opacity", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "height_exaggeration", { label: "height scale", min: 0, max: 8, step: 0.05 }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "record_limit", { label: "proxy limit", min: 0, max: 8192, step: 32 }).on("change", () => this._applyConfig(true));
-        root.addInput(this._config.map, "refresh_interval_s", { label: "refresh, sec", min: 0.05, max: 2, step: 0.05 }).on("change", () => this._applyConfig(true));
         root.addInput(this._config, "show_production_visuals", { label: "production visuals" })
             .on("change", () => this._applyConfig(true));
 
@@ -460,30 +421,28 @@ export class WorldMapLabApp extends BaseApp {
 
         const chunks = options.gui.addFolder({ title: "Chunks", expanded: false });
         this._worldField.initGUI(chunks);
-        const morphChunkFolder = this._morphMesh.localSurfaceLayoutGuiFolder
-            ?? this._morphMesh.surfaceLayoutGuiFolder
-            ?? morphFolder;
+        const morphChunkFolder = this._morphMesh.localSurfaceLayoutGuiFolder;
         const surfaceObjectsFolder = this._morphMesh.surfaceObjectsGuiFolder;
-        const surfaceObjectsInlineChunkFolder = this._morphMesh.localSurfaceObjectLayoutGuiFolder;
+        const surfaceObjectsChunkFolder = this._morphMesh.localSurfaceObjectLayoutGuiFolder;
         const treesFolder = this._worldVisualLab.treeGuiFolder;
-        const treesInlineChunkFolder = this._worldVisualLab.treeChunkGuiFolder;
+        const treesChunkFolder = this._worldVisualLab.treeChunkGuiFolder;
         this._disposeChunkControlPanel?.();
         this._disposeChunkControlPanel = initChunkControlPanel({
             folder: chunks,
             morphMesh: this._morphMesh,
-            morphFolder: morphChunkFolder,
-            morphAncestors: morphChunkFolder !== morphFolder
-                ? [root, production, surface, morphFolder]
-                : [root, production, surface],
+            morphFolder,
+            morphChunkFolder,
+            morphAncestors: [root, production, surface],
             grass: this._grass,
             grassFolder,
+            grassChunkFolder: this._grass.localChunkLayoutGuiFolder,
             grassAncestors: [root, production, content],
             surfaceObjectsFolder,
-            surfaceObjectsInlineChunkFolder,
+            surfaceObjectsChunkFolder,
             surfaceObjectsAncestors: [root, production, content],
             worldVisualLab: this._worldVisualLab,
             treesFolder,
-            treesInlineChunkFolder,
+            treesChunkFolder,
             treesAncestors: [root, production, content],
         });
     }

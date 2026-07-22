@@ -78,6 +78,7 @@ import {
     MORPH_ENV_SCATTER_POPULATION_INFO,
     MORPH_ENV_SCATTER_REPRESENTATION_INFO,
     MORPH_ENV_SCATTER_TRANSITION_INFO,
+    MORPH_ENV_SCATTER_VERTICAL_LOD_INFO,
     MORPH_ENV_SHADOW_INFO,
     MORPH_ENV_TERRAIN_INFO,
     MORPH_ENV_WIND_INFO,
@@ -523,17 +524,11 @@ export class MorphMesh extends THREE.Group {
     }
 
     setSurfaceObjectChunkHostAvailability(
-        available: boolean,
-        unavailableReason = "Центральная страница Chunks → Objects не подключена",
+        _available: boolean,
+        _unavailableReason = "Центральная страница Chunks → Objects не подключена",
     ) {
-        this._surfaceObjectChunkHostAvailable = available === true;
-        this._surfaceObjectChunkHostUnavailableReason = this._surfaceObjectChunkHostAvailable
-            ? ""
-            : unavailableReason.trim() || "Центральная страница Chunks → Objects не подключена";
-        this._surfaceObjectChunkDrawer?.setAvailability(
-            this._surfaceObjectChunkHostAvailable,
-            this._surfaceObjectChunkHostUnavailableReason,
-        );
+        // Compatibility hook for the composition root. The owner projection is
+        // now an ordinary local Folder and is never gated by the central page.
     }
 
     getSurfaceObjectChunkRepresentationSnapshot() {
@@ -1997,6 +1992,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 this.config.environment,
                 false,
                 this._resolveSurfaceWind((hero as any)?.posHero ?? null),
+                camera,
             );
             this._scaleReference.visible = false;
             return;
@@ -2018,6 +2014,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this.config.environment,
             true,
             this._resolveSurfaceWind((hero as any)?.posHero ?? null),
+            camera,
         );
         this._scaleReference.update(
             this.config.environment,
@@ -2403,12 +2400,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._surfaceLayoutGuiFolder = null;
         this._localSurfaceLayoutGuiFolder = null;
         this._localSurfaceObjectLayoutGuiFolder = null;
-        this._surfaceChunkDrawer?.dispose();
-        this._surfaceChunkDrawer = null;
-        this._surfaceObjectChunkDrawer?.dispose();
-        this._surfaceObjectChunkDrawer = null;
-        this._surfaceObjectChunkHostAvailable = false;
-        this._surfaceObjectChunkHostUnavailableReason = "Центральная страница Chunks → Objects не подключена";
         this._surfaceObjectsGuiFolder = null;
         this._environmentSunGuiFolder = null;
         this._environmentWindGuiFolder = null;
@@ -2436,7 +2427,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         if (this._surfaceChunkLayerControl) return this._surfaceChunkLayerControl;
         const lod = this.config.lod;
         const representation = this.config.representation;
-        const representationSnapshot = this.getMorphMeshChunkRepresentationSnapshot() as unknown as Record<string, any>;
         const windowChanged = (key: MorphMeshLodWindowKey) => () => this.applySurfaceLayoutWindowChange(key);
         const resolutionChanged = (key: MorphMeshLodResolutionKey) => () => this.applySurfaceLayoutResolutionChange(key);
         this._surfaceChunkLayerControl = new ChunkLayerControl({
@@ -2522,38 +2512,26 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         { id: "far_resolution", label: "Far Resolution (Дальнее)", model: lod as unknown as Record<string, any>, key: "far_resolution", min: 2, max: 200, step: 1, onChange: resolutionChanged("far"), quick: true },
                     ],
                 },
-                {
-                    id: "representation",
-                    title: "Representation (Представление)",
-                    foldable: true,
-                    info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
-                    monitors: {
-                        model: representationSnapshot,
-                        items: [
-                            { key: "requestedMode", label: "Requested Stage (Запрошено)" },
-                            { key: "effectiveMode", label: "Effective Stage (Применено)" },
-                            { key: "effectiveUnavailableReason", label: "Unavailable Reason (Причина)" },
-                        ],
-                    },
-                    fields: [
-                        {
-                            id: "representation_mode",
-                            label: "Representation (Отображение)",
-                            model: representation as unknown as Record<string, any>,
-                            key: "mode",
-                            kind: "select",
-                            options: {
-                                "Auto · Production": "auto",
-                                "Near · LOD 0": "near",
-                                "Mid · LOD 1": "mid",
-                                "Far · LOD 2": "far",
-                                "Map · Schematic Gizmo": "map_schematic",
-                            },
-                            onChange: () => this.applySurfaceRepresentationChange(),
-                        },
-                    ],
-                },
             ],
+            representation: {
+                getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+                selector: {
+                    id: "representation_mode",
+                    label: "Representation (Отображение)",
+                    model: representation as unknown as Record<string, any>,
+                    key: "mode",
+                    kind: "select",
+                    options: {
+                        "Auto · Production": "auto",
+                        "Near · LOD 0": "near",
+                        "Mid · LOD 1": "mid",
+                        "Far · LOD 2": "far",
+                        "Map · Schematic Gizmo": "map_schematic",
+                    },
+                    onChange: () => this.applySurfaceRepresentationChange(),
+                },
+                info: MORPH_MESH_CHUNK_REPRESENTATION_INFO,
+            },
         });
         this.registerSurfaceLayoutModeSync(() => this._surfaceChunkLayerControl?.refresh());
         return this._surfaceChunkLayerControl;
@@ -2562,7 +2540,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     getSurfaceObjectChunkLayerControl() {
         if (this._surfaceObjectChunkLayerControl) return this._surfaceObjectChunkLayerControl;
         const scatter = this.config.environment.scatter;
-        const representation = this.getSurfaceObjectChunkRepresentationSnapshot() as unknown as Record<string, any>;
         const apply = () => this._applyEnvironmentConfig();
         this._surfaceObjectChunkLayerControl = new ChunkLayerControl({
             id: "objects",
@@ -2583,20 +2560,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: CHUNK_TIER_COLORS.near, shape: "area" },
                     { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: CHUNK_TIER_COLORS.mid, shape: "area" },
                     { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: CHUNK_TIER_COLORS.preload, shape: "area" },
-                    {
-                        id: "scatter_records_map",
-                        label: "Records Map",
-                        description: "Retained surface-object records in the shared Debug Maps host",
-                        color: CHUNK_TIER_COLORS.near,
-                        shape: "point",
-                        channel: {
-                            isEnabled: () => scatter.map_debug_enabled === true,
-                            setEnabled: enabled => {
-                                scatter.map_debug_enabled = enabled === true;
-                                apply();
-                            },
-                        },
-                    },
                 ],
                 onChange: apply,
                 heightOffset: {
@@ -2622,6 +2585,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         rock_per_chunk: defaults.rock_per_chunk,
                         scrub_per_chunk: defaults.scrub_per_chunk,
                         cover_per_chunk: defaults.cover_per_chunk,
+                        vertical_lod: { ...defaults.vertical_lod },
                         debug_enabled: defaults.debug_enabled,
                         debug_height_offset: defaults.debug_height_offset,
                     };
@@ -2638,7 +2602,26 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             ],
             sections: [
                 {
-                    id: "distribution_generation", title: "Distribution/Generation (Распределение/Генерация)",
+                    id: "vertical_lod",
+                    title: "Vertical LOD (Вертикаль)",
+                    info: MORPH_ENV_SCATTER_VERTICAL_LOD_INFO,
+                    reset: {
+                        target: scatter.vertical_lod as unknown as Record<string, any>,
+                        getDefaults: () => ({ ...createMorphMeshEnvironmentConfig().scatter.vertical_lod }),
+                        onReset: apply,
+                        tooltip: "Reset Surface Objects vertical LOD",
+                    },
+                    fields: [
+                        { id: "vertical_enabled", label: "Enabled", model: scatter.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply, quick: true },
+                        { id: "vertical_near_end", label: "near end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: apply },
+                        { id: "vertical_fit_end", label: "fit end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: apply },
+                        { id: "vertical_far_end", label: "far end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: apply },
+                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: apply },
+                        { id: "vertical_smoothing", label: "smoothing, s", model: scatter.vertical_lod as unknown as Record<string, any>, key: "smoothing_s", min: 0, max: 5, step: 0.05, onChange: apply },
+                    ],
+                },
+                {
+                    id: "distribution_generation", title: "Distribution / Generation (Распределение / Генерация)",
                     info: MORPH_ENV_SCATTER_POPULATION_INFO,
                     fields: [
                         { id: "rock_per_chunk", label: "Rocks / Chunk (Камни)", model: scatter as unknown as Record<string, any>, key: "rock_per_chunk", min: 0, max: 32, step: 1, onChange: apply, quick: true },
@@ -2653,26 +2636,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         { id: "fade_seconds", label: "Appear / Leave, sec (Появление)", model: scatter as unknown as Record<string, any>, key: "fade_seconds", min: 0.05, max: 5, step: 0.05, onChange: apply, quick: true },
                     ],
                 },
-                {
-                    id: "representation",
-                    title: "Representation (Представление)",
-                    foldable: true,
-                    info: MORPH_ENV_SCATTER_REPRESENTATION_INFO,
-                    fields: [],
-                    monitors: {
-                        model: representation,
-                        items: [
-                            { key: "identityEvidence", label: "Owner / Layer (Владелец)" },
-                            { key: "stageEvidence", label: "Stages (Стадии)" },
-                            { key: "lodEvidence", label: "LOD Policy (Политика)" },
-                            { key: "effectiveMode", label: "Effective Stage (Применено)" },
-                            { key: "effectiveUnavailableReason", label: "Production Reason (Причина)" },
-                            { key: "schematicSource", label: "Schematic Source (Источник)" },
-                            { key: "schematicUnavailableReason", label: "Schematic Reason (Причина)" },
-                        ],
-                    },
-                },
             ],
+            representation: {
+                getSnapshot: () => this.surfaceObjectChunkRepresentationProvider.getChunkRepresentationSnapshot(),
+                info: MORPH_ENV_SCATTER_REPRESENTATION_INFO,
+            },
         });
         this._surfaceObjectChunkGuiSyncers.add(() => this._surfaceObjectChunkLayerControl?.refresh());
         return this._surfaceObjectChunkLayerControl;
@@ -2681,25 +2649,19 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     addChunkLayoutGui(
         folder: FolderApi,
         registerLocal = false,
-        inlineOwnerDrawer = false,
     ) {
         this._surfaceLayoutGuiFolder = folder;
         if (registerLocal) this._localSurfaceLayoutGuiFolder = folder;
-        this.getSurfaceChunkLayerControl().mount(folder, inlineOwnerDrawer
-            ? { includeEnabled: false, includeHeaderTools: false }
-            : undefined);
+        this.getSurfaceChunkLayerControl().mount(folder);
         return folder;
     }
 
     addSurfaceObjectChunkLayoutGui(
         folder: FolderApi,
         registerLocal = false,
-        inlineOwnerDrawer = false,
     ) {
         if (registerLocal) this._localSurfaceObjectLayoutGuiFolder = folder;
-        this.getSurfaceObjectChunkLayerControl().mount(folder, inlineOwnerDrawer
-            ? { includeEnabled: false, includeHeaderTools: false }
-            : undefined);
+        this.getSurfaceObjectChunkLayerControl().mount(folder);
         return folder;
     }
 
@@ -2749,34 +2711,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Создаёт или освобождает поверхность MorphMesh",
             sourceBinding: morphEnabledBinding,
         });
-        // Chunk capability belongs to the Morph owner header. It reveals the
-        // complete local projection and never navigates away by itself.
-        this._surfaceChunkDrawer?.dispose();
-        this._surfaceChunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder: folderWaver,
-            panelTitle: "MorphMesh Chunks",
-            label: "▦",
-            tooltip: "Показать настройки чанков MorphMesh",
-            buildPanel: (panel) => this.addChunkLayoutGui(panel, true, true),
-        });
         addConfigDescriptionList({
             folder: folderWaver,
             expanded: false,
             items: MORPH_MESH_ROOT_INFO,
         });
-        const surfaceChunkDefinition = this.getSurfaceChunkLayerControl().definition;
-        addConfigDebugToggle({
-            folder: folderWaver,
-            model: surfaceChunkDefinition.debug.model,
-            key: surfaceChunkDefinition.debug.key,
-            title: "D",
-            tooltip: surfaceChunkDefinition.debug.tooltip,
-            legend: surfaceChunkDefinition.debug.legend,
-            onChange: (enabled) => {
-                surfaceChunkDefinition.debug.onChange(enabled);
-                this.getSurfaceChunkLayerControl().refresh();
-            },
+        const surfaceChunkFolder = folderWaver.addFolder({
+            title: "Chunks · Morph",
+            expanded: false,
         });
+        this.addChunkLayoutGui(surfaceChunkFolder, true);
         const displayBinding = folderWaver.addInput(this.config.shaderMat, 'display', {
             label: "display type",
             options: {
@@ -3073,30 +3017,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Создаёт или освобождает камни, кусты и покров на поверхности",
             sourceBinding: scatterEnabledBinding,
         });
-        this._surfaceObjectChunkDrawer?.dispose();
-        this._surfaceObjectChunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder: scatterFolder,
-            panelTitle: "Surface Objects Chunks",
-            label: "▦",
-            tooltip: "Показать настройки чанков Surface Objects",
-            available: this._surfaceObjectChunkHostAvailable,
-            unavailableReason: this._surfaceObjectChunkHostUnavailableReason,
-            buildPanel: (panel) => this.addSurfaceObjectChunkLayoutGui(panel, true, true),
-        });
         addConfigDescriptionList({ folder: scatterFolder, expanded: false, items: MORPH_ENV_SCATTER_INFO });
-        const scatterChunkDefinition = this.getSurfaceObjectChunkLayerControl().definition;
-        addConfigDebugToggle({
-            folder: scatterFolder,
-            model: scatterChunkDefinition.debug.model,
-            key: scatterChunkDefinition.debug.key,
-            title: "D",
-            tooltip: scatterChunkDefinition.debug.tooltip,
-            legend: scatterChunkDefinition.debug.legend,
-            onChange: (enabled) => {
-                scatterChunkDefinition.debug.onChange(enabled);
-                this.getSurfaceObjectChunkLayerControl().refresh();
-            },
+        const surfaceObjectChunkFolder = scatterFolder.addFolder({
+            title: "Chunks · Objects",
+            expanded: false,
         });
+        this.addSurfaceObjectChunkLayoutGui(surfaceObjectChunkFolder, true);
         addConfigResetButton({
             folder: scatterFolder,
             target: scatter as unknown as Record<string, any>,
@@ -3116,6 +3042,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     rock_per_chunk: defaults.rock_per_chunk,
                     scrub_per_chunk: defaults.scrub_per_chunk,
                     cover_per_chunk: defaults.cover_per_chunk,
+                    vertical_lod: { ...defaults.vertical_lod },
                     max_slope: defaults.max_slope,
                     rock_size_m: defaults.rock_size_m,
                     scrub_size_m: defaults.scrub_size_m,
@@ -3129,9 +3056,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
-        const scatterMapDebugBinding = scatterFolder.addInput(scatter, "map_debug_enabled", {
-            label: "Records Map (Карта records)",
-        }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         const scatterRocksBinding = scatterFolder.addInput(scatter, "rocks", { label: "rocks" }).on("change", () => this._applyEnvironmentConfig());
         const scatterScrubBinding = scatterFolder.addInput(scatter, "scrub", { label: "desert shrubs" }).on("change", () => this._applyEnvironmentConfig());
@@ -3189,7 +3113,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover, scatterAncestors, scatterGroundCoverBinding, externalScatterFolder);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask, [...scatterAncestors, scatterGroundMaskFolder], scatterGroundMaskBinding, externalScatterFolder);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, scaleAncestors, objectScaleBinding, externalScaleFolder);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterMapDebug, scatterAncestors, scatterMapDebugBinding, externalScatterFolder);
 
         const wind = this.config.environment.wind;
         // This is the preserved local Surface branch, not the canonical world

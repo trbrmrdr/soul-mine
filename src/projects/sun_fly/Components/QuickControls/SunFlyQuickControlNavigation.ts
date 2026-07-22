@@ -196,7 +196,6 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     morphScatterGroundCover: "sunfly.morph.scatter.ground_cover",
     morphScatterGroundMask: "sunfly.morph.scatter.ground_mask",
     morphScatterObjectScale: "sunfly.morph.scatter.object_scale",
-    morphScatterMapDebug: "sunfly.morph.scatter.map_debug",
     spiritLifetime: "sunfly.spirit.lifetime",
     spiritParticleSize: "sunfly.spirit.particle_size",
     spiritColor1: "sunfly.spirit.color1",

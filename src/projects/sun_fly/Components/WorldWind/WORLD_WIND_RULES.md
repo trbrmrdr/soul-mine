@@ -228,11 +228,22 @@ XYZ-подрешётку и поэтому не перенумеровывает
 
 Целевой GUI разделяет ответственность:
 
-- `World Wind / Regions` — master режима, tabs Ground/Mid/Sky, Enabled, Profile,
-  Coverage, XZ placement, `Base Y · chunks`, `Height · chunks`, boundary blend и
-  read-only world bounds;
-- `Chunks / Wind` — read-only global cell/origin, XYZ Near/Mid/Far/Preload, planned /
-  resident / visible / pool monitors и `D` all-region trace;
+- `Wind Particles` — единственный production Enable particle-owner-а, его rendering и
+  appearance. В корне нет второго chunk-D или legend;
+- обычная вложенная Folder `Chunks · Wind` — без Enable и без inline drawer. Header
+  содержит один `D`, одну legend, локальный Reset и Info; тот же `ChunkLayerControl`
+  монтируется в центральную `Chunks → Wind` проекцию;
+- `Chunks · Wind / Debug Display` — единственная canonical debug-секция перед
+  `Window Bands`; расширенные selector-ы Region Grid trace живут в
+  `Advanced / Region Grid Trace Options` и не создают второй `Debug Display`;
+- `Chunks · Wind / Distribution / Generation` — настоящие Ground/Mid/Sky records:
+  Profile, Coverage, XZ placement, `Base Y · cells`, `Height · cells`, edge fade и
+  priority. Старый отдельный верхнеуровневый `Region Grid` не является второй
+  видимой пользовательской проекцией;
+- `Chunks · Wind / Window Bands` — read-only global cell/origin, XYZ
+  Near/Mid/Far/Preload, planned/resident/visible/pool monitors и `D` all-region trace;
+  полные нечётные окна монотонны (`Near ≤ Mid ≤ Far ≤ Preload`), а внутренняя
+  граница Preload точно совпадает с внешней границей Far;
 - Quick `CHK/WND` — master, selected region, `Show All Regions`, compact residency и
   точные ссылки; topology-поля не копируются;
 - `Legacy Slab · Migration` — selector миграции и старые `height_reference`,
@@ -253,9 +264,16 @@ Hybrid lifecycle сохраняется в config, но не действует:
 world-space Y-cells, а движущаяся density проявляет/гасит их. `indicator_share` — только
 максимальная доля кандидатов; фактическое число решает GPU hash без readback.
 
-`Chunks / Wind` публикует Region Grid через общий `ChunkLayerControl`: XYZ
+`Chunks · Wind` публикует Region Grid через общий `ChunkLayerControl`: XYZ
 Near/Mid/Far/Preload, planned/resident/visible counts, packed pool, transition delta и три раздельных
 cull counter. `D` рисует все fixed regions и residency shells кешированными buffers.
+Read-only `WorldWindChunkRepresentationAdapter` публикует только реально существующие
+стадии: Production — единый packed XYZ GPU pool, Schematic — существующий
+`WorldWindRegionTraceView`. Отдельной Simplified стадии и selector-а у Wind нет.
+`Tracers / Density / Hybrid` называются **Presentation** и меняют вид того же production
+carrier, а не force/preview Representation. Локальный chunk Reset сбрасывает только
+показанные chunk layout/quality/presentation/debug-параметры, никогда не меняет Production
+Enable и не является root Reset всего World Wind.
 Quick `CHK / Wind` даёт только компактную Region Grid-проекцию; legacy Active Window, Y Cells,
 Height Reference, min/max и layout selector туда не выносятся. Legacy trace доступен только
 через canonical migration-группу.

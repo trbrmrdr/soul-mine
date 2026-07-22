@@ -30,7 +30,7 @@ const field = (
 export const ISLAND_FIELD_GUI = {
     folder: "IslandField",
     accent: "#72d98b",
-    generation: "Distribution/Generation (Распределение/Генерация)",
+    generation: "Distribution / Generation (Распределение / Генерация)",
     shape: "Closed Shell Shape",
     residency: "XYZ Residency",
     quality: "Quality (Качество)",
@@ -157,7 +157,7 @@ export const ISLAND_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
 export const ISLAND_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     group(
         "Representation (Стадии вида)",
-        "Read-only декларация реально существующих представлений IslandField для chunk-drawer и карты мира; runtime она не переключает и planned trace за production не выдаёт.",
+        "Read-only декларация реально существующих представлений IslandField для Chunks · Islands и карты мира; runtime она не переключает и planned trace за production не выдаёт.",
         [
             "production — закрытые shell-меши записей; геометрия существует только в camera-frustum.",
             "simplified — те же records с пониженным Mid/Far shell-разрешением; canonical LOD-политика остаётся в per-tier resolution.",

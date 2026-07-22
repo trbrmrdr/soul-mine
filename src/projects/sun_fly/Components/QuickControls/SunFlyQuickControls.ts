@@ -1518,7 +1518,7 @@ export class SunFlyQuickControls {
             });
             this._addCollapsibleSection("debug-surface-objects", "Surface Objects", () => {
                 this._addToggleGrid([
-                    { label: "2D Records", value: state.debugMaps.surfaceObjects, onChange: value => this._registry.setDebugSurfaceObjectsMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterMapDebug },
+                    { label: "2D Records", value: state.debugMaps.surfaceObjects, onChange: value => this._registry.setDebugSurfaceObjectsMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects },
                     { label: "2D Wind", value: state.wind.debugMapSurface, onChange: value => this._registry.setWindConsumerDebugMap("surface", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapSurface },
                     { label: "3D Chunks", value: state.chunks.objects.debug, onChange: value => this._registry.setChunkLayerDebug("objects", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects },
                 ]);

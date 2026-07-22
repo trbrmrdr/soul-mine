@@ -124,7 +124,7 @@ const clamp01 = (value: number) => {
 };
 
 /**
- * Адаптер по pull-модели для drawer и schematic host. Snapshot создаётся один
+ * Адаптер по pull-модели для `Chunks · Trees` и schematic host. Snapshot создаётся один
  * раз и обновляется in-place; адаптер не создаёт assets, config или update-loop.
  */
 export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvider {

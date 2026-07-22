@@ -8,6 +8,7 @@ import {
     addCustomBezierControl,
     addLabeledSectionBlade,
     addTweakpaneTextRow,
+    suppressConfigEnableAggregation,
     type ConfigDescriptionItem,
     type DebugLegendItem,
     type MonitorListItem,
@@ -54,13 +55,6 @@ export type ChunkLayerSection = {
     foldable?: boolean;
     /** Dynamic owner-owned availability; hidden sections keep their config intact. */
     visible?: () => boolean;
-};
-
-export type ChunkLayerMountOptions = {
-    /** @deprecated Chunk Folder never projects the production Enable. */
-    includeEnabled?: boolean;
-    /** @deprecated Header tools always belong to every ordinary chunk Folder. */
-    includeHeaderTools?: boolean;
 };
 
 export type ChunkLayerMountedTarget = {
@@ -168,11 +162,12 @@ export class ChunkLayerControl {
         this.definition = definition;
     }
 
-    mount(folder: FolderApi, _options: ChunkLayerMountOptions = {}) {
+    mount(folder: FolderApi) {
         const definition = this.definition;
         // Обычная local/central chunk Folder всегда получает один набор
         // owner-owned D/legend/Reset/Info. Production Enable живёт только в
         // корневой runtime Folder владельца.
+        suppressConfigEnableAggregation(folder);
         addConfigDescriptionList({
             folder,
             expanded: false,

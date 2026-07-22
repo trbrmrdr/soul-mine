@@ -1035,7 +1035,7 @@ export class DebugMapDock {
             enabled: scatter.map_debug_enabled === true,
             available: surfaceObjectsAvailable,
             reason: scatter.map_debug_enabled !== true
-                ? "Surface Objects / Records Map D выключен"
+                ? "Surface Objects / Debug Map D выключен"
                 : morphMesh.config.enable !== true
                     ? "MorphMesh выключен"
                     : environment.enabled !== true
@@ -1123,7 +1123,7 @@ export class DebugMapDock {
             reason: !worldVisualLab
                 ? "World Visual Lab не создан"
                 : !treeLodEnabled
-                    ? "Trees / LOD Records Map D выключен"
+                    ? "Trees / retained records Debug Map D выключен"
                     : treeConfig?.enabled !== true
                         ? "Tree Layer выключен"
                         : treeConfig.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",

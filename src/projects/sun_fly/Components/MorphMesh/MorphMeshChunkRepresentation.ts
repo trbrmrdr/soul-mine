@@ -4,7 +4,7 @@ import type {
 } from "../WorldField/ChunkRepresentation";
 
 export const MORPH_MESH_REPRESENTATION_CONFIG_SCHEMA_VERSION = 1 as const;
-export const MORPH_MESH_CHUNK_REPRESENTATION_SCHEMA_VERSION = 3 as const;
+export const MORPH_MESH_CHUNK_REPRESENTATION_SCHEMA_VERSION = 4 as const;
 export const MORPH_MESH_MAX_SUPPORTED_LOD_COUNT = 3 as const;
 export const MORPH_MESH_MAX_SUPPORTED_LOD_INDEX = 2 as const;
 
@@ -143,6 +143,8 @@ export type MorphMeshChunkRepresentationSnapshot = {
     readonly productionUnavailableReason: string;
     readonly productionMeshCount: number;
     readonly visibleMeshCount: number;
+    readonly simplifiedAvailable: boolean;
+    readonly simplifiedUnavailableReason: string;
     readonly simplifiedActive: boolean;
     readonly schematicSourceAvailable: boolean;
     readonly schematicSourceUnavailableReason: string;
@@ -182,7 +184,7 @@ const positiveInt = (value: number, fallback = 1) => {
 };
 
 /**
- * Маленький read-only adapter для Chunk drawer/карты. Snapshot сохраняет
+ * Маленький read-only adapter для Chunk Folder/карты. Snapshot сохраняет
  * identity; adapter не создаёт mesh, texture, config или update-loop.
  */
 export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationProvider {
@@ -211,6 +213,8 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
         productionUnavailableReason: "MorphMesh surface is disabled",
         productionMeshCount: 0,
         visibleMeshCount: 0,
+        simplifiedAvailable: false,
+        simplifiedUnavailableReason: "MorphMesh surface is disabled",
         simplifiedActive: false,
         schematicSourceAvailable: false,
         schematicSourceUnavailableReason: "WorldField data is disabled",
@@ -274,7 +278,12 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
                 : "MorphMesh surface is disabled";
         snapshot.productionMeshCount = meshCount;
         snapshot.visibleMeshCount = visibleMeshCount;
-        snapshot.simplifiedActive = source.isSimplifiedActive();
+        snapshot.simplifiedAvailable = snapshot.productionAvailable;
+        snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
+            ? ""
+            : snapshot.productionUnavailableReason;
+        snapshot.simplifiedActive = snapshot.simplifiedAvailable
+            && source.isSimplifiedActive();
         snapshot.schematicSourceAvailable = schematicSourceAvailable;
         snapshot.schematicSourceUnavailableReason = schematicSourceUnavailableReason;
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
@@ -319,7 +328,7 @@ export class MorphMeshChunkRepresentationAdapter implements ChunkRepresentationP
         return this.refresh();
     }
 
-    /** Generic-контракт `WorldField/ChunkRepresentation` для drawer и карты. */
+    /** Generic-контракт `WorldField/ChunkRepresentation` для Chunk Folder и карты. */
     getChunkRepresentationSnapshot(): Readonly<ChunkRepresentationSnapshot> {
         return this.refresh();
     }

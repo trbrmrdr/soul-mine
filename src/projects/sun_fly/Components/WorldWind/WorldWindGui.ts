@@ -10,6 +10,7 @@ import {
     syncConfigDebugToggles,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+import type { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
     createWorldWindConfig,
     WORLD_WIND_CONSUMER_IDS,
@@ -255,6 +256,8 @@ export type InitWorldWindGuiArgs = {
     onCommit?: (change: WorldWindGuiChange) => void;
     onReset?: (reset: WorldWindGuiReset) => void;
     registerTarget?: WorldWindGuiRegisterTarget;
+    /** Owner-provided canonical chunk builder; never creates a second runtime/config. */
+    buildParticleChunkFolder?: (folder: FolderApi) => ChunkLayerControl | null;
 };
 
 export type WorldWindGuiHandle = {
@@ -262,6 +265,7 @@ export type WorldWindGuiHandle = {
     baseFolder: FolderApi;
     consumersFolder: FolderApi;
     particlesFolder: FolderApi;
+    particleChunkFolder: FolderApi;
     regionGridFolder: FolderApi;
     debugViewsFolder: FolderApi;
     tabs: TabApi;
@@ -923,6 +927,12 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         tooltip: "Reset Wind Particles",
         onReset: () => notifyReset({ scope: "visualization" }),
     });
+    const particleChunkFolder = visualizationFolder.addFolder({
+        title: "Chunks · Wind",
+        expanded: false,
+    });
+    decorateTweakpaneFolder(particleChunkFolder, WORLD_WIND_BRANCH_COLORS.particles);
+    const particleChunkControl = args.buildParticleChunkFolder?.(particleChunkFolder) ?? null;
     const visualizationAnchorBinding = addBinding(
         visualizationFolder,
         config.visualization,
@@ -1157,6 +1167,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     const regionGridFolder = folder.addFolder({ title: WORLD_WIND_GUI.regionGrid, expanded: true });
     decorateTweakpaneFolder(regionGridFolder, WORLD_WIND_GUI.accent);
+    // The owner builder above is the visible canonical projection. This legacy
+    // construction stays only as a no-builder fallback for standalone callers;
+    // normal WorldWind keeps its old binding identities hidden for compatibility.
+    regionGridFolder.hidden = particleChunkControl != null;
     addConfigDescriptionList({
         folder: regionGridFolder,
         expanded: false,
@@ -1663,7 +1677,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 ? "Migration-only Legacy Slab field. Select Legacy Slab explicitly to inspect or migrate it."
                 : "Legacy Slab migration field; it is not part of Region Grid.";
         });
-        regionGridFolder.hidden = !regionLayout;
+        regionGridFolder.hidden = particleChunkControl != null || !regionLayout;
         WORLD_WIND_REGION_IDS.forEach((id) => {
             const bounded = config.region_grid.regions[id].coverage === "bounded";
             regionBoundedBindings[id].forEach((binding) => {
@@ -1812,123 +1826,86 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         visualizationIndicatorThresholdBinding,
         [...folderAncestors, visualizationFolder, indicatorFolder],
     );
+    const particleChunkAncestors = [...folderAncestors, visualizationFolder, particleChunkFolder];
+    const registerParticleChunkField = (
+        targetId: WorldWindQuickTargetId,
+        fieldId: string,
+        fallbackTarget: { element: HTMLElement },
+        fallbackAncestors: FolderApi[],
+    ) => {
+        const mounted = particleChunkControl?.getMountedFieldTarget(fieldId, particleChunkFolder);
+        if (mounted) {
+            registerTarget(
+                targetId,
+                mounted.binding,
+                [...particleChunkAncestors, ...mounted.ancestors],
+            );
+            return;
+        }
+        registerTarget(targetId, fallbackTarget, fallbackAncestors);
+    };
+    const legacyRegionGridAncestors = [...folderAncestors, regionGridFolder];
+    const legacyResidencyAncestors = [...legacyRegionGridAncestors, regionResidencyFolder];
+    const legacyDebugAncestors = [...legacyRegionGridAncestors, regionDebugFolder];
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionGrid,
-        regionGridFolder,
-        [...folderAncestors, regionGridFolder],
+        particleChunkControl ? particleChunkFolder : regionGridFolder,
+        particleChunkControl ? particleChunkAncestors : legacyRegionGridAncestors,
     );
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionResidency,
-        regionResidencyFolder,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
+        particleChunkControl ? particleChunkFolder : regionResidencyFolder,
+        particleChunkControl ? particleChunkAncestors : legacyResidencyAncestors,
     );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencyNear,
-        regionNearBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencyMid,
-        regionMidBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencyFar,
-        regionFarBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencyPreload,
-        regionPreloadBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencyHysteresis,
-        regionHysteresisBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionResidencySweptPreload,
-        regionSweptPreloadBinding,
-        [...folderAncestors, regionGridFolder, regionResidencyFolder],
-    );
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyNear, "window:near", regionNearBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyMid, "window:mid", regionMidBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyFar, "window:far", regionFarBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyPreload, "window:preload", regionPreloadBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencyHysteresis, "hysteresis_cells", regionHysteresisBinding, legacyResidencyAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionResidencySweptPreload, "swept_preload_max_cells", regionSweptPreloadBinding, legacyResidencyAncestors);
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebug,
-        regionDebugFolder,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
+        particleChunkControl ? particleChunkFolder : regionDebugFolder,
+        particleChunkControl ? particleChunkAncestors : legacyDebugAncestors,
     );
     registerTarget(
         WORLD_WIND_GUI_TARGETS.regionDebugEnabled,
-        regionDebugFolder,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
+        particleChunkControl ? particleChunkFolder : regionDebugFolder,
+        particleChunkControl ? particleChunkAncestors : legacyDebugAncestors,
     );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugSelected,
-        regionSelectedBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowAll,
-        regionShowAllBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowPlanned,
-        regionShowPlannedBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowFocusCell,
-        regionShowFocusCellBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowResidencyCells,
-        regionShowResidencyCellsBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowResidency,
-        regionShowResidencyCellsBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugShowOrigin,
-        regionShowOriginBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugColorBy,
-        regionColorByBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugSampleColorBy,
-        regionSampleColorByBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
-    registerTarget(
-        WORLD_WIND_GUI_TARGETS.regionDebugDepthMode,
-        regionDepthModeBinding,
-        [...folderAncestors, regionGridFolder, regionDebugFolder],
-    );
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSelected, "selected_region", regionSelectedBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowAll, "show_all_regions", regionShowAllBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowPlanned, "show_planned", regionShowPlannedBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowFocusCell, "show_focus_cell", regionShowFocusCellBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidencyCells, "show_residency_cells", regionShowResidencyCellsBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowResidency, "show_residency_cells", regionShowResidencyCellsBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugShowOrigin, "show_origin", regionShowOriginBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugColorBy, "color_by", regionColorByBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugSampleColorBy, "sample_color_by", regionSampleColorByBinding, legacyDebugAncestors);
+    registerParticleChunkField(WORLD_WIND_GUI_TARGETS.regionDebugDepthMode, "depth_mode", regionDepthModeBinding, legacyDebugAncestors);
     WORLD_WIND_REGION_IDS.forEach((id) => {
         const targets = REGION_TARGETS[id];
         const bindings = regionBindingTargets[id];
         const regionFolder = regionFolders[id];
         const ancestors = [...folderAncestors, regionGridFolder, regionFolder];
-        registerTarget(targets.folder, regionFolder, ancestors);
-        registerTarget(targets.enabled, bindings.enabled, ancestors);
-        registerTarget(targets.profile, bindings.profile, ancestors);
-        registerTarget(targets.coverage, bindings.coverage, ancestors);
-        registerTarget(targets.centerX, bindings.centerX, ancestors);
-        registerTarget(targets.centerZ, bindings.centerZ, ancestors);
-        registerTarget(targets.sizeX, bindings.sizeX, ancestors);
-        registerTarget(targets.sizeZ, bindings.sizeZ, ancestors);
-        registerTarget(targets.baseY, bindings.baseY, ancestors);
-        registerTarget(targets.height, bindings.height, ancestors);
-        registerTarget(targets.edgeFade, bindings.edgeFade, ancestors);
-        registerTarget(targets.priority, bindings.priority, ancestors);
+        const prefix = id;
+        const folderTarget = particleChunkControl?.getMountedFieldTarget(`${prefix}_enabled`, particleChunkFolder);
+        registerTarget(
+            targets.folder,
+            folderTarget?.binding ?? regionFolder,
+            folderTarget ? [...particleChunkAncestors, ...folderTarget.ancestors] : ancestors,
+        );
+        registerParticleChunkField(targets.enabled, `${prefix}_enabled`, bindings.enabled, ancestors);
+        registerParticleChunkField(targets.profile, `${prefix}_profile`, bindings.profile, ancestors);
+        registerParticleChunkField(targets.coverage, `${prefix}_coverage`, bindings.coverage, ancestors);
+        registerParticleChunkField(targets.centerX, `${prefix}_center_x`, bindings.centerX, ancestors);
+        registerParticleChunkField(targets.centerZ, `${prefix}_center_z`, bindings.centerZ, ancestors);
+        registerParticleChunkField(targets.sizeX, `${prefix}_size_x`, bindings.sizeX, ancestors);
+        registerParticleChunkField(targets.sizeZ, `${prefix}_size_z`, bindings.sizeZ, ancestors);
+        registerParticleChunkField(targets.baseY, `${prefix}_base_y`, bindings.baseY, ancestors);
+        registerParticleChunkField(targets.height, `${prefix}_height`, bindings.height, ancestors);
+        registerParticleChunkField(targets.edgeFade, `${prefix}_edge_fade`, bindings.edgeFade, ancestors);
+        registerParticleChunkField(targets.priority, `${prefix}_priority`, bindings.priority, ancestors);
     });
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
@@ -1957,6 +1934,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         baseFolder,
         consumersFolder,
         particlesFolder: visualizationFolder,
+        particleChunkFolder,
         regionGridFolder,
         debugViewsFolder: debugFolder,
         tabs,

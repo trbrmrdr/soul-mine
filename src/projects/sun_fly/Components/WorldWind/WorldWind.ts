@@ -8,7 +8,10 @@ import type {
     DebugMapWorldOverlayProvider,
 } from "../DebugMap/DebugMapDock";
 import type { WorldField } from "../WorldField/WorldField";
-import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import {
+    ChunkLayerControl,
+    type ChunkLayerField,
+} from "../WorldField/ChunkLayerControl";
 import {
     applyWorldWindConfigInPlace,
     createWorldWindConfig,
@@ -30,11 +33,17 @@ import {
 } from "./WorldWindConfig";
 import {
     createWorldWindRegionGridLegend,
+    WORLD_WIND_CHUNK_REPRESENTATION_INFO,
     WORLD_WIND_CONTROL_LIMITS,
     WORLD_WIND_DEBUG_COLORS,
     WORLD_WIND_GUI,
     WORLD_WIND_HEIGHT_LAYER_COLORS,
     WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
+    WORLD_WIND_REGION_COVERAGE_OPTIONS,
+    WORLD_WIND_REGION_COLOR_BY_OPTIONS,
+    WORLD_WIND_REGION_DEPTH_MODE_OPTIONS,
+    WORLD_WIND_REGION_PROFILE_OPTIONS,
+    WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS,
 } from "./WorldWindGuiMeta";
 import {
     initWorldWindGUI,
@@ -46,6 +55,7 @@ import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
 import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
+import { WorldWindChunkRepresentationAdapter } from "./WorldWindChunkRepresentation";
 import {
     createWorldWindSample,
     WorldWindSystem,
@@ -173,6 +183,7 @@ export class WorldWind extends Group {
     readonly config: WorldWindConfig;
     readonly particleRenderer: WorldWindParticleRenderer;
     readonly debugRenderer: WorldWindDebugRenderer;
+    readonly chunkRepresentationProvider: WorldWindChunkRepresentationAdapter;
 
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
@@ -244,6 +255,28 @@ export class WorldWind extends Group {
         this.config = this.system.config;
         this.particleRenderer = new WorldWindParticleRenderer(this.system);
         this.debugRenderer = new WorldWindDebugRenderer(this.system);
+        this.chunkRepresentationProvider = new WorldWindChunkRepresentationAdapter({
+            isOwnerEnabled: () => this.config.enabled === true,
+            isParticleLayerEnabled: () => this.config.visualization.enabled === true,
+            isRegionGridActive: () => this.config.visualization.layout_mode === "world_regions_v1"
+                && this.particleRenderer.runtime.layout_mode === "world_regions_v1",
+            isParticleConsumerActive: () => {
+                const consumer = this.config.consumers.particles;
+                return consumer.mode === "world"
+                    || (consumer.mode === "blend" && consumer.mix > 0.0001);
+            },
+            isParticleOpacityVisible: () => this.config.visualization.opacity > 0.0001,
+            isParticleRendererVisible: () => this.particleRenderer.visible === true,
+            isTraceEnabled: () => this.config.visualization.chunk_debug_enabled === true,
+            getActiveRegionCount: () => this.particleRenderer.runtime.active_regions,
+            getResidentCellCount: () => this.particleRenderer.runtime.resident_region_cells,
+            getVisibleCellCount: () => this.particleRenderer.runtime.visible_region_cells,
+            getPackedRangeCount: () => this.particleRenderer.runtime.packed_resident_ranges,
+            getActiveParticleCount: () => this.particleRenderer.runtime.active_particles,
+            getPoolCapacity: () => this.particleRenderer.runtime.pool_capacity,
+            getPresentation: () => this.config.visualization.presentation,
+            getTopologyRevision: () => this.particleRenderer.regionLayout.topologyRevision,
+        });
         this.add(
             this.particleRenderer,
             this.debugRenderer,
@@ -297,6 +330,11 @@ export class WorldWind extends Group {
     /** Canonical GUI projection used only for navigation links between owners. */
     get guiHandle() {
         return this._guiHandle;
+    }
+
+    /** Canonical local `Chunks · Wind` Folder for central navigation wiring. */
+    get particleChunkGuiFolder() {
+        return this._guiHandle?.particleChunkFolder ?? null;
     }
 
     subscribeConfig(listener: () => void) {
@@ -607,6 +645,31 @@ export class WorldWind extends Group {
             }
             apply(event);
         };
+        const applyResidencyTrace = (event?: { last?: boolean }) => {
+            regionGrid.debug.show_residency = regionGrid.debug.show_residency_cells;
+            apply(event);
+        };
+        const regionRecordFields: ChunkLayerField[] = [];
+        (["ground", "mid", "sky"] as const).forEach((id) => {
+            const title = id === "ground" ? "Ground" : id === "mid" ? "Mid" : "Sky";
+            const region = regionGrid.regions[id] as unknown as Record<string, any>;
+            const regionModeDisabled = () => visualization.layout_mode !== "world_regions_v1";
+            const boundedDisabled = () => regionModeDisabled()
+                || regionGrid.regions[id].coverage !== "bounded";
+            regionRecordFields.push(
+                { id: `${id}_enabled`, label: `${title} · enabled`, model: region, key: "enabled", kind: "boolean", disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_profile`, label: `${title} · profile`, model: region, key: "profile", kind: "select", options: WORLD_WIND_REGION_PROFILE_OPTIONS, disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_coverage`, label: `${title} · coverage`, model: region, key: "coverage", kind: "select", options: WORLD_WIND_REGION_COVERAGE_OPTIONS, disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_center_x`, label: `${title} · center X, cells`, model: region, key: "center_cell_x", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.center_cell_x, disabled: boundedDisabled, onChange: apply },
+                { id: `${id}_center_z`, label: `${title} · center Z, cells`, model: region, key: "center_cell_z", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.center_cell_z, disabled: boundedDisabled, onChange: apply },
+                { id: `${id}_size_x`, label: `${title} · size X, cells`, model: region, key: "size_cells_x", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.size_cells_x, disabled: boundedDisabled, onChange: apply },
+                { id: `${id}_size_z`, label: `${title} · size Z, cells`, model: region, key: "size_cells_z", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.size_cells_z, disabled: boundedDisabled, onChange: apply },
+                { id: `${id}_base_y`, label: `${title} · base Y, cells`, model: region, key: "base_cell_y", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.base_cell_y, disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_height`, label: `${title} · height, cells`, model: region, key: "height_cells", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.height_cells, disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_edge_fade`, label: `${title} · edge fade, cells`, model: region, key: "edge_fade_cells", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.edge_fade_cells, disabled: regionModeDisabled, onChange: apply },
+                { id: `${id}_priority`, label: `${title} · priority`, model: region, key: "priority", ...WORLD_WIND_CONTROL_LIMITS.region_grid.region.priority, disabled: regionModeDisabled, onChange: apply },
+            );
+        });
         this._particleChunkLayerControl = new ChunkLayerControl({
             id: "wind",
             title: "Wind Particles",
@@ -750,7 +813,6 @@ export class WorldWind extends Group {
                     return {
                         visualization: {
                             layout_mode: defaults.visualization.layout_mode,
-                            enabled: defaults.visualization.enabled,
                             anchor: defaults.visualization.anchor,
                             height_reference: defaults.visualization.height_reference,
                             window_chunks: defaults.visualization.window_chunks,
@@ -758,6 +820,7 @@ export class WorldWind extends Group {
                             min_height: defaults.visualization.min_height,
                             max_height: defaults.visualization.max_height,
                             edge_fade: defaults.visualization.edge_fade,
+                            quality: defaults.visualization.quality,
                             particles_per_chunk: defaults.visualization.particles_per_chunk,
                             count: defaults.visualization.count,
                             chunk_debug_enabled: defaults.visualization.chunk_debug_enabled,
@@ -769,8 +832,8 @@ export class WorldWind extends Group {
                         region_grid: defaults.region_grid,
                     };
                 },
-                onReset: () => applyEnabled({ last: true }),
-                tooltip: "Reset Wind Particle spatial layout (Сбросить раскладку частиц)",
+                onReset: () => apply({ last: true }),
+                tooltip: "Reset Wind chunk layout, quality, presentation and debug (not Production Enable)",
             },
             bands: [
                 {
@@ -814,38 +877,52 @@ export class WorldWind extends Group {
                     min: 1,
                     max: 31,
                     step: 2,
+                    getInnerWindow: () => regionGrid.residency.far_window,
                     getOuterWindow: () => regionGrid.residency.preload_window,
                     setOuterWindow: value => { regionGrid.residency.preload_window = value; },
                     disabled: () => visualization.layout_mode !== "world_regions_v1",
                     onChange: apply,
                 },
             ],
+            representation: {
+                getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+                info: WORLD_WIND_CHUNK_REPRESENTATION_INFO,
+            },
             sections: [
                 {
-                    id: "region_layout",
-                    title: "Distribution/Generation (Распределение/Генерация)",
+                    id: "debug_options",
+                    title: "Region Grid Trace Options (Параметры трассировки)",
+                    advanced: true,
+                    foldable: true,
+                    reset: {
+                        target: regionGrid.debug as unknown as Record<string, any>,
+                        getDefaults: () => createWorldWindConfig(this._legacySource).region_grid.debug as unknown as Record<string, any>,
+                        onReset: () => apply({ last: true }),
+                        tooltip: "Reset Wind Region Grid trace options",
+                    },
                     fields: [
-                        {
-                            id: "selected_region",
-                            label: "Selected Region (Регион)",
-                            model: regionGrid.debug as unknown as Record<string, any>,
-                            key: "selected_region",
-                            kind: "select",
-                            options: { Ground: "ground", Mid: "mid", Sky: "sky" },
-                            disabled: () => visualization.layout_mode !== "world_regions_v1",
-                            onChange: apply,
-                            quick: true,
-                        },
-                        {
-                            id: "show_all_regions",
-                            label: "Show All Regions (Все регионы)",
-                            model: regionGrid.debug as unknown as Record<string, any>,
-                            key: "show_all_regions",
-                            kind: "boolean",
-                            disabled: () => visualization.layout_mode !== "world_regions_v1",
-                            onChange: apply,
-                            quick: true,
-                        },
+                        { id: "selected_region", label: "Selected Region (Регион)", model: regionGrid.debug as unknown as Record<string, any>, key: "selected_region", kind: "select", options: { Ground: "ground", Mid: "mid", Sky: "sky" }, disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply, quick: true },
+                        { id: "show_all_regions", label: "Show All Regions (Все регионы)", model: regionGrid.debug as unknown as Record<string, any>, key: "show_all_regions", kind: "boolean", disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply, quick: true },
+                        { id: "show_planned", label: "Planned Bounds", model: regionGrid.debug as unknown as Record<string, any>, key: "show_planned", kind: "boolean", disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                        { id: "show_focus_cell", label: "Focus Cell", model: regionGrid.debug as unknown as Record<string, any>, key: "show_focus_cell", kind: "boolean", disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                        { id: "show_residency_cells", label: "Residency Cells", model: regionGrid.debug as unknown as Record<string, any>, key: "show_residency_cells", kind: "boolean", disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: applyResidencyTrace },
+                        { id: "show_origin", label: "World Origin", model: regionGrid.debug as unknown as Record<string, any>, key: "show_origin", kind: "boolean", disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                        { id: "color_by", label: "Trace Color By", model: regionGrid.debug as unknown as Record<string, any>, key: "color_by", kind: "select", options: WORLD_WIND_REGION_COLOR_BY_OPTIONS, disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                        { id: "sample_color_by", label: "Sample Color By", model: regionGrid.debug as unknown as Record<string, any>, key: "sample_color_by", kind: "select", options: WORLD_WIND_REGION_SAMPLE_COLOR_BY_OPTIONS, disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                        { id: "depth_mode", label: "Depth Mode", model: regionGrid.debug as unknown as Record<string, any>, key: "depth_mode", kind: "select", options: WORLD_WIND_REGION_DEPTH_MODE_OPTIONS, disabled: () => visualization.layout_mode !== "world_regions_v1", onChange: apply },
+                    ],
+                },
+                {
+                    id: "region_layout",
+                    title: "Distribution / Generation (Распределение / Генерация)",
+                    foldable: true,
+                    reset: {
+                        target: regionGrid.regions as unknown as Record<string, any>,
+                        getDefaults: () => createWorldWindConfig(this._legacySource).region_grid.regions as unknown as Record<string, any>,
+                        onReset: () => apply({ last: true }),
+                        tooltip: "Reset Ground/Mid/Sky Region Grid records",
+                    },
+                    fields: [
                         {
                             id: "anchor",
                             label: "Focus Anchor (Якорь фокуса)",
@@ -856,6 +933,7 @@ export class WorldWind extends Group {
                             onChange: apply,
                             quick: true,
                         },
+                        ...regionRecordFields,
                     ],
                 },
                 {
@@ -918,7 +996,7 @@ export class WorldWind extends Group {
                 },
                 {
                     id: "presentation",
-                    title: "Representation (Представление)",
+                    title: "Presentation (Отображение)",
                     fields: [
                         {
                             id: "presentation",
@@ -1082,6 +1160,11 @@ export class WorldWind extends Group {
                 },
                 onReset: () => this.commitConfig(true),
                 registerTarget,
+                buildParticleChunkFolder: (folder) => {
+                    const control = this.getParticleChunkLayerControl();
+                    control.mount(folder);
+                    return control;
+                },
             });
         }
         return this._guiHandle.folder;

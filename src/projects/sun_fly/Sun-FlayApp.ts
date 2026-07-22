@@ -53,9 +53,14 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { WorldLayerSnapshotRegistry } from './Components/WorldField/WorldLayerSnapshotRegistry';
 import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLayerSnapshot';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
-import { WorldMapRuntime, type WorldMapPreviewSources } from './Components/WorldMap/WorldMapRuntime';
+import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
 import { WorldMapCameraFlight } from './Components/WorldMap/WorldMapCameraFlight';
-import { forEachIslandFieldPreviewVolume } from './Components/IslandField/IslandFieldWorldLayerAdapter';
+import {
+	createSunFlyWorldMapSchematicLayers,
+	setSunFlyWorldMapSchematicHostAvailability,
+	type SunFlyWorldMapOwnerSources,
+} from './Components/WorldMap/SunFlyWorldMapSources';
+import { SUN_FLY_WORLD_LANDMARKS } from './Components/WorldMap/WorldLandmark';
 import {
 	createWorldMapConfig,
 	WORLD_MAP_CONFIG_STORAGE_KEY,
@@ -118,9 +123,6 @@ import {
 
 const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
 const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
-const OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON =
-	"World Map generic schematic-point consumer is not connected";
-
 export default class SunFlyApp extends BaseApp {
 	private readonly _heroCameraDevelopmentObserver = new DevelopmentCameraController();
 	private readonly _heroCameraDevelopmentAnchor = new Vector3();
@@ -169,6 +171,8 @@ export default class SunFlyApp extends BaseApp {
 	private _disposeChunkControlPanel: (() => void) | null = null;
 	private readonly _islandNavigationDisposers: Array<() => void> = [];
 	private _worldMap: WorldMapRuntime | null = null;
+	/** Shared authored catalog: scene composition and Map receive this exact reference. */
+	private readonly _worldLandmarks = SUN_FLY_WORLD_LANDMARKS;
 	private readonly _worldMapCameraFlight = new WorldMapCameraFlight();
 	private _worldMapContextActive = false;
 	private _worldMapContextViewCamera: "development" | "hero" | null = null;
@@ -411,11 +415,19 @@ export default class SunFlyApp extends BaseApp {
 			this._registerWorldLayerProviders(this.worldVisualLab?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.islandField?.worldLayerSnapshotProviders);
 			this._registerWorldLayerProviders(this.cloudField?.worldLayerSnapshotProviders);
+			const worldMapOwnerSources = this._getWorldMapOwnerSources();
+			const worldMapSchematicLayers = createSunFlyWorldMapSchematicLayers(
+				worldMapOwnerSources,
+			);
+			// Scene-side metadata hook deliberately keeps the shared descriptor
+			// reference only. Archetype rendering/physics/placement stay out of scope.
+			this.mainGroup.userData.worldLandmarkDescriptors = this._worldLandmarks;
 			this._worldMap = new WorldMapRuntime({
 				registry: this.worldLayerSnapshots,
 				morphSurface: this.morph_mesh?.mapProjectionProvider ?? null,
 				hero: this.hero,
-				previews: this._createWorldMapPreviewSources(),
+				schematicLayers: worldMapSchematicLayers,
+				landmarks: this._worldLandmarks,
 			}, options.Read(
 				WORLD_MAP_CONFIG_STORAGE_KEY,
 				createWorldMapConfig(),
@@ -425,15 +437,9 @@ export default class SunFlyApp extends BaseApp {
 			// editor.enabled is the host gate, so existing SunFly starts unchanged.
 			this._worldMap.visible = false;
 			this.mainGroup.add(this._worldMap);
-			// Dedicated map consumers exist for Morph surface and Island volumes.
-			// Tree/Grass generic point stages stay unavailable until their shared
-			// schematic-point consumer is connected (document preview is separate).
-			this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(true);
-			this.islandField?.chunkRepresentationProvider.setSchematicHostAvailability(true);
-			this.cloudField?.chunkRepresentationProvider.setSchematicHostAvailability(
-				false,
-				"Map cloud volumes are planned for a later pass",
-			);
+			// One Map-owned pooled renderer consumes the owner-declared sources.
+			// Cloud remains fullscreen_field and publishes an exact unavailable reason.
+			setSunFlyWorldMapSchematicHostAvailability(worldMapOwnerSources, true);
 			// W2.4: документ-рецепт мира; сохраняется и входит в Project Save.
 			const worldRecipe = normalizeWorldRecipeConfigInPlace(options.Read(
 				WORLD_RECIPE_STORAGE_KEY,
@@ -468,18 +474,6 @@ export default class SunFlyApp extends BaseApp {
 				},
 				refreshGui: () => (options.gui as any)?.refresh?.(),
 			});
-			this.morph_mesh?.setSurfaceObjectSchematicHostAvailability(
-				false,
-				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
-			);
-			this.worldVisualLab?.setTreeSchematicHostAvailability(
-				false,
-				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
-			);
-			this.grass?.setGrassSchematicHostAvailability(
-				false,
-				OBJECT_SCHEMATIC_HOST_UNAVAILABLE_REASON,
-			);
 			this._registerDebugGizmoProvider(
 				this.hero?.getMotionDebugGizmoProvider(),
 				(attached) => this.hero?.setMotionDebugGizmoHostAttached(attached),
@@ -1044,58 +1038,15 @@ export default class SunFlyApp extends BaseApp {
 		}
 	}
 
-	/**
-	 * W2.6: детерминированные превью-сэмплеры карты. Тонкие обёртки над
-	 * ПУБЛИЧНЫМИ чистыми сэмплерами владельцев (hash островов, density леса и
-	 * травы) — карта рисует слои по всему документу без residency; конфиги и
-	 * runtime владельцев не трогаются. Лямбды перечитывают поля App, потому что
-	 * владельцы могут быть выключены/утилизированы позже.
-	 */
-	private _createWorldMapPreviewSources(): WorldMapPreviewSources {
-		const fieldXZ = new Vector2();
-		const toFieldXZ = (worldX: number, worldZ: number) => {
-			const worldField = this.worldField;
-			if (!worldField) return fieldXZ.set(worldX, worldZ);
-			return worldField.worldToAuthoredFieldXZ(worldX, worldZ, fieldXZ);
-		};
+	private _getWorldMapOwnerSources(): SunFlyWorldMapOwnerSources {
 		return {
-			islands: {
-				forEachPreviewVolume: (minX, minY, minZ, maxX, maxY, maxZ, visitor) => {
-					const islandField = this.islandField;
-					if (!islandField) return;
-					forEachIslandFieldPreviewVolume(
-						islandField,
-						minX,
-						minY,
-						minZ,
-						maxX,
-						maxY,
-						maxZ,
-						visitor,
-					);
-				},
-			},
-			trees: {
-				samplePreviewDensity: (worldX, worldZ) => {
-					const worldVisualLab = this.worldVisualLab;
-					if (!worldVisualLab || worldVisualLab.config.trees.enabled !== true) return 0;
-					const field = toFieldXZ(worldX, worldZ);
-					return worldVisualLab.sampleTreeDensityAtField(field.x, field.y);
-				},
-			},
-			grass: {
-				samplePreviewDensity: (worldX, worldZ) => {
-					const grass = this.grass;
-					const worldField = this.worldField;
-					if (!grass || !worldField) return 0;
-					const field = toFieldXZ(worldX, worldZ);
-					return grass.sampleDensityMapAtField(
-						field.x,
-						field.y,
-						worldField.chunkConfig.chunkSize,
-					);
-				},
-			},
+			worldField: this.worldField,
+			morph: this.morph_mesh,
+			grass: this.grass,
+			trees: this.worldVisualLab,
+			wind: this.worldWind,
+			islands: this.islandField,
+			cloud: this.cloudField,
 		};
 	}
 
@@ -1694,29 +1645,13 @@ export default class SunFlyApp extends BaseApp {
 		this._islandNavigationDisposers.splice(0).forEach((dispose) => dispose());
 		this._disposeChunkControlPanel?.();
 		this._disposeChunkControlPanel = null;
-		this.morph_mesh?.chunkRepresentationProvider.setSchematicHostAvailability(
+		setSunFlyWorldMapSchematicHostAvailability(
+			this._getWorldMapOwnerSources(),
 			false,
 			"World Map host disposed",
 		);
-		this.morph_mesh?.setSurfaceObjectSchematicHostAvailability(
-			false,
-			"World Map host disposed",
-		);
+		delete this.mainGroup.userData.worldLandmarkDescriptors;
 		this._disposeRecipeGizmo();
-		this.islandField?.chunkRepresentationProvider.setSchematicHostAvailability(
-			false,
-			"World Map host disposed",
-		);
-		this.grass?.setGrassSchematicHostAvailability(false, "World Map host disposed");
-		this.worldVisualLab?.setTreeSchematicHostAvailability(false, "World Map host disposed");
-		this.worldVisualLab?.setTreeSchematicHostAvailability(
-			false,
-			"World Map host disposed",
-		);
-		this.grass?.setGrassSchematicHostAvailability(
-			false,
-			"World Map host disposed",
-		);
 		this._worldMap?.dispose();
 		this._worldMap = null;
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
@@ -1833,6 +1768,7 @@ export default class SunFlyApp extends BaseApp {
 				monitors: this._worldMap.monitors,
 				onChange: () => this._commitWorldMapConfig(),
 				layerOptions: this._worldMap.getLayerOwnerOptions(),
+				representationLayers: this._worldMap.getRepresentationLayerGuiEntries(),
 				onCenterOnStart: () => this._centerWorldMapDocumentOnStart(),
 			});
 			worldMapGuiFolder = worldMapGui.folder;
@@ -2038,17 +1974,13 @@ export default class SunFlyApp extends BaseApp {
 						? { target: treesFolder, ancestors: [visualWorldFolder, surfaceContentFolder], label: "Trees" }
 						: undefined,
 				},
-				mapProjection: {
-					config: this._worldMap.config,
-					commit: () => this._commitWorldMapConfig(),
-				},
 			});
 		}
-		const morphInlineChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder ?? null;
-		const surfaceObjectsInlineChunkFolder = this.morph_mesh?.localSurfaceObjectLayoutGuiFolder ?? null;
-		const grassInlineChunkFolder = this.grass?.localChunkLayoutGuiFolder ?? null;
-		const islandInlineChunkFolder = this.islandField?.localIslandLayoutGuiFolder ?? null;
-		const treesInlineChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? null;
+		const morphChunkFolder = this.morph_mesh?.localSurfaceLayoutGuiFolder ?? null;
+		const surfaceObjectsChunkFolder = this.morph_mesh?.localSurfaceObjectLayoutGuiFolder ?? null;
+		const grassChunkFolder = this.grass?.localChunkLayoutGuiFolder ?? null;
+		const islandChunkFolder = this.islandField?.localIslandLayoutGuiFolder ?? null;
+		const treesChunkFolder = this.worldVisualLab?.treeChunkGuiFolder ?? null;
 		// Ссылочные проекции острова строит App по публичным точным handles.
 		this._islandNavigationDisposers.splice(0).forEach((dispose) => dispose());
 		const grassIslandGui = this.grass?.islandSurfaceGuiHandle ?? null;
@@ -2084,31 +2016,32 @@ export default class SunFlyApp extends BaseApp {
 			folder: chunksFolder,
 			morphMesh: this.morph_mesh,
 			morphFolder,
-			morphInlineChunkFolder,
+			morphChunkFolder,
 			morphAncestors: [visualWorldFolder, worldSurfaceFolder],
 			grass: this.grass,
 			grassFolder,
-			grassInlineChunkFolder,
+			grassChunkFolder,
 			grassAncestors: [visualWorldFolder, surfaceContentFolder],
 			surfaceObjectsFolder,
-			surfaceObjectsInlineChunkFolder,
+			surfaceObjectsChunkFolder,
 			surfaceObjectsAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldVisualLab: this.worldVisualLab,
 			treesFolder,
-			treesInlineChunkFolder,
+			treesChunkFolder,
 			treesAncestors: [visualWorldFolder, surfaceContentFolder],
 			worldWind: this.worldWind,
 			islandField: this.islandField,
 			islandFolder,
-			islandInlineChunkFolder,
+			islandChunkFolder,
 			islandAncestors: [visualWorldFolder, worldSurfaceFolder],
 			windParticlesFolder: worldWindGui?.particlesFolder ?? null,
+			windChunkFolder: this.worldWind?.particleChunkGuiFolder ?? null,
 			windParticlesAncestors: worldWindGui
 				? [visualWorldFolder, worldSurfaceFolder, worldWindGui.folder]
 				: [],
 			fieldDebug: this.fieldDebug,
 			fieldFolder: spaceFieldFolder,
-			fieldInlineChunkFolder: this.fieldDebug?.localChunkLayoutGuiFolder ?? null,
+			fieldChunkFolder: this.fieldDebug?.localChunkLayoutGuiFolder ?? null,
 			fieldAncestors: [spaceFieldFolder],
 		});
 
@@ -2179,8 +2112,8 @@ export default class SunFlyApp extends BaseApp {
 		if (islandFolder) {
 			const islandAncestors = this._islandGuiAncestors;
 			const islandControl = this.islandField?.getChunkLayerControl();
-			// Локальная проекция чанков живёт в inline drawer `▦`: quick-цели
-			// ищутся в его панели, и панель входит в цепочку раскрытия.
+			// Quick-цели используют bindings обычной локальной `Chunks · Islands`
+			// Folder; сама Folder входит в цепочку раскрытия.
 			const islandPanel = this.islandField?.localIslandLayoutGuiFolder ?? null;
 			const registerIslandField = (
 				id: SunFlyQuickControlTargetId,

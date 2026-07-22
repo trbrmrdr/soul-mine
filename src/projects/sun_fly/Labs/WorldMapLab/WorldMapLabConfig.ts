@@ -41,9 +41,13 @@ function readWorldSource(value: unknown): WorldMapLabHeroWorldSource {
 }
 
 export function createWorldMapLabDefaults(): WorldMapLabConfig {
+    const map = createWorldMapConfig();
+    // Standalone lab opens on its subject; production SunFly keeps this host
+    // mode Off by default and exposes the same single Map Enable.
+    map.editor.enabled = true;
     return {
         show_production_visuals: false,
-        map: createWorldMapConfig(),
+        map,
         hero: {
             representation: "proxy",
             world_source: "morph",

@@ -4,7 +4,7 @@ import type {
     ChunkRepresentationStage,
 } from "../WorldField/ChunkRepresentation";
 
-export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const;
+export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION = 2 as const;
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_COUNT = 2 as const;
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_INDEX = 1 as const;
 
@@ -66,6 +66,9 @@ export type MorphMeshScatterChunkRepresentationSnapshot = ChunkRepresentationSna
     readonly lodEvidence: "Near LOD 0 · Mid/Purple LOD 1 · Purple scale-fade";
     readonly productionRecordCount: number;
     readonly productionInstanceCount: number;
+    readonly simplifiedAvailable: boolean;
+    readonly simplifiedUnavailableReason: string;
+    readonly simplifiedActive: boolean;
     readonly retainedPointCount: number;
     readonly densitySamplerAvailable: boolean;
     readonly schematicSource: "retained_records" | "density_sampler" | "none";
@@ -83,6 +86,9 @@ export const MORPH_MESH_SCATTER_REPRESENTATION_GENERIC_OK: AssertScatterMatchesG
 export type MorphMeshScatterChunkRepresentationSource = {
     isProductionEnabled(): boolean;
     getProductionDisabledReason(): string;
+    isProductionVisible(): boolean;
+    getProductionVisibilityUnavailableReason(): string;
+    isSimplifiedActive(): boolean;
     isWorldDataAvailable(): boolean;
     getWorldDataUnavailableReason(): string;
     hasActiveChunks(): boolean;
@@ -128,6 +134,9 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         lodEvidence: "Near LOD 0 · Mid/Purple LOD 1 · Purple scale-fade",
         productionRecordCount: 0,
         productionInstanceCount: 0,
+        simplifiedAvailable: false,
+        simplifiedUnavailableReason: "Morph scatter runtime has not updated yet",
+        simplifiedActive: false,
         retainedPointCount: 0,
         densitySamplerAvailable: false,
         schematicSource: "none",
@@ -157,6 +166,7 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         const retainedRecords = Math.max(0, Math.floor(source.getRetainedRecordCount()));
         const retainedInstances = Math.max(0, Math.floor(source.getRetainedInstanceCount()));
         const retainedPoints = Math.max(0, Math.floor(source.getRetainedPointCount()));
+        const productionVisible = source.isProductionVisible();
         const densitySamplerAvailable = worldDataAvailable
             && source.hasActiveChunks()
             && source.hasEnabledPopulation();
@@ -168,6 +178,7 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         snapshot.densitySamplerAvailable = densitySamplerAvailable;
         snapshot.productionAvailable = enabled
             && worldDataAvailable
+            && productionVisible
             && retainedRecords > 0
             && retainedInstances > 0;
         snapshot.productionUnavailableReason = snapshot.productionAvailable
@@ -176,13 +187,21 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
                 ? source.getProductionDisabledReason()
                 : !worldDataAvailable
                     ? source.getWorldDataUnavailableReason()
-                    : !source.hasActiveChunks()
-                        ? "WorldField has no active scatter chunks"
-                        : !source.hasEnabledPopulation()
-                            ? "No Surface Object population is enabled"
-                            : retainedRecords <= 0
-                                ? "Scatter chunk records have not been prepared yet"
-                                : "Scatter records contain no accepted instances";
+                    : !productionVisible
+                        ? source.getProductionVisibilityUnavailableReason()
+                        : !source.hasActiveChunks()
+                            ? "WorldField has no active scatter chunks"
+                            : !source.hasEnabledPopulation()
+                                ? "No Surface Object population is enabled"
+                                : retainedRecords <= 0
+                                    ? "Scatter chunk records have not been prepared yet"
+                                    : "Scatter records contain no accepted instances";
+        snapshot.simplifiedAvailable = snapshot.productionAvailable;
+        snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
+            ? ""
+            : snapshot.productionUnavailableReason;
+        snapshot.simplifiedActive = snapshot.simplifiedAvailable
+            && source.isSimplifiedActive();
 
         snapshot.schematicSource = retainedPoints > 0
             ? "retained_records"

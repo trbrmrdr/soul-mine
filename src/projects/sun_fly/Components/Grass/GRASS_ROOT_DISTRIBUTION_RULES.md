@@ -127,8 +127,16 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     и не схлопывает bounds вместе с визуальным scale-fade.
 37. `GrassChunkRepresentationAdapter` структурно удовлетворяет generic contract:
     Production — текущий blade renderer, Simplified — фактический N/M/F blend,
-    Schematic — выборка `GrassDensityField` без blade assets. Недоступный schematic
-    host остаётся disabled с причиной и не запускает отдельный sampler-loop.
+    Schematic — выборка `GrassDensityField` без blade assets. World Map читает этот
+    же asset-free source через owner descriptor; отдельный sampler-loop не создаётся.
+38. Локальная chunk-проекция — обычная вложенная Folder `Chunks · Grass`,
+    а не inline drawer. Production Enable живёт только в корне Grass; Folder содержит
+    один owner `D` с легендой, локальные `↺` / `ⓘ` и generic Representation без selector:
+    у Grass нет apply/save capability для force/preview-режима. Локальная и центральная
+    проекции монтируют один `ChunkLayerControl` и никогда не создают второй config/runtime.
+    Header Reset покрывает все показанные chunk-настройки, включая Vertical LOD,
+    Outer Edge Fade, Interaction Atlas и Grass on Islands. `Grass on Islands` находится
+    в `Distribution / Generation` перед `Quality`, а не смешивается с population budget.
 
 ## Проверка перед приёмкой
 

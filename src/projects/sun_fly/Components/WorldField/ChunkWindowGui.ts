@@ -25,12 +25,26 @@ export type ChunkWindowBandGui = {
     bindings: readonly any[];
 };
 
+const oddWindowBounds = (min: number, max: number) => {
+    const roundedMin = Math.max(1, Math.ceil(min));
+    const roundedMax = Math.max(roundedMin, Math.floor(max));
+    const minOdd = roundedMin % 2 === 0 ? roundedMin + 1 : roundedMin;
+    const maxOdd = roundedMax % 2 === 0 ? roundedMax - 1 : roundedMax;
+    return maxOdd >= minOdd
+        ? { min: minOdd, max: maxOdd }
+        : { min: minOdd, max: minOdd };
+};
+
 const normalizeOuterWindow = (value: unknown, min: number, max: number) => {
+    const bounds = oddWindowBounds(min, max);
     const parsed = Number(value);
-    const fallback = Math.max(1, Math.round(min));
+    const fallback = bounds.min;
     const rounded = Number.isFinite(parsed) ? Math.round(parsed) : fallback;
-    const odd = rounded % 2 === 0 ? rounded + 1 : rounded;
-    return Math.max(min, Math.min(max, odd));
+    const clamped = Math.max(bounds.min, Math.min(bounds.max, rounded));
+    const odd = clamped % 2 === 0
+        ? (clamped + 1 <= bounds.max ? clamped + 1 : clamped - 1)
+        : clamped;
+    return Math.max(bounds.min, Math.min(bounds.max, odd));
 };
 
 export const formatChunkWindow = (
@@ -48,6 +62,11 @@ export function addChunkWindowBandGui(
 ): ChunkWindowBandGui {
     const model: Record<string, number> = {};
     const bindings: any[] = [];
+    const suffixMaxWindows = definitions.map((_, index) => definitions
+        .slice(index)
+        .reduce((limit, definition) => (
+            Math.min(limit, oddWindowBounds(definition.min, definition.max).max)
+        ), Number.POSITIVE_INFINITY));
 
     const readOuterWindows = () => {
         let previousOuter = 0;
@@ -62,7 +81,7 @@ export function addChunkWindowBandGui(
             const outer = normalizeOuterWindow(
                 Math.max(definition.getOuterWindow(), declaredInner),
                 definition.min,
-                definition.max,
+                suffixMaxWindows[index],
             );
             previousOuter = outer;
             return outer;
@@ -78,7 +97,7 @@ export function addChunkWindowBandGui(
         let previousOuter = normalizeOuterWindow(
             Math.max(requested, inner),
             definition.min,
-            definition.max,
+            suffixMaxWindows[changedIndex],
         );
         definition.setOuterWindow(previousOuter);
         for (let index = changedIndex + 1; index < definitions.length; index++) {
@@ -86,7 +105,7 @@ export function addChunkWindowBandGui(
             previousOuter = normalizeOuterWindow(
                 Math.max(next.getOuterWindow(), previousOuter),
                 next.min,
-                next.max,
+                suffixMaxWindows[index],
             );
             next.setOuterWindow(previousOuter);
         }

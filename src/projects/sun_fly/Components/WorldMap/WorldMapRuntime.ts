@@ -4,7 +4,6 @@ import {
     BufferAttribute,
     BufferGeometry,
     Color,
-    ConeGeometry,
     DoubleSide,
     DynamicDrawUsage,
     Float32BufferAttribute,
@@ -39,50 +38,22 @@ import {
     type WorldMapConfigPatch,
 } from "./WorldMapConfig";
 import {
+    resolveWorldMapPageMembership,
     resolveWorldMapDocumentLayout,
     type WorldMapDocumentGridSource,
     type WorldMapDocumentLayout,
     type WorldMapGridReference,
 } from "./WorldMapDocument";
+import { SUN_FLY_WORLD_LANDMARKS, type WorldLandmarkDescriptor } from "./WorldLandmark";
+import { WorldMapMorphOverview } from "./WorldMapMorphOverview";
+import {
+    WorldMapSchematicLayers,
+    type WorldMapRepresentationLayerGuiEntry,
+    type WorldMapSchematicLayerDescriptor,
+} from "./WorldMapSchematicLayers";
 
 export type WorldMapHeroSource = {
     getMapActorSnapshot(): Readonly<HeroMapActorSnapshot>;
-};
-
-/** Превью-объём владельца в мировых координатах, детерминированный от seeds. */
-export type WorldMapPreviewVolume = {
-    centerX: number;
-    centerY: number;
-    centerZ: number;
-    sizeX: number;
-    sizeY: number;
-    sizeZ: number;
-};
-
-/**
- * Детерминированные превью-сэмплеры документа: карта рисует слои по ВСЕМУ
- * документу из функций-генераторов владельцев (seeds), а не из production
- * residency вокруг камеры. Владельцы не меняются — App оборачивает их
- * публичные чистые сэмплеры.
- */
-export type WorldMapPreviewSources = {
-    /** Острова: перечислить объёмы hash-генератора в мировом AABB. */
-    islands?: {
-        forEachPreviewVolume(
-            minX: number,
-            minY: number,
-            minZ: number,
-            maxX: number,
-            maxY: number,
-            maxZ: number,
-            /** true продолжает обход, false завершает его досрочно. */
-            visitor: (volume: Readonly<WorldMapPreviewVolume>) => boolean,
-        ): void;
-    } | null;
-    /** Плотность леса 0..1 в мировой точке XZ. */
-    trees?: { samplePreviewDensity(worldX: number, worldZ: number): number } | null;
-    /** Плотность травы 0..1 в мировой точке XZ. */
-    grass?: { samplePreviewDensity(worldX: number, worldZ: number): number } | null;
 };
 
 export type WorldMapRuntimeSources = {
@@ -91,8 +62,10 @@ export type WorldMapRuntimeSources = {
     hero: WorldMapHeroSource | null;
     /** Preferred canonical grid source. Morph snapshot is the compatibility fallback. */
     documentGrid?: WorldMapDocumentGridSource | null;
-    /** Document-driven schematic превью слоёв (карта «стадии 4»). */
-    previews?: WorldMapPreviewSources | null;
+    /** Owner snapshots + explicit real schematic consumer; no raw preview path. */
+    schematicLayers?: readonly WorldMapSchematicLayerDescriptor[] | null;
+    /** The same authored descriptors are shared with the future scene consumer. */
+    landmarks?: readonly WorldLandmarkDescriptor[] | null;
 };
 
 export type WorldMapExternalRepresentationOwner = "morph_mesh";
@@ -101,6 +74,7 @@ type TierMeshMap = Record<"near" | "mid" | "far" | "preload", InstancedMesh>;
 
 const TIER_ORDER: Array<keyof TierMeshMap> = ["near", "mid", "far", "preload"];
 const ZONE_VERTEX_CAPACITY = TIER_ORDER.length * 8;
+const LANDMARK_CAPACITY = 64;
 
 function disposeMaterial(material: Material | Material[]) {
     if (Array.isArray(material)) {
@@ -119,13 +93,24 @@ export class WorldMapRuntime extends Group {
         retained_records: 0,
         shown_records: 0,
         ring_culled: 0,
-        preview_proxies: 0,
+        representation_layers: 0,
+        schematic_available: 0,
+        schematic_shown: 0,
         surface_samples: 0,
+        surface_status: "-",
         meters_per_unit: 0,
         base_cell_size: 0,
         document_pages: 0,
         document_cells: 0,
         selected_page: "-",
+        selected_page_address: "-",
+        selected_page_height: "-",
+        landmark_id: "-",
+        landmark_archetype: "-",
+        landmark_position: "-",
+        landmark_aabb: "-",
+        landmark_page: "-",
+        landmark_membership: "-",
         document_size_x: 0,
         document_size_y: 0,
         document_size_z: 0,
@@ -134,6 +119,10 @@ export class WorldMapRuntime extends Group {
     private readonly _documentGrid = new LineSegments(
         new BufferGeometry(),
         new LineBasicMaterial({ color: 0x203849, transparent: true, opacity: 0.72 }),
+    );
+    private readonly _documentBounds = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: 0x203849, transparent: true, opacity: 0.92 }),
     );
     private readonly _pageGrid = new LineSegments(
         new BufferGeometry(),
@@ -149,23 +138,6 @@ export class WorldMapRuntime extends Group {
         new LineBasicMaterial({ color: WORLD_MAP_COLORS.mid, transparent: true, opacity: 0.85 }),
     );
     /**
-     * Плоскости-перекрестия XYZ через центр выбранной страницы: размер —
-     * весь документ, цвет — осевые токены карты. Показывают разбиение
-     * документа по трём осям (канал show_axis_planes, только editor mode).
-     */
-    private readonly _axisPlaneGeometry = new PlaneGeometry(1, 1);
-    private readonly _axisPlanes = {
-        x: new Mesh(this._axisPlaneGeometry, new MeshBasicMaterial({
-            color: WORLD_MAP_COLORS.axisX, transparent: true, opacity: 0.08, depthWrite: false, side: DoubleSide,
-        })),
-        y: new Mesh(this._axisPlaneGeometry, new MeshBasicMaterial({
-            color: WORLD_MAP_COLORS.axisY, transparent: true, opacity: 0.08, depthWrite: false, side: DoubleSide,
-        })),
-        z: new Mesh(this._axisPlaneGeometry, new MeshBasicMaterial({
-            color: WORLD_MAP_COLORS.axisZ, transparent: true, opacity: 0.08, depthWrite: false, side: DoubleSide,
-        })),
-    };
-    /**
      * Проекция активной dock-карты на 3D-карту (Overlay Stack). Текстуру и
      * мировое покрытие подаёт host через setDockOverlay; здесь только плоскость.
      */
@@ -176,36 +148,26 @@ export class WorldMapRuntime extends Group {
     private readonly _axes = new AxesHelper(1);
     /** Перекрестие hero_start из WorldRecipe; видимость включает host. */
     private readonly _heroStartMarker = new AxesHelper(1);
-    private readonly _surface = new Mesh(
-        new BufferGeometry(),
-        new MeshBasicMaterial({
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.72,
-            depthWrite: false,
-            side: DoubleSide,
-        }),
-    );
+    private readonly _morphOverview = new WorldMapMorphOverview();
+    private readonly _schematicLayers: WorldMapSchematicLayers;
     private readonly _zones: LineSegments;
-    private readonly _recordGeometry = new BoxGeometry(1, 1, 1);
+    /** Runtime diagnostics use bounds ellipsoids, never authored-preview boxes. */
+    private readonly _recordGeometry = new SphereGeometry(0.5, 8, 6);
     private _recordMeshes: TierMeshMap;
     private _recordCapacity = 0;
     private readonly _recordCounts = { near: 0, mid: 0, far: 0, preload: 0 };
-    // Schematic-проекция (W2.1): формы стадий владельцев вместо wireframe-боксов.
-    private readonly _ellipsoidGeometry = new SphereGeometry(0.5, 12, 8);
-    private readonly _coneGeometry = new ConeGeometry(0.5, 1, 8);
-    private _ellipsoidMeshes: TierMeshMap;
-    private _coneMeshes: TierMeshMap;
-    private _tileMeshes: TierMeshMap;
-    private readonly _ellipsoidCounts = { near: 0, mid: 0, far: 0, preload: 0 };
-    private readonly _coneCounts = { near: 0, mid: 0, far: 0, preload: 0 };
-    private readonly _tileCounts = { near: 0, mid: 0, far: 0, preload: 0 };
-    // Document-driven превью (W2.6): формы по всему документу из seeds,
-    // независимо от residency. Отдельные пулы, чтобы не путаться с тирами.
-    private readonly _previewCapacity = 4096;
-    private readonly _previewIslands: InstancedMesh;
-    private readonly _previewTrees: InstancedMesh;
-    private readonly _previewGrass: InstancedMesh;
+    private readonly _landmarkGeometry = new BoxGeometry(1, 1, 1);
+    private readonly _landmarkMesh = new InstancedMesh(
+        this._landmarkGeometry,
+        new MeshBasicMaterial({
+            color: 0xffcf5a,
+            transparent: true,
+            opacity: 0.86,
+            wireframe: true,
+            depthWrite: false,
+        }),
+        LANDMARK_CAPACITY,
+    );
     private readonly _matrix = new Matrix4();
     private readonly _position = new Vector3();
     private readonly _scale = new Vector3();
@@ -216,13 +178,6 @@ export class WorldMapRuntime extends Group {
         worldZ: 0,
         density: 1,
     };
-    private _surfaceResolution = 0;
-    private _surfaceHeights = new Float32Array(0);
-    private _surfaceDensities = new Float32Array(0);
-    private readonly _surfaceLowColor = new Color(0x17354f);
-    private readonly _surfaceHighColor = new Color(0x6fbf89);
-    private readonly _surfaceEmptyColor = new Color(0x17202d);
-    private readonly _surfaceColor = new Color();
     private readonly _tierColors = {
         near: new Color(WORLD_MAP_COLORS.near),
         mid: new Color(WORLD_MAP_COLORS.mid),
@@ -264,28 +219,24 @@ export class WorldMapRuntime extends Group {
         this.name = "WorldMapRuntime";
         this.config = normalizeWorldMapConfig(config);
         this._documentGrid.name = "WorldMapDocumentCellGrid";
+        this._documentBounds.name = "WorldMapDocumentBounds";
         this._pageGrid.name = "WorldMapDocumentPageGrid";
         this._selectedPage.name = "WorldMapSelectedPage";
         this._ringGrid.name = "WorldMapPageRingFrames";
         this._documentGrid.frustumCulled = false;
+        this._documentBounds.frustumCulled = false;
         this._pageGrid.frustumCulled = false;
         this._selectedPage.frustumCulled = false;
         this._ringGrid.frustumCulled = false;
         this._axes.name = "WorldMapOrigin";
         this._heroStartMarker.name = "WorldMapHeroStartMarker";
         this._heroStartMarker.visible = false;
-        this._surface.name = "WorldMapSurfaceProxy";
-        // PlaneGeometry лежит в XY: X-плоскость (нормаль X) — поворот вокруг Y,
-        // Y-плоскость (нормаль Y) — вокруг X, Z-плоскость остаётся как есть.
-        this._axisPlanes.x.name = "WorldMapAxisPlaneX";
-        this._axisPlanes.y.name = "WorldMapAxisPlaneY";
-        this._axisPlanes.z.name = "WorldMapAxisPlaneZ";
-        this._axisPlanes.x.rotation.y = Math.PI / 2;
-        this._axisPlanes.y.rotation.x = -Math.PI / 2;
-        this._forEachAxisPlane(plane => {
-            plane.frustumCulled = false;
-            plane.visible = false;
-        });
+        this._schematicLayers = new WorldMapSchematicLayers(this._sources.schematicLayers ?? []);
+        this._landmarkMesh.name = "WorldMapCanonicalLandmarks";
+        this._landmarkMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+        this._landmarkMesh.count = 0;
+        this._landmarkMesh.frustumCulled = false;
+        this._landmarkMesh.visible = false;
         this._dockOverlay.name = "WorldMapDockOverlay";
         this._dockOverlay.rotation.x = -Math.PI / 2;
         this._dockOverlay.frustumCulled = false;
@@ -323,59 +274,21 @@ export class WorldMapRuntime extends Group {
         this._heroVectors.name = "WorldMapHeroVectors";
         this._heroVectors.frustumCulled = false;
         this._recordMeshes = this._createRecordMeshes(Math.max(1, this.config.record_limit));
-        this._ellipsoidMeshes = this._createShapePool(
-            "IslandSchematic",
-            this._ellipsoidGeometry,
-            false,
-            Math.max(1, this.config.record_limit),
-        );
-        this._coneMeshes = this._createShapePool(
-            "TreeSchematic",
-            this._coneGeometry,
-            false,
-            Math.max(1, this.config.record_limit),
-        );
-        this._tileMeshes = this._createShapePool(
-            "GrassSchematic",
-            this._recordGeometry,
-            false,
-            Math.max(1, this.config.record_limit),
-        );
-        this._previewIslands = this._createPreviewMesh(
-            "WorldMapPreviewIslands",
-            this._ellipsoidGeometry,
-            WORLD_MAP_COLORS.previewIsland,
-            0.42,
-        );
-        this._previewTrees = this._createPreviewMesh(
-            "WorldMapPreviewTrees",
-            this._coneGeometry,
-            WORLD_MAP_COLORS.previewTree,
-            0.55,
-        );
-        this._previewGrass = this._createPreviewMesh(
-            "WorldMapPreviewGrass",
-            this._recordGeometry,
-            WORLD_MAP_COLORS.previewGrass,
-            0.38,
-        );
         this.add(
             this._documentGrid,
+            this._documentBounds,
             this._pageGrid,
             this._selectedPage,
             this._ringGrid,
-            this._axisPlanes.x,
-            this._axisPlanes.y,
-            this._axisPlanes.z,
             this._dockOverlay,
             this._axes,
             this._heroStartMarker,
-            this._surface,
+            this._morphOverview,
+            this._schematicLayers,
+            this._landmarkMesh,
             this._zones,
         );
         TIER_ORDER.forEach(tier => this.add(this._recordMeshes[tier]));
-        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => this.add(pool[tier])));
-        this.add(this._previewIslands, this._previewTrees, this._previewGrass);
         this.add(this._heroProxy, this._heroVectors);
         this.applyConfig(this.config);
     }
@@ -385,7 +298,11 @@ export class WorldMapRuntime extends Group {
         if (sources.morphSurface !== undefined) this._sources.morphSurface = sources.morphSurface;
         if (sources.hero !== undefined) this._sources.hero = sources.hero;
         if (sources.documentGrid !== undefined) this._sources.documentGrid = sources.documentGrid;
-        if (sources.previews !== undefined) this._sources.previews = sources.previews;
+        if (sources.schematicLayers !== undefined) {
+            this._sources.schematicLayers = sources.schematicLayers;
+            this._schematicLayers.setDescriptors(sources.schematicLayers ?? []);
+        }
+        if (sources.landmarks !== undefined) this._sources.landmarks = sources.landmarks;
         this.invalidate();
     }
 
@@ -409,19 +326,17 @@ export class WorldMapRuntime extends Group {
 
     applyConfig(config: WorldMapConfigPatch | Partial<WorldMapConfig>) {
         applyWorldMapConfigInPlace(this.config, config);
-        this.visible = this.config.enabled;
-        (this._surface.material as MeshBasicMaterial).opacity = this.config.surface_opacity;
-        this._surface.visible = this.config.show_surface;
+        this.visible = this.config.enabled && this.config.editor.enabled;
         this._zones.visible = this.config.runtime_overlay.enabled && this.config.show_zones;
-        this._documentGrid.visible = this.config.show_grid;
-        this._pageGrid.visible = this.config.show_grid;
-        this._selectedPage.visible = this.config.show_grid;
+        this._documentBounds.visible = this._documentTraceVisible("bounds");
+        this._documentGrid.visible = this._documentTraceVisible("base_cells");
+        this._pageGrid.visible = this._documentTraceVisible("page_grid");
+        this._selectedPage.visible = this._documentTraceVisible("selected_page");
         this._ringGrid.visible = this._ringFramesVisible();
-        this._forEachAxisPlane(plane => { plane.visible = this._axisPlanesVisible(); });
         if (!this.config.show_dock_overlay || !this.config.editor.enabled) {
             this._dockOverlay.visible = false;
         }
-        this._axes.visible = this.config.show_origin;
+        this._axes.visible = this._documentTraceVisible("origin");
         TIER_ORDER.forEach(tier => {
             this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
                 && this.config.show_records
@@ -429,6 +344,7 @@ export class WorldMapRuntime extends Group {
         });
         this._heroProxy.visible = this.config.show_hero;
         this._heroVectors.visible = this.config.show_hero;
+        this._landmarkMesh.visible = this.config.show_landmarks;
         if (this._recordCapacity !== Math.max(1, this.config.record_limit)) {
             this._replaceRecordMeshes(Math.max(1, this.config.record_limit));
         }
@@ -447,7 +363,8 @@ export class WorldMapRuntime extends Group {
     }
 
     update(elapsed: number) {
-        this.visible = this.config.enabled || this._externalRepresentationOwner != null;
+        this.visible = (this.config.enabled && this.config.editor.enabled)
+            || this._externalRepresentationOwner != null;
         if (!this.visible) return;
         this._syncHero();
         if (elapsed - this._lastRefreshAt < this.config.refresh_interval_s) return;
@@ -457,47 +374,39 @@ export class WorldMapRuntime extends Group {
         this._syncDocumentLayout(morphMap);
         this._refreshSurface(morphProvider, morphMap);
         this._refreshWorldLayers(morphProvider, morphMap);
-        this._refreshPreviewLayers(morphProvider);
+        this._refreshSchematicLayers(morphProvider);
+        this._syncLandmarks();
     }
 
     dispose() {
-        this._surface.geometry.dispose();
-        disposeMaterial(this._surface.material);
+        this._morphOverview.dispose();
+        this._schematicLayers.dispose();
         this._zones.geometry.dispose();
         disposeMaterial(this._zones.material);
         this._documentGrid.geometry.dispose();
         disposeMaterial(this._documentGrid.material);
+        this._documentBounds.geometry.dispose();
+        disposeMaterial(this._documentBounds.material);
         this._pageGrid.geometry.dispose();
         disposeMaterial(this._pageGrid.material);
         this._selectedPage.geometry.dispose();
         disposeMaterial(this._selectedPage.material);
         this._ringGrid.geometry.dispose();
         disposeMaterial(this._ringGrid.material);
-        this._axisPlaneGeometry.dispose();
-        this._forEachAxisPlane(plane => disposeMaterial(plane.material));
         this._dockOverlay.geometry.dispose();
         disposeMaterial(this._dockOverlay.material);
-        this._previewIslands.dispose();
-        disposeMaterial(this._previewIslands.material);
-        this._previewTrees.dispose();
-        disposeMaterial(this._previewTrees.material);
-        this._previewGrass.dispose();
-        disposeMaterial(this._previewGrass.material);
         this._axes.geometry.dispose();
         disposeMaterial(this._axes.material);
         this._heroStartMarker.geometry.dispose();
         disposeMaterial(this._heroStartMarker.material);
         this._recordGeometry.dispose();
-        this._ellipsoidGeometry.dispose();
-        this._coneGeometry.dispose();
+        this._landmarkMesh.dispose();
+        disposeMaterial(this._landmarkMesh.material);
+        this._landmarkGeometry.dispose();
         TIER_ORDER.forEach(tier => {
             this._recordMeshes[tier].dispose();
             disposeMaterial(this._recordMeshes[tier].material);
         });
-        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => {
-            pool[tier].dispose();
-            disposeMaterial(pool[tier].material);
-        }));
         this._heroProxy.geometry.dispose();
         disposeMaterial(this._heroProxy.material);
         this._heroVectors.geometry.dispose();
@@ -512,15 +421,17 @@ export class WorldMapRuntime extends Group {
             this._documentLayout = null;
             this._documentStateKey = "";
             this._documentGrid.visible = false;
+            this._documentBounds.visible = false;
             this._pageGrid.visible = false;
             this._selectedPage.visible = false;
             this._ringGrid.visible = false;
-            this._forEachAxisPlane(plane => { plane.visible = false; });
             this._axes.visible = false;
             this.monitors.base_cell_size = 0;
             this.monitors.document_pages = 0;
             this.monitors.document_cells = 0;
             this.monitors.selected_page = "-";
+            this.monitors.selected_page_address = "-";
+            this.monitors.selected_page_height = "-";
             this.monitors.document_size_x = 0;
             this.monitors.document_size_y = 0;
             this.monitors.document_size_z = 0;
@@ -554,12 +465,12 @@ export class WorldMapRuntime extends Group {
         }
 
         const layout = this._documentLayout!;
-        this._documentGrid.visible = this.config.show_grid;
-        this._pageGrid.visible = this.config.show_grid;
-        this._selectedPage.visible = this.config.show_grid;
+        this._documentBounds.visible = this._documentTraceVisible("bounds");
+        this._documentGrid.visible = this._documentTraceVisible("base_cells");
+        this._pageGrid.visible = this._documentTraceVisible("page_grid");
+        this._selectedPage.visible = this._documentTraceVisible("selected_page");
         this._ringGrid.visible = this._ringFramesVisible();
-        this._syncAxisPlanes(layout);
-        this._axes.visible = this.config.show_origin;
+        this._axes.visible = this._documentTraceVisible("origin");
         this._axes.position.set(
             layout.reference.originWorld.x,
             layout.reference.originWorld.y,
@@ -574,6 +485,11 @@ export class WorldMapRuntime extends Group {
         this.monitors.document_pages = layout.pageCount;
         this.monitors.document_cells = layout.totalCellsX * layout.totalCellsY * layout.totalCellsZ;
         this.monitors.selected_page = `${layout.selectedPage.pageX}, ${layout.selectedPage.pageY}, ${layout.selectedPage.pageZ}`;
+        this.monitors.selected_page_address = this.config.document_trace.enabled
+            && this.config.document_trace.page_address
+            ? `page ${layout.selectedPage.pageX}/${layout.selectedPage.pageY}/${layout.selectedPage.pageZ} · first cell ${layout.selectedPage.minCellX}/${layout.selectedPage.minCellY}/${layout.selectedPage.minCellZ}`
+            : "hidden";
+        this.monitors.selected_page_height = `${layout.selectedPage.bounds.minY.toFixed(2)} … ${layout.selectedPage.bounds.maxY.toFixed(2)} world Y`;
         this.monitors.document_size_x = layout.bounds.sizeX;
         this.monitors.document_size_y = layout.bounds.sizeY;
         this.monitors.document_size_z = layout.bounds.sizeZ;
@@ -597,6 +513,7 @@ export class WorldMapRuntime extends Group {
     private _rebuildDocumentLines(layout: Readonly<WorldMapDocumentLayout>) {
         const { bounds, selectedPage, reference } = layout;
         const cellVertices: number[] = [];
+        const boundsVertices: number[] = [];
         const pageVertices: number[] = [];
         const selectedVertices: number[] = [];
         const sliceY = selectedPage.bounds.centerY;
@@ -633,7 +550,7 @@ export class WorldMapRuntime extends Group {
             const worldZ = bounds.minZ + z * reference.baseCellSize;
             writeLine(cellVertices, bounds.minX, sliceY, worldZ, bounds.maxX, sliceY, worldZ);
         }
-        writeBox(pageVertices, bounds);
+        writeBox(boundsVertices, bounds);
         for (let pageX = 0; pageX <= this.config.document.pages_x; pageX++) {
             const worldX = bounds.minX
                 + pageX * this.config.document.page_cells * reference.baseCellSize;
@@ -708,46 +625,24 @@ export class WorldMapRuntime extends Group {
         }
 
         this._replaceLineGeometry(this._documentGrid, cellVertices);
+        this._replaceLineGeometry(this._documentBounds, boundsVertices);
         this._replaceLineGeometry(this._pageGrid, pageVertices);
         this._replaceLineGeometry(this._selectedPage, selectedVertices);
         this._replaceLineGeometry(this._ringGrid, ringVertices);
     }
 
-    /** Рамки кольца видимы вместе с сеткой и только когда ring реально режет записи (editor). */
+    private _documentTraceVisible(
+        channel: Exclude<keyof WorldMapConfig["document_trace"], "enabled" | "page_address">,
+    ) {
+        return this.config.document_trace.enabled && this.config.document_trace[channel];
+    }
+
+    /** Рамки кольца принадлежат fixed document trace, не residency overlay. */
     private _ringFramesVisible() {
-        return this.config.show_grid
+        return this.config.document_trace.enabled
+            && this.config.document_trace.page_ring
             && this.config.page_ring_enabled
             && this.config.editor.enabled;
-    }
-
-    /** Плоскости-перекрестия — атрибут режима карты, в игровом виде не рисуются. */
-    private _axisPlanesVisible() {
-        return this.config.show_axis_planes && this.config.editor.enabled;
-    }
-
-    private _forEachAxisPlane(callback: (plane: Mesh) => void) {
-        callback(this._axisPlanes.x);
-        callback(this._axisPlanes.y);
-        callback(this._axisPlanes.z);
-    }
-
-    /**
-     * Каждая плоскость проходит через центр выбранной страницы и растянута на
-     * весь документ: пересечение трёх плоскостей — «перекрестие» разбиения XYZ.
-     */
-    private _syncAxisPlanes(layout: Readonly<WorldMapDocumentLayout>) {
-        const visible = this._axisPlanesVisible();
-        this._forEachAxisPlane(plane => { plane.visible = visible; });
-        if (!visible) return;
-        const { bounds, selectedPage } = layout;
-        const center = selectedPage.bounds;
-        this._axisPlanes.x.position.set(center.centerX, bounds.centerY, bounds.centerZ);
-        // PlaneGeometry в XY: после rotation.y локальная X смотрит вдоль мировой Z.
-        this._axisPlanes.x.scale.set(bounds.sizeZ, bounds.sizeY, 1);
-        this._axisPlanes.y.position.set(bounds.centerX, center.centerY, bounds.centerZ);
-        this._axisPlanes.y.scale.set(bounds.sizeX, bounds.sizeZ, 1);
-        this._axisPlanes.z.position.set(bounds.centerX, bounds.centerY, center.centerZ);
-        this._axisPlanes.z.scale.set(bounds.sizeX, bounds.sizeY, 1);
     }
 
     private _replaceLineGeometry(lines: LineSegments, vertices: number[]) {
@@ -763,105 +658,18 @@ export class WorldMapRuntime extends Group {
         provider: MorphMeshMapProjectionProvider | null,
         map: Readonly<MorphMeshMapProjectionSnapshot> | null,
     ) {
-        const showSurface = this.config.show_surface
-            || this._externalRepresentationOwner === "morph_mesh";
-        if (!showSurface) {
-            this._surface.visible = false;
-            this.monitors.surface_samples = 0;
-            return;
-        }
-        const page = this._documentLayout?.selectedPage;
-        this._surface.visible = showSurface && map?.available === true
-            && (map.enabled
-                || this.config.show_disabled_layers
-                || this._externalRepresentationOwner === "morph_mesh")
-            && page != null;
-        if (!provider || !map || !page || !this._surface.visible) {
-            this.monitors.surface_samples = 0;
-            return;
-        }
-
-        // Поверхность покрывает выбранную страницу ± page_ring страниц по XZ
-        // (кламп рамками документа): «кусок Morph» растёт вместе с кольцом,
-        // размер задаётся в клетках-чанках через page_cells и page_ring.
-        const ringPages = this.config.page_ring_enabled
-            ? Math.max(0, Math.round(this.config.page_ring))
-            : 0;
-        const resolution = Math.min(
-            129,
-            Math.max(2, Math.round(this.config.surface_resolution * (ringPages * 2 + 1))),
-        );
-        this._ensureSurfaceGeometry(resolution);
-        const geometry = this._surface.geometry;
-        const positions = geometry.getAttribute("position") as Float32BufferAttribute;
-        const colors = geometry.getAttribute("color") as Float32BufferAttribute;
-        const docBounds = this._documentLayout!.bounds;
-        const pageBounds = page.bounds;
-        const boundsMinX = Math.max(docBounds.minX, pageBounds.minX - pageBounds.sizeX * ringPages);
-        const boundsMaxX = Math.min(docBounds.maxX, pageBounds.maxX + pageBounds.sizeX * ringPages);
-        const boundsMinZ = Math.max(docBounds.minZ, pageBounds.minZ - pageBounds.sizeZ * ringPages);
-        const boundsMaxZ = Math.min(docBounds.maxZ, pageBounds.maxZ + pageBounds.sizeZ * ringPages);
-        const bounds = {
-            minX: boundsMinX,
-            minZ: boundsMinZ,
-            sizeX: Math.max(0.0001, boundsMaxX - boundsMinX),
-            sizeZ: Math.max(0.0001, boundsMaxZ - boundsMinZ),
-        };
-        const heightPivot = this._documentLayout!.reference.originWorld.y;
-        let minHeight = Infinity;
-        let maxHeight = -Infinity;
-        let sampledCount = 0;
-
-        for (let z = 0; z < resolution; z++) {
-            const tz = resolution <= 1 ? 0.5 : z / (resolution - 1);
-            const worldZ = bounds.minZ + tz * bounds.sizeZ;
-            for (let x = 0; x < resolution; x++) {
-                const tx = resolution <= 1 ? 0.5 : x / (resolution - 1);
-                const worldX = bounds.minX + tx * bounds.sizeX;
-                const index = z * resolution + x;
-                if (!provider.sampleMorphMeshMapPoint(worldX, worldZ, this._surfaceSample)) {
-                    this._surfaceHeights[index] = heightPivot;
-                    this._surfaceDensities[index] = 0;
-                    continue;
-                }
-                const height = this._surfaceSample.worldY;
-                this._surfaceHeights[index] = height;
-                this._surfaceDensities[index] = this._surfaceSample.density;
-                sampledCount++;
-                if (height < minHeight) minHeight = height;
-                if (height > maxHeight) maxHeight = height;
-            }
-        }
-        if (sampledCount === 0) {
-            this._surface.visible = false;
-            this.monitors.surface_samples = 0;
-            return;
-        }
-        if (!Number.isFinite(minHeight)) minHeight = heightPivot;
-        if (!Number.isFinite(maxHeight)) maxHeight = minHeight + 1;
-        const heightSpan = Math.max(0.0001, maxHeight - minHeight);
-        for (let z = 0; z < resolution; z++) {
-            const tz = resolution <= 1 ? 0.5 : z / (resolution - 1);
-            const worldZ = bounds.minZ + tz * bounds.sizeZ;
-            for (let x = 0; x < resolution; x++) {
-                const tx = resolution <= 1 ? 0.5 : x / (resolution - 1);
-                const worldX = bounds.minX + tx * bounds.sizeX;
-                const index = z * resolution + x;
-                const worldY = heightPivot
-                    + (this._surfaceHeights[index] - heightPivot) * this.config.height_exaggeration;
-                positions.setXYZ(index, worldX, worldY, worldZ);
-                const heightK = (this._surfaceHeights[index] - minHeight) / heightSpan;
-                this._surfaceColor.copy(this._surfaceLowColor).lerp(this._surfaceHighColor, heightK);
-                this._surfaceColor.lerp(this._surfaceEmptyColor, 1 - this._surfaceDensities[index]);
-                colors.setXYZ(index, this._surfaceColor.r, this._surfaceColor.g, this._surfaceColor.b);
-            }
-        }
-        positions.needsUpdate = true;
-        colors.needsUpdate = true;
-        geometry.computeBoundingBox();
-        geometry.computeBoundingSphere();
-        this.monitors.surface_samples = sampledCount;
-        this.monitors.meters_per_unit = map.metersPerWorldUnit;
+        const result = this._morphOverview.refresh({
+            provider,
+            snapshot: map,
+            layout: this._documentLayout,
+            config: this.config,
+            externalVisible: this._externalRepresentationOwner === "morph_mesh",
+        });
+        this.monitors.surface_samples = result.samples;
+        this.monitors.surface_status = result.available
+            ? `${this.config.surface_mode} · document + page detail`
+            : result.unavailableReason;
+        if (map) this.monitors.meters_per_unit = map.metersPerWorldUnit;
     }
 
     private _refreshWorldLayers(
@@ -870,9 +678,6 @@ export class WorldMapRuntime extends Group {
     ) {
         const counts = this._recordCounts;
         counts.near = counts.mid = counts.far = counts.preload = 0;
-        this._forEachSchematicPool((_pool, poolCounts) => {
-            poolCounts.near = poolCounts.mid = poolCounts.far = poolCounts.preload = 0;
-        });
         this.monitors.providers = 0;
         this.monitors.available_layers = 0;
         this.monitors.retained_records = 0;
@@ -881,10 +686,6 @@ export class WorldMapRuntime extends Group {
                 this._recordMeshes[tier].count = 0;
                 this._recordMeshes[tier].visible = false;
             });
-            this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => {
-                pool[tier].count = 0;
-                pool[tier].visible = false;
-            }));
         };
         if (this._isExternalRepresentationOnly()) {
             this.monitors.shown_records = 0;
@@ -898,10 +699,6 @@ export class WorldMapRuntime extends Group {
             hideAllRecordPools();
             return;
         }
-        // Schematic-проекция редактора: стадии владельцев вместо wireframe-боксов.
-        const schematicProjection = this.config.editor.enabled
-            && this.config.editor.view !== "production"
-            && this.config.enabled;
         // Page-ring (W2.3): полная детализация только выбранной страницы и кольца
         // соседей; дальние страницы представлены рамками сетки документа.
         const ringLayout = this.config.page_ring_enabled && this.config.editor.enabled
@@ -933,7 +730,7 @@ export class WorldMapRuntime extends Group {
         this._sources.registry.forEach((provider, snapshot) => {
             this.monitors.providers++;
             if (snapshot.available) this.monitors.available_layers++;
-            if (!this._matchesLayer(snapshot.ownerId)) return;
+            if (!this._matchesLayer(snapshot.ownerId, snapshot.layerId)) return;
             if (!snapshot.available || (!snapshot.enabled && !this.config.show_disabled_layers)) return;
             this.monitors.retained_records += snapshot.counts.retainedRecords;
             if (!zoneSnapshot || snapshot.ownerId === "morph_mesh" && snapshot.layerId === "surface") {
@@ -943,25 +740,6 @@ export class WorldMapRuntime extends Group {
             const projectTreeGround = canProjectGroundRecords
                 && snapshot.ownerId === "world_visual_lab_trees"
                 && snapshot.layerId === "ground";
-            // Выбор schematic-формы по владельцу; без формы остаётся общий box.
-            let shapeMeshes: TierMeshMap | null = null;
-            let shapeCounts = counts;
-            let flatTile = false;
-            if (schematicProjection) {
-                if (snapshot.ownerId === "island_field") {
-                    shapeMeshes = this._ellipsoidMeshes;
-                    shapeCounts = this._ellipsoidCounts;
-                } else if (snapshot.ownerId === "world_visual_lab_trees") {
-                    shapeMeshes = this._coneMeshes;
-                    shapeCounts = this._coneCounts;
-                } else if (snapshot.ownerId === "grass") {
-                    shapeMeshes = this._tileMeshes;
-                    shapeCounts = this._tileCounts;
-                    flatTile = true;
-                }
-            }
-            const targetMeshes = shapeMeshes ?? this._recordMeshes;
-            const targetCounts = shapeMeshes ? shapeCounts : counts;
             // Поверхностные слои живут на высоте рельефа, а не в Y-странице
             // документа: кольцо режет их только по XZ, иначе смена selected Y
             // «выключает» траву/деревья целиком.
@@ -994,7 +772,7 @@ export class WorldMapRuntime extends Group {
                         ringDim = 0.18;
                     }
                 }
-                const index = targetCounts[tier];
+                const index = counts[tier];
                 if (index >= this._recordCapacity) return;
                 const presence = Math.max(0.04, Math.min(1, record.presenceRender)) * ringDim;
                 let centerY = record.centerY;
@@ -1020,14 +798,14 @@ export class WorldMapRuntime extends Group {
                 this._position.set(record.centerX, centerY, record.centerZ);
                 this._scale.set(
                     Math.max(0.02, record.halfX * 2 * presence),
-                    flatTile
-                        ? 0.06
+                    snapshot.spatialType === "surface_2d" || snapshot.spatialType === "surface_shell"
+                        ? Math.max(0.04, (snapshot.cellSize?.y ?? record.halfY * 2) * 0.08)
                         : Math.max(0.02, record.halfY * 2 * presence),
                     Math.max(0.02, record.halfZ * 2 * presence),
                 );
                 this._matrix.compose(this._position, this._identityRotation, this._scale);
-                targetMeshes[tier].setMatrixAt(index, this._matrix);
-                targetCounts[tier]++;
+                this._recordMeshes[tier].setMatrixAt(index, this._matrix);
+                counts[tier]++;
                 proxyCount++;
             });
         });
@@ -1039,17 +817,6 @@ export class WorldMapRuntime extends Group {
             mesh.visible = this.config.show_records && this.config.runtime_overlay[tier];
             mesh.instanceMatrix.needsUpdate = true;
             shown += mesh.count;
-        });
-        this._forEachSchematicPool((pool, poolCounts) => {
-            TIER_ORDER.forEach(tier => {
-                const mesh = pool[tier];
-                mesh.count = Math.min(poolCounts[tier], this._recordCapacity);
-                mesh.visible = schematicProjection
-                    && this.config.show_records
-                    && this.config.runtime_overlay[tier];
-                mesh.instanceMatrix.needsUpdate = true;
-                shown += mesh.count;
-            });
         });
         this.monitors.shown_records = shown;
         this.monitors.ring_culled = ringCulled;
@@ -1063,6 +830,7 @@ export class WorldMapRuntime extends Group {
             || !snapshot?.windows
             || !snapshot.focusWorld
             || !snapshot.cellSize
+            || (snapshot.spatialType !== "surface_2d" && snapshot.spatialType !== "surface_shell")
         ) {
             this._zones.visible = false;
             return;
@@ -1150,119 +918,82 @@ export class WorldMapRuntime extends Group {
         mesh.visible = true;
     }
 
-    /** Document-driven превью активны только в режиме карты вне production-вида. */
-    private _previewsVisible() {
-        return this.config.editor.enabled && this.config.editor.view !== "production";
+    private _refreshSchematicLayers(morphProvider: MorphMeshMapProjectionProvider | null) {
+        const result = this._schematicLayers.refresh({
+            layout: this._documentLayout,
+            config: this.config,
+            morphSurface: morphProvider,
+        });
+        this.monitors.representation_layers = result.descriptors;
+        this.monitors.schematic_available = result.available;
+        this.monitors.schematic_shown = result.shown;
     }
 
-    /**
-     * W2.6: рисует слои по ВСЕМУ документу из детерминированных сэмплеров
-     * (seeds) — карта показывает мир целиком, а не residency вокруг камеры.
-     * Деревья и трава сэмплируются по клеточной сетке (одна проба на клетку,
-     * stride прореживает сетку под capacity), высота — Morph-проекция; острова
-     * перечисляет hash-генератор владельца в границах документа.
-     */
-    private _refreshPreviewLayers(morphProvider: MorphMeshMapProjectionProvider | null) {
-        const previews = this._sources.previews ?? null;
+    private _syncLandmarks() {
         const layout = this._documentLayout;
-        const active = previews != null && layout != null && this._previewsVisible();
-        const finalize = (mesh: InstancedMesh, count: number) => {
-            mesh.count = count;
-            mesh.instanceMatrix.needsUpdate = true;
-            mesh.visible = count > 0;
-        };
-        if (!active) {
-            finalize(this._previewIslands, 0);
-            finalize(this._previewTrees, 0);
-            finalize(this._previewGrass, 0);
-            this.monitors.preview_proxies = 0;
-            return;
-        }
-        const { bounds, reference } = layout;
-        const pivotY = reference.originWorld.y;
-        const exaggeration = this.config.height_exaggeration;
-        const cell = reference.baseCellSize;
-        const capacity = this._previewCapacity;
-
-        let islandCount = 0;
-        if (previews.islands) {
-            previews.islands.forEachPreviewVolume(
-                bounds.minX,
-                bounds.minY,
-                bounds.minZ,
-                bounds.maxX,
-                bounds.maxY,
-                bounds.maxZ,
-                volume => {
-                    if (islandCount >= capacity) return false;
-                    this._position.set(
-                        volume.centerX,
-                        pivotY + (volume.centerY - pivotY) * exaggeration,
-                        volume.centerZ,
-                    );
-                    this._scale.set(
-                        Math.max(0.01, volume.sizeX),
-                        Math.max(0.01, volume.sizeY * exaggeration),
-                        Math.max(0.01, volume.sizeZ),
-                    );
-                    this._matrix.compose(this._position, this._identityRotation, this._scale);
-                    this._previewIslands.setMatrixAt(islandCount++, this._matrix);
-                    return islandCount < capacity;
-                },
-            );
-        }
-
-        let treeCount = 0;
-        let grassCount = 0;
-        if (previews.trees || previews.grass) {
-            const cellsX = Math.max(1, layout.totalCellsX);
-            const cellsZ = Math.max(1, layout.totalCellsZ);
-            const stride = Math.max(1, Math.ceil(Math.sqrt((cellsX * cellsZ) / capacity)));
-            const sampleSurfaceY = (worldX: number, worldZ: number) => {
-                if (
-                    morphProvider
-                    && morphProvider.sampleMorphMeshMapPoint(worldX, worldZ, this._surfaceSample)
-                ) {
-                    return pivotY + (this._surfaceSample.worldY - pivotY) * exaggeration;
+        const descriptors = this._sources.landmarks ?? SUN_FLY_WORLD_LANDMARKS;
+        const active = layout != null
+            && this.config.enabled
+            && this.config.editor.enabled
+            && this.config.editor.view !== "production"
+            && this.config.show_landmarks;
+        let shown = 0;
+        let firstResolved = false;
+        if (active && layout) {
+            for (let index = 0; index < descriptors.length && shown < LANDMARK_CAPACITY; index++) {
+                const descriptor = descriptors[index];
+                const pointMembership = resolveWorldMapPageMembership(layout, {
+                    kind: "point",
+                    point: descriptor.authoredPosition,
+                });
+                const aabbMembership = resolveWorldMapPageMembership(layout, {
+                    kind: "aabb",
+                    bounds: descriptor.authoredAabb,
+                });
+                if (!firstResolved) {
+                    firstResolved = true;
+                    this.monitors.landmark_id = descriptor.id;
+                    this.monitors.landmark_archetype = descriptor.archetypeId;
+                    this.monitors.landmark_position = `${descriptor.authoredPosition.x}/${descriptor.authoredPosition.y}/${descriptor.authoredPosition.z}`;
+                    this.monitors.landmark_aabb = `${descriptor.authoredAabb.minX}/${descriptor.authoredAabb.minY}/${descriptor.authoredAabb.minZ} … ${descriptor.authoredAabb.maxX}/${descriptor.authoredAabb.maxY}/${descriptor.authoredAabb.maxZ}`;
+                    this.monitors.landmark_page = pointMembership.pages.length > 0
+                        ? pointMembership.pages.map((page) => `${page.pageX}/${page.pageY}/${page.pageZ}`).join(", ")
+                        : pointMembership.unavailableReason ?? "outside document";
+                    this.monitors.landmark_membership = aabbMembership.pages.length > 0
+                        ? `${aabbMembership.pages.length} page(s) · ${aabbMembership.fullyInsideDocument ? "inside" : "clipped"}`
+                        : aabbMembership.unavailableReason ?? "outside document";
                 }
-                return pivotY;
-            };
-            for (let cellZ = 0; cellZ < cellsZ; cellZ += stride) {
-                const worldZ = bounds.minZ + (cellZ + 0.5) * cell;
-                for (let cellX = 0; cellX < cellsX; cellX += stride) {
-                    const worldX = bounds.minX + (cellX + 0.5) * cell;
-                    let surfaceY: number | null = null;
-                    if (previews.grass && grassCount < capacity) {
-                        const density = previews.grass.samplePreviewDensity(worldX, worldZ);
-                        if (density > 0.06) {
-                            surfaceY = sampleSurfaceY(worldX, worldZ);
-                            this._position.set(worldX, surfaceY + cell * 0.02, worldZ);
-                            const tile = cell * stride * 0.92 * Math.min(1, density);
-                            this._scale.set(Math.max(0.01, tile), Math.max(0.01, cell * 0.04), Math.max(0.01, tile));
-                            this._matrix.compose(this._position, this._identityRotation, this._scale);
-                            this._previewGrass.setMatrixAt(grassCount++, this._matrix);
-                        }
-                    }
-                    if (previews.trees && treeCount < capacity) {
-                        const density = previews.trees.samplePreviewDensity(worldX, worldZ);
-                        if (density > 0.08) {
-                            if (surfaceY == null) surfaceY = sampleSurfaceY(worldX, worldZ);
-                            const height = cell * (0.35 + 1.15 * Math.min(1, density));
-                            const radius = cell * stride * (0.2 + 0.35 * Math.min(1, density));
-                            this._position.set(worldX, surfaceY + height * 0.5, worldZ);
-                            this._scale.set(Math.max(0.01, radius), Math.max(0.01, height), Math.max(0.01, radius));
-                            this._matrix.compose(this._position, this._identityRotation, this._scale);
-                            this._previewTrees.setMatrixAt(treeCount++, this._matrix);
-                        }
-                    }
-                }
+                if (!aabbMembership.intersectsDocument) continue;
+                const bounds = descriptor.authoredAabb;
+                this._position.set(
+                    (bounds.minX + bounds.maxX) * 0.5,
+                    (bounds.minY + bounds.maxY) * 0.5,
+                    (bounds.minZ + bounds.maxZ) * 0.5,
+                );
+                this._scale.set(
+                    Math.max(0.02, bounds.maxX - bounds.minX),
+                    Math.max(0.02, bounds.maxY - bounds.minY),
+                    Math.max(0.02, bounds.maxZ - bounds.minZ),
+                );
+                this._matrix.compose(this._position, this._identityRotation, this._scale);
+                this._landmarkMesh.setMatrixAt(shown++, this._matrix);
             }
         }
-
-        finalize(this._previewIslands, islandCount);
-        finalize(this._previewTrees, treeCount);
-        finalize(this._previewGrass, grassCount);
-        this.monitors.preview_proxies = islandCount + treeCount + grassCount;
+        if (!firstResolved) {
+            this.monitors.landmark_id = descriptors[0]?.id ?? "-";
+            this.monitors.landmark_archetype = descriptors[0]?.archetypeId ?? "-";
+            this.monitors.landmark_position = descriptors[0]
+                ? `${descriptors[0].authoredPosition.x}/${descriptors[0].authoredPosition.y}/${descriptors[0].authoredPosition.z}`
+                : "-";
+            this.monitors.landmark_aabb = descriptors[0]
+                ? `${descriptors[0].authoredAabb.minX}/${descriptors[0].authoredAabb.minY}/${descriptors[0].authoredAabb.minZ} … ${descriptors[0].authoredAabb.maxX}/${descriptors[0].authoredAabb.maxY}/${descriptors[0].authoredAabb.maxZ}`
+                : "-";
+            this.monitors.landmark_page = layout ? "hidden" : "document unavailable";
+            this.monitors.landmark_membership = layout ? "hidden" : "document unavailable";
+        }
+        this._landmarkMesh.count = shown;
+        this._landmarkMesh.visible = shown > 0;
+        this._landmarkMesh.instanceMatrix.needsUpdate = true;
     }
 
     private _syncHero() {
@@ -1352,32 +1083,6 @@ export class WorldMapRuntime extends Group {
         return vertexOffset + 2;
     }
 
-    private _ensureSurfaceGeometry(resolution: number) {
-        if (this._surfaceResolution === resolution) return;
-        this._surfaceResolution = resolution;
-        const vertexCount = resolution * resolution;
-        const positions = new Float32Array(vertexCount * 3);
-        const colors = new Float32Array(vertexCount * 3);
-        const indices: number[] = [];
-        for (let z = 0; z < resolution - 1; z++) {
-            for (let x = 0; x < resolution - 1; x++) {
-                const a = z * resolution + x;
-                const b = a + 1;
-                const c = a + resolution;
-                const d = c + 1;
-                indices.push(a, c, b, b, c, d);
-            }
-        }
-        const geometry = new BufferGeometry();
-        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        geometry.setIndex(indices);
-        this._surface.geometry.dispose();
-        this._surface.geometry = geometry;
-        this._surfaceHeights = new Float32Array(vertexCount);
-        this._surfaceDensities = new Float32Array(vertexCount);
-    }
-
     /** Крест старта как attach-цель TransformControls хоста; позицией владеет sync. */
     get heroStartMarkerObject() {
         return this._heroStartMarker;
@@ -1397,8 +1102,10 @@ export class WorldMapRuntime extends Group {
         );
     }
 
-    private _matchesLayer(ownerId: string) {
-        return this.config.selected_layer === "all" || this.config.selected_layer === ownerId;
+    private _matchesLayer(ownerId: string, layerId: string) {
+        return this.config.selected_layer === "all"
+            || this.config.selected_layer === `${ownerId}/${layerId}`
+            || this.config.selected_layer === ownerId;
     }
 
     /**
@@ -1408,18 +1115,25 @@ export class WorldMapRuntime extends Group {
      */
     getLayerOwnerOptions(): Record<string, string> {
         const options: Record<string, string> = { All: "all" };
-        const seen = new Set<string>();
         this._sources.registry.forEach((_provider, snapshot) => {
             const ownerId = snapshot.ownerId;
-            if (!ownerId || seen.has(ownerId)) return;
-            seen.add(ownerId);
-            const label = ownerId
+            const layerId = snapshot.layerId;
+            if (!ownerId || !layerId) return;
+            const ownerLabel = ownerId
                 .split("_")
                 .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
                 .join(" ");
-            options[label] = ownerId;
+            const layerLabel = layerId
+                .split("_")
+                .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
+                .join(" ");
+            options[`${ownerLabel} · ${layerLabel}`] = `${ownerId}/${layerId}`;
         });
         return options;
+    }
+
+    getRepresentationLayerGuiEntries(): readonly WorldMapRepresentationLayerGuiEntry[] {
+        return this._schematicLayers.getGuiEntries();
     }
 
     private _isExternalRepresentationOnly() {
@@ -1433,26 +1147,6 @@ export class WorldMapRuntime extends Group {
         return tier === "near" || tier === "mid" || tier === "far" || tier === "preload"
             ? tier
             : "near";
-    }
-
-    /** Пул превью-инстансов: один цвет владельца, без тиров и residency. */
-    private _createPreviewMesh(
-        name: string,
-        geometry: BufferGeometry,
-        color: string,
-        opacity: number,
-    ) {
-        const mesh = new InstancedMesh(
-            geometry,
-            new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
-            this._previewCapacity,
-        );
-        mesh.name = name;
-        mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-        mesh.count = 0;
-        mesh.frustumCulled = false;
-        mesh.visible = false;
-        return mesh;
     }
 
     private _createShapePool(
@@ -1494,17 +1188,6 @@ export class WorldMapRuntime extends Group {
         return this._createShapePool("Records", this._recordGeometry, true, capacity);
     }
 
-    private _forEachSchematicPool(
-        callback: (
-            pool: TierMeshMap,
-            poolCounts: { near: number; mid: number; far: number; preload: number },
-        ) => void,
-    ) {
-        callback(this._ellipsoidMeshes, this._ellipsoidCounts);
-        callback(this._coneMeshes, this._coneCounts);
-        callback(this._tileMeshes, this._tileCounts);
-    }
-
     private _replaceRecordMeshes(capacity: number) {
         const previous = this._recordMeshes;
         TIER_ORDER.forEach(tier => previous[tier].removeFromParent());
@@ -1517,15 +1200,5 @@ export class WorldMapRuntime extends Group {
             previous[tier].dispose();
             disposeMaterial(previous[tier].material);
         });
-        const previousShapePools = [this._ellipsoidMeshes, this._coneMeshes, this._tileMeshes];
-        this._ellipsoidMeshes = this._createShapePool("IslandSchematic", this._ellipsoidGeometry, false, capacity);
-        this._coneMeshes = this._createShapePool("TreeSchematic", this._coneGeometry, false, capacity);
-        this._tileMeshes = this._createShapePool("GrassSchematic", this._recordGeometry, false, capacity);
-        this._forEachSchematicPool((pool) => TIER_ORDER.forEach(tier => this.add(pool[tier])));
-        previousShapePools.forEach(pool => TIER_ORDER.forEach(tier => {
-            this.remove(pool[tier]);
-            pool[tier].dispose();
-            disposeMaterial(pool[tier].material);
-        }));
     }
 }

@@ -40,9 +40,11 @@
 - `src/projects/sun_fly/Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`
   Канонические правила snapshot, lifecycle, debug coverage и World Map Laboratory.
 - `src/projects/sun_fly/Components/WorldMap/WorldMapRuntime.ts`
-  Read-only 3D-проекция production snapshots: low-resolution Morph height/density,
-  retained records Morph/Grass/Trees, зоны Near/Mid/Far/Preload и Hero actor snapshot.
-  Карта не владеет residency, PBR, GLTF, physics или вторым chunk lifecycle.
+  Read-only Map-owned проекция: low-resolution Morph Height/Noise·Mask/Combined
+  всего документа с detail выбранной page/ring, owner schematic descriptors
+  Morph/Grass/Objects/Trees/Wind/Islands/Cloud, отдельные default-off runtime
+  zones/records, Hero marker и canonical landmarks. Карта не владеет production
+  residency, PBR, GLTF, physics или вторым chunk lifecycle.
 - `src/projects/sun_fly/Labs/WorldMapLab`
   Первая отдельная лаборатория общей карты. Использует единственную BaseApp
   Development Camera и независимые `viewCamera` / `inputOwner`.
@@ -77,10 +79,11 @@
 - Production `WorldFieldChunk` имеет identity только `(chunkX, chunkZ)` и хранит
   поверхность, а не куб воздуха. Это 2.5D-сетка: внутри XZ-ячейки хранится функция
   высоты, но нет `chunkY`, объёмных records или вертикального streaming.
-- `WorldWindVolumeLayout` уже рисует XYZ-окно частиц и trace, но размер Y-ячейки сейчас
-  равен `(max_height - min_height) / vertical_cells`. Поэтому Y identity стабильна
-  только пока не изменены `min/max/vertical_cells`; это layout визуализации, а не
-  каноническая мировая volume-grid.
+- Production-представление WorldWind использует настоящий packed XYZ Region Grid
+  с fixed-height cells, Ground/Mid/Sky records и Near/Mid/Far/Preload residency.
+  Старый `WorldWindVolumeLayout` с размером Y-ячейки от
+  `(max_height - min_height) / vertical_cells` остаётся только как явно
+  обозначенный `Legacy Slab · Migration`, а не каноническая volume-grid.
 - `CloudScreenPass` является fullscreen raymarch непрерывного world-space slab. Его
   `chunk_window`, Near/Far и screen bounds ограничивают sampling/качество, но не
   создают production cloud chunks. В experimental path Upper и Island имеют
@@ -266,11 +269,12 @@ snapshot остаются у MorphMesh под существующей паро�
 `morph_mesh/environment_scatter`; отдельные `ownerId`, world-port и snapshot-adapter
 не создаются.
 
-Generic scatter Representation публикует asset-free schematic source, но текущий
-`WorldMapRuntime` ещё не является consumer-ом этого point-provider. До отдельной
-задачи WorldMap host честно disabled с причиной: общая карта показывает snapshot
-record-boxes, а точечную россыпь — `Surface Object Records` в Debug Map Dock.
-Consumer-gap не меняет классификацию и не разрешает создавать owner `objects`.
+Generic scatter Representation публикует asset-free schematic source. Composition
+подключает его к единственному Map-owned pooled renderer через
+`WorldMapSchematicLayerDescriptor`; provider, config и records остаются у Morph.
+`Surface Object Records` в Debug Map Dock остаётся отдельной подробной production-
+диагностикой и не рисуется World Map вторым preview-путём. Это не меняет
+классификацию и не разрешает создавать owner `objects`.
 
 У retained record четыре render-фазы: `hidden / entering / resident / retiring`.
 `planned/preload/prepared` остаются отдельными eligibility/resource состояниями;
@@ -350,7 +354,8 @@ Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/e
   Grass (weight → alpha coverage добавочных roots поверх стабильного префикса,
   `off` гасит draw без освобождения буферов), MorphMesh (tier понижает пер-band
   разрешение секторов штатной пересборкой по stateKey; `off` остаётся Far —
-  поверхность не исчезает). Surface Objects — следующий владелец.
+  поверхность не исчезает), Surface Objects (camera-height tier меняет реальную
+  geometry/detail и draw visibility без reseed XZ records).
 
 Frustum остаётся дополнительным camera-test внутри активной residency и не заменяет
 altitude policy или освобождение памяти. Fullscreen Cloud pass использует отдельный
@@ -541,7 +546,7 @@ MorphMesh не управляют сроком жизни этих production-д
   - `base cell size` (`chunkSize`)
   - `data window` (`ch_size`)
   - `height samples/cell` (`chunkResolution`)
-- `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass/Cloud сохраняют собственный предел `31`; увеличение Tree-окна не расширяет их визуальные сетки.
+- `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass сохраняют собственный предел `31`; Cloud Intervals являются demand/fullscreen-field и не объявляют chunk windows.
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
 - Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind / Islands / Field`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
@@ -551,10 +556,14 @@ MorphMesh не управляют сроком жизни этих production-д
 - Первой строкой локальной chunk Folder остаётся `↗ Чанк · <Owner>` на точный tab/layout общих `Chunks`; обратная ссылка из `Chunks` к корневому owner остаётся `↗`. Новая owner-кнопка `CHK` в QuickPanel не создаётся. Уже существующий общий Quick `CHK` остаётся только компактным срезом того же config.
 - Если capability временно недоступна, сама Folder и конкретные controls остаются видимыми, а недоступные возможности получают disabled-состояние с owner-provided reason; пустая Folder и молчаливый no-op запрещены.
 - `CloudField` имеет обычную вложенную Folder `Cloud Intervals` (demand-интервалы
-  Upper/Island, edge transition 150 ms и Representation read-only) и world-port с
-  нулевой заглушкой, но отдельный central chunk-tab остаётся отложенным:
-  fullscreen_field не имеет чанковых окон, и ложные Near/Mid/Far зоны для него
-  запрещены; форма центральной cloud-вкладки решается отдельным решением ядра. `Field` является центральной проекцией диагностического layout из `Space Field`; он использует тот же `-field_debug_config` и не становится production LOD.
+  Upper/Island, Camera visibility, Quality и Representation read-only) и world-port
+  с нулевой заглушкой. Отдельный central chunk-tab для него не создаётся:
+  `fullscreen_field` не имеет чанковых окон, поэтому ложные Near/Mid/Far зоны и
+  projection в production `Chunks` запрещены.
+  `Field · Legacy Diagnostic` является локальной и центральной проекциями
+  диагностического layout из `Space Field`; обе используют тот же
+  `-field_debug_config`, сохраняют существующие callbacks и не становятся
+  production owner, новым residency runtime или слоем карты.
 - `Wind` управляет только пространственным GPU-представлением `WorldWind`. Само поле ветра
   глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. Region Grid делит
   один GPU pool на fixed-height XYZ cells общей `WorldField`-решётки; `WORLD_SCROLL`
@@ -592,7 +601,10 @@ MorphMesh не управляют сроком жизни этих production-д
   центральной проекции возвращает к корневой MorphMesh Folder.
 - 3D planned trace MorphMesh показывает Near/Mid/Far относительно production focus/camera контракта владельца. Реальные retained/accepted records и density/frustum evidence остаются отдельными каналами и не вырезают planned layout.
 - `World Map / Map Document` использует только канонические `WorldField origin + base cell size` из Morph adapter-а как метрическую ссылку. Размер документа, страницы X/Y/Z и выбранная страница принадлежат карте и не двигаются вслед за Hero или Near/Mid/Far MorphMesh.
-- Дешёвая Morph map-проекция семплирует height/density только на выбранной XZ-странице, без PBR, второго texture owner и второго Morph lifecycle. Выключение Map Editor возвращает обычный MorphMesh без изменения его production config.
+- Дешёвая Morph map-проекция семплирует Height/Noise·Mask/Combined на одинаковом
+  low-resolution extent всего документа и добавляет detail выбранной XZ page/ring
+  тем же provider-ом, без PBR, второго texture owner и второго Morph lifecycle.
+  Выключение Map Editor возвращает обычный MorphMesh без изменения production config.
 
 Реальный `Representation` MorphMesh в первой эталонной реализации:
 
@@ -636,23 +648,17 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - Документ карты фиксирован: страницы и их identity не следуют за Hero focus и
   Near/Mid/Far. Симуляция прохода героя рисует его окна поверх документа отдельным
   overlay и не сдвигает страницы.
-- Подгрузка карты выполняется страничным кольцом (реализовано:
-  `page_ring_enabled` / `page_ring` в Map config, по умолчанию выключено):
-  внутри документа record-прокси выбранной страницы и кольца соседей рисуются
-  полностью, а дальние страницы остаются на карте приглушёнными; записи
-  ВНЕ документа кольцо не трогает — runtime-overlay вокруг камеры/героя виден
-  всегда. Исторически названный монитор `ring culled` считает приглушённые
-  записи. Это render-detail
-  политика самой карты, а не production residency; полный chunk-lifecycle для
-  карты не создаётся.
+- Detail карты управляется страничным кольцом (`page_ring_enabled` / `page_ring`,
+  по умолчанию Off): дешёвый overview продолжает покрывать весь документ, а
+  выбранная page и соседнее ring получают более подробную Map-проекцию. Runtime
+  zones/records остаются отдельной default-off production-диагностикой. Это
+  render-detail policy карты, а не residency; chunk lifecycle для Map не создаётся.
 - Schematic-содержимое страниц строится из `Representation`-стадий владельцев и
-  дешёвых production-сэмплеров (height/density/hash) без создания production
-  instances. Объект без реализованной schematic-стадии показывается своим
-  record-proxy, а его переключатель стадии — disabled с причиной.
-- Чистый document-preview (authored height/density/hash без `WORLD_SCROLL`) не
-  считается generic `Representation` consumer-ом. Поэтому Grass, Trees и Surface
-  Objects сохраняют schematic host disabled с точной причиной, пока общий
-  schematic-point consumer действительно не подключён.
+  owner-declared source descriptors без создания production instances. Map читает
+  Morph, Grass, Objects, Trees, Wind, Islands и Cloud через их существующие
+  providers; Field Legacy в этот каталог не входит. Отсутствующая стадия или
+  bounded source disabled с точной owner/source reason. Fallback proxy допустим
+  только когда сам owner объявляет его настоящим schematic source.
 
 ### Общий контракт слоя
 
@@ -757,11 +763,12 @@ Scatter-слой Surface Objects публикует отдельный descripto
 
 Дополнительные возможности объявляются самим владельцем:
 
-- MorphMesh: Near/Mid/Far windows, per-band surface resolution, frustum и единый
-  Representation selector; второй legacy topology и пустая оболочка `Advanced`
-  запрещены;
+- MorphMesh: Near/Mid/Far windows, per-band surface resolution, постоянный
+  frustum submission и единый настоящий Representation selector; второй legacy
+  topology и пустая оболочка `Advanced` запрещены;
 - Grass: Camera Tiles, Organic Roots, per-band grass count, transition blend и одна проекция настоящего `Interaction Atlas` config (`Full Atlas / Dirty Chunks`, trail window, resolution);
-- Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
+- Surface Objects: Rocks/Shrubs/Cover records, реальные Near/Mid/Preload bands и
+  camera-height Vertical LOD через production apply path;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
 - Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload, record budget,
   per-tier shell resolution и camera-frustum mesh allocation.
@@ -779,11 +786,11 @@ Scatter-слой Surface Objects публикует отдельный descripto
 
 1. Назначить production owner и источник истины: config, runtime records/instances, distribution sampler и обычный apply/save/rebuild callback. Debug и GUI не становятся источниками production-данных.
 2. Выбрать стабильный `ChunkLayerId`, accent/color tokens и создать один `ChunkLayerControl` поверх config владельца.
-3. Owner builder обязан содержать применимые к слою
-   `Layer Status / Window Bands или Active Window / Population / Distribution Source /
-   Edge Transition / Representation / D / Trace Height Offset`. Capability descriptor
-   указывает реальный maximum LOD и доказательство каждой стадии; отсутствующие
-   возможности не выдумываются.
+3. Owner builder следует единому порядку применимых секций: `Layer Status / Debug
+   Display / Window Bands / Vertical LOD / Distribution или Generation / Quality /
+   Edge Transition / Representation / Advanced`. Header `D` не дублируется строкой
+   внутри `Debug Display`. Capability descriptor указывает реальный maximum LOD и
+   доказательство каждой стадии; отсутствующие возможности не выдумываются.
 4. Смонтировать один и тот же builder в обычной локальной Folder
    `Chunks · <Owner>` и центрально в `Chunks`. Coordinator создаёт только Folder/tab,
    первую локальную навигационную строку и обратный `↗`, не повторяя labels, limits
@@ -812,7 +819,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   neutral/static/no-record заглушками; Surface Objects остаётся внутренним scatter-слоем Morph;
 - retained snapshots публикуют логические `phase/presenceRender` отдельно от production fade;
 - все три owner descriptor имеют structural generic evidence и asset-free schematic
-  source; отсутствие generic consumer в WorldMap публикуется disabled с причиной;
+  source; WorldMap подключает каждый реальный source одним descriptor-ом, а
+  composition без consumer-а публикует disabled с точной причиной;
 - owner root содержит единственный `⏻`, а вложенная `Chunks · <Owner>` соблюдает
   header `D/legend/↺/ⓘ`, свёрнута по умолчанию и не дублирует `Enabled`.
 
@@ -820,9 +828,16 @@ Scatter-слой Surface Objects публикует отдельный descripto
 
 - `FieldDebugSystem` не является отброшенной второй чанковой системой: он читает `WorldField.activeChunks`, общий `chunkSize` и общий field-space.
 - Его `render_chunk_window`, `render_chunk_resolution`, `vector_chunk_window` и `render_chunk_padding` управляют только диагностическим изображением и никогда не становятся источником production LOD.
-- Отдельная пользовательская папка `Field Debug` запрещена. Канонические `D` находятся у владельцев внутри `Space Field`: `Core / World Physics / Near / Collider / Capture / Layer hold / Surface follow`; общие бюджеты и focus history находятся в `Space Field / Debug rendering`.
+- Отдельная пользовательская папка `Field Debug` запрещена. Обычная вложенная
+  Folder называется `Field · Legacy Diagnostic`; её header содержит один `D`,
+  легенду, локальный Reset и Info, но не production Enable. Канонические каналы
+  остаются прежними: `Core / World Physics / Near / Collider / Capture / Layer
+  hold / Surface follow`; общие бюджеты и focus history находятся в её
+  `Debug rendering`.
 - Backend разделяет четыре вида данных: `planned` (chunk/surface layout), `active` (sampled field), `applied` (read-only consumer response) и `focus` (ограниченная история). `applied` не содержит итоговую скорость/позицию consumer-а и никогда не возвращается во вход physics solver-а.
-- Локальная `Space Field` и центральная `Chunks / Field` являются UI-проекциями одного объекта `FieldDebugConfig`; mirror-config, отдельный save и отдельные callbacks запрещены.
+- Локальная и центральная `Field · Legacy Diagnostic` являются UI-проекциями
+  одного объекта `FieldDebugConfig`; mirror-config, отдельный save, отдельные
+  callbacks и подключение как нового production/map owner запрещены.
 - Dense sampling обязан проходить через `sample_node_budget`, а focus history — через `focus_history_limit` и `focus_vector_limit`. При всех выключенных локальных `D` sampling, geometry rebuild и обход истории не выполняются.
 - Полезные части, которые нужно сохранять и переиспользовать:
   - `FieldDebugLayout` для привязки 3D debug-секторов к базовой сетке;

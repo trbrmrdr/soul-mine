@@ -11,8 +11,9 @@ GUI намеренно разделён по ответственности, н�
 - камни, кусты и ground cover находятся в `~ World ~ / Content / Object`;
 - общий физический scale, wind и sun находятся на уровне `~ World ~`;
 - spatial окна MorphMesh и Surface Objects строятся одним owner-builder-ом:
-  локально в верхнем drawer `▦` объекта и центрально в `Chunks / Morph`
-  либо `Chunks / Objects`; обе проекции меняют один config;
+  локально как обычные вложенные Folder `Chunks · Morph` / `Chunks · Objects`
+  и центрально в `Chunks / Morph` либо `Chunks / Objects`;
+  обе проекции меняют один config, а production Enable остаётся только в корне владельца;
 - runtime config по-прежнему принадлежит `MorphMesh`; перенос Folder не создаёт межкомпонентных копий состояния.
 
 ## Контракт
@@ -81,7 +82,13 @@ GUI намеренно разделён по ответственности, н�
   chunk record и перестраивает раскладку только при изменении height-data/mask.
   `map_debug_enabled` показывает в общем DebugMapDock фактические retained records и
   generation points. Этот 2D-флаг не включает `debug_enabled`: последний принадлежит
-  только 3D chunk trace. Карта не создаёт второй sampler, texture или набор объектов.
+  только 3D chunk trace. `map_debug_enabled` переключается владельцем DebugMapDock либо
+  связанным Quick `DBG`; в header-легенде `Chunks · Objects` отдельный `Records Map`
+  не дублируется. Карта не создаёт второй sampler, texture или набор объектов.
+- `scatter.vertical_lod` читает высоту камеры над фактической Morph-поверхностью.
+  `near / fit / far / off` реально переключают geometry detail и draw visibility; XZ identity,
+  records и residency не пересеиваются. В `off` GPU draw гасится после smoothing, но retained records
+  остаются у одного production lifecycle; 3D `D` показывает те же vertical tier-границы.
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
@@ -103,7 +110,7 @@ GUI намеренно разделён по ответственности, н�
   live-смене Project Save depth-pass не должен запрашивать ещё не заполненный
   `directionalLightShadows` и останавливать первый кадр.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
-`schema_version: 6`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
+`schema_version: 7`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 
 Совместимые config-presets `Temperate balanced`, `Desert balanced` и
 `Legacy / all off` остаются в коде/сохранениях, но в текущем Tweakpane не
@@ -174,7 +181,7 @@ Mask без runtime time phase и `WORLD_SCROLL`.
   material path получают меньше сегментов в Mid/Far;
 - `flat / wireframe / hidden` является display production mesh и не меняет число
   LOD-ступеней. `Mesh Display` остаётся только в канонических
-  визуальных настройках MorphMesh и не дублируется в Chunk drawer;
+  визуальных настройках MorphMesh и не дублируется в Chunk Folder;
 - `auto` сохраняет штатные production-зоны. `near / mid / far`
   реально меняет resolution всех sector carrier meshes, но не сдвигает границы
   Near/Mid/Far и не переопределяет planned D-сетку;
@@ -203,6 +210,9 @@ Surface Objects не является отдельным owner-ом: его
 - `Simplified` — Near использует detail-1 rocks и crossed cards, Mid и
   Purple/Preload — detail-0 rocks и single cards. Это два LOD; Purple добавляет
   record presence/scale-fade, не создавая LOD 2;
+- vertical tier реально понижает эти же owner geometry tiers и гасит draw в `off`;
+  поэтому generic Representation показывает фактические `simplifiedActive` и unavailable reason,
+  а не GUI-only preview;
 - `Schematic` сначала читает точки retained records, а при их отсутствии запускает
   общий детерминированный density/slope candidate sampler. Этот pull-path не
   создаёт geometry, materials, textures или production records;
@@ -215,10 +225,10 @@ Surface Objects не является отдельным owner-ом: его
 
 Retained scatter record публикует production fade в `presenceLinear`, но для карты
 остаётся `phase=resident`, `presenceRender=1`; proxy не исчезает из-за промежуточного
-scale-fade. Source и host availability schematic-стадии разделены. Текущий
-`WorldMapRuntime` generic point-provider пока не потребляет, поэтому host остаётся
-disabled с причиной; Map показывает snapshot record-boxes, а отдельная Records Map —
-реальные scatter points. Это consumer-gap карты, а не основание для второго ownerId.
+scale-fade. Source и host availability schematic-стадии разделены. `WorldMapRuntime`
+читает тот же asset-free owner source через schematic descriptor и показывает
+retained records либо общий deterministic candidate sampler. Отдельный map sampler,
+owner lifecycle и второй `Records Map` control не создаются.
 
 Закрытый debug не вызывает schematic iterator и не пересобирает пустую debug
 geometry. Distribution, Ground Height Mask, seed, spawn и fade остаются одним

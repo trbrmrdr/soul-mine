@@ -11,13 +11,10 @@ import {
 import type { FolderApi } from "tweakpane";
 
 import {
-    addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigEnableBinding,
     addConfigResetButton,
-    addTweakpaneInlineFolderDrawer,
     decorateTweakpaneFolder,
-    type TweakpaneInlineFolderDrawerControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import {
     ChunkLayerControl,
@@ -279,7 +276,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private _materials: IslandFadeMaterial[] | null = null;
     private _debugTrace: IslandFieldVolumeTraceView | null = null;
     private _chunkLayerControl: ChunkLayerControl | null = null;
-    private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
     private _localIslandLayoutGuiFolder: FolderApi | null = null;
     private _generationStateKey = "";
     private _residencyStateKey = "";
@@ -566,18 +562,14 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         return this._chunkLayerControl;
     }
 
-    addChunkLayoutGui(folder: FolderApi, inlineOwnerDrawer = false) {
+    addChunkLayoutGui(folder: FolderApi) {
         this.chunkGuiFolder = folder;
         decorateTweakpaneFolder(folder, ISLAND_FIELD_GUI.accent);
-        // Drawer использует header-инструменты и ⏻ владельца, поэтому панель
-        // монтируется без собственных дублей; центральный Chunks — полный mount.
-        this.getChunkLayerControl().mount(folder, inlineOwnerDrawer
-            ? { includeEnabled: false, includeHeaderTools: false }
-            : undefined);
+        this.getChunkLayerControl().mount(folder);
         return folder;
     }
 
-    /** Панель локального inline drawer `▦`; null до построения GUI. */
+    /** Каноническая локальная Folder `Chunks · Islands`; null до построения GUI. */
     get localIslandLayoutGuiFolder() {
         return this._localIslandLayoutGuiFolder;
     }
@@ -595,51 +587,32 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 this._notifyConfig("enabled.header", true);
             },
         });
-        // Chunk capability владельца: `▦` сразу после `⏻` сворачивает/раскрывает
-        // локальную панель того же builder-а и сам никуда не переходит. Панель
-        // свёрнута по умолчанию: корень папки держит визуальные настройки ниже,
-        // а pre-expanded вложенная панель провоцирует обрезание высоты Tweakpane.
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder,
-            panelTitle: "Island Chunks",
-            tooltip: "Показать настройки чанков IslandField",
-            buildPanel: (panel) => {
-                this._localIslandLayoutGuiFolder = this.addChunkLayoutGui(panel, true);
-            },
+        this._localIslandLayoutGuiFolder = folder.addFolder({
+            title: "Chunks · Islands",
+            expanded: false,
         });
-        // Header-инструменты владельца: ⓘ/D/↺ живут у папки объекта, панель
-        // drawer их не дублирует (includeHeaderTools: false).
-        const definition = this.getChunkLayerControl().definition;
+        this.addChunkLayoutGui(this._localIslandLayoutGuiFolder);
+        // Корневой Reset остаётся owner-wide и намеренно не совпадает с
+        // локальным Reset чанков: он включает appearance и production Enable.
         addConfigDescriptionList({
             folder,
             expanded: false,
-            items: definition.info,
-            model: definition.monitors?.model,
-            monitors: definition.monitors?.items,
+            items: ISLAND_FIELD_ROOT_INFO,
+            model: this.metrics as unknown as Record<string, any>,
+            monitors: ISLAND_FIELD_RUNTIME_MONITORS,
             lazyMonitors: true,
-        });
-        addConfigDebugToggle({
-            folder,
-            model: definition.debug.model,
-            key: definition.debug.key,
-            title: "D",
-            tooltip: definition.debug.tooltip,
-            legend: definition.debug.legend,
-            onChange: (enabled) => {
-                definition.debug.onChange(enabled);
-                this.getChunkLayerControl().refresh();
-            },
         });
         addConfigResetButton({
             folder,
-            target: definition.reset.target,
-            getDefaults: definition.reset.getDefaults,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createIslandFieldConfig() as unknown as Record<string, any>,
             onReset: () => {
-                definition.reset.onReset();
+                normalizeIslandFieldConfigInPlace(this.config);
+                this.applyConfig();
+                this._notifyConfig("reset.owner", true);
                 this.getChunkLayerControl().refresh();
             },
-            tooltip: definition.reset.tooltip,
+            tooltip: "Reset IslandField",
         });
         // Визуальные настройки живут в корне владельца: они не пространственные
         // и по контракту Chunks-пульта в него не входят.
@@ -700,8 +673,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this.visible = false;
         this._releaseRuntimeResources();
         this._configListeners.clear();
-        this._chunkDrawer?.dispose();
-        this._chunkDrawer = null;
         this._localIslandLayoutGuiFolder = null;
         this._chunkLayerControl = null;
         this.guiFolder = null;
@@ -736,29 +707,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             get far_resolution() { return config.residency.far_resolution; },
             set far_resolution(value: number) { config.residency.far_resolution = value; },
         } as unknown as Record<string, any>;
-        // Read-only проекция Representation-дескриптора: getters дёргают
-        // pull-refresh адаптера только пока открыт локальный ⓘ/monitors.
-        const representation = this.chunkRepresentationProvider;
-        const representationStatus = {
-            get production() {
-                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
-                return snapshot.productionAvailable
-                    ? `ready · shells ${snapshot.productionMeshCount} (${snapshot.visibleMeshCount} visible)`
-                    : snapshot.productionUnavailableReason;
-            },
-            get simplified() {
-                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
-                return snapshot.simplifiedActive
-                    ? `active · rings ${snapshot.nearResolution}/${snapshot.midResolution}/${snapshot.farResolution}`
-                    : "uniform resolutions — no reduction";
-            },
-            get schematic() {
-                const snapshot = representation.getIslandFieldChunkRepresentationSnapshot();
-                return snapshot.schematicAvailable
-                    ? "ready · bounds gizmo"
-                    : snapshot.schematicUnavailableReason;
-            },
-        };
         return new ChunkLayerControl({
             id: ISLAND_FIELD_CHUNK_LAYER_ID as ChunkLayerId,
             title: "Island Chunks",
@@ -801,13 +749,22 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             },
             reset: {
                 target: config as unknown as Record<string, any>,
-                getDefaults: () => createIslandFieldConfig() as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createIslandFieldConfig();
+                    return {
+                        generation: defaults.generation,
+                        shape: defaults.shape,
+                        residency: defaults.residency,
+                        transition: defaults.transition,
+                        debug: defaults.debug,
+                    } as unknown as Record<string, any>;
+                },
                 onReset: () => {
                     normalizeIslandFieldConfigInPlace(config);
                     this.applyConfig();
-                    this._notifyConfig("reset", true);
+                    this._notifyConfig("reset.chunks", true);
                 },
-                tooltip: "Reset IslandField",
+                tooltip: "Reset Island generation, shape, residency, transition and debug",
             },
             bands: [
                 {
@@ -850,6 +807,10 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     onChange: apply("residency.preload_window"),
                 },
             ],
+            representation: {
+                getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+                info: ISLAND_FIELD_REPRESENTATION_INFO,
+            },
             sections: [
                 {
                     id: "generation",
@@ -970,21 +931,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                         { id: "collision_margin_world", label: "Collision Skin, world", model: config.physics as unknown as Record<string, any>, key: "collision_margin_world", min: 0, max: 2, step: 0.01, onChange: apply("physics.collision_margin_world") },
                         { id: "query_margin_cells", label: "Query Margin, cells", model: config.physics as unknown as Record<string, any>, key: "query_margin_cells", min: 0.05, max: 4, step: 0.05, onChange: apply("physics.query_margin_cells") },
                     ],
-                },
-                {
-                    id: "representation",
-                    title: "Representation (Представление)",
-                    foldable: true,
-                    info: ISLAND_FIELD_REPRESENTATION_INFO,
-                    fields: [],
-                    monitors: {
-                        model: representationStatus as unknown as Record<string, any>,
-                        items: [
-                            { key: "production", label: "production" },
-                            { key: "simplified", label: "simplified" },
-                            { key: "schematic", label: "schematic" },
-                        ],
-                    },
                 },
             ],
         });

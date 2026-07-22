@@ -93,7 +93,6 @@ import {
     WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
     WORLD_VISUAL_LAB_TREE_CHUNK_INFO,
     WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
-    WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO,
     WORLD_VISUAL_LAB_TREE_GUI,
 } from "./WorldVisualLabGuiMeta";
 import { WORLD_VISUAL_LAB_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
@@ -509,7 +508,7 @@ export class WorldVisualLab extends Group {
         this.chunkRepresentationProvider.setSchematicHostAvailability(available, unavailableReason);
     }
 
-    setTreeChunkDrawerAvailability(available: boolean, unavailableReason = "") {
+    setTreeChunkHostAvailability(available: boolean, unavailableReason = "") {
         // Compatibility hook for the central coordinator. The canonical local
         // chunk Folder is always usable; only its optional navigation link
         // depends on the central Chunks host.
@@ -589,6 +588,7 @@ export class WorldVisualLab extends Group {
                         fade_out_s: defaults.fade_out_s,
                         lod_crossfade_s: defaults.lod_crossfade_s,
                         fade_band_ch: defaults.fade_band_ch,
+                        vertical_lod: { ...defaults.vertical_lod },
                         lod_debug: defaults.lod_debug,
                         lod_debug_height_offset: defaults.lod_debug_height_offset,
                         count: defaults.count,
@@ -886,30 +886,12 @@ export class WorldVisualLab extends Group {
             tooltip: "Создаёт или освобождает runtime-слой деревьев",
             sourceBinding: treeEnabledBinding,
         });
-        this._treeChunkDrawer?.dispose();
-        this._treeChunkDrawer = addTweakpaneInlineFolderDrawer({
-            folder: treeFolder,
-            panelTitle: "Trees Chunks (Чанки деревьев)",
-            label: "▦",
-            tooltip: "Показать настройки чанков Trees",
-            available: false,
-            unavailableReason: "Центральная страница Chunks → Trees не подключена",
-            buildPanel: (panel) => this.addTreeChunkLayoutGui(panel, true, true),
+        const treeChunkFolder = treeFolder.addFolder({
+            title: "Chunks · Trees",
+            expanded: false,
         });
+        this.addTreeChunkLayoutGui(treeChunkFolder, true);
         addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
-        const treeChunkDefinition = this.getTreeChunkLayerControl().definition;
-        addConfigDebugToggle({
-            folder: treeFolder,
-            model: treeChunkDefinition.debug.model,
-            key: treeChunkDefinition.debug.key,
-            title: "D",
-            tooltip: treeChunkDefinition.debug.tooltip,
-            legend: treeChunkDefinition.debug.legend,
-            onChange: (enabled) => {
-                treeChunkDefinition.debug.onChange(enabled);
-                this.getTreeChunkLayerControl().refresh();
-            },
-        });
         addConfigResetButton({
             folder: treeFolder,
             target: this.config.trees as unknown as Record<string, any>,
@@ -938,6 +920,7 @@ export class WorldVisualLab extends Group {
                     fade_out_s: defaults.fade_out_s,
                     lod_crossfade_s: defaults.lod_crossfade_s,
                     fade_band_ch: defaults.fade_band_ch,
+                    vertical_lod: { ...defaults.vertical_lod },
                     count: defaults.count,
                     scale: defaults.scale,
                     scale_soulmine: defaults.scale_soulmine,
@@ -955,35 +938,12 @@ export class WorldVisualLab extends Group {
                 this._treeCalibrationLab.markDirty();
             },
         });
-        const treeCountBinding = treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
+        const treeCountTarget = this.getTreeChunkLayerControl().getMountedFieldTarget("count", treeChunkFolder);
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "scale_soulmine", { label: "scale soulmine", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "scale_seedthree", { label: "scale seedthree", min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
-
-        let treeLodMapFolder: FolderApi | null = null;
-        if (layout.lodRecordsMapConnected === true) {
-            treeLodMapFolder = treeFolder.addFolder({
-                title: "LOD Records Map (Карта records)",
-                expanded: false,
-            });
-            addConfigDebugToggle({
-                folder: treeLodMapFolder,
-                model: this.config.trees as unknown as Record<string, any>,
-                key: "lod_map_debug",
-                title: "D",
-                tooltip: "Tree retained records: Debug Maps",
-                legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
-                propagateToAncestors: false,
-                onChange: () => onChange(),
-            });
-            addConfigDescriptionList({
-                folder: treeLodMapFolder,
-                expanded: false,
-                items: WORLD_VISUAL_LAB_TREE_LOD_MAP_INFO,
-            });
-        }
 
         const treeSourcesFolder = treeFolder.addFolder({ title: "Tree Sources & Biome", expanded: true });
         const sourceChanged = () => {
@@ -1226,12 +1186,18 @@ export class WorldVisualLab extends Group {
         });
         this._treeGuiTargets = {
             enabled: { ancestors: treeNavigationAncestors, target: treeEnabledBinding },
-            count: { ancestors: treeNavigationAncestors, target: treeCountBinding },
+            count: treeCountTarget
+                ? {
+                    ancestors: [...treeNavigationAncestors, treeChunkFolder, ...treeCountTarget.ancestors],
+                    target: treeCountTarget.binding,
+                }
+                : {
+                    ancestors: [...treeNavigationAncestors, treeChunkFolder],
+                    target: treeChunkFolder,
+                },
             scale: { ancestors: treeNavigationAncestors, target: treeScaleBinding },
             density: { ancestors: [...treeNavigationAncestors, treeDensityFolder], target: treeDensityFolder },
-            lod: treeLodMapFolder
-                ? { ancestors: [...treeNavigationAncestors, treeLodMapFolder], target: treeLodMapFolder }
-                : null,
+            lod: null,
             groundMask: { ancestors: [...treeNavigationAncestors, treeGroundMaskFolder], target: treeGroundMaskBinding },
             islandSurface: { ancestors: [...treeNavigationAncestors, islandTreeFolder], target: islandTreeFolder },
         };
@@ -1441,8 +1407,6 @@ export class WorldVisualLab extends Group {
             clearTimeout(this._islandTreeApplyTimer);
             this._islandTreeApplyTimer = null;
         }
-        this._treeChunkDrawer?.dispose();
-        this._treeChunkDrawer = null;
         this._treeGuiTargets = null;
         this._configListeners.clear();
         this._disposeClouds();

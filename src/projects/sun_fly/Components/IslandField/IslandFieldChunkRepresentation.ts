@@ -41,6 +41,8 @@ export type IslandFieldChunkRepresentationSnapshot = ChunkRepresentationSnapshot
     readonly ownerId: "island_field";
     readonly layerId: "islands";
     readonly spatialType: "volume_3d";
+    readonly simplifiedAvailable: boolean;
+    readonly simplifiedUnavailableReason: string;
     readonly simplifiedActive: boolean;
     readonly recordCount: number;
     readonly productionMeshCount: number;
@@ -77,7 +79,7 @@ const positiveInt = (value: number, fallback = 1) => {
 };
 
 /**
- * Маленький read-only adapter для chunk drawer и карты. Snapshot сохраняет
+ * Маленький read-only adapter для `Chunks · Islands` и карты. Snapshot сохраняет
  * identity и обновляется in-place; adapter не создаёт mesh, texture, config
  * или update-loop и не переключает runtime IslandField.
  */
@@ -107,6 +109,8 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         schematicUnavailableReason: "Schematic representation host is not attached",
         topologyRevision: "",
         stages: ISLAND_FIELD_CHUNK_REPRESENTATION_STAGES,
+        simplifiedAvailable: false,
+        simplifiedUnavailableReason: "IslandField is disabled",
         simplifiedActive: false,
         recordCount: 0,
         productionMeshCount: 0,
@@ -152,8 +156,6 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         snapshot.nearResolution = nearResolution;
         snapshot.midResolution = midResolution;
         snapshot.farResolution = farResolution;
-        snapshot.simplifiedActive = midResolution < nearResolution || farResolution < midResolution;
-
         snapshot.productionAvailable = enabled && meshCount > 0;
         snapshot.productionUnavailableReason = snapshot.productionAvailable
             ? ""
@@ -162,6 +164,12 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
                     ? "Shell meshes are not allocated yet (records are outside the camera frustum)"
                     : "No island records inside the current XYZ windows"
                 : "IslandField is disabled";
+        snapshot.simplifiedAvailable = snapshot.productionAvailable;
+        snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
+            ? ""
+            : snapshot.productionUnavailableReason;
+        snapshot.simplifiedActive = snapshot.simplifiedAvailable
+            && (midResolution < nearResolution || farResolution < midResolution);
 
         snapshot.schematicSourceAvailable = enabled && recordCount > 0;
         snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
@@ -189,7 +197,7 @@ export class IslandFieldChunkRepresentationAdapter implements ChunkRepresentatio
         return this.refresh();
     }
 
-    /** Generic-контракт `WorldField/ChunkRepresentation` для drawer и карты. */
+    /** Generic-контракт `WorldField/ChunkRepresentation` для Folder и карты. */
     getChunkRepresentationSnapshot(): Readonly<ChunkRepresentationSnapshot> {
         return this.refresh();
     }

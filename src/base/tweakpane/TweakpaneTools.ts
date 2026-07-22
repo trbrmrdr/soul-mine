@@ -175,6 +175,7 @@ const ENABLE_INLINE_TOGGLE_AGGREGATE_CLASS = "tp-enable-inline-toggle-aggregate"
 const ENABLE_FOLDER_ACTIVE_CLASS = "tp-enable-folder-active";
 const ENABLE_FOLDER_MIXED_CLASS = "tp-enable-folder-mixed";
 const ENABLE_SOURCE_BINDING_CLASS = "tp-enable-source-binding";
+const ENABLE_AGGREGATION_SUPPRESSED_CLASS = "tp-enable-aggregation-suppressed";
 const INLINE_CHUNK_SERVICE_ORDER = 10;
 const INLINE_DESCRIPTION_SERVICE_ORDER = 20;
 const INLINE_DRAWER_CONTROLS = new WeakMap<object, TweakpaneInlineFolderDrawerControl>();
@@ -871,11 +872,11 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
         .filter((item): item is HTMLElement => item != null && item.style.display !== "none");
     const controls = [
         directButton(DESC_INLINE_TOGGLE_CLASS),
-        directButton(DEBUG_INLINE_TOGGLE_CLASS),
         directButton(RESET_INLINE_TOGGLE_CLASS),
         rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
             ? directButton(DEBUG_HEADER_LEGEND_CLASS)
             : null,
+        directButton(DEBUG_INLINE_TOGGLE_CLASS),
     ].filter((item): item is HTMLElement => item != null);
 
     let right = 18;
@@ -2936,6 +2937,9 @@ function collectEffectiveEnableBindings(
         node.own.forEach((binding) => out.push(binding));
         return out;
     }
+    // Capability folders may contain independently switchable subfeatures but
+    // must not turn those controls into a second production/aggregate Enable.
+    if (node.rootEl.classList.contains(ENABLE_AGGREGATION_SUPPRESSED_CLASS)) return out;
     node.children.forEach((child) => collectEffectiveEnableBindings(child, out));
     return out;
 }
@@ -3099,13 +3103,42 @@ function ensureEnableHierarchyControl(node: EnableHierarchyNode) {
 function activateEnableHierarchy(node: EnableHierarchyNode) {
     let current: EnableHierarchyNode | null = node;
     while (current) {
-        if (!current.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)) {
+        const aggregationSuppressed = current.rootEl.classList.contains(
+            ENABLE_AGGREGATION_SUPPRESSED_CLASS,
+        );
+        if (!current.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)
+            && (!aggregationSuppressed || current.own.length > 0)) {
             ensureEnableHierarchyControl(current);
         }
         current = current.parent;
     }
     syncEnableHierarchySubtree(node);
     syncEnableHierarchyAncestors(node.parent);
+}
+
+/**
+ * Marks a capability/organizational Folder as an enable-hierarchy boundary.
+ * Descendant feature toggles remain canonical in their own headers, but this
+ * Folder and its ancestors do not expose an aggregate production Enable for
+ * them. A real owner contract mounted directly on the Folder still wins.
+ */
+export function suppressConfigEnableAggregation(folder: FolderApi) {
+    const rootEl = getFolderRootElement(folder);
+    if (!rootEl) return false;
+    rootEl.classList.add(ENABLE_AGGREGATION_SUPPRESSED_CLASS);
+    rootEl.dataset.tpEnableAggregation = "suppressed";
+    const node = ENABLE_HIERARCHY_NODES.get(rootEl);
+    if (node && node.own.length === 0 && node.toggleEl) {
+        node.toggleEl.remove();
+        node.toggleEl = null;
+        node.rootEl.classList.remove(
+            ENABLE_INLINE_PARENT_CLASS,
+            ENABLE_FOLDER_ACTIVE_CLASS,
+            ENABLE_FOLDER_MIXED_CLASS,
+        );
+        syncEnableHierarchyAncestors(node.parent);
+    }
+    return true;
 }
 
 export function addConfigEnableToggle({

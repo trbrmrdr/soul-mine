@@ -94,7 +94,7 @@
 - Tree density вычисляется только при создании chunk record. Debug-карта вызывает тот же sampler только с частотой `DebugMapDock.update_hz` и только при `density_debug`. Пользователь управляет этим флагом стандартной TwinPeek-кнопкой `D` в заголовке `Density Map` или связанным `Quick Control / DBG / Tree density`; отдельный checkbox-дубль запрещён.
 - Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
 - Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
-- `lod_debug` показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points только в 3D. `lod_map_debug` независимо показывает те же retained records на общей DebugMapDock-карте. Яркость означает текущий fade, серый candidate — waiting asset. 3D-флаг принадлежит `Chunks / Trees`, 2D-флаг — owner GUI Trees и `Quick Control / DBG / Trees`; включение одного не меняет другой.
+- `lod_debug` показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points только в 3D. `lod_map_debug` независимо показывает те же retained records на общей DebugMapDock-карте. Яркость означает текущий fade, серый candidate — waiting asset. 3D-флаг принадлежит `Chunks · Trees`, 2D-флаг — DebugMapDock и `Quick Control / DBG / Trees`; отдельная Folder `LOD Records Map` со вторым `D`/legend запрещена. Включение одного канала не меняет другой.
 - Tree snapshots сохраняют record lifecycle в `presenceLinear`, но retained record
   публикуют в Map как логическое присутствие `phase=resident`, `presenceRender=1`.
   Per-entry spatial/asset presence показывает dense datum `trees_candidate_points`;
@@ -103,6 +103,13 @@
   Production — три GLTF-tier, Simplified — существующий Legacy Far Proxy,
   Schematic — asset-free iterator retained entries с `TreeDensityField.sample`.
   Неподключённый schematic host публикуется disabled с точной причиной.
+- `Tree` хранит единственный production Enable. `Chunks · Trees` — обычная вложенная
+  Folder без Enable и inline drawer; в её header находятся один `D`, одна legend,
+  локальный Reset и Info. Локальная и центральная проекции монтируют тот же
+  `ChunkLayerControl`, а Quick `count` ведёт к его canonical binding. Root Tree не
+  дублирует count, chunk D, legend или Representation monitors. Header Reset
+  `Chunks · Trees` включает показанный `vertical_lod`, а не оставляет его вне
+  сброса spatial-настроек.
 - Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry` и показывает Ground mask, Count, Scale и один opt-in `Trees on Islands`. Island density/cap, LOD/fade и spatial debug остаются в canonical Trees/Chunks GUI; runtime-статистика в Quick Panel не дублируется.
 
 ## Trees on IslandField

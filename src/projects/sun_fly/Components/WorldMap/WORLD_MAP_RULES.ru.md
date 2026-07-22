@@ -25,10 +25,13 @@ production owner, не создаёт mirror config и не управляет r
 - границы используют center-index контракт `CHUNK_SYSTEM.md`; Hero focus и
   Near/Mid/Far windows не участвуют в вычислении документа;
 - default 5×5×5 страниц имеет реальную центральную страницу `(2, 2, 2)`;
-- document/page/selected-page рисуются volume outlines. Dense canonical cell grid
-  рисуется только на гранях выбранной страницы и не создаёт 3D boxes на cell;
-- Morph height/density семплирует XZ выбранной страницы. Это первая surface
-  projection, а не ограничение будущих Islands/Cloud/Wind/Space layers.
+- document bounds, page grid, selected page и page ring рисуются volume outlines.
+  Dense canonical cell grid рисуется только для выбранной страницы/детального
+  кольца и не создаёт 3D boxes на cell;
+- page address содержит реальные XYZ-индексы, canonical min-cell и Y/page-height,
+  а не только XZ-подпись. `resolveWorldMapPageMembership(...)` является единственным
+  чистым адресатором authored point/AABB; вне документа он возвращает пустое
+  membership с причиной, не расширяет документ и не создаёт runtime record;
 - карта и production owners используют один `WorldFrame`: world origin,
   `metersPerWorldUnit`, base cell size и целочисленные XYZ cell IDs. Страница карты
   является агрегатом этих cells, а не второй системой координат;
@@ -43,23 +46,41 @@ production owner, не создаёт mirror config и не управляет r
 
 - после полной сборки `~ World ~` канонический префикс закрепляется публичным
   rack API в порядке `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`;
-- опции `selected_layer` строятся из `WorldLayerSnapshotRegistry` через
-  `WorldMapRuntime.getLayerOwnerOptions()`; ручной whitelist owners в GUI и в
-  normalize запрещён — новый зарегистрированный provider появляется в фильтре
-  карты автоматически. Сохранённый фильтр незарегистрированного owner-а остаётся
-  выбираемым (`Saved: …`), а не переписывается молча;
-- header имеет `[⏻][▦]` слева. `⏻` включает Map Editor mode, `▦` только раскрывает
-  локальную верхнюю панель `Map Document / Page Chunks`;
-- drawer расположен перед Description и обычными controls. Он редактирует
-  `document` того же `WorldMapConfig` и показывает read-only base-cell, World Scale,
-  размер документа и выбранную страницу;
+- опции `selected_layer` строятся из `WorldLayerSnapshotRegistry`; их стабильное
+  значение содержит `ownerId/layerId`, поэтому два слоя одного owner-а не
+  схлопываются. Ручной whitelist owners в GUI и normalize запрещён. Сохранённый
+  адрес незарегистрированного слоя остаётся видимым (`Saved: …`), а не
+  переписывается молча;
+- `Map` хранит единственный существующий Map Editor `⏻`; настройки документа живут
+  в обычной вложенной Folder `Map Document / Page Chunks [D][legend][↺][ⓘ]`;
+- inline drawer `[▦]`, повторный Enable и строка `D · trace` внутри Folder запрещены.
+  Header `D` использует тот же map debug config, скрывает trace целиком, но не
+  стирает выбранные legend channels;
+- Folder редактирует `document` того же `WorldMapConfig`, показывает read-only
+  base-cell, World Scale, размер документа, page address и выбранную страницу;
+- локальный Reset Folder сбрасывает только document/page и собственные trace-поля:
+  он не выключает Map Editor, не меняет owner runtime и не сбрасывает весь Map;
 - Map Document не является production owner, поэтому `Chunks / Map`, переход в
   центральные `Chunks` и второй projection-builder запрещены;
-- runtime chunk overlay остаётся в корневой Map Folder: это диагностика окон
-  Morph/Grass/Trees, а не topology документа;
+- document trace показывает document bounds, page grid, selected page, page ring,
+  page address и canonical base cells; XZ не подменяет реальную Y/page-height;
+- runtime zones/records вынесены в явно отдельную диагностику owners и по умолчанию
+  выключены: это не topology документа и не authored preview;
 - Quick Panel имеет единый `MAP`-переключатель и совместимые Overlay Stack tabs;
-- у GUI есть локальные Info, Debug legend с отдельными Near/Mid/Far/Preload
-  channels и Reset по смысловым границам.
+- у каждой смысловой Folder есть локальные Info, точная legend и Reset по её
+  собственным границам ответственности.
+
+## Morph overview
+
+- `Height`, `Noise/Mask` и `Combined` читают один
+  `MorphMesh.mapProjectionProvider`: Height использует authored height,
+  Noise/Mask — реальный Ground Height Mask, Combined — их явную композицию;
+- low-resolution overview всегда покрывает весь Map Document. Выбранная page и
+  включённый page ring получают отдельную более подробную выборку того же provider;
+- overview и detail имеют одинаковый spatial extent-контракт и точную легенду
+  выбранного режима; detail не выдаётся за второй production Morph layer;
+- PBR, material/display controls MorphMesh, runtime time phase, `WORLD_SCROLL`,
+  вторая density texture и второй Morph lifecycle в карте запрещены.
 
 ## Transient representation preview
 
@@ -76,34 +97,51 @@ production owner, не создаёт mirror config и не управляет r
 
 ## Источники
 
-- `WorldLayerSnapshotRegistry` — единственный каталог Morph/Grass/Trees и будущих owners;
-- `MorphMesh.mapProjectionProvider` — low-resolution height + Ground Height Mask без PBR;
+- `WorldLayerSnapshotRegistry` — единственный каталог live layer snapshots;
+- существующий `ChunkRepresentationProvider` каждого владельца сообщает
+  Production/Simplified/Schematic, availability и точную unavailable reason;
+- schematic descriptor/source владельца — единственный источник обычного слоя
+  карты. Morph, Grass, Objects, Trees, Wind, Islands и Cloud подключаются только
+  при реальной provider capability; `Field · Legacy Diagnostic` новым map owner
+  не становится;
+- `MorphMesh.mapProjectionProvider` — Height + Ground Height Mask без PBR;
 - `HeroMapActorSnapshot` — bounds, orientation, heading и velocity без обязательной модели.
 
 Запрещено подменять отсутствующий provider fake chunks, нулевой землёй или локальной
-физикой. Недоступный слой остаётся скрытым и показывает причину через snapshot.
+физикой. Недоступная Representation-stage остаётся disabled и показывает точную
+причину из snapshot. Cloud остаётся `fullscreen_field`; fake Cloud chunks и
+Near/Mid/Far запрещены. Wind может отображаться только из настоящего XYZ Region Grid,
+а не как фиктивная XZ surface-система.
+
+Owner `D` остаётся подробной production-диагностикой самого владельца. Map читает
+его отдельный schematic descriptor/source и не вызывает owner D-renderer второй раз.
+После подключения descriptor старый параллельный map preview того же слоя удаляется:
+один owner нельзя одновременно рисовать authored preview и generic record-proxy.
 
 ## Стоимость
 
-- поверхность ограничена `surface_resolution <= 65` и обновляется по lab interval;
-- retained records рисуются четырьмя pooled `InstancedMesh` Near/Mid/Far/Preload;
-- ground Tree record-proxy поднимается тем же дешёвым Morph height-sampler, что и
-  map surface; это только позиция box-proxy карты и не меняет production Trees;
+- Morph overview использует ограниченную low-resolution сетку всего документа,
+  detail — ограниченную сетку выбранной page/ring; обе обновляются по map interval;
+- live retained records и zones являются default-off runtime diagnostics. Их
+  pooled proxy не подменяет обычный schematic owner layer;
+- surface records не рисуются бессмысленными объёмными box-proxy: форма map proxy
+  определяется schematic descriptor-ом владельца;
 - `record_limit` ограничивает общую сумму map proxy во всех Near/Mid/Far/Preload,
   а не каждый tier отдельно; production records не удаляются;
 - Hero-вектора и контуры зон обновляют постоянные typed buffers без кадрового
   создания geometry, attributes и colors;
 - изменение документа перестраивает только pooled line geometry; на обычном кадре
   document grid не аллоцирует и не следует за runtime focus;
-- выключенный runtime overlay не опрашивает registry; Morph surface и Hero остаются
+- выключенная runtime diagnostics Folder не опрашивает live registry; Morph overview,
+  schematic owner layers и Hero остаются
   независимо управляемыми projection layers;
 - PBR, GLTF, animation mixer, owner density texture и второй lifecycle карта не создаёт;
 - при Map Off update немедленно завершается и не опрашивает providers.
 
-Map Document пока не имеет отдельного authored/resident/evicted storage lifecycle.
-Выбранная страница — реальная schematic page, остальные страницы — дешёвые рамки.
-Будущая страничная подгрузка может расширить этот owner, но не должна превращаться в
-Near/Mid/Far production residency и не должна менять base-cell адресацию.
+Map Document не имеет отдельного authored/resident/evicted storage lifecycle.
+Выбранная страница — schematic detail page, остальные страницы — дешёвый overview.
+Будущая страничная детализация может расширить map renderer, но не должна превращаться
+в Near/Mid/Far production residency и не должна менять base-cell адресацию.
 
 ## Camera и input лаборатории
 
@@ -120,35 +158,59 @@ Near/Mid/Far production residency и не должна менять base-cell а
 Development Camera. Map runtime не пишет transform Hero; simulated Hero получает input
 через production router и обычный Hero lifecycle.
 
-## Осевые плоскости и решётка выбранной страницы
+## Решётка, runtime diagnostics и axis overlay
 
-- Канал `show_axis_planes` (легенда `Axis planes`) рисует три полупрозрачные
-  плоскости-перекрестия через центр выбранной страницы, растянутые на весь
-  документ. Цвета — единые осевые токены `WORLD_MAP_COLORS.axisX/axisY/axisZ`
-  (X красный, Y зелёный, Z жёлтый); те же токены красят подписи
-  `first cell / pages / selected` в панели документа. Видимы только в
-  `editor.enabled`.
-- Грани выбранной страницы разлинованы клетками (клетка = чанк) по канону
-  «плотная решётка только у выбранного»; остальные страницы — рамки.
-- Кнопка `Center document on start` сдвигает `first cell` так, чтобы
-  `hero_start` рецепта оказался в центре документа, и выбирает страницу
-  старта. Стартовая точка мира = `hero_start` рецепта; топология документа
-  не меняется.
+- грани выбранной страницы разлинованы canonical cells по правилу «плотная
+  решётка только у выбранного/detail ring»; остальные страницы — дешёвые рамки;
+- обычная карта не рисует `show_axis_planes`. Если осевые плоскости действительно
+  нужны для отдельного упражнения, они оформляются default-off diagnostic overlay
+  со своим явным `D`, а не обычным map layer или частью authored preview;
+- `Zones` и `Records` выключены по умолчанию, включаются независимо от authored
+  preview и читают только live snapshots. Flat XZ zones запрещены для настоящих
+  volume owners; Rocks/Shrubs/Cover и другие surface records не становятся
+  объёмными квадратами;
+- Hero marker остаётся отдельным Map layer. Его координаты, дальний масштаб,
+  placement и teleport не входят в документный или landmark-контракт.
 
-## Document-driven превью слоёв (W2.6)
+## Schematic owner layers
 
-- `WorldMapRuntimeSources.previews` — детерминированные сэмплеры владельцев:
-  острова (`forEachIslandFieldPreviewVolume` — hash-генератор по мировому
-  AABB без residency), лес и трава (публичные density-сэмплеры по field XZ).
-  Карта рисует слои по ВСЕМУ документу; residency вокруг камеры остаётся
-  отдельным runtime-overlay.
-- Превью активны только в `editor.enabled` и `view != production`; пулы —
-  три отдельных `InstancedMesh` (эллипсоиды/конусы/тайлы) с цветами
-  `previewIsland/previewTree/previewGrass`, кап 4096 на пул, сетка проб
-  прореживается stride-ом под кап. Island visitor завершает генератор сразу после
-  заполнения пула, а не продолжает скрытый обход. Монитор — `preview proxies`.
-- Владельцы не меняются: App оборачивает их публичные чистые функции;
-  превью не создаёт records, физику и второй lifecycle.
+- Morph, Grass, Objects, Trees, Wind, Islands и Cloud читаются через существующие
+  provider snapshots и owner-owned schematic source. Production/Simplified/
+  Schematic показываются только по реальной поддержке стадии;
+- `ownerId` и `layerId` образуют адрес слоя: слои одного owner-а, например Morph
+  surface и Objects/environment scatter, не схлопываются только по `ownerId`;
+- обычный schematic слой покрывает документ и получает более подробную выбранную
+  page/ring в пределах собственного budget. Residency вокруг камеры остаётся
+  отдельной default-off runtime diagnostics;
+- один owner рисуется один раз. После подключения schematic descriptor старый raw
+  density/hash preview и generic live proxy этого же обычного слоя удаляются;
+- provider не меняется: Map не создаёт owner records, physics, config, production
+  renderer или второй chunk lifecycle. Один bounded Map-owned pooled renderer
+  только потребляет descriptors. Отсутствующий bounded Cloud/Schematic source
+  показывает точную unavailable reason, а не генерирует proxy вокруг камеры.
+
+## Канонический landmark
+
+- `WorldLandmark.ts` публикует один readonly каталог descriptor-ов. Каждый landmark
+  содержит стабильный `id`, `archetypeId`, authored XYZ и authored AABB до
+  `WORLD_SCROLL`;
+- первый канонический descriptor — `sun_fly.landmark.central_spire`, archetype
+  `sun_fly.landmark.spire`, authored position `(0, 0, 0)`, authored AABB
+  `[-4, -1, -4] … [4, 15, 4]`;
+- `Sun-FlayApp` хранит один readonly reference на каталог и публикует этот же
+  reference scene composition metadata; `WorldMapRuntime` получает его без копии.
+  Локальная копия position/bounds, Hero start, teleport target или runtime
+  placement state запрещены;
+- point-page и AABB-page membership вычисляются только чистым
+  `resolveWorldMapPageMembership(layout, subject)` из текущего document layout.
+  Точка на общей границе относится к странице с большим индексом; внешний max
+  документа находится снаружи. Ненулевой AABB использует half-open max, поэтому
+  простое касание соседней page не создаёт ложного membership;
+- AABB может принадлежать нескольким страницам. Частичное пересечение возвращает
+  clipped bounds и `fullyInsideDocument = false`; полностью внешний/невалидный
+  descriptor возвращает пустой список страниц и точную причину;
+- scene archetype renderer, физика, Hero/Camera coordinates, placement и teleport
+  подключаются отдельными задачами и не меняют этот authored descriptor.
 
 ## Overlay Stack: dock-карты на 3D-карте
 

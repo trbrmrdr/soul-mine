@@ -64,7 +64,7 @@ export const FIELD_DEBUG_FOLLOW_LEGEND: DebugLegendItem[] = [
 export const FIELD_DEBUG_LAYOUT_INFO: ConfigDescriptionItem[] = [
     {
         name: "diagnostic projection",
-        desc: "Local drawer и Chunks / Field редактируют один -field_debug_config. Debug читает planned/active/applied/focus facts и не участвует в solver-е.",
+        desc: "Локальная и центральная Field · Legacy Diagnostic редактируют один -field_debug_config. Debug читает planned/active/applied/focus facts, не участвует в solver-е и не является production/map owner.",
     },
     { name: "Surface Window, cells", desc: "Полная ширина planned surface window в целых базовых клетках.", showInInfo: false },
     { name: "Surface Padding, cells", desc: "Число дополнительных целых клеток diagnostic preload внутри доступного WorldField window.", showInInfo: false },

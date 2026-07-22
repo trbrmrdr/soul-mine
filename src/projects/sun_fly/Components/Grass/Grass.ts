@@ -14,7 +14,7 @@ import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, addTweakpaneInlineFolderDrawer, linkTweakpaneNumberBindings, type DebugLegendItem, type TweakpaneInlineFolderDrawerControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addTweakpaneFolderLink, linkTweakpaneNumberBindings, type DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -475,11 +475,10 @@ export default class Grass extends Group {
 	static guiFolder: FolderApi | null = null
 	private _surfaceLayoutGuiFolder: FolderApi | null = null;
 	private _localChunkLayoutGuiFolder: FolderApi | null = null;
-	private _chunkDrawer: TweakpaneInlineFolderDrawerControl | null = null;
 	/** null до первого update: порт мира ещё не приходил. */
 	private _lastWorldAttached: boolean | null = null;
 	private _chunkLayerControl: ChunkLayerControl | null = null;
-	/** Read-only descriptor стадий Representation для drawer и карты. */
+	/** Read-only descriptor стадий Representation для Chunk Folder и карты. */
 	readonly chunkRepresentationProvider = new GrassChunkRepresentationAdapter({
 		isEnabled: () => this.config.tree.enabled !== false,
 		isWorldAttached: () => this._lastWorldAttached === true,
@@ -507,13 +506,6 @@ export default class Grass extends Group {
 		getFarPerChunk: () => this.config.tree.camera_tiles.far_per_chunk,
 		getTopologyRevision: () => this._cameraTileMonitor.rebuilds,
 	});
-	private readonly _representationMonitor = {
-		mode: "auto · Center / Outer",
-		production: "—",
-		simplified: "—",
-		schematic: "—",
-	};
-	private _representationMonitorMask = -1;
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
@@ -730,7 +722,7 @@ export default class Grass extends Group {
 			: null;
 	}
 
-	/** Точная локальная подпапка `Grass on Islands` внутри drawer `▦`. */
+	/** Точная локальная подпапка `Grass on Islands` внутри `Chunks · Grass`. */
 	get islandSurfaceGuiHandle() {
 		return this._islandSurfaceGuiHandle;
 	}
@@ -738,8 +730,7 @@ export default class Grass extends Group {
 	/** Host сообщает, способен ли он потреблять asset-free schematic density. */
 	setGrassSchematicHostAvailability(available: boolean, unavailableReason = "") {
 		this.chunkRepresentationProvider.setSchematicHostAvailability(available, unavailableReason);
-		this._representationMonitorMask = -1;
-		this._syncRepresentationMonitor();
+		this._chunkLayerControl?.refresh();
 	}
 
 	applyQuickLayoutPatch(patch: GrassQuickLayoutPatch, commit = true) {
@@ -1025,11 +1016,17 @@ export default class Grass extends Group {
 							mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
 							far_per_chunk: defaults.camera_tiles.far_per_chunk,
 							transition_blend_ch: defaults.camera_tiles.transition_blend_ch,
+							edge_fade_ch: defaults.camera_tiles.edge_fade_ch,
 							stream_fade: defaults.camera_tiles.stream_fade,
 							lod_transition: defaults.camera_tiles.lod_transition,
+							vertical_lod: { ...defaults.camera_tiles.vertical_lod },
 							debug: defaults.camera_tiles.debug,
 						},
 						island_surface: { ...defaults.island_surface },
+						interaction: {
+							ch_size: defaults.interaction.ch_size,
+							resolution: defaults.interaction.resolution,
+						},
 						border_blend: defaults.border_blend,
 					};
 				},
@@ -1065,7 +1062,7 @@ export default class Grass extends Group {
 					],
 				},
 				{
-					id: "mode", title: "Distribution/Generation (Распределение/Генерация)",
+					id: "mode", title: "Distribution / Generation (Распределение / Генерация)",
 					info: GRASS_CHUNK_LAYOUT_MODE_INFO,
 					reset: {
 						target: tiles as unknown as Record<string, any>,
@@ -1085,28 +1082,6 @@ export default class Grass extends Group {
 						{ id: "experimental", label: "N / M / F Layout", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
 					],
 				},
-					{
-						id: "population", title: "Quality (Качество)",
-						info: GRASS_CHUNK_POPULATION_INFO,
-						reset: {
-							target: tiles as unknown as Record<string, any>,
-							getDefaults: () => {
-								const defaults = createGrassConfigDefaults().tree.camera_tiles;
-								return {
-									near_per_chunk: defaults.near_per_chunk,
-									mid_per_chunk: defaults.mid_per_chunk,
-									far_per_chunk: defaults.far_per_chunk,
-								};
-							},
-							onReset: () => this.applyChunkGuiConfig(),
-							tooltip: "Reset Grass population",
-						},
-						fields: [
-						{ id: "near_per_chunk", label: "Near / Chunk", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "mid_per_chunk", label: "Mid / Chunk", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "far_per_chunk", label: "Far / Chunk", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
-						],
-					},
 					{
 						id: "island_surface",
 						title: "Grass on Islands",
@@ -1131,6 +1106,28 @@ export default class Grass extends Group {
 							{ id: "island_density_scale", label: "Density Scale", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
 							{ id: "island_edge_inset", label: "Edge Inset", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
 							{ id: "island_max_instances", label: "Max Instances", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
+						],
+					},
+					{
+						id: "population", title: "Quality (Качество)",
+						info: GRASS_CHUNK_POPULATION_INFO,
+						reset: {
+							target: tiles as unknown as Record<string, any>,
+							getDefaults: () => {
+								const defaults = createGrassConfigDefaults().tree.camera_tiles;
+								return {
+									near_per_chunk: defaults.near_per_chunk,
+									mid_per_chunk: defaults.mid_per_chunk,
+									far_per_chunk: defaults.far_per_chunk,
+								};
+							},
+							onReset: () => this.applyChunkGuiConfig(),
+							tooltip: "Reset Grass population",
+						},
+						fields: [
+						{ id: "near_per_chunk", label: "Near / Chunk", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "mid_per_chunk", label: "Mid / Chunk", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "far_per_chunk", label: "Far / Chunk", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
 						],
 					},
 				{
@@ -1171,20 +1168,6 @@ export default class Grass extends Group {
 						{ id: "edge_fade", label: "Outer Edge Fade, ch", model: tiles as unknown as Record<string, any>, key: "edge_fade_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
 					], curves: [
 						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
-					],
-				},
-				{
-					// Read-only декларация стадий: у Grass нет force/preview-режима,
-					// поэтому selector не создаётся (fake mode запрещён), только
-					// monitor-строки того же descriptor, который читает карта.
-					id: "representation",
-					title: "Representation (Представление)",
-					info: GRASS_CHUNK_REPRESENTATION_INFO,
-					fields: [
-						{ id: "representation_mode", label: "mode · read-only (Режим)", model: this._representationMonitor, key: "mode", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_production", label: "production (Травинки)", model: this._representationMonitor, key: "production", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_simplified", label: "simplified (N/M/F плотность)", model: this._representationMonitor, key: "simplified", kind: "monitor", onChange: () => undefined },
-						{ id: "representation_schematic", label: "schematic (Плотность)", model: this._representationMonitor, key: "schematic", kind: "monitor", onChange: () => undefined },
 					],
 				},
 				{
@@ -1229,19 +1212,21 @@ export default class Grass extends Group {
 						{ id: "border_blend", label: "Legacy Blend", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
 					],
 				},
-			],
-		});
+				],
+				representation: {
+					getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+					info: GRASS_CHUNK_REPRESENTATION_INFO,
+				},
+			});
 		return this._chunkLayerControl;
 	}
 
-	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false, inlineOwnerDrawer = false) {
+	addChunkLayoutGui(folder: FolderApi, registerLocalQuickTarget = false) {
 		this._surfaceLayoutGuiFolder = folder;
 		if (registerLocalQuickTarget) this._localChunkLayoutGuiFolder = folder;
 		decorateGrassRenderLayoutFolder(folder);
 		const control = this.getChunkLayerControl();
-		control.mount(folder, inlineOwnerDrawer
-			? { includeEnabled: false, includeHeaderTools: false }
-			: undefined);
+		control.mount(folder);
 		if (registerLocalQuickTarget && this._guiFolder) {
 			const target = control.getMountedFieldTarget("island_grass_enabled", folder);
 			const islandFolder = target?.ancestors[target.ancestors.length - 1] ?? null;
@@ -1249,7 +1234,7 @@ export default class Grass extends Group {
 				this._islandSurfaceGuiHandle = {
 					folder: islandFolder,
 					ancestors: [this._guiFolder, folder, ...target.ancestors.slice(0, -1)],
-					beforeReveal: () => this._chunkDrawer?.setExpanded(true),
+					beforeReveal: () => { folder.expanded = true; },
 				};
 			}
 			if (target && !this._islandSurfaceQuickTargetRegistered) {
@@ -1288,38 +1273,12 @@ export default class Grass extends Group {
 			sourceBinding: grassEnabledBinding,
 		});
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassEnabled, [gui], grassEnabledBinding);
-		// Chunk capability живёт в header владельца строгим порядком [⏻][▦]:
-		// `▦` раскрывает верхнюю inline-панель и сам никуда не переходит.
-		this._chunkDrawer?.dispose();
-		this._chunkDrawer = addTweakpaneInlineFolderDrawer({
-			folder: gui,
-			panelTitle: "Grass Chunks",
-			label: "▦",
-			tooltip: "Показать настройки чанков Grass",
-			buildPanel: (panel) => this.addChunkLayoutGui(panel, true, true),
-		});
-		if (this._lastWorldAttached === false) {
-			this._chunkDrawer?.setAvailability(
-				false,
-				GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "",
-			);
-		}
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
-		// Header tools chunk-панели подняты в корень Grass, потому что header
-		// самой inline-панели скрыт framework-ом.
-		const grassChunkDefinition = this.getChunkLayerControl().definition;
-		addConfigDebugToggle({
-			folder: gui,
-			model: grassChunkDefinition.debug.model,
-			key: grassChunkDefinition.debug.key,
-			title: "D",
-			tooltip: grassChunkDefinition.debug.tooltip,
-			legend: grassChunkDefinition.debug.legend,
-			onChange: (enabled) => {
-				grassChunkDefinition.debug.onChange(enabled);
-				this.getChunkLayerControl().refresh();
-			},
+		const chunksFolder = gui.addFolder({
+			title: "Chunks · Grass",
+			expanded: false,
 		});
+		this.addChunkLayoutGui(chunksFolder, true);
 		addConfigResetButton({
 			folder: gui,
 			target: this.config.tree as unknown as Record<string, any>,
@@ -2876,7 +2835,8 @@ export default class Grass extends Group {
 			if (world.worldField) {
 				this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, false, tileRendererActive);
 			}
-			this._syncRepresentationMonitor();
+			this.chunkRepresentationProvider.refresh();
+			this._chunkLayerControl?.refresh();
 			this._debugGizmoAdapter.sync(world.worldField, null, this._interactionField.debugState);
 			return;
 		}
@@ -3110,40 +3070,9 @@ export default class Grass extends Group {
 		if (world.worldField) {
 			this._syncWorldLayerAdapters(world.worldField, islandField, zoneBudget, true, tileRendererActive);
 		}
-		this._syncRepresentationMonitor();
+		this.chunkRepresentationProvider.refresh();
+		this._chunkLayerControl?.refresh();
 		this._debugGizmoAdapter.sync(world.worldField, heroInteraction, this._interactionField.debugState);
-	}
-
-	/**
-	 * Read-only строки Representation в chunk-панели. Строки пересобираются
-	 * только при смене состояния, поэтому steady-state не аллоцирует.
-	 */
-	private _syncRepresentationMonitor() {
-		const snapshot = this.chunkRepresentationProvider.refresh();
-		const mask = (snapshot.enabled ? 1 : 0)
-			| (snapshot.productionAvailable ? 2 : 0)
-			| (snapshot.simplifiedAvailable ? 4 : 0)
-			| (snapshot.simplifiedActive ? 8 : 0)
-			| (snapshot.schematicAvailable ? 16 : 0)
-			| (snapshot.schematicSourceAvailable ? 32 : 0)
-			| (snapshot.layoutMode === "near_mid_far" ? 64 : 0);
-		if (mask === this._representationMonitorMask) return;
-		this._representationMonitorMask = mask;
-		const monitor = this._representationMonitor;
-		monitor.mode = snapshot.layoutMode === "near_mid_far"
-			? "auto · Near / Mid / Far"
-			: "auto · Center / Outer";
-		monitor.production = snapshot.productionAvailable
-			? "available · blade renderer"
-			: `unavailable · ${snapshot.productionUnavailableReason}`;
-		monitor.simplified = snapshot.simplifiedAvailable
-			? snapshot.simplifiedActive
-				? "active · reduced Mid/Far budgets"
-				: "available · equal band budgets"
-			: `unavailable · ${snapshot.simplifiedUnavailableReason}`;
-		monitor.schematic = snapshot.schematicAvailable
-			? "available · density plane"
-			: `unavailable · ${snapshot.schematicUnavailableReason}`;
 	}
 
 	/**
@@ -3196,15 +3125,12 @@ export default class Grass extends Group {
 		this._cameraTileMonitor.vertical_detail = this._verticalDetail;
 	}
 
-	/** Drawer `▦` и Representation читают доступность порта мира между кадрами. */
+	/** Representation читает доступность порта мира между кадрами. */
 	private _syncWorldAvailability(world: GrassWorldContext) {
 		const attached = world.worldField != null;
 		if (this._lastWorldAttached === attached) return;
 		this._lastWorldAttached = attached;
-		this._chunkDrawer?.setAvailability(
-			attached,
-			world.unavailableReason ?? GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "",
-		);
+		this._chunkLayerControl?.refresh();
 	}
 
 	/** Future scene wiring: общий host регистрирует provider и гасит legacy view. */
@@ -3595,8 +3521,6 @@ export default class Grass extends Group {
 		this._islandSurfaceGuiHandle = null;
 		this._interactionActorGuiFolder = null;
 		this._interactionActorGuiAncestors = [];
-		this._chunkDrawer?.dispose();
-		this._chunkDrawer = null;
 		if (this._renderLayoutApplyTimer !== null) {
 			clearTimeout(this._renderLayoutApplyTimer);
 			this._renderLayoutApplyTimer = null;
