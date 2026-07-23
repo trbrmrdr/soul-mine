@@ -56,6 +56,11 @@ Main frame может быть Perspective либо Orthographic. Дополни
 временно передаёт свою camera host-у и после render возвращает main camera,
 чтобы следующий pointer event не использовал preview projection.
 
+Завершение редактора детерминировано: window-level `pointerup` очищает также
+внутренний `TransformControls.dragging/axis`, затем делает не более одного commit.
+Повторный `⌖`, `Escape` или click по свободному canvas выключает editor;
+`pointercancel`, lost capture и blur дополнительно освобождают visual-pose lock.
+
 ## 2. Пользовательские режимы
 
 | Режим | Ракурс | Клавиши | Follow |
@@ -129,6 +134,10 @@ Shift сохраняет remote-control Hero Camera и не ускоряет в�
   editor, QuickControls CAM), обязано ссылаться (↗) на канонический дом и не
   заводить собственных полей владения. Временные дубли помечаются комментарием
   с фазой удаления.
+- Hero Lab не показывает `Camera Ownership`: Studio/Motion — единственный
+  локальный mode-switch, а `Quick CAM` остаётся видимым и availability-aware
+  поверх того же координатора. Без подключённого Hero он disabled, а не создаёт
+  второй camera/input owner.
 - Чистый double-click по canvas в активном Development/Operator view вызывает
   тот же `Reset to actor` через `CameraCoordinator`; отдельная reset-математика
   запрещена. Double-click-hold с заметным движением остаётся pan-жестом и reset
@@ -181,8 +190,9 @@ studio lights пока остаются за compatibility boundary
 - **Фаза 3c (сделано 2026-07-22):** `usesExternalDevelopmentCameraControl=false`,
   второй controller и его pointer-listeners удалены. Observer Shift-lock живёт
   в общем Base input contract.
-- **Фаза 4 (частично сделано 2026-07-22):** QuickControls `Game / Observer / Off`,
-  world/GPU Debug отделён от view-mode; далее развести два
+- **Фаза 4 (обновлено 2026-07-23):** QuickControls `Game / Observer / Off`,
+  world/GPU Debug отделён от view-mode; Hero Lab удалил локальную Camera
+  Ownership Folder и держит стабильный availability-aware CAM; далее развести два
   «Free» (свободная камера vs `FREE_ORBIT`-фрейм героя), переименование папки в
   `Base → Camera`, ↗-ссылки, `HERO_LAB_RULES.ru.md`, снятие исключения из
   `TWEAKPANE_INFO_RULES.md`.

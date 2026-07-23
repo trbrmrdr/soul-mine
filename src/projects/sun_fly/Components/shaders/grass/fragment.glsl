@@ -140,9 +140,9 @@ void main() {
     }
 
     vec2 windGlow = clamp(vWindGlow, vec2(0.0), vec2(1.0));
-    float windGlowTotal = max(windGlow.x, windGlow.y);
+    float windGlowTotal = clamp(windGlow.x + windGlow.y, 0.0, 1.0);
     if(windGlowTotal > 0.001) {
-        float glowBlend = windGlow.y / max(windGlow.x + windGlow.y, 0.0001);
+        float glowBlend = windGlow.y / max(windGlowTotal, 0.0001);
         vec3 windGlowRgb = mix(uWindGlowDownColor.rgb, uWindGlowUpColor.rgb, glowBlend);
         float animationMask = outlineEnabled ? outlineMask : fillMask;
         float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);

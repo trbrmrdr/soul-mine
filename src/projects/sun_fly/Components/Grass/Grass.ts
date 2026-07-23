@@ -152,6 +152,7 @@ import {
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const GRASS_LOD_CURVE_SAMPLES = 64;
+const GRASS_WIND_SURFACE_SAMPLE_OFFSET = 0.15;
 
 const GRASS_LAYOUT_STYLE_ID = "grass-render-layout-compact-style";
 const decorateGrassRenderLayoutFolder = (folder: FolderApi) => {
@@ -610,6 +611,7 @@ export default class Grass extends Group {
 	private _smoothedWindSpeed = 0;
 	private _smoothedWindStrength = 0;
 	private _smoothedWindWaveScale = 1;
+	private readonly _windSamplePosition = new Vector3();
 	private readonly _resolvedWindState: GrassResolvedWindState = {
 		directionToDeg: 45,
 		horizontalSpeed: 0,
@@ -3514,10 +3516,17 @@ export default class Grass extends Group {
 		let source = syncEnvironmentWind ? "Local · Surface Legacy" : "Local · Grass";
 
 		if (windContext.available) {
+			const windSamplePosition = this._windSamplePosition.copy(
+				heroInteraction?.position ?? this.position,
+			);
+			if (world.worldField) {
+				windSamplePosition.y = world.worldField.sampleHeightWorld(windSamplePosition)
+					+ GRASS_WIND_SURFACE_SAMPLE_OFFSET;
+			}
 			const resolved = windContext.resolveDirectionalWind(
 				localWindDirection,
 				localWindSpeed,
-				heroInteraction?.position ?? this.position,
+				windSamplePosition,
 				this._resolvedWindState,
 			);
 			targetDirectionDeg = resolved.directionToDeg;
@@ -3588,10 +3597,11 @@ export default class Grass extends Group {
 			Math.sin(this._smoothedWindDirectionRad),
 		);
 		material.uniforms.uWindPhase.value = this._windPhase;
-		const speedActivity = clamp01((Math.abs(this._smoothedWindSpeed) - 0.01) / 0.19);
-		const smoothSpeedActivity = speedActivity * speedActivity * (3 - 2 * speedActivity);
 		const bendActivity = clamp01(Math.abs(this._smoothedWindStrength) / (Math.PI / 3));
-		const windGlowActivity = smoothSpeedActivity * bendActivity;
+		// Glow visualizes the bend that is actually applied by the shader. Phase
+		// speed only moves that bend through the field; it must not independently
+		// gate or desynchronise the colour mask.
+		const windGlowActivity = bendActivity;
 		material.uniforms.uWindGlowActivity.value = windGlowActivity;
 		// В нулевой активности vertex shader не должен делать три noise sample
 		// только потому, что художественный Wind Glow разрешён в конфиге.

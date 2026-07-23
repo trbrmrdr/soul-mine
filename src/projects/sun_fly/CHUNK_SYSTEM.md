@@ -678,6 +678,19 @@ Scatter-слой Surface Objects публикует отдельный descripto
   owner runtime `D`. Каналы, цвета и описания переиспользуются, но master-state не
   связывается. Открытые direct sections `Editor Mode` и `Map Display` остаются перед
   двумя collapsed Folder и не превращаются в длинный evidence-поток.
+- Родительская `Map → Representation` использует
+  `[aggregate legend][aggregate D][↺][ⓘ]`. Aggregate `D` не хранит новый config-флаг:
+  существующая debug-иерархия вычисляет `Off / Mixed / On` по доступным дочерним Map
+  bindings, каскадирует только их и немедленно обновляет parent при локальном клике.
+  Unavailable Objects/Trees/Cloud и будущие sources исключены из счётчика/каскада,
+  но их requested `D` и channel mask сохраняются. Дочерний Map binding не имеет права
+  ставить `propagateToAncestors: false`.
+- Aggregate legend `Representation` собирается из channel metadata owner-authored
+  sources, дедуплицирует общие записи и не создаёт Map-палитру. При aggregate Off она
+  остаётся видимой muted. Scoped Reset работает in-place и сбрасывает только Map `D`
+  descriptor-слоёв, masks к `defaultEnabled`, Morph Map presentation и Wind Map
+  vector scale/thickness. Editor Mode, Map Display/stack/lift/spacing, `Chunks · Map`,
+  Runtime Diagnostics, production Enable и runtime owner `D` не изменяются.
 - В Map легенда является намеренным исключением общего owner-поведения: она всегда
   стоит слева от `D`, остаётся видимой muted при `D Off`, а при unavailable становится
   disabled/muted и показывает причину. Вне Map owner/chunk легенда при `D Off`

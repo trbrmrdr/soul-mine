@@ -84,14 +84,17 @@ export class BirdHero extends Hero {
         this._animationController.update(state, delta);
     }
 
-    protected override initCharacterGUI(rootFolder: FolderApi): FolderApi | null {
+    protected override initCharacterGUI(
+        rootFolder: FolderApi,
+        allowedCharacterIds?: readonly string[],
+    ): FolderApi | null {
         this._characterFolder = rootFolder.addFolder({
             title: "Character",
             expanded: true,
         });
         this._characterFolder.addInput(this._preview, "character", {
             label: "character",
-            options: this._makeCharacterOptions(),
+            options: this._makeCharacterOptions(allowedCharacterIds),
         }).on("change", () => {
             this.setCharacter(this._preview.character);
         });
@@ -630,9 +633,13 @@ export class BirdHero extends Hero {
         return first ?? "";
     }
 
-    private _makeCharacterOptions() {
+    private _makeCharacterOptions(allowedCharacterIds?: readonly string[]) {
         const options: Record<string, string> = {};
+        const allowed = allowedCharacterIds?.length
+            ? new Set(allowedCharacterIds)
+            : null;
         Object.values(CharacterProfiles).forEach((profile) => {
+            if (allowed && !allowed.has(profile.id)) return;
             options[profile.label] = profile.id;
         });
         return options;

@@ -13,13 +13,14 @@ import { DebugGizmoHost } from "../../../../base/debug/DebugGizmoHost";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, syncConfigDebugToggles } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, placeTweakpaneFoldersInOrder, registerTweakpaneProjectSaveOwner, syncConfigDebugToggles } from "../../../../base/tweakpane/TweakpaneTools";
 import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";
 import { Hero } from "../../Components/Hero/Hero";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { DebugMapDock } from "../../Components/DebugMap/DebugMapDock";
 import { SunFlyFeatureRegistry, type SunFlyQuickCameraMode } from "../../Components/QuickControls/SunFlyFeatureRegistry";
 import { SunFlyQuickControls } from "../../Components/QuickControls/SunFlyQuickControls";
+import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
 import { createMorphMeshEnvironmentConfig } from "../../Components/MorphMesh/MorphMeshEnvironmentConfig";
 import {
     HERO_LAB_ASSETS,
@@ -35,8 +36,6 @@ import {
 import {
     HERO_LAB_ANIMATION_INFO,
     HERO_LAB_BOUNDS_DEBUG_LEGEND,
-    HERO_LAB_CAMERA_OWNERSHIP_ADVANCED_INFO,
-    HERO_LAB_CAMERA_OWNERSHIP_INFO,
     HERO_LAB_LIGHT_DEBUG_LEGEND,
     HERO_LAB_MATERIAL_INFO,
     HERO_LAB_MOTION_INFO,
@@ -72,6 +71,7 @@ import {
     HeroLabScaleCalibration,
     type HeroLabScaleMeasurementSource,
 } from "./HeroLabScaleCalibration";
+import { downloadHeroLabFurCardDiagnostic } from "./HeroLabFurCardDiagnostic";
 
 const CONFIG_KEY = "hero_lab_config";
 const FLOOR_BASE_RADIUS = 3.2;
@@ -91,7 +91,6 @@ type LoadSelectedAssetOptions = {
 type StudioLightId = "key" | "fill" | "rim" | "back";
 type StudioLightHandleKind = "source" | "target";
 type HeroLabMotionControlPreset = "inspect" | "follow" | "observe_play" | "hero_play";
-
 type StudioLightRig = {
     id: StudioLightId;
     label: string;
@@ -253,7 +252,6 @@ export class HeroLabApp extends BaseApp {
         this._cameraCoordinator,
     );
     private readonly _cameraOwnership = this._cameraCoordinator.state;
-    private readonly _motionControlBindings: Array<{ disabled: boolean; }> = [];
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
     private _debugHost: DebugGizmoHost | null = null;
     private readonly _gameHudRoot: GameHudRoot;
@@ -419,6 +417,9 @@ export class HeroLabApp extends BaseApp {
             getDebugDrawStyle: () => options.base.debugDraw,
         });
 
+        // The toolbar is an app-level projection. It stays mounted in Studio
+        // and Motion; availability changes with the production Hero lifecycle.
+        this._mountQuickControls();
         this._applySceneConfig();
     }
 
@@ -465,7 +466,7 @@ export class HeroLabApp extends BaseApp {
         this._cameraCoordinator.releaseActor();
         this._debugHost?.dispose();
         this._debugHost = null;
-        this._disposeMotionQuickControls();
+        this._disposeQuickControls();
         this._releaseHudDebugMapObstacle?.();
         this._releaseHudDebugMapObstacle = null;
         this._releaseHudTweakpaneObstacle?.();
@@ -692,6 +693,9 @@ export class HeroLabApp extends BaseApp {
             title: "Hero Lab",
             expanded: true,
         });
+        registerTweakpaneProjectSaveOwner(this._rootFolder, {
+            storageKeys: CONFIG_KEY,
+        });
         const onConfigChange = () => {
             this._saveConfig();
             this._applySceneConfig();
@@ -726,7 +730,6 @@ export class HeroLabApp extends BaseApp {
             }
             this._applyMode(true);
         }) as unknown as { disabled: boolean; };
-        this._initCameraOwnershipGui();
         this._syncMotionAvailability();
         addConfigDescriptionList({
             folder: this._rootFolder,
@@ -804,98 +807,6 @@ export class HeroLabApp extends BaseApp {
         this._syncModePresentation();
     }
 
-    private _initCameraOwnershipGui() {
-        if (!this._rootFolder) return;
-        const folder = this._rootFolder.addFolder({
-            title: "Camera ownership",
-            expanded: true,
-        });
-        addConfigDescriptionList({
-            folder,
-            expanded: false,
-            model: this._cameraOwnership,
-            monitors: [
-                { key: "controlMode", label: "active" },
-                { key: "controls", label: "controls" },
-                { key: "viewCamera", label: "view_camera" },
-                { key: "inputOwner", label: "input_owner" },
-                { key: "heroAvailable", label: "hero_available" },
-                { key: "reason", label: "availability" },
-            ],
-            items: HERO_LAB_CAMERA_OWNERSHIP_INFO,
-        });
-
-        const inspect = folder.addButton({ title: "Inspect / Free" });
-        inspect.on("click", () => {
-            this._applyMotionControlPreset("inspect", true);
-        });
-        const follow = folder.addButton({ title: "Developer Follow" });
-        follow.on("click", () => {
-            this._applyMotionControlPreset("follow", true);
-        });
-        const observePlay = folder.addButton({ title: "Observe & Play" });
-        observePlay.on("click", () => {
-            this._applyMotionControlPreset("observe_play", true);
-        });
-        const heroPlay = folder.addButton({ title: "Hero Play" });
-        heroPlay.on("click", () => {
-            this._applyMotionControlPreset("hero_play", true);
-        });
-        this._motionControlBindings.push(inspect, follow, observePlay, heroPlay);
-
-        const advanced = folder.addFolder({
-            title: "Advanced ownership",
-            expanded: false,
-        });
-        addConfigDescriptionList({
-            folder: advanced,
-            expanded: false,
-            items: HERO_LAB_CAMERA_OWNERSHIP_ADVANCED_INFO,
-        });
-        const onOwnershipChange = (changed: "view" | "input") => {
-            // Не оставляем silent dead state: Hero camera не умеет отдавать
-            // управление обратно inspect-camera, пока сама остаётся view.
-            if (changed === "view"
-                && this._config.motion.view_camera === "hero"
-                && this._config.motion.input_owner === "inspect") {
-                this._config.motion.input_owner = "hero";
-            } else if (changed === "input"
-                && this._config.motion.input_owner === "inspect"
-                && this._config.motion.view_camera === "hero") {
-                this._config.motion.view_camera = "development";
-            }
-            this._saveConfig();
-            // В Studio героя нет: сохранённый выбор применится при входе в Motion,
-            // а сейчас оставляем канонический inspect-владельца Base camera.
-            if (this._config.mode === "motion") {
-                this.setCameraOwnership(this._config.motion.view_camera, this._config.motion.input_owner);
-            }
-            options.gui?.refresh?.();
-        };
-        advanced.addInput(this._config.motion, "view_camera", {
-            label: "view_camera",
-            options: {
-                Development: "development",
-                Hero: "hero",
-            },
-        }).on("change", () => onOwnershipChange("view"));
-        advanced.addInput(this._config.motion, "input_owner", {
-            label: "input_owner",
-            options: {
-                Inspect: "inspect",
-                Hero: "hero",
-                None: "none",
-            },
-        }).on("change", () => onOwnershipChange("input"));
-        addConfigResetButton({
-            folder,
-            target: this._config.motion as unknown as Record<string, any>,
-            getDefaults: () => createHeroLabDefaults().motion as unknown as Record<string, any>,
-            tooltip: "Reset Camera ownership",
-            onReset: () => onOwnershipChange("view"),
-        });
-    }
-
     private _applyMotionControlPreset(preset: HeroLabMotionControlPreset, save: boolean) {
         const development = this.getDevelopmentCameraConfig();
         let followActor = development.followActor;
@@ -933,8 +844,8 @@ export class HeroLabApp extends BaseApp {
         }
     }
 
-    private _applyQuickCameraMode(hero: Hero, mode: SunFlyQuickCameraMode) {
-        if (this._motionHero !== hero) return;
+    private _applyQuickCameraMode(mode: SunFlyQuickCameraMode) {
+        if (!this._motionHero || this._config.mode !== "motion") return;
         if (mode === "observe") {
             // Observer меняет только camera/input ownership. GPU preview и
             // world debug включаются отдельными controls в Quick CAM.
@@ -949,17 +860,35 @@ export class HeroLabApp extends BaseApp {
         options.gui?.refresh?.();
     }
 
-    private _mountMotionQuickControls(hero: Hero) {
-        this._disposeMotionQuickControls();
+    private _mountQuickControls() {
+        this._disposeQuickControls();
         const registry = this._featureRegistry = new SunFlyFeatureRegistry({
-            hero: () => this._motionHero === hero ? hero : null,
+            hero: () => this._motionHero,
             cameraMode: {
                 get: () => {
-                    if (this._motionHero !== hero) return "off";
+                    if (!this._motionHero || this._config.mode !== "motion") return "off";
                     if (this._cameraCoordinator.state.viewCamera === "hero") return "game";
                     return this.getDevelopmentCameraConfig().followActor ? "observe" : "off";
                 },
-                set: (mode) => this._applyQuickCameraMode(hero, mode),
+                set: (mode) => this._applyQuickCameraMode(mode),
+                getAvailability: () => {
+                    const asset = getHeroLabAsset(this._config.selectedAssetId);
+                    if (asset.kind !== "character") {
+                        return {
+                            available: false,
+                            reason: "CAM недоступна: выбранный asset не имеет production Hero.",
+                        };
+                    }
+                    if (this._config.mode !== "motion") {
+                        return {
+                            available: false,
+                            reason: "CAM доступна в Motion; в Studio работает Base Development Camera.",
+                        };
+                    }
+                    return this._motionHero
+                        ? { available: true, reason: "" }
+                        : { available: false, reason: "CAM ожидает загрузку Motion Hero." };
+                },
                 heroControlActive: () => this._cameraCoordinator.state.inputOwner === "hero"
                     && this._cameraCoordinator.state.viewCamera === "development",
             },
@@ -987,7 +916,7 @@ export class HeroLabApp extends BaseApp {
         );
     }
 
-    private _disposeMotionQuickControls() {
+    private _disposeQuickControls() {
         this._quickControls?.dispose();
         this._quickControls = null;
         this._featureRegistry?.dispose();
@@ -1151,6 +1080,12 @@ export class HeroLabApp extends BaseApp {
             title: "Source Maps / UV Draft",
             expanded: false,
         });
+        registerTweakpaneProjectSaveOwner(folder, {
+            storageKeys: () => getSunFlyCharacterStorageKey(
+                this._visualConfig.assetId,
+                HERO_LAB_VISUAL_CONFIG_KEY,
+            ),
+        });
         const applyVisualLive = () => {
             this._saveVisualConfig();
             this._applyVisualProfile();
@@ -1206,6 +1141,11 @@ export class HeroLabApp extends BaseApp {
                 uv2.addInput(this._visualConfig.uv2Draft, "brighten", { label: "brighten", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
             }
             uv2.addButton({ title: "reload draft" }).on("click", () => this._scheduleLoadSelectedAsset({ fitAfterLoad: false }));
+            if (this._visualConfig.assetId === "cheetah") {
+                uv2.addButton({
+                    title: "export roots/tips PNG",
+                }).on("click", () => void this._exportFurCardDiagnostic());
+            }
         } else {
             this._visualConfig.uv2Draft.enabled = false;
         }
@@ -1231,7 +1171,7 @@ export class HeroLabApp extends BaseApp {
                 {
                     name: "uv2 draft",
                     desc: uv2Texture
-                        ? "fur noise дает дешевый полупрозрачный procedural мех для прототипа. direction debug красит draft-карточку двумя цветами по U-направлению."
+                        ? "fur noise дает дешевый полупрозрачный procedural мех для прототипа. direction debug показывает направление от красного body/root к синему outer/tip."
                         : "Для выбранных production-моделей этот блок скрыт: bird использует authored UV1/UV2 внутри Bird Performance Details, whale/jellyfish используют UV0.",
                 },
                 {
@@ -1252,6 +1192,42 @@ export class HeroLabApp extends BaseApp {
                 options.gui?.refresh?.();
             },
         });
+    }
+
+    private async _exportFurCardDiagnostic() {
+        const scene = this._sourceScene;
+        if (!scene) {
+            this._runtime.warning = "fur diagnostic: Studio asset is not ready";
+            options.gui?.refresh?.();
+            return;
+        }
+        try {
+            const diagnostic = await downloadHeroLabFurCardDiagnostic(scene, {
+                assetId: this._visualConfig.assetId,
+                target: this._visualConfig.uv2Draft.target,
+            });
+            this._runtime.warning = [
+                `fur PNG: ${diagnostic.cardCount} cards`,
+                `L ${diagnostic.leftCards}`,
+                `R ${diagnostic.rightCards}`,
+                `${diagnostic.nonCardComponents} non-card components`,
+            ].join(" · ");
+            console.info(`[HeroLab] fur card diagnostic ${JSON.stringify({
+                target: diagnostic.target,
+                meshes: diagnostic.targetMeshes,
+                topology: diagnostic.targetTopology,
+                triangles: diagnostic.triangles,
+                components: diagnostic.components,
+                cardCount: diagnostic.cardCount,
+                leftCards: diagnostic.leftCards,
+                rightCards: diagnostic.rightCards,
+                nonCardComponents: diagnostic.nonCardComponents,
+            })}`);
+        } catch (error: any) {
+            this._runtime.warning = `fur diagnostic error: ${String(error?.message ?? error)}`;
+            console.error("[HeroLab] fur card diagnostic failed", error);
+        }
+        options.gui?.refresh?.();
     }
 
     private _rebuildMaterialDetailsGui() {
@@ -2401,11 +2377,9 @@ export class HeroLabApp extends BaseApp {
     private _syncMotionAvailability() {
         const isCharacter = getHeroLabAsset(this._config.selectedAssetId).kind === "character";
         if (this._modeBinding) this._modeBinding.disabled = !isCharacter;
-        this._motionControlBindings.forEach((binding) => {
-            binding.disabled = !isCharacter || this._config.mode !== "motion";
-        });
         if (!isCharacter) this._runtime.motion = "creature: Motion unavailable";
         else if (!this._motionHero) this._runtime.motion = "off";
+        this._featureRegistry?.refresh();
     }
 
     private _enterMotion() {
@@ -2476,6 +2450,7 @@ export class HeroLabApp extends BaseApp {
             this._activeLightHandleKind = null;
         }
         this._lightRigs.forEach((rig) => this._syncStudioLightRig(rig));
+        this._featureRegistry?.refresh();
     }
 
     private _createMotionHero(asset: HeroLabAssetProfile) {
@@ -2491,8 +2466,8 @@ export class HeroLabApp extends BaseApp {
             this.perspectCamera,
             this.inputRouter,
             this.keyboard,
-            null,
-            null,
+            this._gameHudRoot,
+            this.touchControlsSettings,
             "disabled",
             this.editableTransformHost,
         ));
@@ -2502,7 +2477,7 @@ export class HeroLabApp extends BaseApp {
         this._mountMotionHeroGui(hero);
         this._registerMotionDebugProviders(hero);
         this.attachHeroCameraCapability(hero.cameraOwnershipCapability);
-        this._mountMotionQuickControls(hero);
+        this._featureRegistry?.refresh();
         this._loadMotionHeroAsset(asset, hero);
     }
 
@@ -2518,7 +2493,7 @@ export class HeroLabApp extends BaseApp {
         this._motionVisualBounds.makeEmpty();
         this._motionVisualMeshes.length = 0;
         this._motionBoundsHelper.visible = false;
-        this._disposeMotionQuickControls();
+        this._debugMapDock.syncHeroCameraPreview(false, false);
         this._motionDebugProviderDisposers.splice(0).forEach((dispose) => dispose());
         this.attachHeroCameraCapability(null);
         const hero = this._motionHero;
@@ -2533,16 +2508,30 @@ export class HeroLabApp extends BaseApp {
         this._motionTravelModeFolder?.dispose?.();
         this._motionTravelModeFolder = null;
         this._runtime.motion = "off";
+        this._featureRegistry?.refresh();
     }
 
     private _mountMotionHeroGui(hero: Hero) {
-        this._motionSpaceFieldFolder = options.gui.addFolder({ title: "Space Field", expanded: false });
         this._motionTravelModeFolder = options.gui.addFolder({ title: "Travel Mode", expanded: false });
+        this._motionSpaceFieldFolder = options.gui.addFolder({ title: "Space Field", expanded: false });
         hero.initGUI({
             spaceFieldFolder: this._motionSpaceFieldFolder,
             travelModeFolder: this._motionTravelModeFolder,
+            allowedCharacterIds: Object.values(HERO_LAB_ASSETS)
+                .filter((candidate) => candidate.kind === "character")
+                .map((candidate) => candidate.id),
             onResetTravel: () => this._resetActorAndView(),
         });
+        placeTweakpaneFoldersInOrder(
+            options.gui as unknown as FolderApi,
+            [
+                this.baseGroup,
+                this._motionTravelModeFolder,
+                this._motionSpaceFieldFolder,
+                this._rootFolder,
+                Hero.guiFolder,
+            ],
+        );
     }
 
     private _registerMotionDebugProviders(hero: Hero) {

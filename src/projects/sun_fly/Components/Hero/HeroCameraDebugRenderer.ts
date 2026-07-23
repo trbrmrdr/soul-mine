@@ -85,6 +85,8 @@ type HeroCameraDebugRendererSyncArgs = {
     radiusMin: number;
     radiusMax: number;
     motionVectorDrawScale: number;
+    lineScale: number;
+    pointScale: number;
     lastScenePerspective: PerspectiveCamera | null;
 };
 
@@ -109,6 +111,8 @@ export class HeroCameraDebugRenderer {
     private _lineCursor = 0;
     private _sphereCursor = 0;
     private _shellCursor = 0;
+    private _lineScale = 1;
+    private _pointScale = 1;
 
     constructor(private readonly _sourceDebugFactory: HeroCameraDebugFactory) {
         // Existing draw code keeps the small factory interface, while these
@@ -140,9 +144,13 @@ export class HeroCameraDebugRenderer {
         radiusMin,
         radiusMax,
         motionVectorDrawScale,
+        lineScale,
+        pointScale,
         lastScenePerspective,
     }: HeroCameraDebugRendererSyncArgs) {
         this.group.visible = show;
+        this._lineScale = Math.max(0.05, Number(lineScale) || 1);
+        this._pointScale = Math.max(0.05, Number(pointScale) || 1);
 
         const focus = state.focus;
         const rawFocus = state.rawFocus;
@@ -667,7 +675,8 @@ export class HeroCameraDebugRenderer {
         const length = direction.length();
         line.visible = length > 0.000001;
         line.position.copy(this._poolLineMid.copy(from).add(to).multiplyScalar(0.5));
-        line.scale.set(Math.max(0.0001, radius), Math.max(0.0001, length), Math.max(0.0001, radius));
+        const displayRadius = Math.max(0.0001, radius * this._lineScale);
+        line.scale.set(displayRadius, Math.max(0.0001, length), displayRadius);
         if (length > 0.000001) {
             direction.multiplyScalar(1 / length);
             line.quaternion.setFromUnitVectors(this._poolUnitY, direction);
@@ -683,7 +692,7 @@ export class HeroCameraDebugRenderer {
             this._spherePool.push(sphere);
         }
         sphere.position.copy(pos);
-        sphere.scale.setScalar(Math.max(0.0001, radius));
+        sphere.scale.setScalar(Math.max(0.0001, radius * this._pointScale));
         sphere.visible = true;
         this._setObjectColor(sphere, color);
         return sphere;

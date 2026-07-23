@@ -40,7 +40,7 @@ export const BASE_DEBUG_DRAW_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     line_w: {
         name: "line_w",
         label: "Толщина линий",
-        desc: "Общая толщина линий для debug-отрисовки, если конкретная система не задаёт собственное значение.",
+        desc: "Общий множитель mesh/gizmo-линий DebugGizmo и Hero Camera. Нативный WebGL LineBasicMaterial/Three Helper обычно остаётся однопиксельным и требует отдельной миграции на mesh/Line2.",
     },
     vec_scale: {
         name: "vec_scale",

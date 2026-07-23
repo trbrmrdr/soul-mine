@@ -119,9 +119,12 @@ export class EditableTransformHost {
         if (this._active === adapter && controls.object === adapter.object) return true;
         if (this._dragging) this._finishDrag(true);
 
+        // TransformControls emits `change` while detach/mode/space are being
+        // configured. Publish the new logical owner first so subscribers do
+        // not mistake those setup events for an external deselection.
+        this._active = adapter;
         controls.detach();
         controls.axis = null;
-        this._active = adapter;
         controls.enabled = true;
         controls.setMode(controlMode(adapter.metadata.operation));
         controls.setSpace(adapter.metadata.space);
@@ -159,6 +162,12 @@ export class EditableTransformHost {
             controls.removeEventListener("change", this._onControlsChange);
             controls.removeEventListener("dragging-changed", this._onDraggingChanged);
             controls.removeEventListener("objectChange", this._onObjectChange);
+            this._options.domElement.removeEventListener("pointerdown", this._onSurfacePointerDown);
+            this._options.domElement.removeEventListener("pointerleave", this._onSurfacePointerLeave);
+            this._options.domElement.removeEventListener("lostpointercapture", this._onPointerCaptureLost);
+            window.removeEventListener("pointerup", this._onWindowPointerEnd, true);
+            window.removeEventListener("pointercancel", this._onWindowPointerCancel, true);
+            window.removeEventListener("blur", this._onWindowBlur);
             const helper = controls.getHelper();
             (controls as any).disconnect?.();
             this._disposeObjectTree(helper);
@@ -178,6 +187,15 @@ export class EditableTransformHost {
         controls.addEventListener("change", this._onControlsChange);
         controls.addEventListener("dragging-changed", this._onDraggingChanged);
         controls.addEventListener("objectChange", this._onObjectChange);
+        // TransformControls может не получить собственный pointerup, если
+        // capture потерян за пределами canvas. Общий host завершает drag
+        // идемпотентно и не оставляет camera/gameplay gate навсегда активным.
+        this._options.domElement.addEventListener("pointerdown", this._onSurfacePointerDown);
+        this._options.domElement.addEventListener("pointerleave", this._onSurfacePointerLeave);
+        this._options.domElement.addEventListener("lostpointercapture", this._onPointerCaptureLost);
+        window.addEventListener("pointerup", this._onWindowPointerEnd, true);
+        window.addEventListener("pointercancel", this._onWindowPointerCancel, true);
+        window.addEventListener("blur", this._onWindowBlur);
         controls.enabled = false;
         const helper = controls.getHelper();
         helper.name = this._options.helperName ?? "editable_transform_controls";
@@ -207,6 +225,37 @@ export class EditableTransformHost {
         this._active.onInput?.(this.axis);
     };
 
+    private readonly _onWindowPointerEnd = () => {
+        this._finishControlsPointer(true);
+        this._clearHoverAxis();
+    };
+
+    private readonly _onWindowPointerCancel = () => {
+        this._finishControlsPointer(true);
+        this.deactivate(null, true);
+    };
+
+    private readonly _onPointerCaptureLost = () => {
+        if (!this._dragging) return;
+        this._finishControlsPointer(true);
+        this.deactivate(null, true);
+    };
+
+    private readonly _onWindowBlur = () => {
+        if (!this._active) return;
+        this.deactivate(null, true);
+    };
+
+    private readonly _onSurfacePointerLeave = () => {
+        if (!this._dragging) this._clearHoverAxis();
+    };
+
+    /** Один click по свободному canvas завершает выбранный editor. */
+    private readonly _onSurfacePointerDown = () => {
+        if (!this._active || this._dragging || this.axis != null) return;
+        this.deactivate(null, true);
+    };
+
     private _beginDrag() {
         if (!this._active || !this._activeCamera) return;
         this._dragging = true;
@@ -222,6 +271,26 @@ export class EditableTransformHost {
         active?.onEnd?.();
         this._dragging = false;
         this._changedDuringDrag = false;
+        this._syncInteractionState();
+    }
+
+    private _finishControlsPointer(commit: boolean) {
+        const controls = this._controls as (TransformControls & {
+            dragging?: boolean;
+            pointerUp?: (pointer: null) => void;
+        }) | null;
+        if (controls?.dragging && typeof controls.pointerUp === "function") {
+            // Clear TransformControls' own dragging/axis state as well as the
+            // host gate. This is the important fallback when the canvas never
+            // receives its captured pointerup.
+            controls.pointerUp(null);
+        }
+        if (this._dragging) this._finishDrag(commit);
+    }
+
+    private _clearHoverAxis() {
+        if (!this._controls || this._dragging || this._controls.axis == null) return;
+        this._controls.axis = null;
         this._syncInteractionState();
     }
 

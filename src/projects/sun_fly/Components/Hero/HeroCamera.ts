@@ -150,7 +150,7 @@ export class HeroCamera {
         mode: "OFF" as HeroCameraActorEditorMode,
     };
     readonly socketEditor = {
-        active: true,
+        active: false,
     };
     private readonly _controlForward = new Vector3(0, 0, 1);
     private readonly _controlRight = new Vector3(-1, 0, 0);
@@ -1611,6 +1611,8 @@ export class HeroCamera {
             radiusMin: this._getRadiusMin(),
             radiusMax: this._getRadiusMax(),
             motionVectorDrawScale: this._motionVectorDrawScale,
+            lineScale: Number(options.base?.debugDraw?.line_w) || 1,
+            pointScale: Number(options.base?.debugDraw?.circle_s) || 1,
             lastScenePerspective: this._lastScenePerspective,
         });
     }

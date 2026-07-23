@@ -1464,6 +1464,20 @@ function collectActiveDebugLegendItems(
     return items;
 }
 
+function collectDebugLegendBindings(
+    node: DebugHierarchyNode,
+    bindings: readonly DebugToggleBinding[],
+) {
+    const ownStates = new Set(node.own.map((binding) => binding.state));
+    return bindings.filter((binding) => {
+        // An unavailable Map projection keeps its own legend visible/disabled
+        // so the local header can explain why the authored source is absent.
+        // Ancestor aggregates, however, describe only sources that can
+        // participate in their D state and cascade.
+        return binding.state.available || ownStates.has(binding.state);
+    });
+}
+
 function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const toggleEl = node.toggleEl;
     const headerLegendEl = node.headerLegendEl;
@@ -1479,8 +1493,9 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const ownEnabled = folderOwn
         ? folderOwn.state.available && isDebugBindingRequested(folderOwn)
         : false;
-    const visibleItems = collectActiveDebugLegendItems(bindings);
-    const panelItems = collectActiveDebugLegendItems(bindings, true);
+    const legendBindings = collectDebugLegendBindings(node, bindings);
+    const visibleItems = collectActiveDebugLegendItems(legendBindings);
+    const panelItems = collectActiveDebugLegendItems(legendBindings, true);
     const hasDebug = bindings.length > 0;
     const canToggle = availableBindings.length > 0;
     const exposesHeaderTools = !node.rootEl.classList.contains(INLINE_SERVICE_FOLDER_CLASS)
@@ -1490,6 +1505,8 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const legendInteractionAvailable = canOpenLegend && (
         folderOwn?.alwaysShowLegend !== true || folderOwn.state.available
     );
+    const aggregateKeepsLegendVisible = folderOwn === null
+        && legendBindings.some((binding) => binding.alwaysShowLegend);
 
     node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, exposesHeaderTools && hasDebug);
     node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, exposesHeaderTools && ownEnabled);
@@ -1535,7 +1552,8 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     headerLegendEl.disabled = !legendInteractionAvailable;
     headerLegendEl.classList.toggle(
         "tp-section-header-legend-muted",
-        folderOwn?.alwaysShowLegend === true && !ownEnabled,
+        (folderOwn?.alwaysShowLegend === true && !ownEnabled)
+            || (aggregateKeepsLegendVisible && state === "off"),
     );
     headerLegendEl.setAttribute("aria-disabled", legendInteractionAvailable ? "false" : "true");
     headerLegendEl.classList.toggle(
@@ -1740,7 +1758,11 @@ function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
 
     const toggleLegend = () => {
         if (headerLegendEl.disabled) return;
-        const panelItems = collectActiveDebugLegendItems(collectDebugBindings(node), true);
+        const bindings = getUniqueDebugBindings(collectDebugBindings(node));
+        const panelItems = collectActiveDebugLegendItems(
+            collectDebugLegendBindings(node, bindings),
+            true,
+        );
         if (panelItems.length === 0) return;
         node.legendOpen = !node.legendOpen;
         syncDebugHierarchyNode(node);

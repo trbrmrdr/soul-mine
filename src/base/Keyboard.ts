@@ -22,6 +22,8 @@ export type KeyboardInputListener = {
 export type KeyboardShortcut = {
     id: string;
     priority?: number;
+    /** Например Escape общего editor-а должен работать во время drag gate. */
+    allowWhenGameplayBlocked?: boolean;
     onKeyDown: (event: KeyboardEvent) => boolean;
 };
 
@@ -153,12 +155,19 @@ export class Keyboard {
 
     onKeyDown = (event: KeyboardEvent) => {
         if (this._shouldIgnoreKeyEvent(event.target)) return;
+        const shortcuts = Array.from(this._shortcuts.values())
+            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
         if (this._gameplayInputBlocked) {
+            for (const shortcut of shortcuts) {
+                if (!shortcut.allowWhenGameplayBlocked || !shortcut.onKeyDown(event)) continue;
+                this._consumedShortcutCodes.add(event.code);
+                if (event.cancelable) event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
             if (event.code === "Space" && event.cancelable) event.preventDefault();
             return;
         }
-        const shortcuts = Array.from(this._shortcuts.values())
-            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
         for (const shortcut of shortcuts) {
             if (!shortcut.onKeyDown(event)) continue;
             this._consumedShortcutCodes.add(event.code);

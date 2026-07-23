@@ -82,6 +82,10 @@ export type CloudQuickSkyTimeMode = "day" | "cycle" | "night";
 
 export type SunFlyFeatureSnapshot = {
     cameraMode: SunFlyQuickCameraMode;
+    cameraAvailability: {
+        available: boolean;
+        reason: string;
+    };
     /** Ввод отдан герою при виде зрителя (тильда / Observe) — «управление героем». */
     cameraHeroControl: boolean;
     cameraActorInput: CameraActorInputSnapshot;
@@ -381,6 +385,8 @@ type SunFlyFeatureSources = {
     cameraMode?: {
         get: () => SunFlyQuickCameraMode;
         set: (mode: SunFlyQuickCameraMode) => void;
+        /** Stable Quick CAM остаётся видимым и показывает точную причину disabled. */
+        getAvailability?: () => { available: boolean; reason?: string };
         /** Compatibility readout; canonical runtime state is cameraActorInput. */
         heroControlActive?: () => boolean;
     };
@@ -411,9 +417,10 @@ export class SunFlyFeatureRegistry {
     private readonly _listeners = new Set<() => void>();
     private _lightEnableSnapshot: { scene: boolean; ambient: boolean; local: boolean } | null = null;
     private readonly _unsubscribeEnableSync: () => void;
-    private readonly _unsubscribeHeroControlMode: () => void;
-    private readonly _unsubscribePoseHeadingMode: () => void;
-    private readonly _unsubscribePhysicsSettings: () => void;
+    private _subscribedHero: Hero | null = null;
+    private _unsubscribeHeroControlMode: () => void = () => undefined;
+    private _unsubscribePoseHeadingMode: () => void = () => undefined;
+    private _unsubscribePhysicsSettings: () => void = () => undefined;
     private readonly _unsubscribeSpiritConfig: () => void;
     private readonly _unsubscribeCloudFieldConfig: () => void;
     private readonly _unsubscribeMorphMeshConfig: () => void;
@@ -426,15 +433,7 @@ export class SunFlyFeatureRegistry {
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
-        this._unsubscribeHeroControlMode = this._sources.hero()?.subscribeFlightControlMode(
-            () => this._emit(),
-        ) ?? (() => undefined);
-        this._unsubscribePoseHeadingMode = this._sources.hero()?.subscribePoseHeadingMode(
-            () => this._emit(),
-        ) ?? (() => undefined);
-        this._unsubscribePhysicsSettings = this._sources.hero()?.subscribePhysicsSettings(
-            () => this._emit(),
-        ) ?? (() => undefined);
+        this._syncHeroSubscriptions();
         this._unsubscribeSpiritConfig = this._sources.spirit()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
@@ -491,6 +490,7 @@ export class SunFlyFeatureRegistry {
     }
 
     snapshot(): SunFlyFeatureSnapshot {
+        this._syncHeroSubscriptions();
         const hero = this._sources.hero();
         const lights = this._sources.lights();
         const spirit = this._sources.spirit();
@@ -506,6 +506,14 @@ export class SunFlyFeatureRegistry {
         const skyVolume = skyBox?.config.sky.volume;
         const cameraMode = this._sources.cameraMode?.get()
             ?? (hero?.getCameraRuntimeMode() === "game" ? "game" : "off");
+        const cameraAvailabilitySource = this._sources.cameraMode?.getAvailability?.();
+        const cameraAvailability = {
+            available: cameraAvailabilitySource?.available ?? hero != null,
+            reason: String(
+                cameraAvailabilitySource?.reason
+                ?? (hero ? "" : "Hero Camera unavailable: active actor is not mounted"),
+            ),
+        };
         const cameraActorInput = this._sources.cameraActorInput?.getSnapshot() ?? {
             available: false,
             active: this._sources.cameraMode?.heroControlActive?.() ?? false,
@@ -553,6 +561,7 @@ export class SunFlyFeatureRegistry {
 
         return {
             cameraMode,
+            cameraAvailability,
             cameraHeroControl,
             cameraActorInput,
             cameraWorldDebug: hero?.confCamera.debug.camera === true,
@@ -1490,6 +1499,25 @@ export class SunFlyFeatureRegistry {
 
     /** Принудительный ре-рендер QuickControls (например после тильды-тоггла). */
     refresh() {
+        this._syncHeroSubscriptions();
         this._emit();
+    }
+
+    private _syncHeroSubscriptions() {
+        const hero = this._sources.hero();
+        if (hero === this._subscribedHero) return;
+        this._unsubscribeHeroControlMode();
+        this._unsubscribePoseHeadingMode();
+        this._unsubscribePhysicsSettings();
+        this._subscribedHero = hero;
+        this._unsubscribeHeroControlMode = hero?.subscribeFlightControlMode(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribePoseHeadingMode = hero?.subscribePoseHeadingMode(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribePhysicsSettings = hero?.subscribePhysicsSettings(
+            () => this._emit(),
+        ) ?? (() => undefined);
     }
 }

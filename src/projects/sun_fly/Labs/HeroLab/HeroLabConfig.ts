@@ -1,7 +1,6 @@
 import { CharacterProfile } from "../../Components/Characters/CharacterProfile";
 import { CharacterProfiles } from "../../Components/Characters/CharacterProfiles";
 import { CreatureProfile } from "../../Components/Creatures/CreatureProfile";
-import { CreatureProfiles } from "../../Components/Creatures/CreatureProfiles";
 import { createRuntimeAssetConfigSeed } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 import {
     createHeroLabScaleCalibrationDefaults,
@@ -121,22 +120,6 @@ export const HERO_LAB_ASSETS: Record<string, HeroLabAssetProfile> = {
                     assetSrc: profile.assetSrc,
                     profile,
                     configSeed: createRuntimeAssetConfigSeed(profile.id, profile.configSeed),
-                },
-            ]),
-    ),
-    ...Object.fromEntries(
-        Object.values(CreatureProfiles)
-            .filter((profile) => profile.lab.enabled)
-            .map((profile) => [
-                profile.id,
-                {
-                    id: profile.id,
-                    label: profile.label,
-                    kind: "creature" as const,
-                    assetName: profile.assetName,
-                    assetSrc: profile.assetSrc,
-                    creatureProfile: profile,
-                    configSeed: createRuntimeAssetConfigSeed(profile.id),
                 },
             ]),
     ),

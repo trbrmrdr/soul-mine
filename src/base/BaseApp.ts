@@ -237,6 +237,7 @@ export class BaseApp {
     private readonly _developmentCameraOwnerMonitor = { owner: "gameplay" }
     private readonly _editableTransformInputBlocker: AppInputSourceHandle
     private _editableTransformGameplayInputBlocked = false
+    private _releaseEditableTransformShortcut: (() => void) | null = null
     private _cameraActorInputControl: CameraActorInputControl | null = null
     private _releaseCameraActorInputShortcut: (() => void) | null = null
     private _developmentWasEnabled = false
@@ -421,6 +422,18 @@ export class BaseApp {
         // this.scene.add(helper);
 
         this.keyboard = new Keyboard(this.div_click, this.options);
+        this._releaseEditableTransformShortcut = this.keyboard.registerShortcut({
+            id: "base.editable-transform-exit",
+            priority: 1000000,
+            allowWhenGameplayBlocked: true,
+            onKeyDown: (event) => {
+                if (event.code !== "Escape" || event.repeat || !this.editableTransformHost.activeId) {
+                    return false;
+                }
+                this.editableTransformHost.deactivate(null, true);
+                return true;
+            },
+        });
         this._releaseCameraActorInputShortcut = this.keyboard.registerShortcut({
             id: "base.camera.actor-input-toggle",
             priority: 1000,
@@ -525,6 +538,8 @@ export class BaseApp {
         }
 
         this.disposeTransformControlsSafely();
+        this._releaseEditableTransformShortcut?.();
+        this._releaseEditableTransformShortcut = null;
         this.editableTransformHost.dispose();
         this._editableTransformInputBlocker.dispose();
 

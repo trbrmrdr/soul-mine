@@ -12,6 +12,33 @@
 - Конфиг каждого персонажа настраивается и сохраняется в лаборатории; конфиг лаборатории **никогда** не использует storage главного проекта — в этом смысл лабораторий.
 - У кита и гепарда свои конфиги, унаследованные от птицы (базовый персонаж имеет все действия, частные — только отличия).
 
+## Recovery pass 2026-07-23
+
+- Hero Lab передаёт production Hero общий `GameHudRoot`, Base
+  `TouchControlsSettings`, `AppInputRouter` и `EditableTransformHost`. Поэтому
+  Camera Bone Picker и штатный TouchControls существуют у bird/whale/cheetah;
+  input включается только решением `CameraCoordinator`.
+- Локальная `Camera Ownership` Folder удалена. Корень содержит только character
+  и `Studio | Motion`; Quick CAM смонтирован постоянно, в Studio disabled с
+  причиной, после attach/swap Hero динамически перебиндивает подписки.
+- Motion layout закреплён как `Base → Travel Mode → Space Field → Hero Lab → Hero`.
+  Текущий catalog и внутренний `Hero → Character` ограничены одной production-
+  тройкой bird/whale/cheetah; Sparrow/Platypus и creature-модели остаются вне
+  этого recovery pass.
+- Exact Project Save owners зарегистрированы у Hero Lab, Travel/Space/Hero,
+  Hero Camera, Character Materials и Source Maps/UV Draft. `Копировать для AI`
+  остаётся общей автоматической возможностью любой Folder TwinPeek.
+- Cheetah `fur_0` подтверждён как glTF mode 5 `TRIANGLE_STRIP`, а не набор
+  независимых квадратов. После expansion GLTFLoader границы 9 624 коротких
+  лент восстанавливаются по degenerate-разделителям; 8 746 лент длиной 2–5
+  треугольников попадают в diagnostic cards. UV V и PNG идут от body/root
+  (красный) к outer/tip (синий), Left/Right разнесены в side/top panels;
+  root остаётся явно подписанной ellipsoid heuristic для решения автора.
+- Общий editable host снимает внутренний `TransformControls.dragging/axis` на
+  window pointerup; `⌖`, Escape и свободный canvas завершают editor. Hero Camera
+  pooled mesh-lines теперь live читают `DebugDraw.line_w`; нативные
+  `LineBasicMaterial`/Three Helper остаются однопиксельным compatibility case.
+
 ## Исследование: подтверждённые факты (файл:строка)
 
 ### Ассеты и фриз кита
@@ -94,7 +121,7 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 **2a. Каркас Motion и явный surface provider — РЕАЛИЗОВАН 2026-07-19**
 
 - [x] Переключатель `Studio | Motion` в корне Hero Lab (`config.mode`, disabled с причиной для creature). Studio = текущий просмотрщик; вход/выход через `_applyMode/_enterMotion/_exitMotion`, выход возвращает studio-модель и перезагружает выбранный ассет.
-- [x] Motion: `createHeroByCharacter(selectedAssetId)` + `hero.init(mainGroup, canvas, perspectCamera, inputRouter, keyboard, null, null, "disabled")`; Base `Keyboard`/`AppInputRouter`, ничего не копируется. GUI героя монтируется как в проекте: `Space Field` / `Travel Mode` / `Hero` (initGUI layout + Reset position → resetToSpawn).
+- [x] Motion: `createHeroByCharacter(selectedAssetId)` + `hero.init(mainGroup, canvas, perspectCamera, inputRouter, keyboard, gameHud, touchSettings, "disabled", editableTransformHost)`; Base input/HUD/helper переиспользуются, ничего не копируется. GUI героя монтируется как в проекте: `Travel Mode` / `Space Field` / `Hero` (initGUI layout + Reset position → resetToSpawn).
 - [x] Motion использует lab-only `HeroLabFlatWorldContext`: аналитическая бесконечная поверхность `Y=0`, нормаль вверх, нулевой flow и sampling velocity. Она даёт contact/landing без MorphMesh, чанков, textures и streaming; видимые floor/grid принудительно совпадают с физической плоскостью.
 - [x] Мировая граница Hero: `HeroWorldMotionContext` + production MorphMesh adapter + `HERO_STATIC_WORLD_CONTEXT`.
 - [ ] Lab-сид per-character: `world_motion: "HERO_MOVE"` (пока наследуется значение персонажа; отдельный lab-сид не вводился — решить при живой проверке движения).
@@ -162,3 +189,4 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 - 2026-07-20: финальное hardening Hero Lab: аналитический пол получил отдельный opt-in host guard и больше не зависит от `Space Field.enabled`; production SunFly его не вызывает. Прямое переключение `Hero → Camera → enable` теперь согласуется с ownership лаборатории и возвращает Development Camera вместо зависшего кадра. Preview-pass сохраняет и восстанавливает render target, viewport, scissor и auto-clear через `try/finally`. Автомиграция ограничена точным fingerprint старого lab-профиля, произвольный пользовательский `can_fly:false` больше не перезаписывается.
 - 2026-07-20: lab-only camera/surface pass: Development Camera кадрирует Motion Hero по фактическим render-mesh bounds после асинхронной смены character, не меняя Model mount/scale. Floor, grid, flat sampler и lab guard читают один `surfaceY`; guard активен только при включённых Field/Surface/Collider, поэтому Field Off и pass-through честно пропускают Hero. Дубли Model/Light D удалены, Quick CAM Debug синхронизирует Tweakpane D/legend. Production Hero, Base camera и Sun-FlayApp не менялись; watcher Hero Lab собрал правки без ошибок (остался прежний MediaPipe warning).
 - 2026-07-22: Hero Lab зарегистрировал общий Base camera actor-input action поверх существующего `CameraCoordinator`. Layout aliases `` ` / ~ / [ / ] / ' `` переключают только `inspect ⇄ hero` в development-view; Hero Play остаётся locked. Quick CAM показывает отдельные `View` и `Input`, обновляется по coordinator event и не перекрашивает Observer в magenta после возврата ввода камере. Общий `shift boost` ускоряет WASD и wheel zoom только при camera input.
+- 2026-07-23: recovery pass устранил разрывы композиции: общий HUD/Touch/Bone Picker подключён к Motion Hero; Camera Ownership GUI удалён; Quick CAM сделан постоянным и availability-aware; Motion folders упорядочены; внутренний character selector ограничен активной тройкой; exact Project Save owners добавлены. EditableTransformHost получил детерминированный finish, camera debug pool — live line/point scale. Cheetah получил topology-aware draft UV и экспорт Left/Right roots(red)/tips(blue) PNG. Полный `tsc --noEmit` не показал новых ошибок; остаются прежние environment ошибки MediaPipe/three-webgpu/ws и отсутствующих legacy `libs/three.js` Editor/Spline imports.

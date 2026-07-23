@@ -8,7 +8,8 @@ import {
     getJellyfishRuntimeMaterialDetailsConfig,
     getWhaleRuntimeMaterialDetailsConfig,
 } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, registerTweakpaneProjectSaveOwner } from "../../../../base/tweakpane/TweakpaneTools";
 
 type DetailPreset = "source" | "balanced" | "quality" | "custom";
 type JellyfishLookPreset = "asset" | "moon_blue" | "purple_blue" | "sea_nettle_warm" | "custom";
@@ -156,6 +157,12 @@ class BirdHeroLabMaterialDetails implements HeroLabMaterialDetails {
             title: "Character Materials",
             expanded: true,
         });
+        registerTweakpaneProjectSaveOwner(folder, {
+            storageKeys: () => getSunFlyCharacterStorageKey(
+                options.getCharacterConfigId("bird"),
+                "bird_performance_details_config",
+            ),
+        });
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -288,6 +295,12 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
         const folder = this._folder = parentFolder.addFolder({
             title: "Character Materials",
             expanded: true,
+        });
+        registerTweakpaneProjectSaveOwner(folder, {
+            storageKeys: () => getSunFlyCharacterStorageKey(
+                options.getCharacterConfigId("whale"),
+                WHALE_STORAGE_KEY,
+            ),
         });
         addConfigResetButton({
             folder,
@@ -871,6 +884,12 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         const folder = this._folder = parentFolder.addFolder({
             title: "Character Materials",
             expanded: true,
+        });
+        registerTweakpaneProjectSaveOwner(folder, {
+            storageKeys: () => getSunFlyCharacterStorageKey(
+                this._assetId || options.getCharacterConfigId("purple_jellyfish"),
+                JELLYFISH_STORAGE_KEY,
+            ),
         });
         addConfigResetButton({
             folder,

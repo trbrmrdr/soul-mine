@@ -744,12 +744,14 @@ export class BaseHero extends Group {
         const from = dPos ? _from.clone().add(dPos) : _from;
         const to = dPos ? _to.clone().add(dPos) : _to;
         const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
-        const finalRadius = radius * lineScale;
 
         const direction = new Vector3().copy(to).sub(from);
         const position = new Vector3().copy(from).add(direction.clone().multiplyScalar(0.5));
 
-        const geometry = new CylinderGeometry(finalRadius, finalRadius, direction.length(), 6);
+        // Keep the canonical radius in geometry and apply DebugDraw as object
+        // scale. Pooled camera gizmos can then update line_w live instead of
+        // baking the value from their first frame forever.
+        const geometry = new CylinderGeometry(radius, radius, direction.length(), 6);
         const material = new MeshBasicMaterial({
             visible: true,
             color
@@ -758,6 +760,7 @@ export class BaseHero extends Group {
 
         cylinder.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.clone().normalize());
         cylinder.position.copy(position);
+        cylinder.scale.set(lineScale, 1, lineScale);
         return cylinder;
     }
 
@@ -768,12 +771,11 @@ export class BaseHero extends Group {
         left: boolean | null = null
     ) {
         const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
-        const finalRadius = radius * circleScale;
         const geometry = left == null
-            ? new SphereGeometry(finalRadius)
+            ? new SphereGeometry(radius)
             : left
-                ? new SphereGeometry(finalRadius, 8, 6, Math.PI * 0.5, Math.PI, 0, Math.PI)
-                : new SphereGeometry(finalRadius, 8, 6, Math.PI * 1.5, Math.PI, 0, Math.PI);
+                ? new SphereGeometry(radius, 8, 6, Math.PI * 0.5, Math.PI, 0, Math.PI)
+                : new SphereGeometry(radius, 8, 6, Math.PI * 1.5, Math.PI, 0, Math.PI);
 
         const mesh = new Mesh(
             geometry,
@@ -783,6 +785,7 @@ export class BaseHero extends Group {
         );
 
         mesh.position.copy(pos);
+        mesh.scale.setScalar(circleScale);
         return mesh;
     }
 

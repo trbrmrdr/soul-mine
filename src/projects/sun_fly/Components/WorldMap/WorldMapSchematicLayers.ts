@@ -10,6 +10,7 @@ import {
     InstancedMesh,
     Matrix4,
     MeshBasicMaterial,
+    PlaneGeometry,
     Quaternion,
     SphereGeometry,
     Vector3,
@@ -216,7 +217,7 @@ export class WorldMapSchematicLayers extends Group {
     private readonly _scale = new Vector3();
     private readonly _rotation = new Quaternion();
     private readonly _instanceColor = new Color();
-    private readonly _mutedColor = new Color();
+    private readonly _colorHsl = { h: 0, s: 0, l: 0 };
     private readonly _start = new Vector3();
     private readonly _end = new Vector3();
     private readonly _direction = new Vector3();
@@ -235,6 +236,7 @@ export class WorldMapSchematicLayers extends Group {
         tree: new ConeGeometry(0.5, 1, 8),
         grass: new BoxGeometry(1, 1, 1),
         scalar: new BoxGeometry(1, 1, 1),
+        grassDensity: new PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5),
         island: new SphereGeometry(0.5, 12, 8),
         volume: new SphereGeometry(0.5, 10, 7),
         landmark: new IcosahedronGeometry(0.5, 1),
@@ -659,8 +661,9 @@ export class WorldMapSchematicLayers extends Group {
         const pivotY = layout.reference.originWorld.y;
         centerY = pivotY + (centerY - pivotY) * config.height_exaggeration
             + stackOffset * baseCellSize;
+        const isGrassDensity = descriptor.groupId === "grass" && datum.kind === "scalar";
         const poolId = datum.kind === "scalar"
-            ? "scalar"
+            ? (isGrassDensity ? "grassDensity" : "scalar")
             : datum.kind === "volume"
                 ? "island"
                 : datum.glyph ?? "point";
@@ -675,16 +678,28 @@ export class WorldMapSchematicLayers extends Group {
             : Math.max(0.02, Math.abs(finite(datum.sizeY, 1)));
         this._position.set(
             datum.centerX,
-            centerY + (datum.kind === "point" && (poolId === "tree" || poolId === "shrub")
-                ? sizeY * 0.5
-                : 0),
+            centerY + (isGrassDensity
+                ? baseCellSize * 0.012
+                : datum.kind === "point" && (poolId === "tree" || poolId === "shrub")
+                    ? sizeY * 0.5
+                    : 0),
             datum.centerZ,
         );
-        this._scale.set(sizeX * value, sizeY * (datum.kind === "volume" ? value : 1), sizeZ * value);
+        this._scale.set(
+            isGrassDensity ? sizeX : sizeX * value,
+            isGrassDensity ? 1 : sizeY * (datum.kind === "volume" ? value : 1),
+            isGrassDensity ? sizeZ : sizeZ * value,
+        );
         this._rotation.identity();
         this._matrix.compose(this._position, this._rotation, this._scale);
         pool.mesh.setMatrixAt(pool.count, this._matrix);
-        this._writePoolColor(pool, channel.color, muted, pool.count);
+        this._writePoolColor(
+            pool,
+            channel.color,
+            muted,
+            pool.count,
+            isGrassDensity ? value : null,
+        );
         pool.count++;
         return { written: true, edgeInstances: 0, vectorInstances: 0 };
     }
@@ -773,15 +788,17 @@ export class WorldMapSchematicLayers extends Group {
             this._pools.set(descriptor.key, descriptorPools);
         }
         let pool = descriptorPools.get(poolId);
-        if (pool) return pool;
+        if (pool) {
+            this._configurePoolMaterial(pool.material, descriptor, poolId, muted);
+            return pool;
+        }
         const geometry = this._geometries[poolId] ?? this._geometries.point;
         const material = new MeshBasicMaterial({
             color: 0xffffff,
             vertexColors: true,
-            transparent: false,
             depthTest: true,
-            depthWrite: true,
         });
+        this._configurePoolMaterial(material, descriptor, poolId, muted);
         const mesh = new InstancedMesh(geometry, material, capacity);
         mesh.name = `WorldMapSchematic:${descriptor.key}:${poolId}`;
         mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -800,13 +817,57 @@ export class WorldMapSchematicLayers extends Group {
         color: string | number,
         muted: boolean,
         index: number,
+        density: number | null = null,
     ) {
         this._instanceColor.set(color);
+        if (density != null) {
+            const density01 = Math.max(0, Math.min(1, density));
+            this._instanceColor.getHSL(this._colorHsl);
+            const lowSaturation = Math.max(0.58, this._colorHsl.s * 0.8);
+            this._instanceColor.setHSL(
+                this._colorHsl.h,
+                lowSaturation + (Math.min(1, Math.max(0.82, this._colorHsl.s)) - lowSaturation) * density01,
+                0.16 + 0.42 * density01,
+            );
+        }
         if (muted) {
-            this._mutedColor.set(0x27323a);
-            this._instanceColor.lerp(this._mutedColor, 0.68);
+            this._instanceColor.getHSL(this._colorHsl);
+            this._instanceColor.setHSL(
+                this._colorHsl.h,
+                this._colorHsl.s * 0.3,
+                Math.min(1, 0.04 + this._colorHsl.l * 0.82),
+            );
         }
         pool.mesh.setColorAt(index, this._instanceColor);
+    }
+
+    private _configurePoolMaterial(
+        material: MeshBasicMaterial,
+        descriptor: Readonly<WorldMapSchematicLayerDescriptor>,
+        poolId: string,
+        muted: boolean,
+    ) {
+        const grassDensity = descriptor.groupId === "grass" && poolId === "grassDensity";
+        const islandWireframe = descriptor.groupId === "islands" && poolId === "island";
+        const authoredLine = poolId === "edge" || poolId === "vectorShaft" || poolId === "vectorHead";
+        const baseOpacity = grassDensity
+            ? 0.62
+            : islandWireframe
+                ? 0.58
+                : authoredLine
+                    ? 0.86
+                    : 1;
+        const transparent = muted || baseOpacity < 1;
+        const depthWrite = !transparent;
+        const opacity = muted ? baseOpacity * 0.34 : baseOpacity;
+        const needsUpdate = material.transparent !== transparent
+            || material.depthWrite !== depthWrite
+            || material.wireframe !== islandWireframe;
+        material.transparent = transparent;
+        material.depthWrite = depthWrite;
+        material.opacity = opacity;
+        material.wireframe = islandWireframe;
+        if (needsUpdate) material.needsUpdate = true;
     }
 
     private _getLiveState(

@@ -66,6 +66,9 @@
 - `Grid` и `XYZ` являются независимыми channel-строками легенды;
 - выключение `D` не меняет выбранные `Grid/XYZ`;
 - `line_w`, `vec_scale`, `circle_s` и размер разметки остаются стилевыми параметрами и не изображаются как ложные render-каналы.
+- `line_w` применяется к mesh/gizmo renderers (включая pooled Hero Camera debug),
+  но не обещает толщину нативного WebGL `LineBasicMaterial`/Three Helper;
+  такой helper мигрирует локально на mesh/`Line2`, а не через глобальный обход сцены.
 
 Экранные debug-overlay Base используют тот же принцип. В Hand Tracking независимо переключаются только реальные слои renderer: video, landmarks, skeleton, vectors и diagnostics. Цвет состояния вроде candidate/output не становится channel, если он лишь меняется внутри одного render-слоя.
 
@@ -432,6 +435,7 @@ addConfigResetButton({
 - numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён;
 - если выбор source выполняется custom picker-ом без list/input binding, единственный persistent id регистрируется у Folder Clipboard через `registerTweakpaneSerializableValue(...)`; второй mirror-input запрещён, но Folder JSON обязан переносить source id вместе с offset;
 - live-фаза применяет значение в памяти без storage, commit-фаза нормализует и сохраняет ровно один раз на `pointerup`/завершении drag;
+- `pointerup` обязан немедленно снять drag/gameplay/camera gate даже при потере pointer capture; повторный `⌖`, `Escape` или один pointer-down по свободному canvas завершает выбранный editor. `pointercancel`, `lostpointercapture` и потеря фокуса окна также идемпотентно завершают drag, освобождают visual pose и выключают editor; зависший `dragging/axis` до следующего двойного клика запрещён;
 - используется фактическая frame-camera текущего render-pass; отдельная editor-camera и новый input-owner запрещены;
 - активные `dragging` или hover `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Мир, physics и simulation продолжают работать. Render-camera и, для bone socket, полная визуальная pose фиксируются только на время drag, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
 - `D` сам по себе не ставит мир или анимацию на паузу. Camera guard начинается только при фактическом hover оси или drag, а фиксация visual pose — только при drag; при `D Off` нет создания, sampling и per-frame update helper-а;
@@ -794,6 +798,19 @@ mirror-config.
 будущих owners, без ручного whitelist. Owner Folder и `Runtime Diagnostics` используют
 `[legend][D][↺][ⓘ]`; title/header owner-а выполняет штатный переход к canonical owner,
 а channels и Representation/evidence находятся только внутри раскрытой Folder.
+Родительская Folder `Representation` использует
+`[aggregate legend][aggregate D][↺][ⓘ]`. Она регистрирует обычный debug scope поверх
+дочерних Map bindings и не получает собственного persisted master-флага. Aggregate
+`D` показывает `Off / Mixed / On`, управляет только доступными дочерними Map `D`,
+немедленно обновляется от дочернего binding и исключает unavailable bindings из
+счётчика и каскада без изменения их requested state. Локальный
+`propagateToAncestors: false` у owner Folder Map запрещён. Aggregate legend дедуплицирует
+metadata каналов существующих authored sources и не заводит вторую палитру; при Off
+она остаётся видимой muted по Map-исключению. Scoped Reset `Representation` применяет
+изменения in-place и сбрасывает только descriptor Map `D`, masks каналов к source
+`defaultEnabled`, Morph Map presentation и Wind Map vector scale/thickness. Он не
+меняет Editor Mode, Map Display/stack/lift/spacing, `Chunks · Map`, Runtime Diagnostics,
+production Enable или runtime owner `D`.
 Для Map это намеренное исключение поведения легенды: она остаётся видимой слева от
 `D`, при `D Off` приглушается, а при unavailable становится disabled/muted с точной
 причиной. Map `D` является только master отображения authored map-слоя этой группы и
@@ -883,9 +900,10 @@ Studio/Inspect принадлежит Development Camera, Motion/Play — HeroCa
 выполняется одним handoff, и только активный режим захватывает camera/gameplay input.
 HeroCamera не переносится в лаборатории без Hero и не подменяет общую Development Camera.
 
-Hero Lab показывает read-only runtime `view_camera`, `input_owner`, availability и reason.
-Это не копия Base bindings: high-level Motion/Inspect coordinator меняет канонические
-Base `enabled/captureInput`, а скорость, boost, Orbit и pose остаются только в Base.
+Hero Lab не создаёт локальную `Camera Ownership` Folder. Стабильная проекция
+`Quick CAM` остаётся смонтированной и в Studio, и в Motion: без production Hero
+она disabled с точной причиной, а при появлении Hero переключает тот же
+`CameraCoordinator`. Скорость, boost, Orbit и pose остаются только в Base.
 
 ## 6.5 Связанные числовые поля
 

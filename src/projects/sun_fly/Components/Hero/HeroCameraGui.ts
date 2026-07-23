@@ -253,17 +253,17 @@ export function initHeroCameraGui({
     const mainBonesButton = socketFolder.addButton({ title: "Main bones" }).on("click", () => {
         bonePicker?.toggle("MAIN");
     });
-    const mainBonesTooltip = "Показать поверх птицы основные кости; повторный клик закрывает picker";
+    const mainBonesTooltip = "Показать поверх персонажа основные кости; повторный клик закрывает picker";
     mainBonesButton.element.title = mainBonesTooltip;
     const allBonesButton = socketFolder.addButton({ title: "All bones" }).on("click", () => {
         bonePicker?.toggle("ALL");
     });
-    const allBonesTooltip = "Показать поверх птицы все кости; режим существует только пока picker открыт";
+    const allBonesTooltip = "Показать поверх персонажа все кости; режим существует только пока picker открыт";
     allBonesButton.element.title = allBonesTooltip;
     const animationPauseButton = socketFolder.addButton({ title: "Pause animation" }).on("click", () => {
         bonePicker?.toggleAnimationPause();
     });
-    animationPauseButton.element.title = "Остановить только skeletal-анимацию птицы, чтобы выбрать движущуюся кость";
+    animationPauseButton.element.title = "Остановить только skeletal-анимацию персонажа, чтобы выбрать движущуюся кость";
     const objectOriginButton = socketFolder.addButton({ title: "Object origin" }).on("click", () => {
         bonePicker?.useObjectOrigin();
     });

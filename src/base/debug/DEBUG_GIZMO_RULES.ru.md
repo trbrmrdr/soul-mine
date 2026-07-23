@@ -302,6 +302,10 @@ host.unregisterProvider("owner_id"); // в dispose владельца
   соответствующий render pass (XR/preview-aware); host камеру не выбирает и не хранит;
 - `line_w`/`vec_scale` читаются из существующего `Base → DebugDraw` config через
   `getDebugDrawStyle`; host не создаёт собственный стиль-config;
+- `line_w` гарантирован для mesh/gizmo stage и pooled Hero Camera cylinders.
+  Нативный WebGL `LineBasicMaterial`/стандартный Three Helper обычно остаётся
+  однопиксельным; выдавать его за поддерживающего толщину запрещено, миграция
+  такого helper-а на mesh либо `Line2` является отдельной локальной задачей;
 - **provider публикует физические значения** (скорости, силы, углы) без visual
   `vec_scale` и других масштабов отображения — масштаб применяет stage;
 - снапшот обязан быть стабильным до конца кадра: его буферы переиспользуются
@@ -359,6 +363,12 @@ physics продолжают кадр. Owner bone socket дополнитель�
 и полную visual pose на время drag. `prepareRender(frameCamera)` принимает
 фактическую Perspective либо Orthographic camera каждого pass; после временного
 preview-pass interaction camera возвращается к main pass.
+
+Завершение interaction также централизовано: `pointerup` делает не более одного
+commit и сразу снимает gates; повторный `⌖`, `Escape` или pointer-down по
+свободному canvas выключает выбранный editor. `pointercancel`, потеря pointer
+capture и blur окна обязаны освободить drag/axis и visual pose без ожидания
+double-click или попадания в маленькую ось helper-а.
 
 ### Compatibility boundary
 

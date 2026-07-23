@@ -486,20 +486,39 @@ void main() {
             vec2 phaseEcho = vec2(echo, echo * 0.73);
             float envelopePast = windEnvelopeFromSample(snoise(windUv - phaseEcho));
             float envelopeNext = windEnvelopeFromSample(snoise(windUv + phaseEcho));
-            float envelopeRange = max(0.001, 0.8 * clamp(uWindVariation, 0.0, 1.0));
+            float windVariation = clamp(uWindVariation, 0.0, 1.0);
+            float minimumEnvelope = mix(1.0, 0.2, windVariation);
+            float envelopeRange = max(0.001, 1.0 - minimumEnvelope);
             float bendVelocity = (envelopeNext - envelopePast)
                 / envelopeRange
                 * clamp(uWindGlowActivity, 0.0, 1.0);
             float glowSoftness = max(0.001, uWindGlowSoftness);
             float glowThreshold = max(0.0, uWindGlowThreshold);
+            float bendEnvelope = windVariation > 0.0001
+                ? clamp((windEnvelope - minimumEnvelope) / envelopeRange, 0.0, 1.0)
+                : 1.0;
+            float appliedBend = bendEnvelope * clamp(uWindGlowActivity, 0.0, 1.0);
+            float glowLevel = smoothstep(
+                glowThreshold,
+                glowThreshold + glowSoftness,
+                appliedBend
+            );
+            float bendDirection = smoothstep(
+                -glowSoftness,
+                glowSoftness,
+                bendVelocity
+            );
             float tipMask = smoothstep(
                 clamp(uWindGlowTipStart, 0.0, 0.98),
                 1.0,
                 clamp(frc, 0.0, 1.0)
             );
-            float downGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, bendVelocity);
-            float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
-            vWindGlow = vec2(downGlow, upGlow) * tipMask;
+            // Brightness follows the current applied bend. The symmetric echo only
+            // selects whether that same bend is increasing or releasing.
+            vWindGlow = vec2(
+                glowLevel * bendDirection,
+                glowLevel * (1.0 - bendDirection)
+            ) * tipMask;
         }
     }
 

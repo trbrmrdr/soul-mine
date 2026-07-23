@@ -24,7 +24,7 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "camera ownership",
-        desc: "В Studio камерой, Orbit и WASD владеет BaseApp. В Motion три атомарных действия выбирают согласованную пару камеры и ввода; ручные view/input остаются только Advanced-настройкой.",
+        desc: "В Studio камерой, Orbit и WASD владеет BaseApp. В Motion ракурс и ввод переключает только общий Quick CAM / CameraCoordinator; локальной Camera Ownership Folder у лаборатории нет.",
     },
     {
         name: "World Scale / Character Size",
@@ -98,52 +98,10 @@ export const HERO_LAB_REFERENCE_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_LAB_CAMERA_OWNERSHIP_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "Inspect / Free",
-        desc: "Включает Development Camera, помещает полностью загруженную модель в кадр по её реальным visual bounds и отдаёт камере inspect-ввод.",
-    },
-    {
-        name: "Developer Follow",
-        desc: "Development Camera следует за персонажем, а WASD/Shift остаются у камеры: смотреть на актора со стороны, не управляя им. Канонический второй режим по CAMERA_RUNTIME_RULES.",
-    },
-    {
-        name: "Observe & Play",
-        desc: "Оставляет Development Camera активной и следующей за персонажем, а gameplay-ввод передаёт production Hero. Advanced-режим: картинка с камеры разработки, клавиши — у героя.",
-    },
-    {
-        name: "Hero Play",
-        desc: "Одним handoff включает production HeroCamera и передаёт gameplay-ввод тому же Hero. Это стартовый Motion-режим.",
-    },
-    {
-        name: "Quick CAM View / Debug",
-        desc: "View переключается независимо: Game = Hero Camera, Observer = Development Camera вокруг Hero, Off = свободная Development Camera. GPU Preview и World D — отдельные debug-флаги и не меняют владельца scene-camera/input. Отдельной debug-камеры лаборатория не создаёт.",
-    },
-];
-
-export const HERO_LAB_CAMERA_OWNERSHIP_ADVANCED_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "view_camera",
-        label: "Камера отображения",
-        desc: "development использует единственную BaseApp Development Camera; hero доступен только в Motion при подключённой production HeroCamera.",
-        showInInfo: false,
-    },
-    {
-        name: "input_owner",
-        label: "Владелец ввода",
-        desc: "inspect отдаёт ввод Base ControlCamera, hero — production Hero, none явно освобождает обоих владельцев.",
-        showInInfo: false,
-    },
-    {
-        name: "ownership contract",
-        desc: "Ручной override для диагностики. Несовместимая пара Hero Camera + Inspect нормализуется, чтобы лаборатория не оставалась без активного input owner.",
-    },
-];
-
 export const HERO_LAB_MOTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
-        desc: "Studio — просмотрщик модели: клипы, материалы, студийный свет. Motion — production Hero как в Sun-FlayApp: движение, физика, CharacterAnimationController, HeroCamera. Группы Hero / Space Field / Travel Mode появляются только в Motion. Для creature Motion недоступен: у модели нет CharacterProfile.",
+        desc: "Studio — просмотрщик модели: клипы, материалы, студийный свет. Motion — production Hero как в Sun-FlayApp: движение, физика, CharacterAnimationController, HeroCamera. Группы Travel Mode / Space Field / Hero появляются только в Motion. Для creature Motion недоступен: у модели нет CharacterProfile.",
     },
     {
         name: "flat lab ground",

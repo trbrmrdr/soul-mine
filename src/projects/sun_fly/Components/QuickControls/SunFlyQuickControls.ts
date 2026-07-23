@@ -273,10 +273,16 @@ export class SunFlyQuickControls {
                     icon.style.color = camColor;
                     code.style.color = camColor;
                     group.dataset.cameraInput = state.cameraActorInput.active ? "character" : "camera";
-                    main.title = `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}\nInput: ${inputLabel} · ${state.cameraActorInput.hotkeyLabel}\nClick: On/Off · Right click or hold: все режимы`;
+                    group.classList.toggle("is-unavailable", !state.cameraAvailability.available);
+                    main.setAttribute("aria-disabled", String(!state.cameraAvailability.available));
+                    main.title = state.cameraAvailability.available
+                        ? `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}\nInput: ${inputLabel} · ${state.cameraActorInput.hotkeyLabel}\nClick: On/Off · Right click or hold: все режимы`
+                        : `${state.cameraAvailability.reason}\nRight click or hold: Camera status`;
                     main.setAttribute(
                         "aria-label",
-                        `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}. Input: ${inputLabel}. Hotkey: ${state.cameraActorInput.hotkeyLabel}.`,
+                        state.cameraAvailability.available
+                            ? `${SUNFLY_CAMERA_MODE_TITLE[state.cameraMode]}. Input: ${inputLabel}. Hotkey: ${state.cameraActorInput.hotkeyLabel}.`
+                            : state.cameraAvailability.reason,
                     );
                 }
                 main.append(icon, code);
@@ -374,7 +380,9 @@ export class SunFlyQuickControls {
     }
 
     private _toggleSimple(id: string, state: SunFlyFeatureSnapshot) {
-        if (id === "camera") this._registry.setCameraMode(state.cameraMode === "off" ? "game" : "off");
+        if (id === "camera" && state.cameraAvailability.available) {
+            this._registry.setCameraMode(state.cameraMode === "off" ? "game" : "off");
+        }
         if (id === "map") this._registry.setMapEditorEnabled(!state.mapEditor.enabled);
         if (id === "physics") this._registry.setWorldPhysicsEnabled(!state.physics.enabled);
         if (id === "lights") this._registry.setLights(!state.lights);
@@ -428,6 +436,10 @@ export class SunFlyQuickControls {
         master.classList.toggle("is-mixed", masterState === "mixed");
         master.textContent = "⏻";
         master.title = masterState === "off" ? "Enable (Включить)" : "Disable (Выключить)";
+        if (panelId === "camera" && !state.cameraAvailability.available) {
+            master.disabled = true;
+            master.title = state.cameraAvailability.reason;
+        }
         master.setAttribute("aria-label", `${master.title}: ${title.textContent}`);
         master.setAttribute("aria-pressed", masterState === "mixed" ? "mixed" : masterState === "on" ? "true" : "false");
         master.addEventListener("click", () => this._toggleSimple(panelId, state));
@@ -450,7 +462,8 @@ export class SunFlyQuickControls {
         if (panelId === "camera") {
             this._addSegments<SunFlyQuickCameraMode>("View", state.cameraMode, [
                 ["game", "Game"], ["observe", "Observer"], ["off", "Off"],
-            ], (value) => this._registry.setCameraMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel);
+            ], (value) => this._registry.setCameraMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
+            !state.cameraAvailability.available, state.cameraAvailability.reason);
             this._addSegments<"camera" | "character">(
                 `Input · ${state.cameraActorInput.hotkeyLabel}`,
                 state.cameraActorInput.active ? "character" : "camera",

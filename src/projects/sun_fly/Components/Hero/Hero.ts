@@ -2,7 +2,7 @@ import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshSt
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade, registerTweakpaneProjectSaveOwner } from "../../../../base/tweakpane/TweakpaneTools";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import type { EditableTransformHost } from "../../../../base/debug/EditableTransformHost";
 
@@ -86,6 +86,7 @@ import GameHudRoot from "../../../../base/input/GameHudRoot";
 import TouchControls from "../../../../base/input/TouchControls";
 import type TouchControlsSettings from "../../../../base/input/TouchControlsConfig";
 import type { Keyboard } from "../../../../base/Keyboard";
+import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
 import {
     resolveHeroWorldContext,
     type HeroWorldInput,
@@ -97,6 +98,8 @@ export type HeroGuiLayout = {
     spaceFieldFolder?: FolderApi;
     travelModeFolder?: FolderApi;
     onResetTravel?: () => void;
+    /** Lab-only projection filter; production without it keeps the full registry. */
+    allowedCharacterIds?: readonly string[];
 };
 
 export type HeroCameraOwnershipCapability = {
@@ -335,6 +338,11 @@ export class Hero extends BaseHero {
                     },
                 ],
             });
+            // Hero Lab creates the production HUD before the actor becomes the
+            // active input owner. Keep the shared TouchControls mounted, but do
+            // not let them emit gameplay actions until CameraCoordinator hands
+            // input to this Hero.
+            this._touchControls.setInputEnabled(inputMode === "interactive");
         }
         this._cameraSocketEditor?.dispose();
         this._cameraSocketEditor = null;
@@ -397,6 +405,13 @@ export class Hero extends BaseHero {
             onDraggingChange: (dragging) => this._setCameraSocketEditorDragging(dragging),
             onInteractionChange: (interacting) => {
                 this._heroCamera.setSocketEditInteracting(interacting);
+            },
+            onSelectionEnd: (mode) => {
+                if (mode === "SOCKET") {
+                    this._heroCamera.setSocketEditorActive(false);
+                } else {
+                    this._heroCamera.setActorExclusionEditorMode("OFF");
+                }
             },
         }) : null;
         this._heroCamera.init(inputMode);
@@ -761,6 +776,31 @@ export class Hero extends BaseHero {
             this._initLight();
             this._syncDebugVisibility();
         });
+        registerTweakpaneProjectSaveOwner(Hero.guiFolder, {
+            storageKeys: () => {
+                const characterId = options.getCharacterConfigId("bird");
+                const keys = [
+                    "confHero",
+                    "confCamera",
+                    "hero_confModel",
+                    "hero_actor_profile",
+                    "hero_light_param",
+                    "character_animation_config",
+                ];
+                if (characterId === "bird") keys.push("bird_performance_details_config");
+                return keys.map((key) => getSunFlyCharacterStorageKey(characterId, key));
+            },
+        });
+        const resolveHeroMotionStorageKey = () => getSunFlyCharacterStorageKey(
+            options.getCharacterConfigId("bird"),
+            "confHero",
+        );
+        registerTweakpaneProjectSaveOwner(spaceFieldFolder, {
+            storageKeys: resolveHeroMotionStorageKey,
+        });
+        registerTweakpaneProjectSaveOwner(worldModeFolder, {
+            storageKeys: resolveHeroMotionStorageKey,
+        });
 
         const cameraGuiContext = {
             getSceneCamera: () => this.camera,
@@ -807,7 +847,10 @@ export class Hero extends BaseHero {
             title: "Управление",
             accent: "#38bdf8",
         });
-        const characterFolder = this.initCharacterGUI(Hero.guiFolder) ?? Hero.guiFolder;
+        const characterFolder = this.initCharacterGUI(
+            Hero.guiFolder,
+            layout.allowedCharacterIds,
+        ) ?? Hero.guiFolder;
         this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,
         });
@@ -917,7 +960,10 @@ export class Hero extends BaseHero {
         return motionGui;
     }
 
-    protected initCharacterGUI(_rootFolder: FolderApi): FolderApi | null {
+    protected initCharacterGUI(
+        _rootFolder: FolderApi,
+        _allowedCharacterIds?: readonly string[],
+    ): FolderApi | null {
         return null;
     }
 
@@ -1654,6 +1700,7 @@ export class Hero extends BaseHero {
     override setInputMode(mode: HeroInputMode) {
         super.setInputMode(mode);
         this._heroCamera.setInputMode(mode);
+        this._touchControls?.setInputEnabled(mode === "interactive");
     }
 
     setCameraDebugPreviewEnabled(enabled: boolean) {

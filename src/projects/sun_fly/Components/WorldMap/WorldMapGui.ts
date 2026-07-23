@@ -188,6 +188,34 @@ function getVisualRootDefaults(
     };
 }
 
+function getWorldMapRepresentationDefaults(
+    representationLayers?: readonly WorldMapRepresentationLayerGuiEntry[],
+) {
+    const defaults = createWorldMapConfig();
+    const layerDefaults: Record<string, boolean> = {};
+    const channelDefaults: Record<string, boolean> = {};
+    const seen = new Set<string>();
+    representationLayers?.forEach((entry) => {
+        if (!entry.key || seen.has(entry.key)) return;
+        seen.add(entry.key);
+        Object.assign(
+            channelDefaults,
+            getWorldMapChannelDefaults(entry, getWorldMapEntryChannels(entry)),
+        );
+        if (entry.key === WORLD_MAP_REPRESENTATION_LAYER_KEYS.morph) return;
+        const configuredDefault = defaults.schematic_layers[entry.key];
+        layerDefaults[entry.key] = typeof configuredDefault === "boolean"
+            ? configuredDefault
+            : WORLD_MAP_OWNER_GROUP_META[entry.groupId]?.defaultDebugEnabled ?? false;
+    });
+    return {
+        ...pickDefaults(SURFACE_DEFAULT_KEYS),
+        ...pickDefaults(WIND_PRESENTATION_DEFAULT_KEYS),
+        schematic_layers: layerDefaults,
+        schematic_channels: channelDefaults,
+    } as unknown as Record<string, any>;
+}
+
 type WorldMapOwnerGroupLiveControl = {
     readonly key: string;
     readonly folder: FolderApi;
@@ -475,7 +503,6 @@ function buildWorldMapOwnerGroup({
         tooltip: `${meta.title} authored Map layer`,
         legend: sourceLegend,
         alwaysShowLegend: true,
-        propagateToAncestors: false,
         onChange: commit,
     });
     debugToggle?.setAvailability(
@@ -791,6 +818,13 @@ export function buildWorldMapGui({
             entry,
             commit,
         }));
+    });
+    addConfigResetButton({
+        folder: representationFolder,
+        target: config as unknown as Record<string, any>,
+        getDefaults: () => getWorldMapRepresentationDefaults(representationLayers),
+        tooltip: "Reset descriptor Map layers and Representation presentation only",
+        onReset: commit,
     });
 
     const runtimeFolder = folder.addFolder({

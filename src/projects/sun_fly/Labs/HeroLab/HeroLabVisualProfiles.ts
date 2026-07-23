@@ -1,6 +1,10 @@
 import * as THREE from "three";
 
 import { HeroLabAssetProfile } from "./HeroLabConfig";
+import {
+    collectExpandedTriangleStripCardRuns,
+    reconstructNonIndexedQuadSourceIds,
+} from "./HeroLabQuadCardTopology";
 import { getRuntimeDefaultVisualConfig } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 
 export const HERO_LAB_VISUAL_CONFIG_KEY = "hero_lab_visual_config";
@@ -650,7 +654,16 @@ function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | 
     }
 
     if ((geometry as any).index && usesQuadCards) {
+        const sourceIndex = geometry.index!;
+        const sourceVertexIds = new Uint32Array(sourceIndex.count);
+        for (let i = 0; i < sourceIndex.count; i++) {
+            sourceVertexIds[i] = sourceIndex.getX(i);
+        }
         geometry = geometry.toNonIndexed();
+        // Preserve real source connectivity for the card diagnostic. Grouping
+        // every six expanded vertices is incorrect for this asset: a portion
+        // of its two-triangle cards is not consecutive in the index buffer.
+        geometry.userData.heroLabSourceVertexIds = sourceVertexIds;
         mesh.geometry = geometry;
     } else if (!(geometry as any).userData?.heroLabCloned) {
         geometry = geometry.clone();
@@ -659,6 +672,14 @@ function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | 
     }
 
     const position = geometry.attributes.position;
+    if (usesQuadCards) {
+        const savedSourceIds = geometry.userData?.heroLabSourceVertexIds as ArrayLike<number> | undefined;
+        if (geometry.index == null && savedSourceIds?.length !== position.count) {
+            const reconstructed = reconstructNonIndexedQuadSourceIds(position);
+            geometry.userData.heroLabSourceVertexIds = reconstructed.sourceIds;
+            geometry.userData.heroLabReconstructedCardCount = reconstructed.cardCount;
+        }
+    }
     const count = position.count;
     const uv2 = new Float32Array(count * 2);
     const uv0 = geometry.attributes.uv;
@@ -671,6 +692,14 @@ function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | 
     } else {
         for (let i = 0; i < count; i += 6) {
             writeQuadUv(uv2, i, count);
+        }
+        const sourceVertexIds = geometry.userData?.heroLabSourceVertexIds as ArrayLike<number> | undefined;
+        if (usesQuadCards && sourceVertexIds?.length === count) {
+            geometry.userData.heroLabQuadCardCount = writeConnectedQuadCardUv(
+                uv2,
+                position as THREE.BufferAttribute,
+                sourceVertexIds,
+            );
         }
     }
 
@@ -700,6 +729,170 @@ function writeQuadUv(buffer: Float32Array, start: number, count: number) {
         buffer[(start + i) * 2] = src[0];
         buffer[(start + i) * 2 + 1] = src[1];
     }
+}
+
+/**
+ * Reconstructs Cheetah's short TRIANGLE_STRIP ribbons from the source IDs.
+ * GLTFLoader expands that strip into a triangle list but keeps its degenerate
+ * separators, so the cards do not have to be consecutive six-vertex quads.
+ * V=0 is closest to the body (red), V=1 is the outer edge (blue).
+ */
+function writeConnectedQuadCardUv(
+    buffer: Float32Array,
+    position: THREE.BufferAttribute,
+    sourceVertexIds: ArrayLike<number>,
+) {
+    const sourceToOccurrence = new Map<number, number>();
+    for (let occurrence = 0; occurrence < sourceVertexIds.length; occurrence++) {
+        const sourceId = Number(sourceVertexIds[occurrence]);
+        if (sourceToOccurrence.has(sourceId)) continue;
+        sourceToOccurrence.set(sourceId, occurrence);
+    }
+
+    const stripRuns = collectExpandedTriangleStripCardRuns(sourceVertexIds);
+    const cardGroups: number[][] = stripRuns
+        ? stripRuns
+            .filter((run) => (
+                run.triangles >= 2
+                && run.triangles <= 5
+                && run.sourceIds.length === run.triangles + 2
+            ))
+            .map((run) => run.sourceIds)
+        : collectDisconnectedQuadGroups(sourceVertexIds, sourceToOccurrence);
+
+    if (cardGroups.length === 0) {
+        return 0;
+    }
+
+    const bounds = new THREE.Box3().setFromBufferAttribute(position);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const extent = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const minimumExtent = Math.max(1e-5, extent.length() * 0.0125);
+    extent.set(
+        Math.max(minimumExtent, extent.x),
+        Math.max(minimumExtent, extent.y),
+        Math.max(minimumExtent, extent.z),
+    );
+    const pointBySource = new Map<number, THREE.Vector3>();
+    sourceToOccurrence.forEach((occurrence, sourceId) => {
+        pointBySource.set(
+            sourceId,
+            new THREE.Vector3().fromBufferAttribute(position, occurrence),
+        );
+    });
+
+    const uvBySource = new Map<number, readonly [number, number]>();
+    let cardCount = 0;
+    cardGroups.forEach((sourceIds) => {
+        const sorted = sourceIds.slice().sort((a, b) => (
+            normalizedRadiusSq(pointBySource.get(a)!, center, extent)
+            - normalizedRadiusSq(pointBySource.get(b)!, center, extent)
+        ));
+        if (sourceIds.length > 4) {
+            const radii = sourceIds.map((sourceId) => (
+                normalizedRadiusSq(pointBySource.get(sourceId)!, center, extent)
+            ));
+            const minRadius = Math.min(...radii);
+            const radiusRange = Math.max(1e-8, Math.max(...radii) - minRadius);
+            sourceIds.forEach((sourceId, index) => {
+                uvBySource.set(sourceId, [
+                    index % 2,
+                    (radii[index] - minRadius) / radiusRange,
+                ]);
+            });
+            cardCount++;
+            return;
+        }
+        let roots: [number, number] = [sorted[0], sorted[1]];
+        let tips: [number, number] = [sorted[2], sorted[3]];
+        const rootDelta = pointBySource.get(roots[1])!.clone().sub(pointBySource.get(roots[0])!);
+        const rootAxis = dominantVectorAxis(rootDelta);
+        if (pointBySource.get(roots[0])!.getComponent(rootAxis)
+            > pointBySource.get(roots[1])!.getComponent(rootAxis)) {
+            roots = [roots[1], roots[0]];
+        }
+        const direct = pointBySource.get(roots[0])!.distanceToSquared(pointBySource.get(tips[0])!)
+            + pointBySource.get(roots[1])!.distanceToSquared(pointBySource.get(tips[1])!);
+        const crossed = pointBySource.get(roots[0])!.distanceToSquared(pointBySource.get(tips[1])!)
+            + pointBySource.get(roots[1])!.distanceToSquared(pointBySource.get(tips[0])!);
+        if (crossed < direct) tips = [tips[1], tips[0]];
+        uvBySource.set(roots[0], [0, 0]);
+        uvBySource.set(roots[1], [1, 0]);
+        uvBySource.set(tips[0], [0, 1]);
+        uvBySource.set(tips[1], [1, 1]);
+        cardCount++;
+    });
+
+    for (let occurrence = 0; occurrence < sourceVertexIds.length; occurrence++) {
+        const uv = uvBySource.get(Number(sourceVertexIds[occurrence]));
+        if (!uv) continue;
+        buffer[occurrence * 2] = uv[0];
+        buffer[occurrence * 2 + 1] = uv[1];
+    }
+    return cardCount;
+}
+
+function collectDisconnectedQuadGroups(
+    sourceVertexIds: ArrayLike<number>,
+    sourceToOccurrence: Map<number, number>,
+) {
+    let maxSourceId = 0;
+    for (let i = 0; i < sourceVertexIds.length; i++) {
+        maxSourceId = Math.max(maxSourceId, Number(sourceVertexIds[i]) || 0);
+    }
+    const parent = new Int32Array(maxSourceId + 1);
+    for (let i = 0; i < parent.length; i++) parent[i] = i;
+    const find = (value: number) => {
+        let root = value;
+        while (parent[root] !== root) root = parent[root];
+        while (parent[value] !== value) {
+            const next = parent[value];
+            parent[value] = root;
+            value = next;
+        }
+        return root;
+    };
+    const union = (a: number, b: number) => {
+        const rootA = find(a);
+        const rootB = find(b);
+        if (rootA !== rootB) parent[rootB] = rootA;
+    };
+    for (let i = 0; i + 2 < sourceVertexIds.length; i += 3) {
+        const a = Number(sourceVertexIds[i]);
+        union(a, Number(sourceVertexIds[i + 1]));
+        union(a, Number(sourceVertexIds[i + 2]));
+    }
+    const groups = new Map<number, number[]>();
+    sourceToOccurrence.forEach((_occurrence, sourceId) => {
+        const root = find(sourceId);
+        const group = groups.get(root) ?? [];
+        group.push(sourceId);
+        groups.set(root, group);
+    });
+    const triangleCounts = new Map<number, number>();
+    for (let i = 0; i + 2 < sourceVertexIds.length; i += 3) {
+        const root = find(Number(sourceVertexIds[i]));
+        triangleCounts.set(root, (triangleCounts.get(root) ?? 0) + 1);
+    }
+    return [...groups.entries()]
+        .filter(([root, sourceIds]) => (
+            sourceIds.length === 4 && triangleCounts.get(root) === 2
+        ))
+        .map(([, sourceIds]) => sourceIds);
+}
+
+function normalizedRadiusSq(point: THREE.Vector3, center: THREE.Vector3, extent: THREE.Vector3) {
+    const x = (point.x - center.x) / extent.x;
+    const y = (point.y - center.y) / extent.y;
+    const z = (point.z - center.z) / extent.z;
+    return x * x + y * y + z * z;
+}
+
+function dominantVectorAxis(vector: THREE.Vector3) {
+    const x = Math.abs(vector.x);
+    const y = Math.abs(vector.y);
+    const z = Math.abs(vector.z);
+    return y > x && y >= z ? 1 : z > x && z > y ? 2 : 0;
 }
 
 function createDraftTexture(path: string, config: HeroLabUv2DraftConfig, useUv2: boolean) {
@@ -827,10 +1020,9 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
             heroLabUv = heroLabTransformUv2(heroLabUv);
             if (heroLabUv2DirectionDebug > 0.5) {
                 vec2 heroLabCellUv = clamp(heroLabUv, vec2(0.0), vec2(1.0));
-                float heroLabRightSide = step(0.5, heroLabCellUv.x);
-                vec3 heroLabSideA = vec3(0.02, 0.42, 1.0);
-                vec3 heroLabSideB = vec3(1.0, 0.82, 0.04);
-                vec3 heroLabDebugColor = mix(heroLabSideA, heroLabSideB, heroLabRightSide);
+                vec3 heroLabRoot = vec3(1.0, 0.08, 0.04);
+                vec3 heroLabTip = vec3(0.02, 0.34, 1.0);
+                vec3 heroLabDebugColor = mix(heroLabRoot, heroLabTip, heroLabCellUv.y);
                 diffuseColor.rgb = heroLabDebugColor;
                 diffuseColor.a = 1.0;
             } else if (heroLabUv2FurNoise > 0.5) {

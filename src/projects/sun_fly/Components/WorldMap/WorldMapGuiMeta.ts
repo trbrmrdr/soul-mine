@@ -56,6 +56,11 @@ export const WORLD_MAP_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     {
         name: "Representation",
         desc: "Authored-слои Map строятся из descriptor registry. Каждая collapsed owner Folder содержит собственные channels, availability и live evidence, не включая production runtime.",
+        bullets: [
+            "Aggregate D вычисляется из доступных owner Map D и не хранит отдельный master-флаг.",
+            "Aggregate legend переиспользует metadata authored sources; unavailable sources не входят в состояние и каскад.",
+            "Reset возвращает только descriptor Map D, channel masks и Map-only presentation Morph/Wind.",
+        ],
         fieldHelp: false,
     },
 ];

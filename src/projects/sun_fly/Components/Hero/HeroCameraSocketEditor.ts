@@ -54,6 +54,7 @@ type HeroCameraTransformEditorOptions = {
     onActorTransformCommit: (kind: ActorTransformKind, value: Vector3) => void;
     onDraggingChange: (dragging: boolean) => void;
     onInteractionChange: (interacting: boolean) => void;
+    onSelectionEnd: (mode: Exclude<HeroCameraTransformEditorMode, "OFF">) => void;
 };
 
 const OWN_ADAPTER_IDS = new Set<string>([
@@ -103,6 +104,12 @@ export class HeroCameraSocketEditor {
     constructor(private readonly _options: HeroCameraTransformEditorOptions) {
         this._host = _options.host;
         this._releaseInteraction = this._host.subscribeInteraction((state) => {
+            if (
+                this._mode !== "OFF"
+                && (state.activeId === null || !OWN_ADAPTER_IDS.has(state.activeId))
+            ) {
+                this._options.onSelectionEnd(this._mode);
+            }
             const interacting = state.interacting
                 && state.activeId !== null
                 && OWN_ADAPTER_IDS.has(state.activeId);

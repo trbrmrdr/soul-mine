@@ -105,6 +105,20 @@ owners). Её header использует `[legend][D][↺][ⓘ]`, title/header 
 `D`. Owner `D` показывает локальное runtime-окно, Map `D` — фиксированный
 authored-документ. Названия каналов, цвета и описания переиспользуются из owner
 metadata, но master-состояния независимы.
+Родительская Folder `Representation` имеет header
+`[aggregate legend][aggregate D][↺][ⓘ]`. Собственного persisted master-флага у неё
+нет: штатная Tweakpane debug hierarchy вычисляет `Off / Mixed / On` по дочерним Map
+bindings и каскадирует только доступные. Дочерний Map `D` обязан участвовать в этой
+иерархии; `propagateToAncestors: false` запрещён. Unavailable Objects/Trees/Cloud и
+будущие sources не входят в счётчик/каскад, а их requested `D` и channel mask не
+стираются. Изменение дочернего `D` немедленно обновляет aggregate parent.
+Aggregate legend собирается и дедуплицируется из channel metadata тех же authored
+sources, без второй палитры; при aggregate Off остаётся видимой muted по Map-правилу.
+Scoped Reset `Representation` работает in-place и сбрасывает только Map `D` всех
+descriptor-based owner layers, channel masks к source `defaultEnabled`, Morph Map
+presentation и Wind Map vector scale/thickness. Он не меняет Editor Mode, Map
+Display/stack/lift/spacing, `Chunks · Map`/Document, Runtime Diagnostics, production
+Enable или runtime owner `D`.
 Для Map действует намеренное исключение: legend всегда находится слева от `D` и
 остаётся видимой muted при `D Off`; при unavailable она disabled/muted и показывает
 причину. Availability управляет только effective visibility и disabled-состоянием:
