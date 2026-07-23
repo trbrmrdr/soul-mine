@@ -113,9 +113,11 @@ export type WorldMapConfig = {
     surface_detail_resolution: number;
     surface_opacity: number;
     height_exaggeration: number;
-    /** Presentation-only authored layer stack, expressed in canonical base cells. */
+    /** Presentation-only owner stack, expressed in canonical base cells. */
     layer_stack_enabled: boolean;
+    /** Common lift of the whole authored group while Layer stack is enabled. */
     layer_lift_cells: number;
+    /** Compact spacing between effective authored owner slots. */
     layer_spacing_cells: number;
     wind_vector_scale_cells: number;
     wind_vector_thickness_cells: number;

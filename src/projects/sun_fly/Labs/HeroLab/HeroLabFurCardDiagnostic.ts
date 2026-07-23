@@ -7,6 +7,17 @@ import {
 
 type FurSide = "left" | "right";
 
+export type HeroLabFurBodyRegion =
+    | "head"
+    | "neck"
+    | "body_left"
+    | "body_right"
+    | "front_left"
+    | "front_right"
+    | "rear_left"
+    | "rear_right"
+    | "tail";
+
 type FurCardVertex = {
     sourceId: number;
     position: THREE.Vector3;
@@ -15,6 +26,11 @@ type FurCardVertex = {
 export type HeroLabFurCard = {
     meshName: string;
     side: FurSide;
+    bodyRegion: HeroLabFurBodyRegion;
+    dominantBone: string;
+    dominantBoneWeight: number;
+    triangles: number;
+    vertices: FurCardVertex[];
     roots: [FurCardVertex, FurCardVertex];
     tips: [FurCardVertex, FurCardVertex];
     center: THREE.Vector3;
@@ -30,6 +46,7 @@ export type HeroLabFurCardDiagnostic = {
     nonCardComponents: number;
     leftCards: number;
     rightCards: number;
+    regionCounts: Record<HeroLabFurBodyRegion, number>;
     bodyCenter: THREE.Vector3;
     bodySize: THREE.Vector3;
     cards: HeroLabFurCard[];
@@ -55,7 +72,30 @@ type Component = {
 
 const ROOT_COLOR = "#ff453a";
 const TIP_COLOR = "#3b82f6";
-const CARD_COLOR = "rgba(226, 232, 240, 0.20)";
+const CARD_FILL = "rgba(226, 232, 240, 0.28)";
+const CARD_STROKE = "rgba(226, 232, 240, 0.74)";
+const BODY_REGION_ORDER: HeroLabFurBodyRegion[] = [
+    "head",
+    "neck",
+    "body_left",
+    "body_right",
+    "front_left",
+    "front_right",
+    "rear_left",
+    "rear_right",
+    "tail",
+];
+const BODY_REGION_LABELS: Record<HeroLabFurBodyRegion, string> = {
+    head: "Голова и морда",
+    neck: "Шея",
+    body_left: "Корпус — левая сторона",
+    body_right: "Корпус — правая сторона",
+    front_left: "Передняя лапа — левая",
+    front_right: "Передняя лапа — правая",
+    rear_left: "Задняя лапа — левая",
+    rear_right: "Задняя лапа — правая",
+    tail: "Хвост",
+};
 
 /**
  * Reads the real indexed topology of the selected fur meshes. If UV draft has
@@ -147,20 +187,26 @@ export function analyzeHeroLabFurCards(
                     matrixToScene,
                 ),
             }));
-            const sorted = vertices.slice().sort((a, b) => (
-                ellipsoidDistanceSq(a.position, bodyCenter, bodyExtent)
-                - ellipsoidDistanceSq(b.position, bodyCenter, bodyExtent)
-            ));
-            const roots = orderEdge(sorted.slice(0, 2) as [FurCardVertex, FurCardVertex]);
-            const unorderedTips = sorted.slice(-2) as [FurCardVertex, FurCardVertex];
-            const tips = pairTipEdge(roots, unorderedTips);
+            const firstEdge = vertices.slice(0, 2) as [FurCardVertex, FurCardVertex];
+            const lastEdge = vertices.slice(-2) as [FurCardVertex, FurCardVertex];
+            const firstDistance = edgeBodyDistance(firstEdge, bodyCenter, bodyExtent);
+            const lastDistance = edgeBodyDistance(lastEdge, bodyCenter, bodyExtent);
+            const roots = orderEdge(firstDistance <= lastDistance ? firstEdge : lastEdge);
+            const tips = pairTipEdge(roots, firstDistance <= lastDistance ? lastEdge : firstEdge);
             const center = vertices.reduce(
                 (sum, vertex) => sum.add(vertex.position),
                 new THREE.Vector3(),
-            ).multiplyScalar(0.25);
+            ).multiplyScalar(1 / vertices.length);
+            const binding = readDominantSkinBinding(mesh, topology, component.sourceIds);
+            const side = inferAnatomicalSide(binding.boneName, center, bodyCenter);
             cards.push({
                 meshName: mesh.name || "unnamed mesh",
-                side: center.x < bodyCenter.x ? "left" : "right",
+                side,
+                bodyRegion: classifyBodyRegion(binding.boneName, side),
+                dominantBone: binding.boneName,
+                dominantBoneWeight: binding.weight,
+                triangles: component.triangles,
+                vertices,
                 roots,
                 tips,
                 center,
@@ -169,6 +215,8 @@ export function analyzeHeroLabFurCards(
     });
 
     const leftCards = cards.reduce((sum, card) => sum + (card.side === "left" ? 1 : 0), 0);
+    const regionCounts = createEmptyRegionCounts();
+    cards.forEach((card) => regionCounts[card.bodyRegion]++);
     return {
         target,
         targetMeshes: [...new Set(targetMeshes)],
@@ -179,6 +227,7 @@ export function analyzeHeroLabFurCards(
         nonCardComponents,
         leftCards,
         rightCards: cards.length - leftCards,
+        regionCounts,
         bodyCenter,
         bodySize,
         cards,
@@ -199,12 +248,12 @@ export async function downloadHeroLabFurCardDiagnostic(
             diagnostic.targetTopology.join("; "),
         ].join(" · "));
     }
-    const canvas = renderDiagnosticCanvas(diagnostic, options.assetId);
+    const canvas = renderCardAtlasCanvas(diagnostic, options.assetId);
     const blob = await canvasToBlob(canvas);
     const objectUrl = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = objectUrl;
-    anchor.download = options.filename || `${safeFilename(options.assetId)}-fur-roots-tips.png`;
+    anchor.download = options.filename || `${safeFilename(options.assetId)}-fur-card-atlas.png`;
     anchor.style.display = "none";
     document.body.appendChild(anchor);
     anchor.click();
@@ -370,6 +419,110 @@ function ellipsoidDistanceSq(
     return x * x + y * y + z * z;
 }
 
+function edgeBodyDistance(
+    edge: [FurCardVertex, FurCardVertex],
+    center: THREE.Vector3,
+    extent: THREE.Vector3,
+) {
+    return edge.reduce(
+        (sum, vertex) => sum + ellipsoidDistanceSq(vertex.position, center, extent),
+        0,
+    ) / edge.length;
+}
+
+function readDominantSkinBinding(
+    mesh: THREE.Mesh,
+    topology: MeshTopology,
+    sourceIds: number[],
+) {
+    const geometry = mesh.geometry;
+    const skinIndex = geometry.getAttribute("skinIndex");
+    const skinWeight = geometry.getAttribute("skinWeight");
+    const skeleton = (mesh as THREE.SkinnedMesh).isSkinnedMesh
+        ? (mesh as THREE.SkinnedMesh).skeleton
+        : null;
+    if (!skinIndex || !skinWeight || !skeleton) {
+        return { boneName: "", weight: 0 };
+    }
+
+    const totals = new Map<number, number>();
+    let totalWeight = 0;
+    sourceIds.forEach((sourceId) => {
+        const attributeId = topology.sourceToAttribute.get(sourceId);
+        if (attributeId == null) return;
+        for (let channel = 0; channel < Math.min(4, skinWeight.itemSize); channel++) {
+            const weight = readAttributeComponent(skinWeight, attributeId, channel);
+            if (!(weight > 0)) continue;
+            const joint = Math.round(readAttributeComponent(skinIndex, attributeId, channel));
+            totals.set(joint, (totals.get(joint) ?? 0) + weight);
+            totalWeight += weight;
+        }
+    });
+    const dominant = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (!dominant) return { boneName: "", weight: 0 };
+    return {
+        boneName: skeleton.bones[dominant[0]]?.name ?? `joint_${dominant[0]}`,
+        weight: totalWeight > 0 ? dominant[1] / totalWeight : 0,
+    };
+}
+
+function readAttributeComponent(
+    attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+    index: number,
+    component: number,
+) {
+    if (component === 0) return attribute.getX(index);
+    if (component === 1) return attribute.getY(index);
+    if (component === 2) return attribute.getZ(index);
+    return attribute.getW(index);
+}
+
+function inferAnatomicalSide(
+    boneName: string,
+    center: THREE.Vector3,
+    bodyCenter: THREE.Vector3,
+): FurSide {
+    let localName = boneName.toLowerCase().replace(/^cat[\s_]*/, "");
+    localName = localName.replace(/^muscle[\s_]*/, "");
+    const sidePrefix = localName.match(/^([lr])(?=$|[\s_]|up|fore|thigh|horse|calf|leg|face|pect|shoulder|nose|eye|ear|lip|brow|cheek|toe|foot|hand|finger)/)?.[1];
+    if (sidePrefix === "l") return "left";
+    if (sidePrefix === "r") return "right";
+
+    // В этой Cheetah-модели CAT L находится на +X, CAT R — на -X.
+    // Это запасной путь для центральных Spine/Belly/Tail-костей, у которых
+    // анатомическая сторона не закодирована в имени.
+    return center.x >= bodyCenter.x ? "left" : "right";
+}
+
+function classifyBodyRegion(
+    boneName: string,
+    side: FurSide,
+): HeroLabFurBodyRegion {
+    const name = boneName.toLowerCase();
+    if (/tail|ponytail/.test(name)) return "tail";
+    if (/head|jaw|eye|eyelid|ear|nose|lip|brow|cheek|face|tongue/.test(name)) return "head";
+    if (/neck/.test(name)) return "neck";
+    if (/thigh|calf|horse|foot|toe|leg/.test(name)) return `rear_${side}`;
+    if (/clav|shoulder|upperarm|uparm|forearm|foretwist|arm|elbow|hand|finger/.test(name)) {
+        return `front_${side}`;
+    }
+    return `body_${side}`;
+}
+
+function createEmptyRegionCounts(): Record<HeroLabFurBodyRegion, number> {
+    return {
+        head: 0,
+        neck: 0,
+        body_left: 0,
+        body_right: 0,
+        front_left: 0,
+        front_right: 0,
+        rear_left: 0,
+        rear_right: 0,
+        tail: 0,
+    };
+}
+
 function orderEdge(edge: [FurCardVertex, FurCardVertex]): [FurCardVertex, FurCardVertex] {
     const delta = edge[1].position.clone().sub(edge[0].position);
     const axis = dominantAxis(delta);
@@ -396,9 +549,60 @@ function dominantAxis(vector: THREE.Vector3) {
         : values[2] > values[0] && values[2] > values[1] ? 2 : 0;
 }
 
-function renderDiagnosticCanvas(diagnostic: HeroLabFurCardDiagnostic, assetId: string) {
-    const width = 2048;
-    const height = 1440;
+type AtlasPoint = readonly [number, number];
+
+type AtlasCard = {
+    source: HeroLabFurCard;
+    polygon: AtlasPoint[];
+    roots: [AtlasPoint, AtlasPoint];
+    tips: [AtlasPoint, AtlasPoint];
+    width: number;
+    height: number;
+    size: number;
+    aspect: number;
+};
+
+type AtlasGroup = {
+    key: string;
+    label: string;
+    cards: AtlasCard[];
+};
+
+const ATLAS_WIDTH = 4096;
+const ATLAS_COLUMNS = 96;
+const ATLAS_MARGIN = 56;
+const ATLAS_HEADER_HEIGHT = 176;
+const ATLAS_GROUP_HEADER_HEIGHT = 24;
+const ATLAS_CELL_SIZE = 41;
+const ATLAS_CELL_PADDING = 5;
+
+/**
+ * Produces a real card atlas rather than a projection back onto the animal.
+ * Every recovered strip keeps its authored vertex order, is flattened in its
+ * own plane, and is co-oriented from the body root (red, bottom) to the outer
+ * tip (blue, top). Cards are grouped by authored skin binding/body region;
+ * cells use one shared physical scale so their real size differences remain
+ * visible without inventing arbitrary small/medium/large families.
+ */
+export function renderHeroLabFurCardAtlasCanvas(
+    diagnostic: HeroLabFurCardDiagnostic,
+    assetId: string,
+) {
+    return renderCardAtlasCanvas(diagnostic, assetId);
+}
+
+function renderCardAtlasCanvas(diagnostic: HeroLabFurCardDiagnostic, assetId: string) {
+    const atlasCards = diagnostic.cards.map(flattenCardToAtlas);
+    const groups = groupAtlasCards(atlasCards);
+    const groupRows = groups.reduce(
+        (sum, group) => sum + Math.ceil(group.cards.length / ATLAS_COLUMNS),
+        0,
+    );
+    const width = ATLAS_WIDTH;
+    const height = ATLAS_HEADER_HEIGHT
+        + groups.length * ATLAS_GROUP_HEADER_HEIGHT
+        + groupRows * ATLAS_CELL_SIZE
+        + ATLAS_MARGIN;
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -409,164 +613,221 @@ function renderDiagnosticCanvas(diagnostic: HeroLabFurCardDiagnostic, assetId: s
     context.fillRect(0, 0, width, height);
     context.fillStyle = "#f8fafc";
     context.font = "600 32px system-ui, sans-serif";
-    context.fillText(`${assetId} · fur card roots / tips`, 54, 54);
+    context.fillText(`${assetId} · карты полигональной шерсти по частям тела`, ATLAS_MARGIN, 48);
     context.font = "18px system-ui, sans-serif";
     context.fillStyle = "#aab6c5";
     context.fillText(
-        `${diagnostic.cardCount.toLocaleString()} strip cards · ${diagnostic.triangles.toLocaleString()} expanded triangles · target /${diagnostic.target}/i`,
-        54,
-        88,
+        `${diagnostic.cardCount.toLocaleString()} ленточных карт · ${diagnostic.triangles.toLocaleString()} развёрнутых треугольников · цель /${diagnostic.target}/i`,
+        ATLAS_MARGIN,
+        82,
     );
     context.fillText(
-        "Heuristic: the two vertices closest to the non-fur body ellipsoid are roots; the other two are tips.",
-        54,
-        116,
+        "Единый физический масштаб · части тела определены по skin-весам костей · каждая карта отделена от соседних.",
+        ATLAS_MARGIN,
+        112,
     );
-    drawLegend(context, 1510, 72);
+    context.fillText(
+        "Нижний торец у тела — КРАСНЫЙ · внешний кончик волоса — СИНИЙ.",
+        ATLAS_MARGIN,
+        140,
+    );
+    drawAtlasLegend(context, 3080, 74);
 
-    const left = diagnostic.cards.filter((card) => card.side === "left");
-    const right = diagnostic.cards.filter((card) => card.side === "right");
-    const margin = 48;
-    const gap = 24;
-    const top = 150;
-    const panelWidth = (width - margin * 2 - gap) * 0.5;
-    const panelHeight = (height - top - margin - gap) * 0.5;
-    renderPanel(context, {
-        x: margin,
-        y: top,
-        width: panelWidth,
-        height: panelHeight,
-        title: `Left · local X− · side view (${left.length.toLocaleString()})`,
-        cards: left,
-        project: (point) => [point.z, point.y],
-    });
-    renderPanel(context, {
-        x: margin + panelWidth + gap,
-        y: top,
-        width: panelWidth,
-        height: panelHeight,
-        title: `Right · local X+ · side view (${right.length.toLocaleString()})`,
-        cards: right,
-        project: (point) => [point.z, point.y],
-    });
-    renderPanel(context, {
-        x: margin,
-        y: top + panelHeight + gap,
-        width: panelWidth,
-        height: panelHeight,
-        title: "Left · top view",
-        cards: left,
-        project: (point) => [point.z, point.x],
-    });
-    renderPanel(context, {
-        x: margin + panelWidth + gap,
-        y: top + panelHeight + gap,
-        width: panelWidth,
-        height: panelHeight,
-        title: "Right · top view",
-        cards: right,
-        project: (point) => [point.z, point.x],
+    const robustSize = percentile(atlasCards.map((card) => card.size), 0.96) || 1;
+    const cellInnerSize = ATLAS_CELL_SIZE - ATLAS_CELL_PADDING * 2;
+    const sharedScale = cellInnerSize / robustSize;
+    let y = ATLAS_HEADER_HEIGHT;
+    groups.forEach((group) => {
+        context.fillStyle = "#111927";
+        context.fillRect(ATLAS_MARGIN, y, width - ATLAS_MARGIN * 2, ATLAS_GROUP_HEADER_HEIGHT - 2);
+        context.fillStyle = "#dbe7f5";
+        context.font = "600 13px system-ui, sans-serif";
+        context.fillText(group.label, ATLAS_MARGIN + 8, y + 16);
+        y += ATLAS_GROUP_HEADER_HEIGHT;
+
+        group.cards.forEach((card, index) => {
+            const column = index % ATLAS_COLUMNS;
+            const row = Math.floor(index / ATLAS_COLUMNS);
+            drawAtlasCardCell(
+                context,
+                card,
+                ATLAS_MARGIN + column * ATLAS_CELL_SIZE,
+                y + row * ATLAS_CELL_SIZE,
+                sharedScale,
+                (row + column) % 2 === 0,
+            );
+        });
+        y += Math.ceil(group.cards.length / ATLAS_COLUMNS) * ATLAS_CELL_SIZE;
     });
     return canvas;
 }
 
-type DiagnosticPanel = {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    title: string;
-    cards: HeroLabFurCard[];
-    project: (point: THREE.Vector3) => [number, number];
-};
+function flattenCardToAtlas(card: HeroLabFurCard): AtlasCard {
+    const rootMid = card.roots[0].position.clone().add(card.roots[1].position).multiplyScalar(0.5);
+    const tipMid = card.tips[0].position.clone().add(card.tips[1].position).multiplyScalar(0.5);
+    const vertical = tipMid.clone().sub(rootMid);
+    if (vertical.lengthSq() < 1e-12) vertical.set(0, 1, 0);
+    vertical.normalize();
 
-function renderPanel(context: CanvasRenderingContext2D, panel: DiagnosticPanel) {
-    context.fillStyle = "#111927";
-    context.strokeStyle = "#263449";
-    context.lineWidth = 1;
-    roundRect(context, panel.x, panel.y, panel.width, panel.height, 14);
-    context.fill();
-    context.stroke();
-    context.fillStyle = "#dbe7f5";
-    context.font = "600 18px system-ui, sans-serif";
-    context.fillText(panel.title, panel.x + 18, panel.y + 30);
-    if (panel.cards.length === 0) return;
+    const horizontal = card.roots[1].position.clone().sub(card.roots[0].position);
+    horizontal.addScaledVector(vertical, -horizontal.dot(vertical));
+    if (horizontal.lengthSq() < 1e-12) {
+        const fallback = card.vertices
+            .map((vertex) => vertex.position.clone().sub(rootMid))
+            .sort((a, b) => b.lengthSq() - a.lengthSq())[0] ?? new THREE.Vector3(1, 0, 0);
+        horizontal.copy(fallback).addScaledVector(vertical, -fallback.dot(vertical));
+    }
+    if (horizontal.lengthSq() < 1e-12) {
+        horizontal.crossVectors(vertical, Math.abs(vertical.y) < 0.9
+            ? new THREE.Vector3(0, 1, 0)
+            : new THREE.Vector3(1, 0, 0));
+    }
+    horizontal.normalize();
 
-    const allPoints = panel.cards.flatMap((card) => [...card.roots, ...card.tips]);
-    const projected = allPoints.map((vertex) => panel.project(vertex.position));
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    projected.forEach(([x, y]) => {
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x);
-        maxY = Math.max(maxY, y);
-    });
-    const plotX = panel.x + 18;
-    const plotY = panel.y + 48;
-    const plotWidth = panel.width - 36;
-    const plotHeight = panel.height - 66;
-    const rangeX = Math.max(1e-6, maxX - minX);
-    const rangeY = Math.max(1e-6, maxY - minY);
-    const scale = Math.min(plotWidth / rangeX, plotHeight / rangeY) * 0.94;
-    const offsetX = plotX + (plotWidth - rangeX * scale) * 0.5;
-    const offsetY = plotY + (plotHeight - rangeY * scale) * 0.5;
-    const map = (point: THREE.Vector3) => {
-        const [x, y] = panel.project(point);
-        return [
-            offsetX + (x - minX) * scale,
-            offsetY + plotHeight - (plotHeight - rangeY * scale) * 0.5 - (y - minY) * scale,
-        ] as const;
+    const project = (point: THREE.Vector3): AtlasPoint => {
+        const relative = point.clone().sub(rootMid);
+        return [relative.dot(horizontal), relative.dot(vertical)];
     };
-
-    context.save();
-    context.beginPath();
-    context.rect(plotX, plotY, plotWidth, plotHeight);
-    context.clip();
-    const alphaScale = Math.max(0.15, Math.min(0.72, 900 / panel.cards.length));
-    panel.cards.forEach((card) => {
-        const root0 = map(card.roots[0].position);
-        const root1 = map(card.roots[1].position);
-        const tip0 = map(card.tips[0].position);
-        const tip1 = map(card.tips[1].position);
-        context.globalAlpha = alphaScale;
-        context.strokeStyle = CARD_COLOR;
-        context.lineWidth = 0.8;
-        drawLine(context, root0, tip0);
-        drawLine(context, root1, tip1);
-        context.globalAlpha = Math.min(1, alphaScale * 1.65);
-        context.strokeStyle = ROOT_COLOR;
-        context.lineWidth = 1.25;
-        drawLine(context, root0, root1);
-        context.strokeStyle = TIP_COLOR;
-        drawLine(context, tip0, tip1);
-        context.fillStyle = ROOT_COLOR;
-        drawPoint(context, root0, 1.15);
-        drawPoint(context, root1, 1.15);
-        context.fillStyle = TIP_COLOR;
-        drawPoint(context, tip0, 1.15);
-        drawPoint(context, tip1, 1.15);
-    });
-    context.restore();
-    context.globalAlpha = 1;
+    const ordered = card.vertices.map((vertex) => project(vertex.position));
+    const even = ordered.filter((_point, index) => index % 2 === 0);
+    const odd = ordered.filter((_point, index) => index % 2 === 1).reverse();
+    const polygon = [...even, ...odd];
+    const roots = card.roots.map((vertex) => project(vertex.position)) as [AtlasPoint, AtlasPoint];
+    const tips = card.tips.map((vertex) => project(vertex.position)) as [AtlasPoint, AtlasPoint];
+    const points = [...polygon, ...roots, ...tips];
+    const minX = Math.min(...points.map((point) => point[0]));
+    const maxX = Math.max(...points.map((point) => point[0]));
+    const minY = Math.min(...points.map((point) => point[1]));
+    const maxY = Math.max(...points.map((point) => point[1]));
+    const width = Math.max(1e-8, maxX - minX);
+    const height = Math.max(1e-8, maxY - minY);
+    return {
+        source: card,
+        polygon,
+        roots,
+        tips,
+        width,
+        height,
+        size: Math.max(width, height),
+        aspect: height / width,
+    };
 }
 
-function drawLegend(context: CanvasRenderingContext2D, x: number, y: number) {
+function groupAtlasCards(cards: AtlasCard[]) {
+    const groups = new Map<string, AtlasGroup>();
+    cards.forEach((card) => {
+        const key = `${card.source.bodyRegion}:${card.source.triangles}`;
+        const group = groups.get(key) ?? {
+            key,
+            label: "",
+            cards: [],
+        };
+        group.cards.push(card);
+        groups.set(key, group);
+    });
+    return [...groups.values()]
+        .sort((a, b) => {
+            const [regionA, trianglesA] = a.key.split(":") as [HeroLabFurBodyRegion, string];
+            const [regionB, trianglesB] = b.key.split(":") as [HeroLabFurBodyRegion, string];
+            return BODY_REGION_ORDER.indexOf(regionA) - BODY_REGION_ORDER.indexOf(regionB)
+                || Number(trianglesA) - Number(trianglesB);
+        })
+        .map((group) => {
+            const [bodyRegion, triangles] = group.key.split(":") as [HeroLabFurBodyRegion, string];
+            group.cards.sort((a, b) => (
+                a.source.dominantBone.localeCompare(b.source.dominantBone)
+                || a.aspect - b.aspect
+                || a.size - b.size
+            ));
+            group.label = `${BODY_REGION_LABELS[bodyRegion]} · ${triangleCountLabel(Number(triangles))} / ${Number(triangles) + 2} вершин · ${group.cards.length.toLocaleString()} карт · от узких к широким`;
+            return group;
+        });
+}
+
+function triangleCountLabel(count: number) {
+    if (count === 1) return "1 треугольник";
+    if (count >= 2 && count <= 4) return `${count} треугольника`;
+    return `${count} треугольников`;
+}
+
+function drawAtlasCardCell(
+    context: CanvasRenderingContext2D,
+    card: AtlasCard,
+    x: number,
+    y: number,
+    sharedScale: number,
+    lightCell: boolean,
+) {
+    context.fillStyle = lightCell ? "#111927" : "#0d1521";
+    context.fillRect(x, y, ATLAS_CELL_SIZE, ATLAS_CELL_SIZE);
+    context.strokeStyle = "rgba(92, 114, 143, 0.24)";
+    context.lineWidth = 0.6;
+    context.strokeRect(x + 0.3, y + 0.3, ATLAS_CELL_SIZE - 0.6, ATLAS_CELL_SIZE - 0.6);
+
+    const all = [...card.polygon, ...card.roots, ...card.tips];
+    const centerX = (Math.min(...all.map((point) => point[0])) + Math.max(...all.map((point) => point[0]))) * 0.5;
+    const centerY = (Math.min(...all.map((point) => point[1])) + Math.max(...all.map((point) => point[1]))) * 0.5;
+    const capScale = Math.min(
+        sharedScale,
+        (ATLAS_CELL_SIZE - ATLAS_CELL_PADDING * 2) / Math.max(card.width, card.height),
+    );
+    const map = (point: AtlasPoint): AtlasPoint => [
+        x + ATLAS_CELL_SIZE * 0.5 + (point[0] - centerX) * capScale,
+        y + ATLAS_CELL_SIZE * 0.5 - (point[1] - centerY) * capScale,
+    ];
+
+    context.beginPath();
+    card.polygon.forEach((point, index) => {
+        const mapped = map(point);
+        if (index === 0) context.moveTo(mapped[0], mapped[1]);
+        else context.lineTo(mapped[0], mapped[1]);
+    });
+    context.closePath();
+    context.fillStyle = CARD_FILL;
+    context.fill();
+    context.strokeStyle = CARD_STROKE;
+    context.lineWidth = 0.8;
+    context.stroke();
+
+    context.strokeStyle = ROOT_COLOR;
+    context.lineWidth = 1.65;
+    drawLine(context, map(card.roots[0]), map(card.roots[1]));
+    context.strokeStyle = TIP_COLOR;
+    drawLine(context, map(card.tips[0]), map(card.tips[1]));
+
+    context.fillStyle = card.source.side === "left" ? "#f59e0b" : "#22c55e";
+    context.fillRect(x + 2, y + 2, 2, 2);
+}
+
+function percentile(values: number[], fraction: number) {
+    if (values.length === 0) return 0;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const index = Math.max(0, Math.min(sorted.length - 1, Math.round((sorted.length - 1) * fraction)));
+    return sorted[index];
+}
+
+function drawAtlasLegend(context: CanvasRenderingContext2D, x: number, y: number) {
     context.font = "16px system-ui, sans-serif";
     context.fillStyle = ROOT_COLOR;
     context.beginPath();
     context.arc(x, y, 6, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = "#dbe7f5";
-    context.fillText("root / body attachment", x + 14, y + 6);
+    context.fillText("корень / крепление к телу", x + 14, y + 6);
     context.fillStyle = TIP_COLOR;
     context.beginPath();
     context.arc(x, y + 28, 6, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = "#dbe7f5";
-    context.fillText("tip / outer edge", x + 14, y + 34);
+    context.fillText("кончик / внешний торец", x + 14, y + 34);
+    context.fillStyle = "#f59e0b";
+    context.fillRect(x, y + 50, 8, 8);
+    context.fillStyle = "#dbe7f5";
+    context.fillText("левая сторона тела", x + 14, y + 59);
+    context.fillStyle = "#22c55e";
+    context.fillRect(x + 156, y + 50, 8, 8);
+    context.fillStyle = "#dbe7f5";
+    context.fillText("правая сторона тела", x + 170, y + 59);
 }
 
 function drawLine(
@@ -578,33 +839,6 @@ function drawLine(
     context.moveTo(from[0], from[1]);
     context.lineTo(to[0], to[1]);
     context.stroke();
-}
-
-function drawPoint(
-    context: CanvasRenderingContext2D,
-    point: readonly [number, number],
-    radius: number,
-) {
-    context.beginPath();
-    context.arc(point[0], point[1], radius, 0, Math.PI * 2);
-    context.fill();
-}
-
-function roundRect(
-    context: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    radius: number,
-) {
-    context.beginPath();
-    context.moveTo(x + radius, y);
-    context.arcTo(x + width, y, x + width, y + height, radius);
-    context.arcTo(x + width, y + height, x, y + height, radius);
-    context.arcTo(x, y + height, x, y, radius);
-    context.arcTo(x, y, x + width, y, radius);
-    context.closePath();
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement) {

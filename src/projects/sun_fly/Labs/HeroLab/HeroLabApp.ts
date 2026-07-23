@@ -76,6 +76,10 @@ import { downloadHeroLabFurCardDiagnostic } from "./HeroLabFurCardDiagnostic";
 const CONFIG_KEY = "hero_lab_config";
 const FLOOR_BASE_RADIUS = 3.2;
 const GRID_BASE_SIZE = 8;
+// Hero Lab keeps a wide settings pane over the render canvas. A conventional
+// tight 1.18 framing margin technically fits the full canvas but crops large,
+// diagonal actors (Whale) in the usable inspection area.
+const HERO_LAB_CAMERA_FRAME_MARGIN = 1.55;
 
 type MaterialSnapshot = {
     roughness?: number;
@@ -182,6 +186,8 @@ export class HeroLabApp extends BaseApp {
     private _visualRuntime: HeroLabVisualRuntime = createHeroLabVisualRuntime();
     private _materialDetails: HeroLabMaterialDetails | null = null;
     private _materialRuntime: HeroLabMaterialDetailsRuntime = createHeroLabMaterialDetailsRuntime();
+    private _materialDetailsAssetId = "";
+    private _materialDetailsObject: THREE.Object3D | null = null;
     private readonly _runtime = {
         status: "idle",
         asset: "",
@@ -289,6 +295,7 @@ export class HeroLabApp extends BaseApp {
     private _rootFolder: FolderApi | null = null;
     private _studioFolder: FolderApi | null = null;
     private _studioToolsFolder: FolderApi | null = null;
+    private _characterMaterialsFolder: FolderApi | null = null;
     private _boundsDebugFolder: FolderApi | null = null;
     private _animationFolder: FolderApi | null = null;
     private _visualFolder: FolderApi | null = null;
@@ -795,6 +802,12 @@ export class HeroLabApp extends BaseApp {
             },
         });
         this._initDisplayGui();
+        this._characterMaterialsFolder = this._rootFolder.addFolder({
+            title: "Character Materials",
+            expanded: false,
+        });
+        this._characterMaterialsFolder.hidden = true;
+        this._characterMaterialsFolder.disabled = true;
         this._studioToolsFolder = this._rootFolder.addFolder({
             title: "Studio Tools / Animation & Look",
             expanded: false,
@@ -941,8 +954,8 @@ export class HeroLabApp extends BaseApp {
     private _applySelectedCharacterCodeDefaults() {
         const asset = getHeroLabAsset(this._config.selectedAssetId);
         if (asset.kind !== "character") return;
-        this._writeCharacterMotionSeed(asset);
-        this._runtime.warning = `${asset.label}: code motion defaults applied`;
+        const applied = this._writeCharacterCodeDefaults(asset);
+        this._runtime.warning = `${asset.label}: ${applied} character defaults applied`;
         if (this._config.mode === "motion") {
             this._disposeMotionHero();
             this._createMotionHero(asset);
@@ -950,9 +963,25 @@ export class HeroLabApp extends BaseApp {
                 this._config.motion.view_camera,
                 this._config.motion.input_owner,
             );
+        } else {
+            this._loadVisualConfig(asset);
+            this._scheduleLoadSelectedAsset({ fitAfterLoad: false });
         }
         this._saveConfig();
         options.gui?.refresh?.();
+    }
+
+    private _writeCharacterCodeDefaults(asset: HeroLabAssetProfile) {
+        options.useCharacterConfig(asset.id, asset.configSeed ?? {});
+        let applied = 0;
+        Object.entries(asset.configSeed ?? {}).forEach(([key, value]) => {
+            if (value == null) return;
+            // Storage owns the resulting value; cloning prevents live GUI
+            // mutation of the code preset used by later lab instances.
+            options.Set(key, JSON.parse(JSON.stringify(value)));
+            applied++;
+        });
+        return applied;
     }
 
     private _writeCharacterMotionSeed(asset: HeroLabAssetProfile) {
@@ -980,6 +1009,25 @@ export class HeroLabApp extends BaseApp {
         if (this._writeCharacterMotionSeed(asset)) {
             this._runtime.warning = `${asset.label}: legacy lab motion upgraded`;
         }
+    }
+
+    private _upgradeLegacyCharacterMountSeed(asset: HeroLabAssetProfile) {
+        options.useCharacterConfig(asset.id, asset.configSeed ?? {});
+        const current = options.Get("hero_confModel", null) as any;
+        const mount = current?.mount;
+        const isSharedLegacyMount = Math.abs((Number(mount?.position?.x) || 0)) < 0.0001
+            && Math.abs((Number(mount?.position?.y) || 0) - 0.5) < 0.0001
+            && Math.abs((Number(mount?.position?.z) || 0)) < 0.0001
+            && Math.abs((Number(mount?.rotation?.x) || 0)) < 0.0001
+            && Math.abs((Number(mount?.rotation?.y) || 0) - Math.PI * 0.5) < 0.0001
+            && Math.abs((Number(mount?.rotation?.z) || 0)) < 0.0001
+            && Math.abs((Number(mount?.scale) || 0) - 4) < 0.0001;
+        if (!isSharedLegacyMount) return false;
+        const seed = asset.configSeed?.hero_confModel;
+        if (!seed || typeof seed !== "object") return false;
+        options.Set("hero_confModel", JSON.parse(JSON.stringify(seed)));
+        this._runtime.warning = `${asset.label}: legacy shared mount upgraded`;
+        return true;
     }
 
     private _initDisplayGui() {
@@ -1143,7 +1191,7 @@ export class HeroLabApp extends BaseApp {
             uv2.addButton({ title: "reload draft" }).on("click", () => this._scheduleLoadSelectedAsset({ fitAfterLoad: false }));
             if (this._visualConfig.assetId === "cheetah") {
                 uv2.addButton({
-                    title: "export roots/tips PNG",
+                    title: "export fur atlas by body (PNG)",
                 }).on("click", () => void this._exportFurCardDiagnostic());
             }
         } else {
@@ -1221,6 +1269,7 @@ export class HeroLabApp extends BaseApp {
                 cardCount: diagnostic.cardCount,
                 leftCards: diagnostic.leftCards,
                 rightCards: diagnostic.rightCards,
+                regionCounts: diagnostic.regionCounts,
                 nonCardComponents: diagnostic.nonCardComponents,
             })}`);
         } catch (error: any) {
@@ -1233,9 +1282,9 @@ export class HeroLabApp extends BaseApp {
     private _rebuildMaterialDetailsGui() {
         this._materialDetailsFolder?.dispose?.();
         this._materialDetailsFolder = null;
-        if (!this._studioToolsFolder || !this._materialDetails) return;
+        if (!this._characterMaterialsFolder || !this._materialDetails) return;
 
-        const folder = this._materialDetailsFolder = this._studioToolsFolder.addFolder({
+        const folder = this._materialDetailsFolder = this._characterMaterialsFolder.addFolder({
             title: "Material Details",
             expanded: true,
         });
@@ -1466,6 +1515,7 @@ export class HeroLabApp extends BaseApp {
 
         this._activeAssetId = asset.id;
         options.useCharacterConfig(asset.id, asset.configSeed ?? {});
+        this._upgradeLegacyCharacterMountSeed(asset);
         this._loadVisualConfig(asset);
         this._rebuildVisualGui();
         options.gui?.refresh?.();
@@ -1665,24 +1715,39 @@ export class HeroLabApp extends BaseApp {
     private _attachMaterialDetails(asset: HeroLabAssetProfile, object: any) {
         this._disposeMaterialDetails();
         this._materialDetails = createHeroLabMaterialDetails(asset);
+        this._materialDetailsAssetId = asset.id;
+        this._materialDetailsObject = (object?.scene ?? object) as THREE.Object3D | null;
         this._materialDetails.setRenderer?.(this._renderer);
         this._materialDetails.setAfterRefresh?.(() => this._afterMaterialDetailsRefresh());
         this._materialDetails.attach(asset, object);
         this._syncMaterialRuntime();
         this._rebuildMaterialDetailsGui();
+        if (this._characterMaterialsFolder) {
+            this._characterMaterialsFolder.hidden = false;
+            this._characterMaterialsFolder.disabled = false;
+        }
     }
 
     private _disposeMaterialDetails() {
         this._materialDetails?.dispose();
         this._materialDetails = null;
+        this._materialDetailsAssetId = "";
+        this._materialDetailsObject = null;
         this._materialRuntime = createHeroLabMaterialDetailsRuntime();
         this._syncMaterialRuntime();
         this._rebuildMaterialDetailsGui();
+        if (this._characterMaterialsFolder) {
+            this._characterMaterialsFolder.hidden = true;
+            this._characterMaterialsFolder.disabled = true;
+        }
     }
 
     private _afterMaterialDetailsRefresh() {
         this._syncMaterialRuntime();
-        if (!this._config.paused) {
+        // Material refresh in Motion belongs only to the published production
+        // visual root. Do not touch the hidden Studio mixer/runtime: Hero keeps
+        // owning its active action and camera without a synthetic resume.
+        if (this._config.mode === "studio" && !this._config.paused) {
             this._model.resumeActiveAction(true, this._config.timeScale, this._config.clip);
             this._syncActionRuntime();
         }
@@ -1813,7 +1878,12 @@ export class HeroLabApp extends BaseApp {
             materials.forEach((material: THREE.Material) => {
                 const m = material as any;
                 if (productionDetailsActive) {
-                    if ("wireframe" in m) m.wireframe = conf.wireframe;
+                    // Cheetah owns separate Body/Fur wireframe switches in its
+                    // character-scoped material profile. The legacy global
+                    // preview switch remains the fallback for older profiles.
+                    if (this._materialRuntime.profile !== "cheetah" && "wireframe" in m) {
+                        m.wireframe = conf.wireframe;
+                    }
                     material.needsUpdate = true;
                     return;
                 }
@@ -1928,7 +1998,10 @@ export class HeroLabApp extends BaseApp {
             this._cameraDirection.set(0.35, 0.22, 1);
         }
         this._cameraDirection.normalize();
-        this._camera.position.copy(this._boundsCenter).addScaledVector(this._cameraDirection, distance * 1.18);
+        this._camera.position.copy(this._boundsCenter).addScaledVector(
+            this._cameraDirection,
+            distance * HERO_LAB_CAMERA_FRAME_MARGIN,
+        );
         this._camera.near = Math.max(0.001, distance / 200);
         this._camera.far = Math.max(50, distance * 8);
         this._camera.updateProjectionMatrix();
@@ -2054,6 +2127,17 @@ export class HeroLabApp extends BaseApp {
         return true;
     }
 
+    private _syncMotionMaterialDetails(hero: Hero) {
+        const asset = getHeroLabAsset(this._config.selectedAssetId);
+        const visualRoot = hero.getVisualRoot();
+        if (!visualRoot) return;
+        if (
+            this._materialDetailsAssetId === asset.id
+            && this._materialDetailsObject === visualRoot
+        ) return;
+        this._attachMaterialDetails(asset, visualRoot);
+    }
+
     private _requestMotionCameraFrame(waitForVisualChange: boolean) {
         this._motionFrameRequested = true;
         this._motionFrameWaitForVisualChange = waitForVisualChange;
@@ -2085,6 +2169,7 @@ export class HeroLabApp extends BaseApp {
         this._motionFrameWaitForVisualChange = false;
         this._motionFramePreviousVisual = null;
         this._motionFrameRequestedAtMs = 0;
+        this._syncMotionMaterialDetails(hero);
         this._runtime.motion = `hero ${this._config.selectedAssetId} · ready`;
         this._scaleCalibration.refresh();
         if (this._cameraOwnership.viewCamera !== "development") {
@@ -2122,16 +2207,18 @@ export class HeroLabApp extends BaseApp {
     }
 
     protected override resetDevelopmentCameraFromDoubleClick() {
+        if (this._motionHero) this._captureMotionVisualBounds(this._motionHero);
+        else this._syncBounds(true);
         return this._cameraCoordinator.resetDevelopmentCameraToActor();
     }
 
     protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
-        if (this._motionHero && this._motionVisualReady) {
-            out.copy(this._motionHero.posHero).add(this._motionVisualAnchorOffset);
-            return true;
-        }
         if (this._motionHero) {
-            out.copy(this._motionHero.getMapActorSnapshot().boundsCenter);
+            // Production Observer follows the stable logical actor anchor.
+            // Render AABB center changes with animation and can be far from the
+            // authored pivot (especially Whale), so it must never become the
+            // orbit/follow target in the laboratory either.
+            this._motionHero.getCameraDevelopmentObserverAnchor(out);
             return true;
         }
         if (!this._bounds.isEmpty()) {
@@ -2152,7 +2239,17 @@ export class HeroLabApp extends BaseApp {
             const verticalHalfFov = THREE.MathUtils.degToRad(this._camera.fov * 0.5);
             const horizontalHalfFov = Math.atan(Math.tan(verticalHalfFov) * Math.max(0.1, this._camera.aspect));
             const limitingHalfFov = Math.max(0.08, Math.min(verticalHalfFov, horizontalHalfFov));
-            return Math.max(0.04, this._motionVisualRadius / Math.sin(limitingHalfFov) * 1.18);
+            // Anchor stays at posHero, while the visual sphere may be offset
+            // because of an authored model pivot. Inflate only the framing
+            // radius; never move the logical Observer target to that AABB.
+            const framingRadius = Math.max(
+                0.25,
+                this._motionVisualRadius + this._motionVisualAnchorOffset.length(),
+            );
+            return Math.max(
+                0.04,
+                framingRadius / Math.sin(limitingHalfFov) * HERO_LAB_CAMERA_FRAME_MARGIN,
+            );
         }
         if (this._motionHero) {
             const snapshot = this._motionHero.getMapActorSnapshot();
@@ -2398,6 +2495,7 @@ export class HeroLabApp extends BaseApp {
         this._model.save();
         this._model.root.visible = false;
         this._boundsHelper.visible = false;
+        this._disposeMaterialDetails();
         this._createMotionHero(asset);
         this.setCameraOwnership(this._config.motion.view_camera, this._config.motion.input_owner);
         this._syncModePresentation();
@@ -2413,6 +2511,8 @@ export class HeroLabApp extends BaseApp {
             this._model.loadConfigFromOptions();
             this._model.refresh(true);
             this._model.root.visible = true;
+            this._attachMaterialDetails(asset, this._sourceScene);
+            this._applyMaterialSettings();
             this._runtime.status = "ready";
             this._runtime.asset = asset.id;
             this._runtime.kind = asset.kind;
@@ -2456,6 +2556,7 @@ export class HeroLabApp extends BaseApp {
     private _createMotionHero(asset: HeroLabAssetProfile) {
         Hero.guiFolder = null;
         this._upgradeLegacyCharacterMotionSeed(asset);
+        this._upgradeLegacyCharacterMountSeed(asset);
         const hero = createHeroByCharacter(asset.id);
         this._motionHero = hero;
         (hero as Hero & { setRenderer?: (renderer: THREE.WebGLRenderer | null) => void; })
@@ -2482,6 +2583,7 @@ export class HeroLabApp extends BaseApp {
     }
 
     private _disposeMotionHero() {
+        this._disposeMaterialDetails();
         this._motionAssetRequestId++;
         this._motionFrameRequested = false;
         this._motionFrameWaitForVisualChange = false;
@@ -2574,6 +2676,9 @@ export class HeroLabApp extends BaseApp {
 
     private _onMotionHeroReady(asset: HeroLabAssetProfile, hero: Hero) {
         if (this._motionHero !== hero) return;
+        // Один и тот же character-scoped material profile теперь работает
+        // в Studio clone и на production Hero внутри Motion.
+        this._syncMotionMaterialDetails(hero);
         this._runtime.status = "ready";
         this._runtime.asset = asset.id;
         this._runtime.kind = asset.kind;

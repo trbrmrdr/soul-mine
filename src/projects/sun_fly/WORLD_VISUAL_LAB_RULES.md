@@ -73,8 +73,22 @@
   поверхность приходит через `TreesWorldContext` с neutral plane, ветер — через
   отдельный `TreesWindContext` со static-заглушкой. Concrete owners знает только
   composition bridge.
+- `TreesWorldContext.authored` — узкий read-only port: authored origin, canonical
+  chunk size, static height/ground-mask samplers и camera-independent revision.
+  Runtime focus/window/flow, Camera и retained residency через него не публикуются.
 - Опциональные island records приходят через `IslandFieldSurfaceContext`; no-record
   stub оставляет ground Trees и asset registry рабочими без concrete IslandField.
+- `TreeGroundAuthoredLayout` является единственным deterministic каталогом ground
+  candidates для production и authored source: hash, density, Ground Height Mask,
+  species и canonical `(chunkX, chunkZ, slot, seed)` IDs общие. Production может
+  передать dynamic exclusion вокруг runtime focus; authored source всегда передаёт
+  `exclusion=null`, поэтому Camera/полёт не создают движущуюся дыру и не входят в
+  authored revision.
+- `TreeAuthoredSchematicSource` публикует один owner-channel `Trees` без Camera,
+  retained records, assets или GLTF. Overview даёт не более одного стабильного
+  representative glyph на sampled cell, selected page/ring — полные canonical slots
+  в пределах point/candidate hard budgets. `WorldVisualLab` экспортирует source, но
+  его регистрацией и presentation slot владеет Map/integration root.
 - Canonical identity дерева строится из `(chunkX, chunkZ, slot, seed)`. Полёт не входит в layout key и не пересоздаёт retained records.
 - Tree `count` является единым steady-state бюджетом retained identities. Во время edge fade допускается краткий ограниченный overlap outgoing/incoming records; отдельные Near/Mid/Far counts в config и Quick Control не добавляются.
 - Tree зоны называются Near/Mid/Far/Preload. Радиусы считаются в клетках на одну сторону: `1/2/3 + preload 1` означают окна `3×3 / 5×5 / 7×7 / 9×9`. Provider может дать отдельные Near/Mid/Far GLTF; legacy source использует одну GLTF как совместимый fallback. Preload полностью невидим и готовит только retained identities/asset readiness; скрытые GLTF clones там не создаются. Старый объёмный cone proxy разрешён только как выключенный по умолчанию diagnostic toggle.
@@ -101,8 +115,9 @@
   retiring fade наземного record является release grace, а не вторым visual fade.
 - `TreeChunkRepresentationAdapter` структурно удовлетворяет generic contract:
   Production — три GLTF-tier, Simplified — существующий Legacy Far Proxy,
-  Schematic — asset-free iterator retained entries с `TreeDensityField.sample`.
-  Неподключённый schematic host публикуется disabled с точной причиной.
+  Schematic — camera-independent `TreeAuthoredSchematicSource` поверх общего
+  `TreeGroundAuthoredLayout`. Schematic source available до production records и
+  загрузки GLTF; неподключённый schematic host публикуется disabled с точной причиной.
 - `Tree` хранит единственный production Enable. `Chunks · Trees` — обычная вложенная
   Folder без Enable, создаётся один раз первой внутри Tree и изначально полностью
   скрыта. Общий корневой `▦` показывает её раскрытой и повторным нажатием полностью

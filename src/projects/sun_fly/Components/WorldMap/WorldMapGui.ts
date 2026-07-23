@@ -265,6 +265,9 @@ function formatWorldMapAuthoredSourceEvidence(
 ) {
     const source = state.sourceSnapshot;
     const channels = entry?.channels.map((channel) => channel.label).join(", ") || "no channels";
+    if (entry?.groupId === "wind") {
+        return `Map Authored ${source.ownerId}/${source.layerId} · channels ${channels} · revision ${source.authoredRevision}; Chunks D = independent Region Grid trace; Scene Vectors D = independent scene sampler; Wind Particles = independent production GPU pool`;
+    }
     return `Authored source ${source.ownerId}/${source.layerId} · channels ${channels} · revision ${source.authoredRevision}`;
 }
 

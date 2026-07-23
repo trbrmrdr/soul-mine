@@ -93,7 +93,10 @@ export class HeroCamera {
         pitchMin: -1.25,
         pitchMax: 1.2,
         radiusMin: 0.001,
-        radiusMax: 3,
+        // Character-scale safety ceiling. Authored radius_max remains the
+        // actual per-character zoom limit; this ceiling only prevents an
+        // accidental unbounded value and must cover large actors (Whale).
+        radiusMax: 100,
         collisionSolveIterations: 14,
         // Camera mode state machine: пороги входа/выхода ACTIVE_VERTICAL
         // (fallK шумит до ~0.1 в крейсерском полёте — enter выше этого),

@@ -474,9 +474,15 @@ export function initHeroMotionGui({
         expanded: false,
         items: HERO_MOTION_AIR_MOVEMENT_PHASES_INFO,
     });
-    // Start/Takeoff и Jump пересекаются по импульсу и клипу — живут в одной папке фазы.
-    const startFolder = flightCycleFolder.addFolder({
+    // Takeoff и Jump используют общий импульс, но имеют независимые enable.
+    // Поэтому общий контейнер не может принадлежать conf.motion.start:
+    // выключенный forward-start не должен блокировать ground/double jump.
+    const takeoffJumpFolder = flightCycleFolder.addFolder({
         title: "Takeoff & Jump",
+        expanded: true,
+    });
+    const startFolder = takeoffJumpFolder.addFolder({
+        title: "Forward Takeoff",
         expanded: true,
     });
     addConfigEnableBinding({
@@ -523,7 +529,7 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_START_MONITORS,
         items: HERO_MOTION_START_INFO,
     });
-    const jumpFolder = startFolder.addFolder({
+    const jumpFolder = takeoffJumpFolder.addFolder({
         title: "Jump",
         expanded: false,
     });
@@ -1199,7 +1205,7 @@ export function initHeroMotionGui({
         sourceKey: "jump_up_t",
         linkModel: conf.motion.start as unknown as Record<string, any>,
         linkKey: "sync_jump_t",
-        sourceAncestors: [motionFolder, flightCycleFolder, startFolder, jumpFolder],
+        sourceAncestors: [motionFolder, flightCycleFolder, takeoffJumpFolder, jumpFolder],
         sourceTooltip: "Open Jump / jump_up_t",
         restoreTooltip: "Synchronize duration with Jump / jump_up_t",
         onChange,
@@ -1207,7 +1213,7 @@ export function initHeroMotionGui({
     linkTweakpaneNumberReference({
         referenceBinding: takeoffHeightReferenceBinding,
         sourceBinding: jumpHeightBinding,
-        sourceAncestors: [motionFolder, flightCycleFolder, startFolder, jumpFolder],
+        sourceAncestors: [motionFolder, flightCycleFolder, takeoffJumpFolder, jumpFolder],
         sourceTooltip: "Open Jump / jump_1_h",
         onChange,
     });
@@ -1222,7 +1228,7 @@ export function initHeroMotionGui({
         startFolder,
         conf.motion.start as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().motion.start as unknown as Record<string, any>,
-        "Reset Takeoff & Jump",
+        "Reset Forward Takeoff",
         () => {
             startDurationLink.syncFromSource();
             onChange();

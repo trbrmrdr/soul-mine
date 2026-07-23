@@ -3,20 +3,11 @@ import type {
     ChunkRepresentationSnapshot,
     ChunkRepresentationStage,
 } from "../WorldField/ChunkRepresentation";
+import type { WorldAuthoredSchematicSnapshot } from "../WorldField/WorldAuthoredSchematicSource";
 
 export const TREE_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const;
 export const TREE_MAX_SUPPORTED_LOD_COUNT = 3 as const;
 export const TREE_MAX_SUPPORTED_LOD_INDEX = 2 as const;
-
-export type TreeSchematicBand = "near" | "mid" | "far" | "preload";
-export type TreeSchematicPointVisitor = (
-    fieldX: number,
-    fieldY: number,
-    fieldZ: number,
-    band: TreeSchematicBand,
-    presence: number,
-    density: number,
-) => void;
 
 const TREE_LAYER_DISABLED_REASON = "Слой Trees выключен";
 const TREE_CHUNK_LOD_DISABLED_REASON = "TreeChunkLodRenderer выключен";
@@ -25,12 +16,12 @@ const TREE_RECORDS_EMPTY_REASON = "В текущем окне нет сохра�
 const TREE_GLTF_PENDING_REASON = "Сохранённые записи Trees ожидают загрузки GLTF-ресурсов";
 const TREE_PROXY_DISABLED_REASON = "Legacy Far Proxy выключен (far_proxy_enabled=false)";
 const TREE_PROXY_RECORDS_EMPTY_REASON = "Для Legacy Far Proxy нет сохранённых записей Trees";
-const TREE_SCHEMATIC_RECORDS_EMPTY_REASON = "Нет сохранённых записей Trees для проекции";
+const TREE_SCHEMATIC_SOURCE_UNAVAILABLE_REASON = "Trees authored source недоступен";
 const TREE_SCHEMATIC_HOST_MISSING_REASON = "Хост Schematic-представления не подключён";
 
 const TREE_PRODUCTION_AVAILABLE_STATUS = "Доступно · Near/Mid/Far GLTF";
 const TREE_SIMPLIFIED_AVAILABLE_STATUS = "Доступно · Legacy Far Proxy";
-const TREE_SCHEMATIC_AVAILABLE_STATUS = "Доступно · рамки сохранённых записей + TreeDensityField";
+const TREE_SCHEMATIC_AVAILABLE_STATUS = "Доступно · camera-independent authored tree slots";
 
 /**
  * Реальные стадии Trees. Три production LOD являются логическими ступенями:
@@ -53,8 +44,8 @@ export const TREE_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentationStage
     },
     {
         id: "schematic",
-        title: "Retained record points / bounds",
-        evidence: "TreeChunkLodRenderer.forEachSchematicPoint обходит сохранённые записи и читает TreeDensityField без TreeAssetRegistry, GLTF, текстур и animation mixer",
+        title: "Authored tree glyphs / canonical slots",
+        evidence: "TreeAuthoredSchematicSource читает общий TreeGroundAuthoredLayout со static world samplers и exclusion=null, без production records, TreeAssetRegistry, GLTF, текстур и animation mixer",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -82,8 +73,8 @@ export type TreeChunkRepresentationSnapshot = ChunkRepresentationSnapshot & {
     readonly gltfReadyInstanceCount: number;
     readonly gltfCloneCount: number;
     readonly visibleLegacyProxyInstanceCount: number;
-    readonly schematicRecordCount: number;
-    readonly schematicDensitySource: "TreeDensityField";
+    readonly schematicDensitySource: "TreeGroundAuthoredLayout";
+    readonly schematicAuthoredRevision: string | number;
     readonly schematicSourceAvailable: boolean;
     readonly schematicSourceUnavailableReason: string;
     readonly schematicHostAvailable: boolean;
@@ -106,7 +97,7 @@ export type TreeChunkRepresentationSource = {
     getVisibleLegacyProxyInstanceCount(): number;
     getVerticalDetailWeight(): number;
     getTopologyRevision(): string | number;
-    forEachSchematicPoint(visit: TreeSchematicPointVisitor): void;
+    getAuthoredSchematicSnapshot(): Readonly<WorldAuthoredSchematicSnapshot>;
 };
 
 type MutableSnapshot = {
@@ -160,14 +151,14 @@ export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvid
         gltfReadyInstanceCount: 0,
         gltfCloneCount: 0,
         visibleLegacyProxyInstanceCount: 0,
-        schematicRecordCount: 0,
-        schematicDensitySource: "TreeDensityField",
+        schematicDensitySource: "TreeGroundAuthoredLayout",
+        schematicAuthoredRevision: "unavailable",
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: TREE_SCHEMATIC_RECORDS_EMPTY_REASON,
+        schematicSourceUnavailableReason: TREE_SCHEMATIC_SOURCE_UNAVAILABLE_REASON,
         schematicHostAvailable: false,
         schematicHostUnavailableReason: TREE_SCHEMATIC_HOST_MISSING_REASON,
         schematicAvailable: false,
-        schematicUnavailableReason: TREE_SCHEMATIC_RECORDS_EMPTY_REASON,
+        schematicUnavailableReason: TREE_SCHEMATIC_SOURCE_UNAVAILABLE_REASON,
         verticalDetailWeight: 1,
         topologyRevision: "",
         stages: TREE_CHUNK_REPRESENTATION_STAGES,
@@ -204,6 +195,7 @@ export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvid
             nonNegativeInt(source.getVisibleLegacyProxyInstanceCount()),
         );
         const legacyFarProxyEnabled = source.isLegacyFarProxyEnabled();
+        const authoredSource = source.getAuthoredSchematicSnapshot();
 
         snapshot.enabled = enabled;
         snapshot.retainedRecordCount = retainedRecordCount;
@@ -250,12 +242,11 @@ export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvid
         snapshot.simplifiedActive = snapshot.simplifiedAvailable
             && visibleLegacyProxyInstanceCount > 0;
 
-        snapshot.schematicRecordCount = retainedRecordCount;
-        snapshot.schematicSourceAvailable = retainedRecordCount > 0
-            && retainedInstanceCount > 0;
+        snapshot.schematicAuthoredRevision = authoredSource.authoredRevision;
+        snapshot.schematicSourceAvailable = authoredSource.available;
         snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
             ? ""
-            : TREE_SCHEMATIC_RECORDS_EMPTY_REASON;
+            : authoredSource.unavailableReason || TREE_SCHEMATIC_SOURCE_UNAVAILABLE_REASON;
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable
@@ -305,9 +296,6 @@ export class TreeChunkRepresentationAdapter implements ChunkRepresentationProvid
         return this.refresh();
     }
 
-    forEachSchematicPoint(visit: TreeSchematicPointVisitor) {
-        this._source.forEachSchematicPoint(visit);
-    }
 }
 
 type AssertTreeSnapshotMatchesGeneric =

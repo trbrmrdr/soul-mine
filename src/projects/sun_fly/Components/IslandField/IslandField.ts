@@ -169,6 +169,12 @@ interface IslandFieldRecord extends IslandFieldRecordView {
     renderFade: number;
     renderScale: number;
     appearanceStarted: boolean;
+    /**
+     * Owner-local identity latch: становится true при первом реальном появлении
+     * записи и не сбрасывается, пока живёт объект record (включая уход в preload
+     * и возврат). Защищает monotone renderScale от повторного роста с min_scale.
+     */
+    everAppeared: boolean;
     retained: boolean;
     collisionReady: boolean;
     collisionScale: number;
@@ -433,7 +439,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         }
 
         this.updateMatrixWorld(true);
-        this._syncRecordMeshesForFrustum();
+        this._syncRecordMeshesForResidency();
         this._updateTransitions(delta);
         this._refreshCurrentMetrics();
         this._chunkLayerControl?.refreshRepresentation();
@@ -1107,6 +1113,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             renderFade: 0,
             renderScale: this.config.transition.min_scale,
             appearanceStarted: false,
+            everAppeared: false,
             retained: true,
             collisionReady: false,
             collisionScale: this.config.transition.enabled
@@ -1137,7 +1144,11 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         const resolution = this._resolutionForTier(record.tier);
         if (record.mesh && record.resolution === resolution) return;
 		const firstVisibleMesh = record.mesh == null;
-		if (firstVisibleMesh && !record.appearanceStarted) {
+		// Только запись, которая ещё ни разу не появлялась, стартует с min_scale и
+		// нулевого fade. Запись, вернувшаяся из preload, сохраняет latched полный
+		// масштаб и не вырастает заново — её присутствие лишь снова проявляется
+		// dither/opacity.
+		if (firstVisibleMesh && !record.everAppeared) {
 			record.renderFade = this.config.transition.enabled ? 0 : 1;
 			record.renderScale = this.config.transition.enabled
 				? this.config.transition.min_scale
@@ -1317,11 +1328,23 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         this._hasCameraFrustum = true;
     }
 
-    private _syncRecordMeshesForFrustum() {
+    private _syncRecordMeshesForResidency() {
+        const cellSize = this._grid.cellSize;
+        // Margin расширяет только тест видимости, чтобы остров у самой кромки
+        // frustum не мигал в кадр пересечения; на lifecycle геометрии он не влияет.
+        const visibilityMargin = cellSize * this.config.transition.frustum_margin_cells;
         this._records.forEach((record) => {
+            // Geometry residency следует за residency TIER, а не за покадровым
+            // frustum: движение/поворот камеры меняет только draw-visibility и не
+            // имеет права пересоздавать или удалять геометрию resident-острова.
+            // Preload/outside меши освобождает _updateTransitions после fade-out,
+            // поэтому уходящий остров успевает раствориться, а не исчезает мгновенно.
+            const wantsGeometry = record.tier !== "preload" && record.tier !== "outside";
+            if (wantsGeometry) this._ensureRecordMesh(record);
+
             const shape = record.shape;
-            const horizontalRadius = getIslandFieldHorizontalExtent(shape, this._grid.cellSize);
-            const verticalRadius = this._grid.cellSize * (
+            const horizontalRadius = getIslandFieldHorizontalExtent(shape, cellSize);
+            const verticalRadius = cellSize * (
                 shape.topReliefCells * 1.2
                 + shape.edgeDepthCells
                 + shape.coreDepthCells * 1.5
@@ -1331,20 +1354,9 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 this._recordWorldCenter.set(record.localX, record.localY, record.localZ),
             );
             this._recordSphere.center.copy(this._recordWorldCenter);
-            this._recordSphere.radius = Math.max(this._grid.cellSize * 0.25, baseRadius);
-            const visible = !this._hasCameraFrustum || this._frustum.intersectsSphere(this._recordSphere);
-            const prepareMargin = this._grid.cellSize * this.config.transition.frustum_margin_cells;
-            const releaseMargin = prepareMargin + this._grid.cellSize;
-            this._recordSphere.radius += record.mesh ? releaseMargin : prepareMargin;
-            const shouldKeepGeometry = !this._hasCameraFrustum
+            this._recordSphere.radius = Math.max(cellSize * 0.25, baseRadius) + visibilityMargin;
+            const visible = !this._hasCameraFrustum
                 || this._frustum.intersectsSphere(this._recordSphere);
-            if (!shouldKeepGeometry) {
-                this._releaseRecordMesh(record);
-                return;
-            }
-            if (record.tier !== "preload" && record.tier !== "outside") {
-                this._ensureRecordMesh(record);
-            }
             [record.mesh, record.lodMesh].forEach((mesh) => {
                 if (mesh) mesh.visible = visible && record.renderFade > 0.0001;
             });
@@ -1363,6 +1375,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 && record.tier !== "outside";
             if (productionResident && record.frustumVisible) {
                 record.appearanceStarted = true;
+                record.everAppeared = true;
             }
             const target = productionResident && record.appearanceStarted ? 1 : 0;
             record.targetFade = target;
@@ -1380,10 +1393,17 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                 );
             }
 
+            // Presence (renderFade) — обратимая величина: она управляет depth-safe
+            // dither/opacity-растворением, поэтому запись, ушедшая в preload и
+            // вернувшаяся, снова проявляется в полном authored-масштабе. Authored
+            // SCALE — однократный monotone settle-in, latched по identity записи:
+            // он не уменьшается, поэтому streaming никогда не «выращивает» остров
+            // заново с min_scale (см. requirement 3 профильных правил).
             const easedFade = smoothstep01(record.renderFade);
-            record.renderScale = transition.enabled
+            const settleScale = transition.enabled
                 ? transition.min_scale + (1 - transition.min_scale) * easedFade
                 : 1;
+            record.renderScale = Math.max(record.renderScale, settleScale);
             // Rendering may later leave the frustum, but an already established
             // production island remains a canonical full-size gameplay solid.
             // This prevents a landed hero from falling merely by turning camera.

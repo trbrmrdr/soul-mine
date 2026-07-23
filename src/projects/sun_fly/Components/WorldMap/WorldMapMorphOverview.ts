@@ -138,9 +138,9 @@ export class WorldMapMorphOverview extends Group {
             && snapshot?.available === true
             && layout != null
             && (snapshot.enabled || config.show_disabled_layers || input.externalVisible);
-        this.position.y = layout && mapRequested
+        this.position.y = layout && mapRequested && config.layer_stack_enabled
             ? layout.reference.baseCellSize * (
-                config.layer_lift_cells + (config.layer_stack_enabled ? input.displayOffsetCells : 0)
+                config.layer_lift_cells + input.displayOffsetCells
             )
             : 0;
         if (!available || !provider || !snapshot || !layout) {

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { HeroLabAssetProfile } from "./HeroLabConfig";
+import type { HeroLabAssetProfile } from "./HeroLabConfig";
 import {
     collectExpandedTriangleStripCardRuns,
     reconstructNonIndexedQuadSourceIds,
@@ -398,6 +398,7 @@ export function applyHeroLabVisualProfile(
 function usesProductionMaterialDetails(assetId: string) {
     return assetId === "bird"
         || assetId === "whale"
+        || assetId === "cheetah"
         || assetId === "purple_jellyfish"
         || assetId === "moon_jellyfish";
 }

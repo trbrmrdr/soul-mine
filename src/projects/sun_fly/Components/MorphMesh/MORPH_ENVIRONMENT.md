@@ -75,7 +75,13 @@ GUI намеренно разделён по ответственности, н�
   добавляет вариацию, но не делает землю полированной.
 - `scatter.enabled` добавляет инстансированные камни, desert shrubs и temperate
   ground cover. Распределение детерминировано seed и chunk coordinates, фильтруется
-  по уклону и создаётся один раз в полном количестве на chunk record. Purple,
+  по уклону и создаётся один раз в полном количестве на chunk record. Чистый
+  `MorphMeshEnvironmentScatterCellSampler` является единственной формулой
+  cell layout для production и authored source: hash/seed, Ground Height Mask,
+  slope, размеры и canonical identity `chunkX/chunkZ/kind/slot` не дублируются.
+  Production передаёт ему текущие chunk-height samplers, поэтому существующий
+  внешний вид и placement не меняются; authored source передаёт static WorldField
+  height/ground-mask samplers без runtime phase и WORLD_SCROLL. Purple,
   Mid и Near сохраняют одни identity/transform: во внешней Purple-зоне Low LOD
   уже рисуется и плавно растёт из scale 0, Mid использует упрощённую geometry,
   Near — полную. Screen-space dither запрещён; стабильный rank из transform
@@ -218,9 +224,11 @@ Surface Objects не является отдельным owner-ом: его
 - vertical tier реально понижает эти же owner geometry tiers и гасит draw в `off`;
   поэтому generic Representation показывает фактические `simplifiedActive` и unavailable reason,
   а не GUI-only preview;
-- `Schematic` сначала читает точки retained records, а при их отсутствии запускает
-  общий детерминированный density/slope candidate sampler. Этот pull-path не
-  создаёт geometry, materials, textures или production records;
+- `Schematic` читает owner-owned
+  `MorphMeshEnvironmentScatterAuthoredSchematicSource`, который всегда запускает
+  общий production/authored cell sampler на фиксированных authored cells документа.
+  Он не читает Camera, active/desired chunks, retained records и не создаёт geometry,
+  materials, textures или production records;
 - descriptor хранит requested/effective status и точные unavailable reasons
   in-place. Отдельный force-selector не показывается, потому что у scatter нет
   собственного apply/commit/save capability для принудительной ступени;
@@ -228,12 +236,22 @@ Surface Objects не является отдельным owner-ом: его
   topology state и не обнуляется при освобождении production assets, поэтому
   asset-free schematic не наследует lifecycle geometry/textures.
 
-Retained scatter record публикует production fade в `presenceLinear`, но для карты
-остаётся `phase=resident`, `presenceRender=1`; proxy не исчезает из-за промежуточного
-scale-fade. Source и host availability schematic-стадии разделены. `WorldMapRuntime`
-читает тот же asset-free owner source через schematic descriptor и показывает
-retained records либо общий deterministic candidate sampler. Отдельный map sampler,
-owner lifecycle и второй `Records Map` control не создаются.
+Retained scatter record публикует production fade в `presenceLinear`, но для runtime
+diagnostics остаётся `phase=resident`, `presenceRender=1`; authored Map source этот
+record вообще не читает. Source и host availability schematic-стадии разделены:
+source availability определяется canonical authored WorldField/layout, а не Camera,
+active chunks или числом records. В overview source отдаёт максимум один стабильный
+representative glyph на cell; внутри selected detail page/ring — настоящие принятые
+rock/scrub/cover slots с разными glyph и теми же canonical IDs. У source один канал
+`Objects`; display slot назначает Map. Consumer budget и внутренний candidate budget
+ограничены жёстко.
+
+MorphMesh экспортирует готовый owner API
+`surfaceObjectAuthoredSchematicSource` рядом с
+`surfaceObjectChunkRepresentationProvider`. Регистрация descriptor-а в
+`SunFlyWorldMapSources.ts` остаётся отдельной integration-задачей: owner сам себя в
+Map не регистрирует. Отдельный map sampler, owner lifecycle, renderer и второй
+`Records Map` control не создаются.
 
 Закрытый debug не вызывает schematic iterator и не пересобирает пустую debug
 geometry. Distribution, Ground Height Mask, seed, spawn и fade остаются одним

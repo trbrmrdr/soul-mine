@@ -1558,6 +1558,11 @@ export class Hero extends BaseHero {
         return this._heroModel.getSpiritSurfaceMeshes(out);
     }
 
+    /** Visual root for host-side look/material adapters (Hero Lab). */
+    getVisualRoot() {
+        return this._heroModel.getVisualRoot();
+    }
+
     protected getMotionAnimationRuntime() {
         return this._heroMotion.getAnimationRuntime();
     }

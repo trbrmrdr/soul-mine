@@ -12,12 +12,6 @@ import type WorldWind from "../WorldWind/WorldWind";
 import { WORLD_MAP_REPRESENTATION_LAYER_KEYS } from "./WorldMapConfig";
 import type { WorldMapSchematicLayerDescriptor } from "./WorldMapSchematicLayers";
 
-export const WORLD_MAP_OBJECTS_SCHEMATIC_UNAVAILABLE_REASON =
-    "Objects пока не публикует bounded authored source. Runtime records Surface Objects не используются как Map preview.";
-
-export const WORLD_MAP_TREES_SCHEMATIC_UNAVAILABLE_REASON =
-    "Trees пока не публикует bounded authored source. Runtime retained records деревьев не используются как Map preview.";
-
 export const WORLD_MAP_CLOUD_SCHEMATIC_UNAVAILABLE_REASON =
     "CloudField остаётся fullscreen_field: bounded authored source для Map пока отсутствует, поэтому карта не создаёт fake Cloud chunks.";
 
@@ -65,10 +59,7 @@ export function createSunFlyWorldMapSchematicLayers(
             groupId: "objects",
             label: "Objects",
             representation: sources.morph.surfaceObjectChunkRepresentationProvider,
-            source: createUnavailableSource(
-                WORLD_MAP_REPRESENTATION_LAYER_KEYS.objects,
-                WORLD_MAP_OBJECTS_SCHEMATIC_UNAVAILABLE_REASON,
-            ),
+            source: sources.morph.surfaceObjectAuthoredSchematicSource,
         });
     }
 
@@ -88,10 +79,7 @@ export function createSunFlyWorldMapSchematicLayers(
             groupId: "trees",
             label: "Trees",
             representation: sources.trees.chunkRepresentationProvider,
-            source: createUnavailableSource(
-                WORLD_MAP_REPRESENTATION_LAYER_KEYS.trees,
-                WORLD_MAP_TREES_SCHEMATIC_UNAVAILABLE_REASON,
-            ),
+            source: sources.trees.authoredSchematicSource,
         });
     }
 

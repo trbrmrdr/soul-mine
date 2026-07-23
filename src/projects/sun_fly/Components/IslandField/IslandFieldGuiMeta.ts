@@ -130,9 +130,9 @@ export const ISLAND_FIELD_RESIDENCY_INFO: ConfigDescriptionItem[] = [
         "XYZ Near / Mid / Far / Preload",
         "Tier определяется максимальным расстоянием по X, Y или Z от focus-cell активной игровой камеры.",
         [
-            "Near/Mid/Far создают mesh соответствующего разрешения только возле frustum активной игровой камеры.",
-            "Preload хранит только sparse record и не создаёт GPU geometry.",
-            "Вне frustum geometry освобождается, но стабильный sparse record ID сохраняется до выхода из residency.",
+            "Geometry residency = tier: Near/Mid/Far держат mesh соответствующего разрешения, Preload/outside GPU geometry не аллоцируют.",
+            "Frustum переключает только видимость draw; поворот и движение камеры не пересоздают geometry resident-острова.",
+            "Geometry освобождается лишь при выходе записи из near/mid/far tier (в preload/outside) после завершения fade.",
             "Record Budget ограничивает общее число records даже при плотной карте и максимальном XYZ-окне.",
         ],
     ),
@@ -170,21 +170,21 @@ export const ISLAND_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
 export const ISLAND_FIELD_TRANSITION_INFO: ConfigDescriptionItem[] = [
     group(
         "Stable record transition",
-        "Incoming и outgoing records сохраняют один global XYZ key; меняется только render-scale/fade, поэтому остров не пересеивается на границе окна.",
+        "Incoming и outgoing records сохраняют один global XYZ key. Presence (fade) отделён от authored scale: остров не пересеивается и не вырастает заново на границе окна.",
         [
             "Preload хранит record без GPU geometry.",
+            "renderScale — однократный monotone settle-in, latched по identity: ушедшая и вернувшаяся запись проявляется dither-ом в полном масштабе, а не растёт заново.",
             "Outgoing record удаляется только после завершения fade-out.",
-            "Frustum margin заранее создаёт GPU geometry, но appearance остаётся на нуле до первого реального попадания в кадр.",
-            "После первого появления поворот камеры меняет только visibility: стабильный resident record не проигрывает рост повторно.",
+            "Frustum переключает только visibility; поворот и движение камеры не пересоздают geometry и не перезапускают появление.",
         ],
     ),
-    field("transition_enabled", "Плавное появление", "Выключение оставляет мгновенный legacy-переход для сравнения."),
-    field("fade_mode", "Режим появления", "Scale не использует transparency. Dither + Scale добавляет depth-safe пространственное растворение."),
-    field("appear_seconds", "Время появления", "Время перехода нового Far/Mid/Near record от минимального к полному масштабу."),
-    field("disappear_seconds", "Время ухода", "Сколько outgoing record остаётся живым перед освобождением geometry."),
-    field("lod_crossfade_seconds", "Переход LOD", "Скорость замены внутренней детализации при неизменном аналитическом контуре."),
-    field("min_scale", "Начальный масштаб", "Нижняя граница scale во время появления; значение около 0.8 скрывает pop без схлопывания острова в точку."),
-    field("frustum_margin_cells", "Frustum preload margin", "Geometry подготавливается за пределами реального frustum; fade запускается только в самом кадре, поэтому предварительная загрузка не вызывает pop."),
+    field("transition_enabled", "Плавное появление", "Выключение оставляет мгновенный legacy-переход (полный масштаб сразу) для сравнения."),
+    field("fade_mode", "Режим появления", "Scale — только однократный monotone settle-in без transparency. Dither + Scale добавляет обратимое depth-safe растворение присутствия при полном масштабе."),
+    field("appear_seconds", "Время появления", "Время dither-проявления и однократного settle-in нового Far/Mid/Near record."),
+    field("disappear_seconds", "Время ухода", "Сколько outgoing record растворяется (dither при полном масштабе) перед освобождением geometry."),
+    field("lod_crossfade_seconds", "Переход LOD", "Скорость замены внутренней детализации при неизменном аналитическом контуре; появление не перезапускается."),
+    field("min_scale", "Начальный масштаб", "Нижняя граница однократного settle-in при первом появлении; значение около 0.8 скрывает pop. 1.0 = сразу полный масштаб (только dither). Повторно не применяется."),
+    field("frustum_margin_cells", "Frustum visibility margin", "Небольшой запас теста видимости, чтобы остров у кромки frustum не мигал в кадр пересечения; на lifecycle geometry не влияет."),
 ];
 
 export const ISLAND_FIELD_PHYSICS_INFO: ConfigDescriptionItem[] = [
@@ -208,7 +208,7 @@ export const ISLAND_FIELD_RUNTIME_MONITORS: MonitorListItem[] = [
     { key: "midRecords", label: "mid" },
     { key: "farRecords", label: "far" },
     { key: "preloadRecords", label: "preload" },
-    { key: "meshCount", label: "frustum meshes" },
+    { key: "meshCount", label: "shell meshes" },
     { key: "visibleMeshes", label: "frustum visible" },
     { key: "triangles", label: "triangles" },
     { key: "geometryBytes", label: "geometry bytes" },

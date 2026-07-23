@@ -109,9 +109,10 @@ metadata, но master-состояния независимы.
 `[aggregate legend][aggregate D][↺][ⓘ]`. Собственного persisted master-флага у неё
 нет: штатная Tweakpane debug hierarchy вычисляет `Off / Mixed / On` по дочерним Map
 bindings и каскадирует только доступные. Дочерний Map `D` обязан участвовать в этой
-иерархии; `propagateToAncestors: false` запрещён. Unavailable Objects/Trees/Cloud и
-будущие sources не входят в счётчик/каскад, а их requested `D` и channel mask не
-стираются. Изменение дочернего `D` немедленно обновляет aggregate parent.
+иерархии; `propagateToAncestors: false` запрещён. Любой unavailable descriptor,
+включая пока неподключённый bounded Cloud source, не входит в счётчик/каскад, а его
+requested `D` и channel mask не стираются. Изменение дочернего `D` немедленно
+обновляет aggregate parent.
 Aggregate legend собирается и дедуплицируется из channel metadata тех же authored
 sources, без второй палитры; при aggregate Off остаётся видимой muted по Map-правилу.
 Scoped Reset `Representation` работает in-place и сбрасывает только Map `D` всех
@@ -275,14 +276,33 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 
 - `layer_stack_enabled`, `layer_lift_cells`, `layer_spacing_cells` сохраняются
   identity-preserving и выражены в canonical base cells;
-- lift сдвигает всю schematic-композицию как display-only Y offset;
-- spacing назначает slots только фактически доступным и включённым surface channels
-  в порядке `Morph Height → Morph Noise/Mask → Grass → Objects → Trees`;
+- stack является только presentation-transform внутри World Map. Он не пишет Y-offset
+  обратно в authored source, datum identity, owner config, generation или
+  `authoredRevision` и не создаёт новый persisted master/config;
+- `layer_lift_cells` сдвигает всю authored-группу общим display-only Y offset,
+  только пока stack включён;
+- `layer_spacing_cells` назначает ровно один динамический slot каждому фактически
+  available + включённому presentation identity descriptor-а:
+  `descriptor.groupId`, а при его отсутствии `descriptor.key`. Порядок —
+  `Morph → Grass → Objects → Trees → Wind → Islands`, затем будущие bounded
+  descriptors по стабильной identity. Все channels одного descriptor-а всегда
+  используют один slot; `source.ownerId`, `layerId` и `surfaceStackOrder` slots не
+  назначают. Поэтому Morph и Objects получают разные Map slots, хотя Objects
+  сохраняет runtime owner `morph_mesh`. Ordinal slots равен `1…N`, поэтому
+  единственный effective descriptor тоже реагирует на spacing;
+- slot применяется одинаковой аддитивной Y-дельтой ко всем datum kinds:
+  `scalar / point / volume / ellipsoid / edge / vector`. У edge/vector смещаются
+  обе конечные точки, у объёма — центр/все bounds, поэтому относительная XYZ-геометрия
+  внутри owner сохраняется;
 - production-off owner при `Show disabled layers = Off` не получает slot; при On
   реальный source получает muted slot без включения owner;
-- Wind/Islands сохраняют authored relative Y и получают только общий lift;
-  unavailable Cloud не получает slot;
-- stack Off либо spacing `0` сохраняет реальные authored XYZ.
+- Map `D Off`, все выключенные channels и unavailable source не занимают slot;
+  оставшиеся slots пересчитываются компактно. Unavailable Cloud slot не получает;
+- `layer_stack_enabled = false` удаляет и lift, и spacing offsets: renderer читает
+  точные authored XYZ без stack presentation-offset. `spacing = 0` оставляет только
+  общий lift;
+- Scoped Reset `Representation` не меняет `layer_stack_enabled`,
+  `layer_lift_cells` или `layer_spacing_cells`: они принадлежат `Map Display`.
 
 ### Wind и Islands authored preview
 
@@ -293,12 +313,32 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 - bounded Wind region использует authored cell bounds; `world_stratum` использует XZ
   документа и фиксированные authored Y bounds. Channels `Ground/Mid/Sky/Vectors`
   управляют реальной geometry; цвета приходят из Wind source metadata;
+- три включённых региона дают ровно `36` instanced cylinder edges с owner colors.
+  Толщина рёбер равна `0.034` base cell; material прозрачен, не пишет depth и для
+  читаемости authored-каркаса проходит поверх Map surface. Диагонали и UV-wireframe
+  не добавляются;
 - Vectors default Off. Off означает ноль sample calls/instances; On использует
   существующий WorldWind sample API на малой детерминированной lattice с hard cap.
   Толщина/scale принадлежат Map display; `LineBasicMaterial.linewidth` запрещён;
+- Description и Schematic evidence Wind всегда различают четыре независимых канала:
+  `Map Authored` (эта проекция), `Chunks D` (Region Grid trace),
+  `Scene Vectors D` (scene sampler) и `Wind Particles` (production GPU pool).
+  Map `D`/Vectors не включают и не выключают три остальных канала;
 - Islands используют только `forEachIslandFieldPreviewVolume` и authored root, не
   production records. При неизменных config/document count/XYZ/size/color/order не
-  зависят от Camera; Map pool не пересоздаёт geometry/material на refresh.
+  зависят от Camera; Map pool не пересоздаёт geometry/material на refresh;
+- overview всего документа рисует цветные `Octahedron` diamond-point proxies с hard
+  cap `512`. Острова, пересекающие selected page/detail ring, получают отдельный
+  low-poly `Icosahedron` volume proxy с hard cap `128`; UV-sphere wireframe и линии
+  между островами запрещены;
+- оба island pool прозрачны, double-sided и используют `depthWrite:false`;
+  tone mapping для них выключен, поэтому owner hue читается и с внутренней стороны
+  detail volume. Muted-вариант уменьшает saturation/opacity, но сохраняет hue;
+  owner-level stack offset применяется и к overview, и к detail proxy.
+- **P2 — Island detail budget:** текущий общий island `maxTotal` может быть исчерпан
+  overview-обходом до попадания selected page/ring в source order. Нужна отдельная
+  owner-side резервация detail budget; в этой интеграции Island source/renderer не
+  изменяются.
 
 ### Representation и выключенные production owners
 

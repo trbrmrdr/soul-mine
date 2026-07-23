@@ -153,9 +153,9 @@
 
 Режимы:
 
-- `JUMP_ONLY` — наземный прыжок и один воздушный Double Jump до следующей реальной посадки; герой падает под действием поля, может двигаться назад и не получает скрытой воздушной поддержки; в Surface Arcade участвует как `BOUNDARY_ONLY`;
+- `JUMP_ONLY` — наземный прыжок, один воздушный Double Jump до следующей реальной посадки и явный Dive/Ctrl для быстрого падения; герой может двигаться назад и не получает скрытой воздушной поддержки; в Surface Arcade участвует как `BOUNDARY_ONLY`;
 - `GLIDE` — всё из `JUMP_ONLY` плюс только Character Glide: чем выше собственная горизонтальная скорость внутри `speed_range`, тем сильнее уменьшается падение; Glide не запоминает высоту, не возвращает к ней и не меняет нисходящую скорость на подъём; в Surface Arcade также участвует как `BOUNDARY_ONLY`;
-- `POWERED_FLIGHT` — Glide плюс Air Lift/повторный подъём, вертикальное управление от камеры, dive/descent, автоматический forward при старте с места и reverse brake без полёта назад; в Surface Arcade участвует как `CAPTURED_FLOW`.
+- `POWERED_FLIGHT` — Glide плюс Air Lift/повторный подъём, вертикальное управление от камеры, near-ground Landing Assist, автоматический forward при старте с места и reverse brake без полёта назад; в Surface Arcade участвует как `CAPTURED_FLOW`.
 
 Участие Hero в `ARCADE_FLOW` задаётся явной политикой, а не новым solver-ом:
 
@@ -163,7 +163,7 @@
 - `CAPTURED_FLOW` использует полную цепочку `speed_w -> capture_w -> flow_w` и её реакции `support / layer / follow / slope / flow_drag`;
 - общий `field.drag_k` остаётся свойством среды и не подменяется capability-логикой; запрет выше относится к capture-зависимому Arcade `flow_drag`;
 - при переходе из `POWERED_FLIGHT` в `JUMP_ONLY/GLIDE` захват и powered-only runtime-state должны сбрасываться сразу, без хвоста `release_t` и без изменения накопленной горизонтальной скорости героя;
-- `Space/Ctrl` в `JUMP_ONLY/GLIDE` не двигают `ride_phi`: `Space` остаётся edge-командой Jump/Double Jump, а `Ctrl` не создаёт скрытый layer-control;
+- `Space/Ctrl` в `JUMP_ONLY/GLIDE` не двигают `ride_phi`: `Space` остаётся edge-командой Jump/Double Jump, а `Ctrl` запускает только собственный Dive героя и не создаёт скрытый layer-control;
 - `ride_phi` и вертикальные команды слоя принадлежат только `CAPTURED_FLOW`/`POWERED_FLIGHT`.
 
 Общие правила прыжка:
@@ -198,7 +198,7 @@
 Правила `POWERED_FLIGHT`:
 
 - `Space` запускает takeoff, Air Lift или повторный подъём по состоянию `HeroMotion`;
-- `Ctrl/down` запускает dive/descent и near-ground landing assist, но не гасит cruise, boost, self forward speed или inertia;
+- общий для всех capability `Ctrl/down` запускает Dive и не гасит cruise, boost, self forward speed или inertia; только `POWERED_FLIGHT` дополнительно получает near-ground Landing Assist;
 - `Camera control / mode` имеет один источник состояния во всех air-capability: `CAMERA_LEVEL` и `CAMERA_3D` используют yaw камеры, `FREE_ORBIT` полностью отвязывает горизонтальное направление героя от камеры; высоту от pitch `CAMERA_3D` добавляет только в `POWERED_FLIGHT`;
 - `Camera control / camera_3d_model` обязан оставаться явным rollback-контрактом: отсутствие поля в старом save означает `LEGACY`; `LEGACY` выполняет прежние horizontal + vertical формулы и читает прежние flat-поля без миграции в новую модель;
 - `DIRECTIONAL` является opt-in моделью: полный XYZ target имеет одну длину Cruise/Boost speed, а pitch только перераспределяет её между horizontal и Y; `neutral_pitch`, `pitch_deadzone`, `flight_pitch_range`, `pitch_curve` и `response_t` принадлежат только этой модели;
@@ -227,7 +227,7 @@
 - в `GLIDE` изменение скорости влияет только на Character Glide и не включает захват Surface Arcade;
 - любой прыжок на скорости сохраняет горизонтальный импульс и не начинает разгон заново;
 - во всех трёх capability проверить одинаковый знак `A/D`; в `FREE_ORBIT` side-only на ходу сохраняет forward, а side-only из покоя не создаёт forward;
-- в `POWERED_FLIGHT` `Ctrl/down` опускает птицу, сохраняя направление и набранную скорость;
+- во всех трёх capability `Ctrl/down` запускает быстрый Dive, сохраняя направление и набранную горизонтальную скорость; в `JUMP_ONLY/GLIDE` при этом `ride_phi`, capture и Landing Assist остаются выключены;
 - `Shift+Ctrl` снижает птицу без стопа, пока нет `назад`;
 - `Shift+назад` останавливает горизонтальную скорость и может привести к посадке;
 - активный boost не ломается от `Ctrl/down`, но может мягко уйти при явной остановке `Shift+назад`.
@@ -235,7 +235,7 @@
 Touch-команды Hero:
 
 - основной action отправляет один edge `Primary`; в `JUMP_ONLY/GLIDE` это Jump или единственный Double Jump, в `POWERED_FLIGHT` — Takeoff/Air Lift/Ascend по состоянию `HeroMotion`;
-- `Dive` доступен только в `POWERED_FLIGHT`, является удерживаемой вертикальной командой вниз и не подменяет horizontal brake;
+- `Dive` доступен во всех трёх capability, является удерживаемой собственной вертикальной командой вниз и не подменяет powered-only Landing Assist или horizontal brake;
 - `Boost` отправляет отдельный edge и запускается только когда owner движения сообщает готовность;
 - подпись, `enabled`, active-state и progress каждой кнопки берутся из `HeroMotionHudState`; touch-слой не повторяет capability, jump, cooldown или boost-ready формулы;
 - в общем режиме `FLIGHT` первый свободный touch создаёт movement joystick и задаёт только горизонтальные `moveX/moveZ`, второй создаёт camera rate-stick; в режиме `CAMERA` порядок ролей обратный;

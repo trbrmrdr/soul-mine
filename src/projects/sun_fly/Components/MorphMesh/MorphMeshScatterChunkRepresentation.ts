@@ -3,6 +3,7 @@ import type {
     ChunkRepresentationSnapshot,
     ChunkRepresentationStage,
 } from "../WorldField/ChunkRepresentation";
+import type { WorldAuthoredSchematicSource } from "../WorldField/WorldAuthoredSchematicSource";
 
 export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION = 2 as const;
 export const MORPH_MESH_SCATTER_MAX_SUPPORTED_LOD_COUNT = 2 as const;
@@ -12,6 +13,8 @@ const MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON =
     "Хост Schematic-представления Surface Objects не подключён";
 const MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON =
     "Runtime Morph scatter ещё не обновлён";
+const MORPH_MESH_SCATTER_AUTHORED_SOURCE_MISSING_REASON =
+    "Owner authored source Surface Objects не подключён";
 const MORPH_MESH_SCATTER_SOURCE_REASON_TRANSLATIONS: Readonly<Record<string, string>> = {
     "Morph scatter runtime has not updated yet": MORPH_MESH_SCATTER_RUNTIME_PENDING_REASON,
     "MorphMesh surface is disabled": "Поверхность MorphMesh выключена",
@@ -56,8 +59,8 @@ export const MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepre
     },
     {
         id: "schematic",
-        title: "Scatter record / density points",
-        evidence: "Точки сохранённых записей либо тот же sampler кандидатов по плотности/уклону без геометрии, материалов и текстур",
+        title: "Authored Objects cell points",
+        evidence: "Owner source использует общий production/authored sampler canonical cells без Camera, retained records, геометрии, материалов и текстур",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -86,8 +89,9 @@ export type MorphMeshScatterChunkRepresentationSnapshot = ChunkRepresentationSna
     readonly simplifiedUnavailableReason: string;
     readonly simplifiedActive: boolean;
     readonly retainedPointCount: number;
+    /** Compatibility field name; truth now comes from the owner authored source. */
     readonly densitySamplerAvailable: boolean;
-    readonly schematicSource: "retained_records" | "density_sampler" | "none";
+    readonly schematicSource: "density_sampler" | "none";
     readonly schematicSourceAvailable: boolean;
     readonly schematicSourceUnavailableReason: string;
     readonly schematicHostAvailable: boolean;
@@ -120,6 +124,7 @@ export type MorphMeshScatterChunkRepresentationSource = {
 export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresentationProvider {
     private _schematicHostAvailable = false;
     private _schematicHostUnavailableReason = MORPH_MESH_SCATTER_SCHEMATIC_HOST_MISSING_REASON;
+    private _authoredSchematicSource: WorldAuthoredSchematicSource | null = null;
 
     private readonly _snapshot: MorphMeshScatterChunkRepresentationSnapshot = {
         schemaVersion: MORPH_MESH_SCATTER_CHUNK_REPRESENTATION_SCHEMA_VERSION,
@@ -165,6 +170,12 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
 
     constructor(private readonly _source: MorphMeshScatterChunkRepresentationSource) {}
 
+    /** Owner wiring only: capability truth comes from the neutral authored source. */
+    setAuthoredSchematicSource(source: WorldAuthoredSchematicSource | null) {
+        this._authoredSchematicSource = source;
+        this.refresh();
+    }
+
     /** Composition root сообщает только наличие schematic host, не меняя owner config. */
     setSchematicHostAvailability(available: boolean, unavailableReason = "") {
         this._schematicHostAvailable = available === true;
@@ -183,9 +194,20 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         const retainedInstances = Math.max(0, Math.floor(source.getRetainedInstanceCount()));
         const retainedPoints = Math.max(0, Math.floor(source.getRetainedPointCount()));
         const productionVisible = source.isProductionVisible();
-        const densitySamplerAvailable = worldDataAvailable
-            && source.hasActiveChunks()
-            && source.hasEnabledPopulation();
+        const authoredSource = this._authoredSchematicSource;
+        const authoredSnapshot = authoredSource?.getWorldAuthoredSchematicSnapshot() ?? null;
+        const authoredIdentityMatches = authoredSource?.ownerId === "morph_mesh"
+            && authoredSource.layerId === "environment_scatter";
+        const densitySamplerAvailable = authoredIdentityMatches
+            && authoredSnapshot?.available === true;
+        const authoredSourceUnavailableReason = densitySamplerAvailable
+            ? ""
+            : !authoredSource
+                ? MORPH_MESH_SCATTER_AUTHORED_SOURCE_MISSING_REASON
+                : !authoredIdentityMatches
+                    ? "Owner authored source имеет неверный ownerId/layerId"
+                    : authoredSnapshot?.unavailableReason
+                        || "Canonical authored layout/world Surface Objects недоступен";
 
         snapshot.enabled = enabled;
         snapshot.productionRecordCount = retainedRecords;
@@ -219,19 +241,13 @@ export class MorphMeshScatterChunkRepresentationAdapter implements ChunkRepresen
         snapshot.simplifiedActive = snapshot.simplifiedAvailable
             && source.isSimplifiedActive();
 
-        snapshot.schematicSource = retainedPoints > 0
-            ? "retained_records"
-            : densitySamplerAvailable
-                ? "density_sampler"
-                : "none";
-        snapshot.schematicSourceAvailable = snapshot.schematicSource !== "none";
+        // Schematic capability не наследует Camera/residency/retained lifecycle.
+        // Retained counts остаются только production evidence выше.
+        snapshot.schematicSource = densitySamplerAvailable ? "density_sampler" : "none";
+        snapshot.schematicSourceAvailable = densitySamplerAvailable;
         snapshot.schematicSourceUnavailableReason = snapshot.schematicSourceAvailable
             ? ""
-            : !worldDataAvailable
-                ? localizeMorphMeshScatterSourceReason(source.getWorldDataUnavailableReason())
-                : !source.hasActiveChunks()
-                    ? "В WorldField нет активных scatter-чанков"
-                    : "Не включена ни одна популяция Surface Objects";
+            : authoredSourceUnavailableReason;
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
         snapshot.schematicAvailable = snapshot.schematicSourceAvailable

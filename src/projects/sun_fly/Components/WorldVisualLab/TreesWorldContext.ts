@@ -21,11 +21,30 @@ export type TreesChunkWindowState = {
     centerFieldZ: number;
 };
 
+/**
+ * Camera-independent authored-проекция мира Trees.
+ *
+ * Координаты sample-методов находятся в canonical field-space относительно
+ * authored origin. Port не публикует runtime focus, активное окно или flow.
+ */
+export interface TreesAuthoredWorldPort {
+    readonly available: boolean;
+    readonly unavailableReason: string | null;
+    readonly originX: number;
+    readonly originY: number;
+    readonly originZ: number;
+    readonly canonicalChunkSize: number;
+    readonly cameraIndependentRevision: string | number;
+    readonly sampleStaticHeightField: (fieldX: number, fieldZ: number) => number;
+    readonly sampleStaticGroundHeightMaskAtField: (fieldX: number, fieldZ: number) => number;
+}
+
 /** Узкий world-port деревьев без зависимости от concrete MorphMesh/WorldField. */
 export interface TreesWorldContext {
     readonly kind: "trees_world_context";
     readonly available: boolean;
     readonly unavailableReason: string | null;
+    readonly authored: TreesAuthoredWorldPort;
     getWindowWidth(chSize: number): number;
     getChunkWindowState(out: TreesChunkWindowState): TreesChunkWindowState;
     forEachChunk(visitor: (chunk: TreesWorldChunkView) => void): void;
@@ -56,6 +75,19 @@ const STATIC_WORLD_CHUNK: TreesWorldChunkView = {
     revision: 0,
 };
 
+/** Нейтральная authored-плоскость работает и без concrete WorldField. */
+export const TREES_STATIC_AUTHORED_WORLD_PORT: TreesAuthoredWorldPort = {
+    available: true,
+    unavailableReason: null,
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    canonicalChunkSize: STATIC_WORLD_CELL_SIZE,
+    cameraIndependentRevision: "trees-authored-static-v1",
+    sampleStaticHeightField: () => 0,
+    sampleStaticGroundHeightMaskAtField: () => 1,
+};
+
 /**
  * Рабочая neutral-заглушка: одна стабильная cell-view и плоскость y=0.
  * Собственный TreeDensityField остаётся источником распределения деревьев.
@@ -64,6 +96,7 @@ export const TREES_STATIC_WORLD_CONTEXT: TreesWorldContext = {
     kind: "trees_world_context",
     available: false,
     unavailableReason: "Источник мира Trees не подключён; используется плоскость y=0",
+    authored: TREES_STATIC_AUTHORED_WORLD_PORT,
     getWindowWidth: (chSize) => Math.max(1, Number(chSize) || 1) * STATIC_WORLD_CELL_SIZE,
     getChunkWindowState: (out) => {
         out.chunkSize = STATIC_WORLD_CELL_SIZE;

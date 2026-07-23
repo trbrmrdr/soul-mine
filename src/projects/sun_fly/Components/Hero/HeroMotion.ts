@@ -1032,12 +1032,8 @@ export class HeroMotion {
                 : "idle";
         }
         this._clearAirLiftJump();
-        this._diveHeld = false;
-        this._manualDiveHeld = false;
-        this._inputSource = "NONE";
-        this._diveHeldTime = 0;
-        this._divePhaseK = 0;
-        this._landingCommand = false;
+        // Dive/input source — общие состояния всех capability; смена режима
+        // не должна обрывать удерживаемый Ctrl или его procedural phase.
         this._landAssistActive = false;
         this._reverseBrakeK = 0;
         this._nextAirJumpAt = 0;
@@ -1065,7 +1061,9 @@ export class HeroMotion {
             this._airLiftFolder.disabled = !poweredFlight;
         }
         if (this._diveFolder) {
-            this._diveFolder.disabled = !poweredFlight;
+            // Управляемое быстрое падение — общая airborne-возможность.
+            // Air Lift и Landing Assist остаются powered-only.
+            this._diveFolder.disabled = false;
         }
         if (this._landingAssistFolder) {
             this._landingAssistFolder.disabled = !poweredFlight;
@@ -1174,6 +1172,7 @@ export class HeroMotion {
     getHudState(): HeroMotionHudState {
         const now = Date.now();
         const poweredFlight = this._canPoweredFlight();
+        const diveEnabled = this.conf.fall.dive_enabled !== false;
         const boostSpeed = Math.max(0, this._appliedMoveVelocity.length());
         const boostReadyK = this._getBoostReadyK();
         const boostActive = this._isBoostActive();
@@ -1216,8 +1215,8 @@ export class HeroMotion {
                     progress: primaryProgress,
                 },
                 dive: {
-                    supported: poweredFlight,
-                    available: poweredFlight && !this._isGrounded,
+                    supported: true,
+                    available: diveEnabled && !this._isGrounded,
                     active: this._diveHeld,
                     progress: Math.max(0, Math.min(1, this._divePhaseK)),
                 },
@@ -1315,11 +1314,13 @@ export class HeroMotion {
         this._manualDiveHeld = inputReady && manualDiveHeld;
         this._inputSource = inputReady ? inputSource : "NONE";
         const reverseBrakeInput = this._isFlightReverseBrakeInput(frameInputDir, frameHasShift);
-        // В POWERED_FLIGHT Ctrl/down работает без Shift как vertical descent intent.
-        // Горизонтальная остановка POWERED_FLIGHT остаётся за Shift+назад.
-        this._landingCommand = this._canPoweredFlight() && frameInputDir.y < -0.001;
+        // Ctrl/down — общий airborne Dive без обязательного Shift. Только
+        // Landing Assist и остальные landing/capture-системы powered-only.
+        this._landingCommand = frameInputDir.y < -0.001;
         // Dive и Landing Assist — независимые функции: каждая гейтится своим enable.
-        this._diveHeld = this._landingCommand && this.conf.fall.dive_enabled !== false;
+        this._diveHeld = !this._isGrounded
+            && this._landingCommand
+            && this.conf.fall.dive_enabled !== false;
         this._landAssistActive = this._landingCommand
             && this._canPoweredFlight()
             && this.surfaceAvailability.available

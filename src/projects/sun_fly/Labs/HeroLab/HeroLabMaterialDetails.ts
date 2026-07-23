@@ -10,6 +10,7 @@ import {
 } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
 import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, registerTweakpaneProjectSaveOwner } from "../../../../base/tweakpane/TweakpaneTools";
+import { HeroLabCheetahMaterialDetails } from "./HeroLabCheetahMaterialDetails";
 
 type DetailPreset = "source" | "balanced" | "quality" | "custom";
 type JellyfishLookPreset = "asset" | "moon_blue" | "purple_blue" | "sea_nettle_warm" | "custom";
@@ -69,6 +70,7 @@ type JellyfishShaderMotionConfig = {
 export function createHeroLabMaterialDetails(asset: HeroLabAssetProfile): HeroLabMaterialDetails {
     if (asset.id === "bird") return new BirdHeroLabMaterialDetails();
     if (asset.id === "whale") return new WhaleHeroLabMaterialDetails();
+    if (asset.id === "cheetah") return new HeroLabCheetahMaterialDetails();
     if (/jellyfish/.test(asset.id)) return new JellyfishHeroLabMaterialDetails();
     return new SourceHeroLabMaterialDetails();
 }

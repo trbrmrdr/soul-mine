@@ -70,6 +70,7 @@ export default class BaseOptions {
         "hero_light_param",
         "hero_actor_profile",
         "character_animation_config",
+        "hero_auto_motion",
         "bird_performance_details_config",
     ])
 

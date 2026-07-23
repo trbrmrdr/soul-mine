@@ -160,8 +160,13 @@ export default class SunFlyApp extends BaseApp {
 	private _worldMapContextActive = false;
 	private _worldMapContextViewCamera: "development" | "hero" | null = null;
 	private _worldMapReturnToDevelopment = false;
-	private _worldMapRestoreAfterXr = false;
 	private _worldMapRestorePoseImmediately = false;
+	private readonly _worldMapHeroReturnDestination = {
+		position: new Vector3(),
+		target: new Vector3(),
+		up: new Vector3(0, 1, 0),
+		zoom: 1,
+	};
 	private _worldRecipe: WorldRecipeConfig | null = null;
 	private readonly _worldRecipeStatus = { last_action: "—" };
 	/**
@@ -1220,8 +1225,8 @@ export default class SunFlyApp extends BaseApp {
 
 	/**
 	 * Map editor владеет камерой через контекст координатора: push при входе
-	 * (Hero отпускает scene-camera и input runtime-only), pop при выходе
-	 * восстанавливает прежний режим. Заменяет старую мини-машину
+	 * (Hero отпускает scene-camera и input runtime-only), а pop после завершения
+	 * обратного flight восстанавливает прежний режим. Заменяет старую мини-машину
 	 * _syncWorldMapEditorOwnership; ничего не персистится.
 	 */
 	private _isWorldMapHostActive() {
@@ -1237,39 +1242,36 @@ export default class SunFlyApp extends BaseApp {
 		const controls = this.keyboard.controls;
 		const orbitTarget = controls?.target ?? null;
 		if (!active) {
-			const exiting = this._worldMapContextActive;
-			if (
-				exiting
-				&& map
-				&& this._worldMapContextViewCamera === "development"
-			) {
-				this._storeMapCameraPose();
-			}
-			this._worldMapCameraFlight.cancel();
-			this._cameraCoordinator.popContext("map_editor");
-			if (exiting) {
-				this._worldMapContextActive = false;
-				this._worldMapContextViewCamera = null;
-				if (this._worldMapReturnToDevelopment) {
-					if (this._cameraCoordinator.hasContext("xr")) {
-						// XR остаётся верхним owner-ом; точный dev-ракурс вернётся
-						// после его pop, а не поверх XR camera.
-						this._worldMapRestoreAfterXr = true;
-					} else if (
-						this._cameraCoordinator.state.viewCamera === "development"
-						&& this._worldMapCameraFlight.restoreReturnPose(this.camera, orbitTarget)
-					) {
-						controls?.update();
-						controls?.rememberOrbitState(this.camera);
-					} else {
-						this._worldMapCameraFlight.discardReturnPose();
-					}
-				} else {
+			if (!this._worldMapContextActive) {
+				if (editor?.enabled !== true) {
+					this._worldMapCameraFlight.cancel();
 					this._worldMapCameraFlight.discardReturnPose();
+					this._worldMapRestorePoseImmediately = false;
 				}
-				this._worldMapReturnToDevelopment = false;
+				return;
 			}
-			if (editor?.enabled !== true) this._worldMapRestorePoseImmediately = false;
+			if (!map || !editor) {
+				this._releaseWorldMapEditorContext();
+				return;
+			}
+			if (this._worldMapCameraFlight.phase !== "exiting") {
+				if (this._worldMapContextViewCamera === "development") {
+					this._storeMapCameraPose();
+				}
+				// Обратный flight обязан остаться единственным writer-ом общей
+				// scene-camera. Даже Map Hero сначала transient-но отдаёт view
+				// Development owner-у, но сам map_editor context ещё не снимается.
+				this._cameraCoordinator.pushContext("map_editor", {
+					viewCamera: "development",
+					inputOwner: editor.simulation === "live" && editor.input_owner === "hero"
+						? "hero"
+						: "inspect",
+					followActor: false,
+				});
+				this._worldMapContextViewCamera = "development";
+				this._worldMapCameraFlight.requestExit();
+			}
+			this._worldMapRestorePoseImmediately = false;
 			return;
 		}
 
@@ -1280,13 +1282,10 @@ export default class SunFlyApp extends BaseApp {
 		if (entering && this._cameraCoordinator.hasContext("xr")) return;
 		const previousView = this._worldMapContextViewCamera;
 		if (entering) {
-			this._worldMapRestoreAfterXr = false;
 			this._worldMapReturnToDevelopment = this._cameraCoordinator.state.viewCamera === "development";
-			if (this._worldMapReturnToDevelopment) {
-				this._worldMapCameraFlight.captureReturnPose(this.camera, orbitTarget);
-			} else {
-				this._worldMapCameraFlight.discardReturnPose();
-			}
+			// Hero тоже получает fallback snapshot на случай исчезновения
+			// capability; его обычный exit-target всё равно обновляется живым rig.
+			this._worldMapCameraFlight.captureReturnPose(this.camera, orbitTarget);
 		} else if (previousView === "development" && nextView === "hero") {
 			this._storeMapCameraPose();
 		}
@@ -1317,10 +1316,66 @@ export default class SunFlyApp extends BaseApp {
 				controls?.update();
 				controls?.rememberOrbitState(this.camera);
 			} else {
-				this._worldMapCameraFlight.requestStart();
+				this._worldMapCameraFlight.requestEnter();
 			}
 			this._worldMapRestorePoseImmediately = false;
+		} else if (
+			nextView === "development"
+			&& this._worldMapCameraFlight.phase === "exiting"
+		) {
+			// Быстрое Off→On: новый отрезок берётся от текущей
+			// интерполированной pose, исходный return snapshot не перезаписывается.
+			this._worldMapCameraFlight.requestEnter();
 		}
+	}
+
+	private _getWorldMapHeroReturnDestination() {
+		const hero = this.hero;
+		if (!hero) return null;
+		const destination = this._worldMapHeroReturnDestination;
+		destination.position.copy(hero.posCamera);
+		hero.getCameraDevelopmentObserverAnchor(destination.target);
+		destination.up.set(0, 1, 0);
+		destination.zoom = 1;
+		return destination;
+	}
+
+	private _finishWorldMapExit() {
+		if (!this._worldMapContextActive) return;
+		// Toggle успел вернуться в On на последнем кадре exit: не отдаём
+		// ownership старому snapshot, а retarget-им ту же scene-camera обратно.
+		if (this._worldMap?.config.editor.enabled === true) {
+			this._worldMapCameraFlight.requestEnter();
+			return;
+		}
+
+		const controls = this.keyboard.controls;
+		const returnToDevelopment = this._worldMapReturnToDevelopment;
+		this._cameraCoordinator.popContext("map_editor");
+		this._worldMapContextActive = false;
+		this._worldMapContextViewCamera = null;
+		this._worldMapReturnToDevelopment = false;
+		this._worldMapCameraFlight.discardReturnPose();
+
+		// Flight уже установил финальные camera + target. После pop только
+		// синхронизируем единственный Orbit cache; Map pose в Base config не пишем.
+		if (
+			returnToDevelopment
+			&& this._cameraCoordinator.state.viewCamera === "development"
+		) {
+			controls?.update();
+		}
+		controls?.rememberOrbitState(this.camera);
+	}
+
+	private _releaseWorldMapEditorContext() {
+		this._worldMapCameraFlight.cancel();
+		this._worldMapCameraFlight.discardReturnPose();
+		this._cameraCoordinator.popContext("map_editor");
+		this._worldMapContextActive = false;
+		this._worldMapContextViewCamera = null;
+		this._worldMapReturnToDevelopment = false;
+		this._worldMapRestorePoseImmediately = false;
 	}
 
 	/**
@@ -1673,8 +1728,11 @@ export default class SunFlyApp extends BaseApp {
 
 	override dispose() {
 		this._restoreWorldMapProductionVisibility();
+		if (this._worldMapContextViewCamera === "development") {
+			this._storeMapCameraPose();
+		}
 		if (this._worldMap) this._worldMap.config.editor.enabled = false;
-		this._syncWorldMapEditorContext();
+		this._releaseWorldMapEditorContext();
 		this._dockOverlayTexture?.dispose();
 		this._dockOverlayTexture = null;
 		this._dockOverlayCanvas = null;
@@ -2400,8 +2458,12 @@ export default class SunFlyApp extends BaseApp {
 			return;
 		}
 		// У карты собственная editor.map_camera. Её ракурс не должен вытеснять
-		// последний пользовательский Development Camera snapshot.
-		if (this._worldMap?.config.editor.enabled === true) {
+		// последний пользовательский Development Camera snapshot. Transient
+		// exit всё ещё держит map_editor context после editor.enabled=false.
+		if (
+			this._worldMap?.config.editor.enabled === true
+			|| this._worldMapContextActive
+		) {
 			return;
 		}
 
@@ -2474,14 +2536,22 @@ export default class SunFlyApp extends BaseApp {
 			&& !this._xrBridge?.isActive
 			&& this._worldMapContextActive
 			&& this._cameraCoordinator.state.viewCamera === "development"
-			&& this._worldMapCameraFlight.prepareFrame(
+		) {
+			const flightFrame = this._worldMapCameraFlight.prepareFrame(
 				map,
 				camera,
 				controls?.target ?? null,
 				this.delta,
-			)
-		) {
-			controls?.rememberOrbitState(camera);
+				this._worldMapCameraFlight.phase === "exiting"
+					&& !this._worldMapReturnToDevelopment
+					? this._getWorldMapHeroReturnDestination()
+					: null,
+			);
+			if (flightFrame.completed === "exiting") {
+				this._finishWorldMapExit();
+			} else if (flightFrame.updated) {
+				controls?.rememberOrbitState(camera);
+			}
 		}
 		const renderCamera = this._debugGizmoFrameCamera ?? camera;
 		// Последний writer перед render: editor socket удерживает тот же camera
@@ -2537,32 +2607,20 @@ export default class SunFlyApp extends BaseApp {
 			this.onWindowResize();
 		}
 
-		const controls = this.keyboard.controls;
-		const orbitTarget = controls?.target ?? null;
-		if (this._worldMapRestoreAfterXr) {
-			if (
-				this._cameraCoordinator.state.viewCamera === "development"
-				&& this._worldMapCameraFlight.restoreReturnPose(this.camera, orbitTarget)
-			) {
-				controls?.update();
-				controls?.rememberOrbitState(this.camera);
-			} else {
-				this._worldMapCameraFlight.discardReturnPose();
-			}
-			this._worldMapRestoreAfterXr = false;
-		}
-
 		// MAP мог остаться активным или быть включён во время XR. Применяем
-		// его актуальный request после pop и летим от XR handoff к map pose.
+		// его актуальный request после pop. Остановленный вход начинает flight
+		// от XR handoff; остановленный выход уже retarget-ит sync выше.
 		this._syncWorldMapEditorContext();
 		this._syncWorldRecipeHeroMarker();
 		this._syncRecipeGizmo();
 		if (
-			this._worldMapContextActive
+			this._worldMap?.config.editor.enabled === true
+			&& this._worldMapContextActive
 			&& this._worldMapContextViewCamera === "development"
 			&& this._cameraCoordinator.state.viewCamera === "development"
+			&& this._worldMapCameraFlight.phase === "idle"
 		) {
-			this._worldMapCameraFlight.requestStart();
+			this._worldMapCameraFlight.requestEnter();
 		}
 	}
 

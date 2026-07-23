@@ -27,10 +27,13 @@ export type NumberIncrementRegistration = {
     model: Record<string, any>;
     params?: NumberInputParams;
     path: string;
+    savedHardRange?: NumberSliderRange | null;
     savedRange?: NumberSliderRange | null;
     savedStep?: number | null;
+    onResetHardRange: () => void;
     onResetRange: () => void;
     onResetStep: () => void;
+    onSaveHardRange: (range: NumberSliderRange) => void;
     onSaveRange: (range: NumberSliderRange) => void;
     onSaveStep: (step: number) => void;
 };
@@ -62,6 +65,7 @@ type StepConstraintBaseline = {
 };
 
 type SliderRangeAdapter = {
+    baseHardRange: NumberSliderRange;
     controller: any;
     controllerPropsKey: "props" | "sliderProps";
     customProps: any;
@@ -83,8 +87,10 @@ type NumberIncrementEntry = {
     key: string;
     label: string;
     model: Record<string, any>;
+    onResetHardRange: () => void;
     onResetRange: () => void;
     onResetStep: () => void;
+    onSaveHardRange: (range: NumberSliderRange) => void;
     onSaveRange: (range: NumberSliderRange) => void;
     onSaveStep: (step: number) => void;
     path: string;
@@ -107,6 +113,7 @@ type EditablePointValue = {
 
 const MIN_STEP = 1e-12;
 const MAX_STEP = 1e12;
+const MAX_ABS_BOUND = 1e12;
 
 function finitePositive(value: unknown) {
     const number = Number(value);
@@ -207,6 +214,17 @@ function normalizeRange(value: NumberSliderRange | null | undefined, hardRange: 
     if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) return null;
     const min = clamp(rawMin, hardRange.min, hardRange.max);
     const max = clamp(rawMax, hardRange.min, hardRange.max);
+    if (!(max > min)) return null;
+    return { min, max };
+}
+
+function normalizeHardRange(value: NumberSliderRange | null | undefined) {
+    if (!value) return null;
+    const rawMin = Number(value.min);
+    const rawMax = Number(value.max);
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) return null;
+    const min = clamp(rawMin, -MAX_ABS_BOUND, MAX_ABS_BOUND);
+    const max = clamp(rawMax, -MAX_ABS_BOUND, MAX_ABS_BOUND);
     if (!(max > min)) return null;
     return { min, max };
 }
@@ -361,6 +379,7 @@ function createSliderRangeAdapter(api: any): SliderRangeAdapter | null {
     customProps.emitter.on("change", onPropsChange);
 
     return {
+        baseHardRange: { min: hardMin, max: hardMax },
         controller,
         controllerPropsKey,
         customProps,
@@ -418,6 +437,10 @@ export class TweakpaneNumberIncrementEditor {
         z: document.createElement("button"),
     };
     private readonly _pointRows: Partial<Record<PointAxis, HTMLElement>> = {};
+    private readonly _hardRangeSection = document.createElement("section");
+    private readonly _hardRangeMinInput = document.createElement("input");
+    private readonly _hardRangeMaxInput = document.createElement("input");
+    private readonly _hardRangeReset = document.createElement("button");
     private readonly _rangeSection = document.createElement("section");
     private readonly _rangeMinInput = document.createElement("input");
     private readonly _rangeMaxInput = document.createElement("input");
@@ -529,8 +552,10 @@ export class TweakpaneNumberIncrementEditor {
             kind,
             label: String(registration.params?.label || registration.key),
             model: registration.model,
+            onResetHardRange: registration.onResetHardRange,
             onResetRange: registration.onResetRange,
             onResetStep: registration.onResetStep,
+            onSaveHardRange: registration.onSaveHardRange,
             onSaveRange: registration.onSaveRange,
             onSaveStep: registration.onSaveStep,
             path: registration.path,
@@ -565,6 +590,12 @@ export class TweakpaneNumberIncrementEditor {
         if (savedStep !== null && !nearlyEqual(savedStep, baseStep)) {
             entry.step = savedStep;
             this._applyControllerStep(entry, savedStep);
+        }
+        const savedHardRange = sliderRange
+            ? normalizeHardRange(registration.savedHardRange)
+            : null;
+        if (savedHardRange && !rangesEqual(savedHardRange, sliderRange!.baseHardRange)) {
+            this._setHardRange(entry, savedHardRange, false);
         }
         const savedRange = sliderRange
             ? normalizeRange(registration.savedRange, sliderRange.hardRange)
@@ -676,6 +707,27 @@ export class TweakpaneNumberIncrementEditor {
         });
         this._pointValueSection.append(pointHeader, pointRows);
 
+        this._hardRangeSection.className = "tp-number-increment-section tp-number-increment-hard-range-section";
+        const hardRangeHeader = document.createElement("div");
+        hardRangeHeader.className = "tp-number-increment-section-header";
+        const hardRangeTitle = document.createElement("strong");
+        hardRangeTitle.textContent = "Жёсткие границы";
+        this._hardRangeReset.textContent = "↺";
+        this._hardRangeReset.title = "Вернуть исходные min/max поля";
+        this._hardRangeReset.setAttribute("aria-label", this._hardRangeReset.title);
+        this._hardRangeReset.addEventListener("click", () => this._resetCurrentHardRange());
+        hardRangeHeader.append(hardRangeTitle, this._hardRangeReset);
+
+        const hardRangeInputs = document.createElement("div");
+        hardRangeInputs.className = "tp-number-increment-range-inputs";
+        this._configureDecimalInput(this._hardRangeMinInput, "Реальный минимум поля");
+        this._configureDecimalInput(this._hardRangeMaxInput, "Реальный максимум поля");
+        hardRangeInputs.append(
+            this._makeInputLabel("Min", this._hardRangeMinInput),
+            this._makeInputLabel("Max", this._hardRangeMaxInput),
+        );
+        this._hardRangeSection.append(hardRangeHeader, hardRangeInputs);
+
         this._rangeSection.className = "tp-number-increment-section tp-number-increment-range-section";
         const rangeHeader = document.createElement("div");
         rangeHeader.className = "tp-number-increment-section-header";
@@ -763,6 +815,7 @@ export class TweakpaneNumberIncrementEditor {
             header,
             this._intervalValueSection,
             this._pointValueSection,
+            this._hardRangeSection,
             this._rangeSection,
             stepSection,
             footer,
@@ -896,11 +949,17 @@ export class TweakpaneNumberIncrementEditor {
         if (!entry) return;
 
         const step = normalizeStep(this._readDecimal(this._customInput), entry.integerOnly);
+        const hardRange = entry.sliderRange
+            ? normalizeHardRange({
+                min: this._readDecimal(this._hardRangeMinInput),
+                max: this._readDecimal(this._hardRangeMaxInput),
+            })
+            : null;
         const intervalValue = entry.kind === "interval"
             ? normalizeIntervalValue({
                 min: this._readDecimal(this._intervalMinInput),
                 max: this._readDecimal(this._intervalMaxInput),
-            }, entry.sliderRange?.hardRange ?? null)
+            }, hardRange ?? entry.sliderRange?.hardRange ?? null)
             : null;
         const isPoint = entry.kind === "point2d" || entry.kind === "point3d";
         const rawPointValue: EditablePointValue | null = isPoint
@@ -920,10 +979,18 @@ export class TweakpaneNumberIncrementEditor {
             ? normalizeRange({
                 min: this._readDecimal(this._rangeMinInput),
                 max: this._readDecimal(this._rangeMaxInput),
-            }, entry.sliderRange.hardRange)
+            }, hardRange ?? entry.sliderRange.hardRange)
             : null;
 
         this._customInput.classList.toggle("tp-number-increment-invalid", step === null);
+        this._hardRangeMinInput.classList.toggle(
+            "tp-number-increment-invalid",
+            !!entry.sliderRange && hardRange === null,
+        );
+        this._hardRangeMaxInput.classList.toggle(
+            "tp-number-increment-invalid",
+            !!entry.sliderRange && hardRange === null,
+        );
         this._intervalMinInput.classList.toggle(
             "tp-number-increment-invalid",
             entry.kind === "interval" && intervalValue === null,
@@ -942,6 +1009,7 @@ export class TweakpaneNumberIncrementEditor {
         this._rangeMinInput.classList.toggle("tp-number-increment-invalid", !!entry.sliderRange && range === null);
         this._rangeMaxInput.classList.toggle("tp-number-increment-invalid", !!entry.sliderRange && range === null);
         if (step === null
+            || (entry.sliderRange && hardRange === null)
             || (entry.kind === "interval" && intervalValue === null)
             || (isPoint && pointValue === null)
             || (entry.sliderRange && range === null)) {
@@ -950,6 +1018,7 @@ export class TweakpaneNumberIncrementEditor {
             return;
         }
 
+        if (hardRange) this._setHardRange(entry, hardRange, true);
         if (intervalValue) this._setIntervalValue(entry, intervalValue);
         if (pointValue) this._setPointValue(entry, pointValue);
         if (range) this._setRange(entry, range, true);
@@ -979,6 +1048,81 @@ export class TweakpaneNumberIncrementEditor {
         entry.onResetRange();
         this._refreshTrigger(entry);
         this._syncOverlay();
+    }
+
+    private _resetCurrentHardRange() {
+        const entry = this._current;
+        if (!entry?.sliderRange) return;
+        this._setHardRange(entry, entry.sliderRange.baseHardRange, true);
+    }
+
+    private _setHardRange(entry: NumberIncrementEntry, value: NumberSliderRange, persist: boolean) {
+        const adapter = entry.sliderRange;
+        const normalized = normalizeHardRange(value);
+        if (!adapter || !normalized) return;
+
+        const previousHardRange = { ...adapter.hardRange };
+        const previousVisualRange = entry.range ? { ...entry.range } : previousHardRange;
+        const visualFollowedHardRange = rangesEqual(previousVisualRange, previousHardRange);
+
+        // originalProps хранит те же Value, что и DefiniteRangeConstraint
+        // Tweakpane. Поэтому это меняет не только шкалу, но и реальный clamp
+        // binding.value. Порядок исключает промежуточный min > max.
+        if (normalized.min >= previousHardRange.max) {
+            adapter.originalProps.set("maxValue", normalized.max);
+            adapter.originalProps.set("minValue", normalized.min);
+        } else {
+            adapter.originalProps.set("minValue", normalized.min);
+            adapter.originalProps.set("maxValue", normalized.max);
+        }
+        adapter.hardRange = normalized;
+
+        const nextVisualRange = visualFollowedHardRange
+            ? normalized
+            : normalizeRange(previousVisualRange, normalized) ?? normalized;
+        entry.range = nextVisualRange;
+        if (rangesEqual(nextVisualRange, normalized)) {
+            this._restoreSliderRange(entry);
+        } else {
+            this._applySliderRange(entry, nextVisualRange);
+        }
+
+        const bindingValue = entry.api?.controller_?.binding?.value;
+        if (entry.kind === "scalar") {
+            const current = Number(entry.model[entry.key]);
+            const next = clamp(current, normalized.min, normalized.max);
+            if (Number.isFinite(current) && !nearlyEqual(current, next)) {
+                if (bindingValue && typeof bindingValue.setRawValue === "function") {
+                    bindingValue.setRawValue(next, { forceEmit: false, last: true });
+                } else {
+                    entry.model[entry.key] = next;
+                    entry.api?.refresh?.();
+                }
+            }
+        } else if (entry.kind === "interval") {
+            const current = readIntervalValue(entry.model[entry.key]);
+            const next = normalizeIntervalValue(current, normalized);
+            if (next && current && !rangesEqual(current, next)) {
+                this._setIntervalValue(entry, next);
+            }
+        }
+
+        if (persist) {
+            if (rangesEqual(normalized, adapter.baseHardRange)) {
+                entry.onResetHardRange();
+            } else {
+                entry.onSaveHardRange(normalized);
+            }
+            if (!rangesEqual(previousVisualRange, nextVisualRange)) {
+                if (rangesEqual(nextVisualRange, normalized)) {
+                    entry.onResetRange();
+                } else {
+                    entry.onSaveRange(nextVisualRange);
+                }
+            }
+        }
+        this._refreshTrigger(entry);
+        if (this._current === entry) this._syncOverlay();
     }
 
     private _setRange(entry: NumberIncrementEntry, value: NumberSliderRange, persist: boolean) {
@@ -1177,12 +1321,17 @@ export class TweakpaneNumberIncrementEditor {
 
     private _refreshTrigger(entry: NumberIncrementEntry) {
         const customStep = !nearlyEqual(entry.step, entry.baseStep);
+        const customHardRange = !!entry.sliderRange
+            && !rangesEqual(entry.sliderRange.hardRange, entry.sliderRange.baseHardRange);
         const customRange = !!entry.sliderRange
             && !!entry.range
             && !rangesEqual(entry.range, entry.sliderRange.hardRange);
         const rangeText = entry.range
             ? `${formatExact(entry.range.min)}…${formatExact(entry.range.max)}`
             : "без бегунка";
+        const hardRangeText = entry.sliderRange
+            ? `${formatExact(entry.sliderRange.hardRange.min)}…${formatExact(entry.sliderRange.hardRange.max)}`
+            : "без границ";
         const intervalValue = entry.kind === "interval" ? readIntervalValue(entry.model[entry.key]) : null;
         const pointValue = entry.pointAxes.length > 0 ? readPointValue(entry.model[entry.key]) : null;
         const valueText = intervalValue
@@ -1195,8 +1344,11 @@ export class TweakpaneNumberIncrementEditor {
         entry.button.textContent = "▾";
         entry.button.title = pointValue
             ? `${valueText}общий шаг: ${formatExact(entry.step)}.`
-            : `${valueText}диапазон: ${rangeText}; шаг: ${formatExact(entry.step)}.`;
-        entry.button.classList.toggle("tp-number-increment-trigger-custom", customStep || customRange);
+            : `${valueText}границы: ${hardRangeText}; диапазон: ${rangeText}; шаг: ${formatExact(entry.step)}.`;
+        entry.button.classList.toggle(
+            "tp-number-increment-trigger-custom",
+            customStep || customHardRange || customRange,
+        );
     }
 
     private _syncOverlay() {
@@ -1242,6 +1394,18 @@ export class TweakpaneNumberIncrementEditor {
                 this._pointDecrements[axis].disabled = pointValue.values[axis] <= range.min;
                 this._pointIncrements[axis].disabled = pointValue.values[axis] >= range.max;
             });
+        }
+        this._hardRangeSection.hidden = !entry.sliderRange;
+        if (entry.sliderRange) {
+            const hardRange = entry.sliderRange.hardRange;
+            this._hardRangeMinInput.value = formatExact(hardRange.min);
+            this._hardRangeMaxInput.value = formatExact(hardRange.max);
+            this._hardRangeMinInput.classList.remove("tp-number-increment-invalid");
+            this._hardRangeMaxInput.classList.remove("tp-number-increment-invalid");
+            this._hardRangeReset.disabled = rangesEqual(
+                hardRange,
+                entry.sliderRange.baseHardRange,
+            );
         }
         this._rangeSection.hidden = !entry.sliderRange;
         if (entry.sliderRange && entry.range) {

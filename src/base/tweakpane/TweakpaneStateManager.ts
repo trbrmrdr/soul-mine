@@ -32,6 +32,8 @@ type PaneWidthStateEntry = {
 };
 
 type NumberInputStateEntry = {
+    hardMax?: number;
+    hardMin?: number;
     missingCount: number;
     rangeMax?: number;
     rangeMin?: number;
@@ -65,7 +67,7 @@ type ApiMeta = {
     path: string;
 };
 
-const STORE_VERSION = 3;
+const STORE_VERSION = 4;
 const MAX_MISSING_SESSIONS = 2;
 
 export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
@@ -209,17 +211,24 @@ export default class TweakpaneStateManager {
                 if (!entry || typeof entry !== "object") return;
                 const raw = entry as Partial<NumberInputStateEntry>;
                 const step = this.readNumber(raw.step, Number.NaN);
+                const hardMin = this.readNumber(raw.hardMin, Number.NaN);
+                const hardMax = this.readNumber(raw.hardMax, Number.NaN);
                 const rangeMin = this.readNumber(raw.rangeMin, Number.NaN);
                 const rangeMax = this.readNumber(raw.rangeMax, Number.NaN);
                 const hasStep = step > 0;
+                const hasHardRange = Number.isFinite(hardMin) && Number.isFinite(hardMax) && hardMax > hardMin;
                 const hasRange = Number.isFinite(rangeMin) && Number.isFinite(rangeMax) && rangeMax > rangeMin;
-                if (!hasStep && !hasRange) return;
+                if (!hasStep && !hasHardRange && !hasRange) return;
                 state.numberInputs[path] = {
                     ...state.numberInputs[path],
                     missingCount: this.readNumber(raw.missingCount),
                     updatedAt: this.readNumber(raw.updatedAt),
                 };
                 if (hasStep) state.numberInputs[path].step = step;
+                if (hasHardRange) {
+                    state.numberInputs[path].hardMin = hardMin;
+                    state.numberInputs[path].hardMax = hardMax;
+                }
                 if (hasRange) {
                     state.numberInputs[path].rangeMin = rangeMin;
                     state.numberInputs[path].rangeMax = rangeMax;
@@ -227,8 +236,8 @@ export default class TweakpaneStateManager {
             });
         };
 
-        // v2 хранил только шаг в numberSteps. Сначала читаем его, затем v3
-        // перезаписывает совпавшие пути более полным состоянием поля.
+        // v2 хранил только шаг в numberSteps. Сначала читаем его, затем
+        // актуальный numberInputs дополняет путь range/hard-range состоянием.
         readNumberInputs((raw as any).numberSteps);
         readNumberInputs((raw as any).numberInputs);
 
@@ -455,14 +464,28 @@ export default class TweakpaneStateManager {
             model,
             params,
             path,
+            savedHardRange: this.readSavedNumberHardRange(path),
             savedRange: this.readSavedNumberRange(path),
             savedStep: this.state.numberInputs[path]?.step ?? null,
+            onSaveHardRange: (range) => this.writeNumberHardRange(path, range),
             onSaveRange: (range) => this.writeNumberRange(path, range),
             onSaveStep: (step) => this.writeNumberStep(path, step),
+            onResetHardRange: () => this.deleteNumberHardRange(path),
             onResetRange: () => this.deleteNumberRange(path),
             onResetStep: () => this.deleteNumberStep(path),
         });
         if (registered) this.seenNumberInputs.add(path);
+    }
+
+    private readSavedNumberHardRange(path: string): NumberSliderRange | null {
+        const entry = this.state.numberInputs[path];
+        if (!entry) return null;
+        if (!Number.isFinite(entry.hardMin) || !Number.isFinite(entry.hardMax)) return null;
+        if (!((entry.hardMax as number) > (entry.hardMin as number))) return null;
+        return {
+            min: entry.hardMin as number,
+            max: entry.hardMax as number,
+        };
     }
 
     private readSavedNumberRange(path: string): NumberSliderRange | null {
@@ -547,7 +570,39 @@ export default class TweakpaneStateManager {
         if (!entry || entry.step === undefined) return;
         delete entry.step;
         entry.updatedAt = Date.now();
-        if (entry.rangeMin === undefined || entry.rangeMax === undefined) {
+        if (
+            (entry.rangeMin === undefined || entry.rangeMax === undefined)
+            && (entry.hardMin === undefined || entry.hardMax === undefined)
+        ) {
+            delete this.state.numberInputs[path];
+        }
+        this.schedulePersist();
+    }
+
+    private writeNumberHardRange(path: string, range: NumberSliderRange) {
+        if (!Number.isFinite(range.min) || !Number.isFinite(range.max) || !(range.max > range.min)) return;
+        this.seenNumberInputs.add(path);
+        this.state.numberInputs[path] = {
+            ...this.state.numberInputs[path],
+            hardMax: range.max,
+            hardMin: range.min,
+            missingCount: 0,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private deleteNumberHardRange(path: string) {
+        this.seenNumberInputs.add(path);
+        const entry = this.state.numberInputs[path];
+        if (!entry || (entry.hardMin === undefined && entry.hardMax === undefined)) return;
+        delete entry.hardMin;
+        delete entry.hardMax;
+        entry.updatedAt = Date.now();
+        if (
+            entry.step === undefined
+            && (entry.rangeMin === undefined || entry.rangeMax === undefined)
+        ) {
             delete this.state.numberInputs[path];
         }
         this.schedulePersist();
@@ -573,7 +628,10 @@ export default class TweakpaneStateManager {
         delete entry.rangeMin;
         delete entry.rangeMax;
         entry.updatedAt = Date.now();
-        if (entry.step === undefined) {
+        if (
+            entry.step === undefined
+            && (entry.hardMin === undefined || entry.hardMax === undefined)
+        ) {
             delete this.state.numberInputs[path];
         }
         this.schedulePersist();

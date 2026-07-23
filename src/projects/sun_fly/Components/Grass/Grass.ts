@@ -44,6 +44,7 @@ import {
 	GRASS_PER_CHUNK_MAX,
 	GRASS_TOTAL_INSTANCE_MAX,
 	GRASS_VISUAL_DEPTH_LIMITS,
+	GRASS_WIND_LOADED_POSE_LIMITS,
 	normalizeGrassConfig,
 	type GrassConfigRoot,
 	type GrassIslandSurfaceConfig,
@@ -98,11 +99,13 @@ import {
 	GRASS_SHAPE_GRAPH_MONITORS,
 	GRASS_VISUAL_DEPTH_INFO,
 	GRASS_WIND_ADVANCED_INFO,
+	GRASS_WIND_ELASTIC_INFO,
 	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INFO,
+	GRASS_WIND_LEGACY_RESPONSE_INFO,
+	GRASS_WIND_LOADED_POSE_INFO,
 	GRASS_WIND_LOCAL_INFO,
 	GRASS_WIND_MONITORS,
-	GRASS_WIND_RESPONSE_INFO,
 } from "./GrassGuiMeta";
 import {
 	applyGrassVisualDepthUniforms,
@@ -142,6 +145,10 @@ import {
 	type GrassWindContext,
 	type GrassWindInput,
 } from "./GrassWindContext";
+import {
+	computeGrassWindLoadedPoseLoad,
+	grassWindDegreesToRadians,
+} from "./GrassWindResponse";
 import { GrassChunkRepresentationAdapter } from "./GrassChunkRepresentation";
 import { GrassAuthoredSchematicSource } from "./GrassAuthoredSchematicSource";
 import {
@@ -307,6 +314,7 @@ export default class Grass extends Group {
 	private _guiTargetRegistrar: GrassGuiTargetRegistrar | null = null;
 	private _islandSurfaceGuiHandle: GrassGuiFolderHandle | null = null;
 	private _energyTransferGuiHandle: GrassGuiFolderHandle | null = null;
+	private _syncWindGuiMode = () => {};
 
 	saveConfig() {
 		this._normalizeConfig();
@@ -329,6 +337,9 @@ export default class Grass extends Group {
 		}
 		this._renderLayoutEditing = false;
 		this._normalizeConfig();
+		if (touches("tree.wind")) {
+			this._syncWindGuiMode();
+		}
 
 		if (touches("tree.w", "tree.h")) {
 			this.changeSizeWeed();
@@ -379,6 +390,7 @@ export default class Grass extends Group {
 		const animation = tree.animation;
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
 		const wind = tree.wind ?? { ...nextTree.wind };
+		const windLoadedPose = wind.loaded_pose ?? { ...nextTree.wind.loaded_pose };
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
 		const islandSurface = tree.island_surface ?? { ...nextTree.island_surface };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
@@ -412,7 +424,9 @@ export default class Grass extends Group {
 		tree.animation = animation;
 		Object.assign(windGlow, nextTree.wind_glow);
 		tree.wind_glow = windGlow;
+		Object.assign(windLoadedPose, nextTree.wind.loaded_pose);
 		Object.assign(wind, nextTree.wind);
+		wind.loaded_pose = windLoadedPose;
 		tree.wind = wind;
 		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
 		Object.assign(streamFade, nextTree.camera_tiles.stream_fade);
@@ -625,8 +639,11 @@ export default class Grass extends Group {
 	};
 	private readonly _windMonitor = {
 		source: "Local",
+		pose_mode: "Legacy direct bend",
 		direction_deg: 45,
 		physical_speed: 0,
+		wind_load: 0,
+		equilibrium_deg: 0,
 		bend_strength: 0,
 		phase: 0,
 	};
@@ -749,6 +766,7 @@ export default class Grass extends Group {
 	applyWindPatch(patch: GrassWindPatch, commit = true) {
 		Object.assign(this.config.tree.wind, patch);
 		this._normalizeConfig();
+		this._syncWindGuiMode();
 		if (!commit) return;
 		options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 		(this._windGuiFolder as any)?.refresh?.();
@@ -2315,6 +2333,7 @@ export default class Grass extends Group {
 			monitors: GRASS_DEBUG_INFO_MONITORS,
 		});
 		const wind = this.config.tree.wind;
+		const loadedPose = wind.loaded_pose;
 		const windFolder = this._windGuiFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
 		const saveWind = () => this.saveConfig();
 		addConfigDescriptionList({
@@ -2333,6 +2352,7 @@ export default class Grass extends Group {
 				this._normalizeConfig();
 				options.Set(SUN_FLY_STORAGE_KEYS.grass, this.config);
 				(windFolder as any).refresh?.();
+				this._syncWindGuiMode();
 			},
 		});
 		const windEnabledInput = windFolder.addInput(wind, 'enabled').on('change', saveWind);
@@ -2363,8 +2383,86 @@ export default class Grass extends Group {
 		});
 		const windDirectionInput = windFolder.addInput(wind, 'local_direction_deg', { min: 0, max: 360, step: 0.1 }).on('change', saveWind);
 		const windSpeedInput = windFolder.addInput(wind, 'local_speed', { min: 0, max: 20, step: 0.01 }).on('change', saveWind);
-		const windResponseFolder = windFolder.addFolder({ title: "Motion Response", expanded: false });
-		addConfigDescriptionList({ folder: windResponseFolder, expanded: false, items: GRASS_WIND_RESPONSE_INFO });
+
+		const loadedPoseFolder = windFolder.addFolder({
+			title: "Loaded Wind Pose · A/B",
+			expanded: false,
+		});
+		addConfigDescriptionList({
+			folder: loadedPoseFolder,
+			expanded: false,
+			items: GRASS_WIND_LOADED_POSE_INFO,
+		});
+		addConfigResetButton({
+			folder: loadedPoseFolder,
+			target: loadedPose as unknown as Record<string, any>,
+			getDefaults: () => ({
+				...createGrassConfigDefaults().tree.wind.loaded_pose,
+			}),
+			tooltip: "Reset Loaded Wind Pose",
+			onReset: () => {
+				saveWind();
+				this._syncWindGuiMode();
+			},
+		});
+		const loadedPoseEnabledInput = loadedPoseFolder.addInput(
+			loadedPose,
+			'enabled',
+			{ label: 'enabled' },
+		).on('change', () => {
+			saveWind();
+			this._syncWindGuiMode();
+		});
+		addConfigEnableToggle({
+			folder: loadedPoseFolder,
+			getEnabled: () => loadedPose.enabled === true,
+			setEnabled: (enabled) => {
+				loadedPose.enabled = enabled;
+				saveWind();
+				this._syncWindGuiMode();
+			},
+			tooltip: "A/B: удерживает траву вокруг нагруженной ветровой позы",
+			sourceBinding: loadedPoseEnabledInput,
+		});
+		const loadedPoseMaxLeanInput = loadedPoseFolder.addInput(
+			loadedPose,
+			'max_lean_deg',
+			{
+				label: 'max lean, deg',
+				...GRASS_WIND_LOADED_POSE_LIMITS.max_lean_deg,
+			},
+		).on('change', saveWind);
+		const loadedPoseFullSpeedInput = loadedPoseFolder.addInput(
+			loadedPose,
+			'full_lean_speed',
+			{
+				label: 'full lean speed',
+				...GRASS_WIND_LOADED_POSE_LIMITS.full_lean_speed,
+			},
+		).on('change', saveWind);
+		const loadedPoseGustInput = loadedPoseFolder.addInput(
+			loadedPose,
+			'gust_motion',
+			{
+				label: 'gust motion',
+				...GRASS_WIND_LOADED_POSE_LIMITS.gust_motion,
+			},
+		).on('change', saveWind);
+		const loadedPoseSpringInput = loadedPoseFolder.addInput(
+			loadedPose,
+			'spring',
+			{
+				label: 'spring',
+				...GRASS_WIND_LOADED_POSE_LIMITS.spring,
+			},
+		).on('change', saveWind);
+
+		const windResponseFolder = windFolder.addFolder({ title: "Legacy Response", expanded: false });
+		addConfigDescriptionList({
+			folder: windResponseFolder,
+			expanded: false,
+			items: GRASS_WIND_LEGACY_RESPONSE_INFO,
+		});
 		addConfigResetButton({
 			folder: windResponseFolder,
 			target: wind as unknown as Record<string, any>,
@@ -2373,17 +2471,78 @@ export default class Grass extends Group {
 				return {
 					bend_gain: defaults.bend_gain,
 					variation: defaults.variation,
-					wave_scale: defaults.wave_scale,
-					smoothing_time: defaults.smoothing_time,
 				};
 			},
-			tooltip: "Reset Grass wind response",
+			tooltip: "Reset legacy Grass wind response",
 			onReset: saveWind,
 		});
-		const windBendInput = windResponseFolder.addInput(wind, 'bend_gain', { label: 'bend, rad', min: 0, max: Math.PI / 3, step: 0.001 }).on('change', saveWind);
-		const windVariationInput = windResponseFolder.addInput(wind, 'variation', { label: 'variation', min: 0, max: 1, step: 0.001 }).on('change', saveWind);
-		const windWaveInput = windResponseFolder.addInput(wind, 'wave_scale', { label: 'wave, window', min: 0.02, max: 4, step: 0.001 }).on('change', saveWind);
-		const windSmoothingInput = windResponseFolder.addInput(wind, 'smoothing_time', { label: 'response, s', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
+		const windBendInput = windResponseFolder.addInput(
+			wind,
+			'bend_gain',
+			{ label: 'bend, rad', min: 0, max: Math.PI / 3, step: 0.001 },
+		).on('change', saveWind);
+		const windVariationInput = windResponseFolder.addInput(
+			wind,
+			'variation',
+			{ label: 'variation', min: 0, max: 1, step: 0.001 },
+		).on('change', saveWind);
+		const windElasticFolder = windFolder.addFolder({ title: "Elastic Return · A/B", expanded: false });
+		addConfigDescriptionList({ folder: windElasticFolder, expanded: false, items: GRASS_WIND_ELASTIC_INFO });
+		addConfigResetButton({
+			folder: windElasticFolder,
+			target: wind as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = createGrassConfigDefaults().tree.wind;
+				return {
+					elastic_return_enabled: defaults.elastic_return_enabled,
+					elasticity: defaults.elasticity,
+					elastic_damping: defaults.elastic_damping,
+				};
+			},
+			tooltip: "Reset Grass elastic return",
+			onReset: () => {
+				saveWind();
+				this._syncWindGuiMode();
+			},
+		});
+		const windElasticEnabledInput = windElasticFolder.addInput(
+			wind,
+			'elastic_return_enabled',
+			{ label: 'enabled' },
+		).on('change', () => {
+			saveWind();
+			this._syncWindGuiMode();
+		});
+		addConfigEnableToggle({
+			folder: windElasticFolder,
+			getEnabled: () => wind.elastic_return_enabled === true,
+			setEnabled: (enabled) => {
+				wind.elastic_return_enabled = enabled;
+				saveWind();
+				this._syncWindGuiMode();
+			},
+			tooltip: "A/B: добавляет упругий перегиб после спада локального порыва",
+			sourceBinding: windElasticEnabledInput,
+		});
+		const windElasticityInput = windElasticFolder.addInput(
+			wind,
+			'elasticity',
+			{ label: 'elasticity', min: 0, max: 1, step: 0.001 },
+		).on('change', saveWind);
+		const windElasticDampingInput = windElasticFolder.addInput(
+			wind,
+			'elastic_damping',
+			{ label: 'damping', min: 0, max: 1, step: 0.001 },
+		).on('change', saveWind);
+		this._syncWindGuiMode = () => {
+			const loadedPoseEnabled = loadedPose.enabled === true;
+			windResponseFolder.hidden = loadedPoseEnabled;
+			windElasticFolder.hidden = loadedPoseEnabled;
+			const legacyElasticEnabled = wind.elastic_return_enabled === true;
+			windElasticityInput.disabled = !legacyElasticEnabled;
+			windElasticDampingInput.disabled = !legacyElasticEnabled;
+		};
+		this._syncWindGuiMode();
 		addConfigSectionBlade({
 			folder: windFolder,
 			title: "Advanced",
@@ -2391,23 +2550,46 @@ export default class Grass extends Group {
 			info: { items: GRASS_WIND_ADVANCED_INFO },
 			reset: {
 				target: wind as unknown as Record<string, any>,
-				getDefaults: () => ({ phase_scale: createGrassConfigDefaults().tree.wind.phase_scale }),
+				getDefaults: () => {
+					const defaults = createGrassConfigDefaults().tree.wind;
+					return {
+						wave_scale: defaults.wave_scale,
+						smoothing_time: defaults.smoothing_time,
+						phase_scale: defaults.phase_scale,
+					};
+				},
 				tooltip: "Reset advanced Grass wind",
 				onReset: saveWind,
 			},
 		});
+		const windWaveInput = windFolder.addInput(
+			wind,
+			'wave_scale',
+			{ label: 'wave, window', min: 0.02, max: 4, step: 0.001 },
+		).on('change', saveWind);
+		const windSmoothingInput = windFolder.addInput(
+			wind,
+			'smoothing_time',
+			{ label: 'response, s', min: 0, max: 2, step: 0.01 },
+		).on('change', saveWind);
 		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { label: 'phase', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
 		const windAncestors = [gui, windFolder];
+		const loadedPoseAncestors = [gui, windFolder, loadedPoseFolder];
 		const windResponseAncestors = [gui, windFolder, windResponseFolder];
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindRoot, windAncestors, windFolder);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLocalDirection, windAncestors, windDirectionInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLoadedPoseEnabled, loadedPoseAncestors, loadedPoseEnabledInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLoadedPoseMaxLean, loadedPoseAncestors, loadedPoseMaxLeanInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLoadedPoseFullSpeed, loadedPoseAncestors, loadedPoseFullSpeedInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLoadedPoseGustMotion, loadedPoseAncestors, loadedPoseGustInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindLoadedPoseSpring, loadedPoseAncestors, loadedPoseSpringInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindBendGain, windResponseAncestors, windBendInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindVariation, windResponseAncestors, windVariationInput);
-		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindWaveScale, windResponseAncestors, windWaveInput);
-		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindSmoothingTime, windResponseAncestors, windSmoothingInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindWaveScale, windAncestors, windWaveInput);
+		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassWindSmoothingTime, windAncestors, windSmoothingInput);
 
 		return gui;
 	}
@@ -2765,10 +2947,20 @@ export default class Grass extends Group {
 					uInteractionPulseSpreadReach: { value: getGrassIslandReachWorld(this.config.tree.interaction.pulse.island) },
 					uInteractionPulseElapsed: { value: 0 },
 
-					uAmbientPulseTime: { value: this._ambientPulseTime },
-					uWindVariation: { value: this.config.tree.wind.variation },
+				uAmbientPulseTime: { value: this._ambientPulseTime },
+				uWindVariation: { value: this.config.tree.wind.variation },
 				uWindBendStrength: { value: this.config.tree.wind.bend_gain },
 				uWindWaveScale: { value: this.config.tree.wind.wave_scale },
+				uWindElasticEnabled: { value: this.config.tree.wind.elastic_return_enabled ? 1 : 0 },
+				uWindElasticity: { value: this.config.tree.wind.elasticity },
+				uWindElasticDamping: { value: this.config.tree.wind.elastic_damping },
+				uWindLoadedPoseEnabled: { value: this.config.tree.wind.loaded_pose.enabled ? 1 : 0 },
+				uWindLoadedPoseLoad: { value: 0 },
+				uWindLoadedPoseMaxLean: {
+					value: grassWindDegreesToRadians(this.config.tree.wind.loaded_pose.max_lean_deg),
+				},
+				uWindLoadedPoseGustMotion: { value: this.config.tree.wind.loaded_pose.gust_motion },
+				uWindLoadedPoseSpring: { value: this.config.tree.wind.loaded_pose.spring },
 				uWindDirection: { value: new Vector2(1, 1).normalize() },
 				uWindPhase: { value: this._windPhase },
 			},
@@ -3589,9 +3781,28 @@ export default class Grass extends Group {
 			this._windPhase + dt * this._smoothedWindSpeed * wind.phase_scale
 		) % 4096;
 
+		const loadedPose = wind.loaded_pose;
+		const loadedPoseEnabled = wind.enabled && loadedPose.enabled;
+		const loadedPoseLoad = loadedPoseEnabled
+			? computeGrassWindLoadedPoseLoad(
+				this._smoothedWindSpeed,
+				loadedPose.full_lean_speed,
+			)
+			: 0;
+		const loadedPoseMaxLean = grassWindDegreesToRadians(loadedPose.max_lean_deg);
+		const loadedPoseEquilibrium = loadedPoseMaxLean * loadedPoseLoad;
+
 		material.uniforms.uWindVariation.value = wind.variation;
 		material.uniforms.uWindBendStrength.value = this._smoothedWindStrength;
 		material.uniforms.uWindWaveScale.value = this._smoothedWindWaveScale;
+		material.uniforms.uWindElasticEnabled.value = wind.elastic_return_enabled ? 1 : 0;
+		material.uniforms.uWindElasticity.value = wind.elasticity;
+		material.uniforms.uWindElasticDamping.value = wind.elastic_damping;
+		material.uniforms.uWindLoadedPoseEnabled.value = loadedPoseEnabled ? 1 : 0;
+		material.uniforms.uWindLoadedPoseLoad.value = loadedPoseLoad;
+		material.uniforms.uWindLoadedPoseMaxLean.value = loadedPoseMaxLean;
+		material.uniforms.uWindLoadedPoseGustMotion.value = loadedPose.gust_motion;
+		material.uniforms.uWindLoadedPoseSpring.value = loadedPose.spring;
 		material.uniforms.uWindDirection.value.set(
 			Math.cos(this._smoothedWindDirectionRad),
 			Math.sin(this._smoothedWindDirectionRad),
@@ -3601,7 +3812,9 @@ export default class Grass extends Group {
 		// Glow visualizes the bend that is actually applied by the shader. Phase
 		// speed only moves that bend through the field; it must not independently
 		// gate or desynchronise the colour mask.
-		const windGlowActivity = bendActivity;
+		const windGlowActivity = loadedPoseEnabled
+			? (loadedPoseMaxLean > 0.0001 ? loadedPoseLoad : 0)
+			: bendActivity;
 		material.uniforms.uWindGlowActivity.value = windGlowActivity;
 		// В нулевой активности vertex shader не должен делать три noise sample
 		// только потому, что художественный Wind Glow разрешён в конфиге.
@@ -3611,11 +3824,20 @@ export default class Grass extends Group {
 			? 1
 			: 0;
 		this._windMonitor.source = source;
+		this._windMonitor.pose_mode = loadedPoseEnabled
+			? "Loaded Wind Pose v2"
+			: wind.elastic_return_enabled
+				? "Legacy + Elastic Return"
+				: "Legacy direct bend";
 		this._windMonitor.direction_deg = (
 			(this._smoothedWindDirectionRad * 180 / Math.PI) % 360 + 360
 		) % 360;
 		this._windMonitor.physical_speed = this._smoothedWindSpeed;
-		this._windMonitor.bend_strength = this._smoothedWindStrength;
+		this._windMonitor.wind_load = loadedPoseLoad;
+		this._windMonitor.equilibrium_deg = loadedPoseEquilibrium * 180 / Math.PI;
+		this._windMonitor.bend_strength = loadedPoseEnabled
+			? loadedPoseEquilibrium
+			: this._smoothedWindStrength;
 		this._windMonitor.phase = this._windPhase;
 	}
 

@@ -42,15 +42,18 @@
 
 ## Residency и render
 
-- Near, Mid и Far сохраняют sparse records; закрытая geometry соответствующего
-  XZ resolution создаётся только для frustum активной игровой камеры и малого
-  preload-margin вокруг него.
+- Geometry residency следует за residency **tier**, а не за покадровым frustum:
+  Near, Mid и Far держат закрытую geometry соответствующего resolution; Preload и
+  outside её не аллоцируют. Камера остаётся только переданной зависимостью для
+  visibility/culling и не является источником geometry lifecycle.
 - Preload хранит deterministic record без geometry/material allocation.
 - При переходе focus через cell boundary переиспользуются records пересечения;
   создаётся и освобождается только изменившийся набор.
-- Active camera выполняет manual frustum test: вне margin geometry освобождается,
-  внутри margin подготавливается, а draw остаётся только внутри реального frustum.
-  Это не удаляет sparse record и не меняет его identity.
+- Active camera выполняет manual frustum test, который переключает **только**
+  `mesh.visible` (draw остаётся внутри реального frustum + маленький visibility
+  margin). Движение и поворот камеры не удаляют и не пересоздают geometry
+  resident-острова и не меняют его identity. Geometry освобождается лишь когда
+  запись покидает near/mid/far tier (уходит в preload/outside) и завершает fade.
 - `max_records` жёстко ограничивает целевой набор Near/Mid/Far/Preload;
   deterministic сортировка сохраняет сначала Near, затем Mid/Far/Preload. Во время
   fade допускается не более ещё одного `max_records`-набора outgoing records, то
@@ -62,17 +65,26 @@
 
 ## Появление, frustum и LOD
 
-- Новый record начинает с `renderFade=0` и общего `renderScale=min_scale`.
-  Удаляемый record остаётся владельцем своего mesh/grass до завершения fade-out.
-- `scale` не использует transparency. `dither_scale` добавляет object-space
-  depth-safe discard к тому же scale; отдельный blend/sorting path запрещён.
+- Presence и authored scale разделены. `renderFade` — **обратимая** величина
+  присутствия (появление/уход/возврат): она управляет depth-safe dither/opacity
+  растворением. `renderScale` — **однократный monotone settle-in**, latched по
+  identity записи (`everAppeared`): он растёт `min_scale → 1` при первом появлении
+  и больше никогда не уменьшается, пока живёт объект record. Поэтому запись,
+  ушедшая в preload и вернувшаяся, снова проявляется dither-ом в полном authored
+  масштабе, а не «вырастает» заново с `min_scale`.
+- `scale` не использует transparency (только monotone settle-in). `dither_scale`
+  добавляет object-space depth-safe discard при полном масштабе; отдельный
+  blend/sorting path запрещён. Presence/fade не меняет authored shape.
+- Удаляемый record остаётся владельцем своего mesh/grass до завершения fade-out.
 - LOD-переход временно держит старый и новый mesh одного record. Dither делит
   покрытие между ними комплементарно, после чего старый BufferGeometry удаляется.
-- Frustum использует разные prepare/release margins. Вращение камеры может менять
-  только `visible` и geometry residency; оно не меняет seed/shape record и не
-  перезапускает уже начатый appearance. После первого реального попадания record
-  монотонно доходит до полного presence даже за камерой. Fade-out разрешён только
-  при настоящем world-edge unload (`!retained`, `preload` или `outside`).
+  Смена LOD не перезапускает appearance: `renderFade`/`renderScale`/`everAppeared`
+  не сбрасываются.
+- Frustum переключает только `visible`; он не меняет seed/shape record, не
+  пересоздаёт geometry и не перезапускает уже начатый appearance. После первого
+  реального попадания record монотонно доходит до полного presence даже за
+  камерой. Fade-out (обратимое dither-растворение при полном масштабе) разрешён
+  только при настоящем tier-выходе (`!retained`, `preload` или `outside`).
 - Preload по умолчанию является одной кубической оболочкой за Far: `15 -> 17`.
 - Движение через много cell во время длинного fade не имеет права накапливать
   неограниченную историю: первыми освобождаются наименее видимые outgoing records.

@@ -108,6 +108,9 @@ import {
     MorphMeshEnvironmentScatter,
     type MorphScatterWindRuntime,
 } from "./MorphMeshEnvironmentScatter";
+import {
+    MorphMeshEnvironmentScatterAuthoredSchematicSource,
+} from "./MorphMeshEnvironmentScatterAuthoredSchematicSource";
 import { MorphMeshScaleReference } from "./MorphMeshScaleReference";
 import type { WorldWind, WorldWindResolvedState } from "../WorldWind/WorldWind";
 import {
@@ -250,6 +253,12 @@ export class MorphMesh extends THREE.Group {
         getWorldField: () => this.worldField,
         getEnvironmentConfig: () => this.config.environment,
     })
+    /** Ready owner-side Objects source; registration remains an integration task. */
+    readonly surfaceObjectAuthoredSchematicSource =
+        new MorphMeshEnvironmentScatterAuthoredSchematicSource({
+            getWorldField: () => this.worldField,
+            getEnvironmentConfig: () => this.config.environment,
+        })
     private _worldWind: WorldWind | null = null
     private readonly _worldWindSurfaceState: WorldWindResolvedState = {
         velocity: new Vector3(),
@@ -633,6 +642,9 @@ export class MorphMesh extends THREE.Group {
         this._applyStoredConfigInPlace(storedConfig, rawStoredConfig);
         this._normalizeLodConfigInPlace();
         this._normalizeRepresentationConfigInPlace();
+        this.surfaceObjectChunkRepresentationProvider.setAuthoredSchematicSource(
+            this.surfaceObjectAuthoredSchematicSource,
+        );
         this._syncSurfaceLayoutRuntime();
 
         this.position.x = this._getMainChunkSize() * 0.3;

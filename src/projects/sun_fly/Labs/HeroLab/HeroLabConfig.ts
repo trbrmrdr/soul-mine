@@ -2,6 +2,11 @@ import { CharacterProfile } from "../../Components/Characters/CharacterProfile";
 import { CharacterProfiles } from "../../Components/Characters/CharacterProfiles";
 import { CreatureProfile } from "../../Components/Creatures/CreatureProfile";
 import { createRuntimeAssetConfigSeed } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
+import { createHeroLabCharacterMaterialSeed } from "./HeroLabCharacterMaterialDefaults";
+import {
+    createHeroLabVisualDefaults,
+    HERO_LAB_VISUAL_CONFIG_KEY,
+} from "./HeroLabVisualProfiles";
 import {
     createHeroLabScaleCalibrationDefaults,
     HeroLabScaleCalibrationConfig,
@@ -119,7 +124,11 @@ export const HERO_LAB_ASSETS: Record<string, HeroLabAssetProfile> = {
                     assetName: profile.assetName,
                     assetSrc: profile.assetSrc,
                     profile,
-                    configSeed: createRuntimeAssetConfigSeed(profile.id, profile.configSeed),
+                    configSeed: {
+                        ...createRuntimeAssetConfigSeed(profile.id, profile.configSeed),
+                        [HERO_LAB_VISUAL_CONFIG_KEY]: createHeroLabVisualDefaults(profile.id),
+                        ...createHeroLabCharacterMaterialSeed(profile.id),
+                    },
                 },
             ]),
     ),

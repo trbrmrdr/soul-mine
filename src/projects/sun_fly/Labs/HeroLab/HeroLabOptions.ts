@@ -8,6 +8,7 @@ import {
     loadHeroLabProjectSaveCatalog,
 } from "./saves/ProjectSaveCatalog";
 import { migrateSunFlyLocalStorageNamespace } from "../../RuntimeConfig/SunFlyStorageKeys";
+import { HERO_LAB_CHEETAH_MATERIAL_CONFIG_KEY } from "./HeroLabCharacterMaterialDefaults";
 
 const CONFIG_KEY = "hero_lab_config";
 const VIEW_STATE_KEY = "hero_lab_view_state";
@@ -37,12 +38,14 @@ export default class HeroLabOptions extends BaseOptions {
         HERO_LAB_VISUAL_CONFIG_KEY,
         "hero_lab_whale_material_details_config",
         "hero_lab_jellyfish_material_details_config",
+        HERO_LAB_CHEETAH_MATERIAL_CONFIG_KEY,
     ]);
     static readonly characterScopedStorageKeys = new Set<string>([
         ...Array.from(BaseOptions.characterScopedStorageKeys),
         HERO_LAB_VISUAL_CONFIG_KEY,
         "hero_lab_whale_material_details_config",
         "hero_lab_jellyfish_material_details_config",
+        HERO_LAB_CHEETAH_MATERIAL_CONFIG_KEY,
     ]);
 
     static base: any = {

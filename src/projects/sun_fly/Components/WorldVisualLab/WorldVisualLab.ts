@@ -58,6 +58,8 @@ import {
 } from "./WorldVisualLabConfig";
 import { TreeCalibrationLab } from "./TreeCalibrationLab";
 import { TreeChunkLodRenderer, TreeLodBand } from "./TreeChunkLodRenderer";
+import { TreeGroundAuthoredLayout } from "./TreeGroundAuthoredLayout";
+import { TreeAuthoredSchematicSource } from "./TreeAuthoredSchematicSource";
 import { IslandTreeRenderer } from "./IslandTreeRenderer";
 import { TreeAssetRegistry } from "./TreeAssetRegistry";
 import { addSeedThreeResourceCatalogView } from "./SeedThreeTrees/SeedThreeResourceCatalogView";
@@ -193,29 +195,15 @@ export class WorldVisualLab extends Group {
     private _dustPoints: Points | null = null;
     private readonly _jellyfishRoot = new Group();
     private _jellyfish: JellyfishInstance[] = [];
-    private readonly _treeChunkLod = new TreeChunkLodRenderer();
+    private readonly _treeGroundLayout = new TreeGroundAuthoredLayout();
+    private readonly _treeChunkLod = new TreeChunkLodRenderer(this._treeGroundLayout);
     private readonly _islandTrees = new IslandTreeRenderer();
     private readonly _treeWorldLayers = new TreeWorldLayerAdapter();
     /** Read-only ground/island providers; registry ownership stays in scene integration. */
     readonly worldLayerSnapshotProviders = this._treeWorldLayers.providers;
-    readonly chunkRepresentationProvider = new TreeChunkRepresentationAdapter({
-        isEnabled: () => this.config.trees.enabled,
-        isChunkLodEnabled: () => this.config.trees.chunk_lod_enabled,
-        getTreeBudget: () => this.config.trees.count,
-        isLegacyFarProxyEnabled: () => this.config.trees.far_proxy_enabled,
-        getRetainedRecordCount: () => this._treeWorldLayers.ground
-            .getWorldLayerSnapshot().counts.retainedRecords,
-        getRetainedInstanceCount: () => this._treeChunkLod.runtime.instances,
-        getWaitingAssetInstanceCount: () => this._treeChunkLod.runtime.waiting_assets,
-        getGltfCloneCount: () => this._treeChunkLod.runtime.full_models,
-        getVisibleLegacyProxyInstanceCount: () => this._treeChunkLod.runtime.proxies,
-        getVerticalDetailWeight: () => this._treeChunkLod.runtime.vertical_detail,
-        getTopologyRevision: () => this._treeChunkLod.getTopologyRevision(),
-        forEachSchematicPoint: (visit) => this._treeChunkLod.forEachSchematicPoint(
-            visit,
-            this.config.trees,
-        ),
-    });
+    /** Neutral owner capability; Map registration remains an integration decision. */
+    readonly authoredSchematicSource: TreeAuthoredSchematicSource;
+    readonly chunkRepresentationProvider: TreeChunkRepresentationAdapter;
     private readonly _treeAssets = new TreeAssetRegistry();
     private readonly _treeCalibrationLab: TreeCalibrationLab;
     private readonly _preparedTreeModels = new Set<string>();
@@ -285,6 +273,29 @@ export class WorldVisualLab extends Group {
         this.name = "WorldVisualLab";
         this.world = resolveTreesWorldContext(world);
         this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
+        this.authoredSchematicSource = new TreeAuthoredSchematicSource({
+            layout: this._treeGroundLayout,
+            world: this.world.authored,
+            getConfig: () => this.config.trees,
+            getSpeciesIds: () => this._resolveTreeSpeciesIds(),
+        });
+        this.chunkRepresentationProvider = new TreeChunkRepresentationAdapter({
+            isEnabled: () => this.config.trees.enabled,
+            isChunkLodEnabled: () => this.config.trees.chunk_lod_enabled,
+            getTreeBudget: () => this.config.trees.count,
+            isLegacyFarProxyEnabled: () => this.config.trees.far_proxy_enabled,
+            getRetainedRecordCount: () => this._treeWorldLayers.ground
+                .getWorldLayerSnapshot().counts.retainedRecords,
+            getRetainedInstanceCount: () => this._treeChunkLod.runtime.instances,
+            getWaitingAssetInstanceCount: () => this._treeChunkLod.runtime.waiting_assets,
+            getGltfCloneCount: () => this._treeChunkLod.runtime.full_models,
+            getVisibleLegacyProxyInstanceCount: () => this._treeChunkLod.runtime.proxies,
+            getVerticalDetailWeight: () => this._treeChunkLod.runtime.vertical_detail,
+            getTopologyRevision: () => this._treeChunkLod.getTopologyRevision(),
+            getAuthoredSchematicSnapshot: () => (
+                this.authoredSchematicSource.getWorldAuthoredSchematicSnapshot()
+            ),
+        });
         this._appliedIslandTreeConfig = { ...this.config.trees.island_surface };
         this._treeCalibrationLab = new TreeCalibrationLab(this.world, this.config.trees, this._treeAssets);
         this._syncTreeCalibrationEditor();

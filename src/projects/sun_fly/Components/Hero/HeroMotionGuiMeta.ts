@@ -43,9 +43,9 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
         label: "Воздушная возможность",
         desc: "Единый режим воздушного движения героя. Переключение не меняет настройки остальных режимов, а делает недоступные блоки неактивными.",
         bullets: [
-            "JUMP_ONLY — наземный прыжок, один double jump до следующей устойчивой посадки и обычное падение; Surface Arcade оставляет только контакт/границу.",
-            "GLIDE — то же управление прыжком плюс Character Glide по скорости без набора высоты; Surface Arcade не удерживает слой.",
-            "POWERED_FLIGHT — полный Arcade capture, планирование, Air Lift, управление высотой камерой, Dive и полётная логика движения вперёд.",
+            "JUMP_ONLY — наземный прыжок, один double jump до следующей устойчивой посадки и управляемое быстрое падение; Surface Arcade оставляет только контакт/границу.",
+            "GLIDE — то же управление прыжком и Dive плюс Character Glide по скорости без набора высоты; Surface Arcade не удерживает слой.",
+            "POWERED_FLIGHT — полный Arcade capture, планирование, Air Lift, управление высотой камерой, Landing Assist и полётная логика движения вперёд.",
         ],
     },
     {
@@ -780,7 +780,7 @@ export const HERO_MOTION_DIVE_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_DIVE_INFO: ConfigDescriptionItem[] = [
     {
         name: "dive_acc",
-        desc: "Дополнительное ускорение вниз при удержании пике в POWERED_FLIGHT. Ввод сейчас: Ctrl/down без обязательного Shift; в JUMP_ONLY и GLIDE блок недоступен.",
+        desc: "Дополнительное ускорение вниз во всех air capability. Ввод: Ctrl/down без обязательного Shift; Air Lift и Landing Assist от Dive не включаются.",
     },
     {
         name: "dive_t",

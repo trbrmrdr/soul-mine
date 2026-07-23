@@ -24,10 +24,13 @@ import {
 } from "../WorldField/ChunkLayerTraceView";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
-import { TreeDensityField } from "./TreeDensityField";
 import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
 import type { TreeAssetModel, TreeAssetTier } from "./TreeAssetRegistry";
-import type { TreeSchematicPointVisitor } from "./TreeChunkRepresentation";
+import {
+    TREE_GROUND_LAYOUT_HARD_CANDIDATE_BUDGET,
+    TreeGroundAuthoredLayout,
+    type TreeGroundCanonicalSlot,
+} from "./TreeGroundAuthoredLayout";
 import {
     computeSurfaceRepresentationWeight,
     resolveSurfaceVerticalLod,
@@ -63,6 +66,7 @@ export type TreeLodDebugChunk = {
 
 type TreeEntry = {
     id: number;
+    canonicalId: string;
     rank: number;
     speciesId: string;
     model: TreeLodModel | null;
@@ -102,14 +106,6 @@ type TreeChunkRecord = {
 };
 
 const UP = new Vector3(0, 1, 0);
-
-function hash01(x: number, z: number, seed: number, salt = 0) {
-    let h = Math.imul((x | 0) ^ seed, 0x45d9f3b);
-    h = Math.imul(h ^ (z | 0), 0x45d9f3b);
-    h = Math.imul(h ^ salt, 0x45d9f3b);
-    h ^= h >>> 16;
-    return (h >>> 0) / 0xffffffff;
-}
 
 function treeColor(speciesId: string) {
     if (speciesId.includes("yellow")) return new Color(0xb7c94c);
@@ -215,7 +211,6 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         shadow_casters: 0,
     };
 
-    private readonly _density = new TreeDensityField();
     private readonly _records = new Map<string, TreeChunkRecord>();
     private readonly _densityEmptyRecordIds = new Set<string>();
     private readonly _budgetDeferredRecordIds = new Set<string>();
@@ -235,6 +230,34 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private readonly _fieldShift = new Vector3();
     private readonly _worldOrigin = new Vector3();
     private readonly _cameraPosition = new Vector3();
+    private _layoutSamplingWorld: TreesWorldContext | null = null;
+    private readonly _layoutSampling: {
+        groundMaskContextAvailable: boolean;
+        sampleHeightField(fieldX: number, fieldZ: number): number;
+        sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    } = {
+        groundMaskContextAvailable: false,
+        sampleHeightField: (fieldX, fieldZ) => (
+            this._layoutSamplingWorld?.sampleHeightField(fieldX, fieldZ) ?? 0
+        ),
+        sampleGroundHeightMaskAtField: (fieldX, fieldZ) => (
+            this._layoutSamplingWorld?.sampleGroundHeightMaskAtField(fieldX, fieldZ) ?? 1
+        ),
+    };
+    private readonly _layoutSlot: TreeGroundCanonicalSlot = {
+        canonicalId: "",
+        numericId: 0,
+        chunkX: 0,
+        chunkZ: 0,
+        slot: 0,
+        fieldX: 0,
+        fieldZ: 0,
+        localHeight: 0,
+        density: 0,
+        speciesId: "",
+        rank: 0,
+        yaw: 0,
+    };
     private readonly _windowState: TreesChunkWindowState = {
         chunkSize: 1,
         windowSize: 1,
@@ -258,7 +281,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _frameFarEdgeCh = 0.5;
     private _frameFadeCurve: WorldVisualLabConfig["trees"]["fade_curve"] = "smootherstep";
 
-    constructor() {
+    constructor(private readonly _groundLayout = new TreeGroundAuthoredLayout()) {
         super();
         this.name = "TreeChunkLodRenderer";
         this._debugRoot.name = "TreeChunkLodGroundDebug";
@@ -361,7 +384,13 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         config: WorldVisualLabConfig["trees"],
         world: TreesWorldContext,
     ) {
-        return this._sampleDistributionDensity(fieldX, fieldZ, chunkSize, config, world);
+        return this._groundLayout.sampleDistributionDensityAtField(
+            fieldX,
+            fieldZ,
+            chunkSize,
+            config,
+            this._bindLayoutSampling(world),
+        );
     }
 
     sampleOwnDensityAtField(
@@ -370,7 +399,12 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         chunkSize: number,
         config: WorldVisualLabConfig["trees"],
     ) {
-        return this._density.sample(fieldX, fieldZ, chunkSize, config);
+        return this._groundLayout.sampleOwnDensityAtField(
+            fieldX,
+            fieldZ,
+            chunkSize,
+            config,
+        );
     }
 
     getDebugChunks(): TreeLodDebugChunk[] {
@@ -417,26 +451,6 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     /** Read-only обход retained records; consumers не мутируют record. */
     forEachRetainedRecord(visitor: (record: TreeGroundRecordSource) => void) {
         this._records.forEach(record => visitor(record));
-    }
-
-    /** Asset-free точки из уже принятых production records; GLTF не обходятся. */
-    forEachSchematicPoint(
-        visitor: TreeSchematicPointVisitor,
-        config: WorldVisualLabConfig["trees"],
-    ) {
-        this._records.forEach(record => {
-            const presence = record.retained
-                ? 1
-                : applyFadeCurve(record.fade, config.fade_curve);
-            record.entries.forEach(entry => visitor(
-                entry.fieldX,
-                entry.localHeight + entry.rootOffset,
-                entry.fieldZ,
-                record.band,
-                presence,
-                this._density.sample(entry.fieldX, entry.fieldZ, record.size, config),
-            ));
-        });
     }
 
     clearRecords(releasePool = false) {
@@ -865,72 +879,65 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const window = world.getChunkWindowState(this._windowState);
         const dataRadius = Math.max(0, Math.floor((window.windowSize - 1) * 0.5));
         const effectiveRadius = Math.max(0, Math.min(config.far_chunks, dataRadius));
-        const cells = Math.max(1, (effectiveRadius * 2 + 1) ** 2);
-        const groundMaskMode = world.available ? config.ground_mask_mode : "off";
-        const usesOwnDensity = groundMaskMode !== "replace" && config.density_enabled;
-        const expectedDensity = usesOwnDensity ? Math.max(0.1, config.density_coverage) : 1;
-        const candidates = Math.max(1, Math.ceil(config.count / cells / expectedDensity));
-        const acceptance = Math.min(1, config.count / Math.max(1, cells * candidates * expectedDensity));
-        const clearRadius = config.clear_radius_ch * chunk.size;
-        const centerX = window.centerFieldX;
-        const centerZ = window.centerFieldZ;
+        const populationCellCount = Math.max(1, (effectiveRadius * 2 + 1) ** 2);
+        const exclusion = config.clear_radius_ch > 0
+            ? {
+                centerX: window.centerFieldX,
+                centerZ: window.centerFieldZ,
+                radius: config.clear_radius_ch * chunk.size,
+            }
+            : null;
         const entries: TreeEntry[] = [];
-        for (let slot = 0; slot < candidates; slot++) {
-            const canonicalId = ((chunk.chunkX * 73856093) ^ (chunk.chunkZ * 19349663) ^ (slot * 83492791)) | 0;
-            if (stableSpawnRank(canonicalId, config.density_seed + 1709) > acceptance) continue;
-            const fieldX = chunk.centerX + (hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 1) - 0.5) * chunk.size * 0.9;
-            const fieldZ = chunk.centerZ + (hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 2) - 0.5) * chunk.size * 0.9;
-            if (Math.max(Math.abs(fieldX - centerX), Math.abs(fieldZ - centerZ)) < clearRadius) continue;
-            const density = this._sampleDistributionDensity(fieldX, fieldZ, chunk.size, config, world);
-            if (stableSpawnRank(canonicalId, config.density_seed + 2903) > density) continue;
-            const speciesId = speciesIds[Math.floor(hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 3) * speciesIds.length) % speciesIds.length];
-            const preset = config.species[speciesId];
-            const scale = this._getRuntimeScale(canonicalId, speciesId, preset, config);
-            const rootOffset = config.root_offset + (
-                config.use_species_scale && preset
-                    ? preset.root_offset_m / Math.max(0.001, config.calibration.meters_per_world_unit)
-                    : 0
-            );
-            entries.push({
-                id: canonicalId,
-                rank: stableSpawnRank(canonicalId, config.density_seed + 4973),
-                speciesId,
-                model: null,
-                fullTier: null,
-                fieldX,
-                fieldZ,
-                localHeight: world.sampleHeightField(fieldX, fieldZ),
-                scale,
-                rootOffset,
-                yaw: hash01(chunk.chunkX, chunk.chunkZ, config.density_seed, slot * 7 + 4) * Math.PI * 2,
-                color: treeColor(speciesId),
-                full: null,
-                fullAsset: null,
-                assetFade: 0,
-                retiringFull: null,
-                retiringFade: 0,
-            });
-        }
+        this._groundLayout.forEachChunkSlot(
+            chunk,
+            {
+                config,
+                speciesIds,
+                populationCellCount,
+                sampling: this._bindLayoutSampling(world),
+                exclusion,
+            },
+            TREE_GROUND_LAYOUT_HARD_CANDIDATE_BUDGET,
+            this._layoutSlot,
+            (slot) => {
+                const speciesId = slot.speciesId;
+                const preset = config.species[speciesId];
+                const scale = this._getRuntimeScale(slot.numericId, speciesId, preset, config);
+                const rootOffset = config.root_offset + (
+                    config.use_species_scale && preset
+                        ? preset.root_offset_m / Math.max(0.001, config.calibration.meters_per_world_unit)
+                        : 0
+                );
+                entries.push({
+                    id: slot.numericId,
+                    canonicalId: slot.canonicalId,
+                    rank: slot.rank,
+                    speciesId,
+                    model: null,
+                    fullTier: null,
+                    fieldX: slot.fieldX,
+                    fieldZ: slot.fieldZ,
+                    localHeight: slot.localHeight,
+                    scale,
+                    rootOffset,
+                    yaw: slot.yaw,
+                    color: treeColor(speciesId),
+                    full: null,
+                    fullAsset: null,
+                    assetFade: 0,
+                    retiringFull: null,
+                    retiringFade: 0,
+                });
+                return true;
+            },
+        );
         return entries;
     }
 
-    private _sampleDistributionDensity(
-        fieldX: number,
-        fieldZ: number,
-        chunkSize: number,
-        config: WorldVisualLabConfig["trees"],
-        world: TreesWorldContext,
-    ) {
-        const groundMaskMode = world.available ? config.ground_mask_mode : "off";
-        const ownDensity = groundMaskMode === "replace"
-            ? 1
-            : this._density.sample(fieldX, fieldZ, chunkSize, config);
-        const groundDensity = groundMaskMode === "off"
-            ? 1
-            : world.sampleGroundHeightMaskAtField(fieldX, fieldZ);
-        if (groundMaskMode === "replace") return groundDensity;
-        if (groundMaskMode === "multiply") return ownDensity * groundDensity;
-        return ownDensity;
+    private _bindLayoutSampling(world: TreesWorldContext) {
+        this._layoutSamplingWorld = world;
+        this._layoutSampling.groundMaskContextAvailable = world.available;
+        return this._layoutSampling;
     }
 
     private _getRuntimeScale(

@@ -12,8 +12,15 @@ import {
     resolveSurfaceVerticalLod,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
-import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
+import { smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
+import {
+    forEachMorphMeshEnvironmentScatterCellSample,
+    getMorphMeshEnvironmentScatterCellSamplerKey,
+    hasMorphMeshEnvironmentScatterPopulation,
+    type MorphMeshEnvironmentScatterCell,
+    type MorphMeshEnvironmentScatterSurfaceSampler,
+} from "./MorphMeshEnvironmentScatterCellSampler";
 import { MORPH_MESH_TERRAIN_ASSET_ROOT, MORPH_MESH_TERRAIN_THEMES } from "./MorphMeshTerrainCatalog";
 import {
     MorphWorldLayerAdapter,
@@ -23,7 +30,6 @@ import {
 } from "./MorphMeshWorldLayerAdapter";
 import {
     MorphMeshScatterChunkRepresentationAdapter,
-    type MorphMeshScatterSchematicPointKind,
     type MorphMeshScatterSchematicPointVisitor,
 } from "./MorphMeshScatterChunkRepresentation";
 
@@ -83,14 +89,6 @@ type ChunkRecord = {
 };
 
 type MatrixEntry = { matrix: THREE.Matrix4; variant: number };
-
-function hash01(x: number, z: number, seed: number, salt = 0) {
-    let h = Math.imul((x | 0) ^ seed, 0x45d9f3b);
-    h = Math.imul(h ^ (z | 0), 0x45d9f3b);
-    h = Math.imul(h ^ salt, 0x45d9f3b);
-    h ^= h >>> 16;
-    return (h >>> 0) / 0xffffffff;
-}
 
 function createCardGeometry(crossed: boolean) {
     const geometry = new THREE.BufferGeometry();
@@ -390,32 +388,19 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (!worldField || !environment || !this._isWorldDataAvailable()) return;
 
         const desired = this._collectDesiredChunks(worldField, environment);
-        const config = environment.scatter;
         desired.forEach(({ chunk, band }) => {
-            const baseSeed = config.seed
-                ^ Math.imul(chunk.chunkX, 73856093)
-                ^ Math.imul(chunk.chunkZ, 19349663);
             const presence = band === "preload" ? 0 : 1;
-            const emit = (
-                kind: Exclude<MorphMeshScatterSchematicPointKind, "record">,
-                count: number,
-                salt: number,
-            ) => this._forEachAcceptedCandidate(
-                worldField,
-                chunk,
-                count,
-                baseSeed,
-                salt,
-                config.max_slope,
-                kind,
-                environment,
-                (_matrix, _variant, fieldX, fieldY, fieldZ) => {
-                    visit(fieldX, fieldY, fieldZ, kind, band, presence);
-                },
-            );
-            if (config.rocks) emit("rock", config.rock_per_chunk, 101);
-            if (config.scrub) emit("scrub", config.scrub_per_chunk, 211);
-            if (config.ground_cover) emit("cover", config.cover_per_chunk, 307);
+            this._forEachCellSample(worldField, chunk, environment, (sample) => {
+                visit(
+                    sample.fieldX,
+                    sample.fieldY,
+                    sample.fieldZ,
+                    sample.kind,
+                    band,
+                    presence,
+                );
+                return true;
+            });
         });
     }
 
@@ -496,11 +481,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     private _hasEnabledPopulation() {
-        const config = this._worldLayerEnvironment?.scatter;
-        if (!config) return false;
-        return (config.rocks && config.rock_per_chunk > 0)
-            || (config.scrub && config.scrub_per_chunk > 0)
-            || (config.ground_cover && config.cover_per_chunk > 0);
+        const environment = this._worldLayerEnvironment;
+        return environment
+            ? hasMorphMeshEnvironmentScatterPopulation(environment)
+            : false;
     }
 
     /** Обновляет revision схемы без строк, обхода чанков и создания объектов. */
@@ -543,15 +527,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     private _getDistributionKey(environment: MorphMeshEnvironmentConfig) {
-        const c = environment.scatter;
-        const s = environment.scale;
-        return [
-            c.seed, c.rocks, c.scrub, c.ground_cover,
-            c.ground_mask_mode,
-            c.rock_per_chunk, c.scrub_per_chunk, c.cover_per_chunk, c.max_slope,
-            c.rock_size_m, c.scrub_size_m, c.cover_size_m, c.cast_shadows,
-            s.meters_per_unit, s.object_scale,
-        ].join("|");
+        return getMorphMeshEnvironmentScatterCellSamplerKey(environment);
     }
 
     private _collectDesiredChunks(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
@@ -621,18 +597,29 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const scrub: MatrixEntry[][] = [[], [], []];
         const cover: MatrixEntry[] = [];
         const c = environment.scatter;
-        const baseSeed = c.seed ^ Math.imul(chunk.chunkX, 73856093) ^ Math.imul(chunk.chunkZ, 19349663);
         const geometryBand = this._getGeometryBand(band);
 
-        if (c.rocks) this._populateChunk(rocks, worldField, chunk, c.rock_per_chunk, baseSeed, 101, c.max_slope, "rock", environment);
-        if (c.scrub) {
-            const entries: MatrixEntry[] = [];
-            this._populateChunk(entries, worldField, chunk, c.scrub_per_chunk, baseSeed, 211, c.max_slope, "scrub", environment);
-            entries.forEach(entry => scrub[entry.variant % 3].push(entry));
-        }
-        if (c.ground_cover) {
-            this._populateChunk(cover, worldField, chunk, c.cover_per_chunk, baseSeed, 307, c.max_slope, "cover", environment);
-        }
+        this._forEachCellSample(worldField, chunk, environment, (sample) => {
+            this._position.set(sample.fieldX, sample.fieldY, sample.fieldZ);
+            this._yaw.setFromAxisAngle(UP, sample.yaw);
+            this._normal.set(sample.normalX, sample.normalY, sample.normalZ);
+            if (sample.kind === "rock") {
+                this._tilt.setFromUnitVectors(UP, this._normal);
+                this._rotation.copy(this._tilt).multiply(this._yaw);
+            } else {
+                this._rotation.copy(this._yaw);
+            }
+            this._scale.set(sample.scaleX, sample.scaleY, sample.scaleZ);
+            this._matrix.compose(this._position, this._rotation, this._scale);
+            const entry: MatrixEntry = {
+                matrix: this._matrix.clone(),
+                variant: sample.variant,
+            };
+            if (sample.kind === "rock") rocks.push(entry);
+            else if (sample.kind === "scrub") scrub[sample.variant % 3].push(entry);
+            else cover.push(entry);
+            return true;
+        });
 
         if (rocks.length) meshes.push(this._makeMesh(rocks, "rock", geometryBand, this._material(`rock:${environment.material.theme}`, environment), c.cast_shadows, group));
         if (c.scrub) {
@@ -680,75 +667,31 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._records.forEach(record => this._applyRecordGeometryBand(record));
     }
 
-    private _populateChunk(
-        target: MatrixEntry[], worldField: WorldField, chunk: WorldFieldChunk, count: number,
-        seed: number, salt: number, maxSlope: number, kind: "rock" | "scrub" | "cover",
-        environment: MorphMeshEnvironmentConfig,
-    ) {
-        this._forEachAcceptedCandidate(
-            worldField,
-            chunk,
-            count,
-            seed,
-            salt,
-            maxSlope,
-            kind,
-            environment,
-            (matrix, variant) => target.push({ matrix: matrix.clone(), variant }),
-        );
-    }
-
-    /** Общий production/schematic sampler сохраняет seed, фильтры и порядок вычислений. */
-    private _forEachAcceptedCandidate(
+    private _forEachCellSample(
         worldField: WorldField,
         chunk: WorldFieldChunk,
-        count: number,
-        seed: number,
-        salt: number,
-        maxSlope: number,
-        kind: "rock" | "scrub" | "cover",
         environment: MorphMeshEnvironmentConfig,
-        visit: (
-            matrix: THREE.Matrix4,
-            variant: number,
-            fieldX: number,
-            fieldY: number,
-            fieldZ: number,
-        ) => void,
+        visit: Parameters<typeof forEachMorphMeshEnvironmentScatterCellSample>[3],
     ) {
-        const physical = environment.scale.object_scale / Math.max(0.001, environment.scale.meters_per_unit);
-        const baseMeters = kind === "rock" ? environment.scatter.rock_size_m : kind === "scrub" ? environment.scatter.scrub_size_m : environment.scatter.cover_size_m;
-        const baseSize = baseMeters * physical;
-        for (let index = 0; index < count; index++) {
-            const fieldX = chunk.centerX + (hash01(index, salt, seed, 1) - 0.5) * chunk.size * 0.92;
-            const fieldZ = chunk.centerZ + (hash01(index, salt, seed, 2) - 0.5) * chunk.size * 0.92;
-            if (environment.scatter.ground_mask_mode === "replace") {
-                const groundMask = worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
-                if (!keepSpawnByDensity(index, groundMask, seed ^ salt ^ 0x474d)) continue;
-            }
-            worldField.sampleNormalField(fieldX, fieldZ, 0.45, this._normal);
-            if (1 - this._normal.y > maxSlope) continue;
-            const sizeNoise = 0.65 + hash01(index, salt, seed, 4) * 0.8;
-            const fieldY = worldField.sampleHeightField(fieldX, fieldZ);
-            this._position.set(fieldX, fieldY, fieldZ);
-            this._yaw.setFromAxisAngle(UP, hash01(index, salt, seed, 3) * Math.PI * 2);
-            if (kind === "rock") {
-                this._tilt.setFromUnitVectors(UP, this._normal);
-                this._rotation.copy(this._tilt).multiply(this._yaw);
-                this._scale.set(baseSize * sizeNoise * 1.15, baseSize * sizeNoise * 0.72, baseSize * sizeNoise);
-            } else {
-                this._rotation.copy(this._yaw);
-                this._scale.setScalar(baseSize * sizeNoise);
-            }
-            this._matrix.compose(this._position, this._rotation, this._scale);
-            visit(
-                this._matrix,
-                Math.floor(hash01(index, salt, seed, 5) * 3),
-                fieldX,
-                fieldY,
-                fieldZ,
-            );
-        }
+        const cell: MorphMeshEnvironmentScatterCell = {
+            chunkX: chunk.chunkX,
+            chunkZ: chunk.chunkZ,
+            centerX: chunk.centerX,
+            centerZ: chunk.centerZ,
+            size: chunk.size,
+        };
+        const surface: MorphMeshEnvironmentScatterSurfaceSampler = {
+            sampleHeight: (fieldX, fieldZ) => worldField.sampleHeightField(fieldX, fieldZ),
+            sampleGroundMask: (fieldX, fieldZ) => (
+                worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ)
+            ),
+        };
+        return forEachMorphMeshEnvironmentScatterCellSample(
+            cell,
+            environment,
+            surface,
+            visit,
+        );
     }
 
     private _makeMesh(entries: MatrixEntry[], geometryKind: "rock" | "card", band: MorphScatterBand, material: ScatterMaterial, castShadow: boolean, parent: THREE.Group) {

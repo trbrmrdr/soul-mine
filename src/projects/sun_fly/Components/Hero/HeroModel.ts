@@ -426,6 +426,11 @@ export class HeroModel {
         return out;
     }
 
+    /** Root published to host look adapters; geometry identity stays model-owned. */
+    getVisualRoot() {
+        return this._modelScene;
+    }
+
     dispose() {
         this._modelLoadToken++;
         this._animationActions.clear();

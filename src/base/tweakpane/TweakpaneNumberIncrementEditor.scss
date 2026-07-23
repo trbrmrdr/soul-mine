@@ -50,7 +50,9 @@
   z-index: 100310;
   box-sizing: border-box;
   width: 272px;
-  overflow: hidden;
+  max-height: calc(100vh - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid color-mix(in srgb, var(--tp-label-foreground-color) 24%, transparent);
   border-radius: 5px;
   color: var(--tp-container-foreground-color);

@@ -4,15 +4,17 @@ import {
     Color,
     ConeGeometry,
     CylinderGeometry,
+    DoubleSide,
     DynamicDrawUsage,
+    FrontSide,
     Group,
     IcosahedronGeometry,
     InstancedMesh,
     Matrix4,
     MeshBasicMaterial,
+    OctahedronGeometry,
     PlaneGeometry,
     Quaternion,
-    SphereGeometry,
     Vector3,
 } from "three";
 
@@ -59,6 +61,11 @@ export type WorldMapSchematicLayerDescriptor = {
     readonly representation: ChunkRepresentationProvider;
     readonly source: WorldAuthoredSchematicSource;
 };
+
+export type WorldMapPresentationSlotDescriptor = Pick<
+    WorldMapSchematicLayerDescriptor,
+    "key" | "groupId"
+>;
 
 export type WorldMapRepresentationStageStatus = {
     readonly available: boolean;
@@ -112,11 +119,47 @@ type DescriptorPools = Map<string, ShapePool>;
 const DEFAULT_DATUM_CAPACITY = 4096;
 const DEFAULT_VECTOR_CAPACITY = 64;
 const EDGE_CAPACITY = 4096;
+const WIND_EDGE_INSTANCE_CAPACITY = 36;
+const ISLAND_OVERVIEW_CAPACITY = 512;
+const ISLAND_DETAIL_CAPACITY = 128;
+const ISLAND_DATUM_CAPACITY = ISLAND_OVERVIEW_CAPACITY + ISLAND_DETAIL_CAPACITY;
 const UNIT_Y = new Vector3(0, 1, 0);
 
 const finite = (value: number, fallback: number) => (
     Number.isFinite(value) ? value : fallback
 );
+
+/** Map presentation identity is descriptor-owned and independent of runtime ownerId. */
+export function getWorldMapPresentationSlotId(
+    descriptor: Readonly<WorldMapPresentationSlotDescriptor>,
+) {
+    return descriptor.groupId || descriptor.key;
+}
+
+export function resolveWorldMapPresentationSlotOffsets(
+    descriptors: readonly Readonly<WorldMapPresentationSlotDescriptor>[],
+    spacingCells: number,
+) {
+    const activeSlots = new Map<string, number>();
+    for (const descriptor of descriptors) {
+        const slotId = getWorldMapPresentationSlotId(descriptor);
+        const knownOrder = WORLD_MAP_OWNER_GROUP_ORDER.indexOf(descriptor.groupId);
+        const order = knownOrder >= 0 ? knownOrder : WORLD_MAP_OWNER_GROUP_ORDER.length;
+        const previousOrder = activeSlots.get(slotId);
+        if (previousOrder == null || order < previousOrder) {
+            activeSlots.set(slotId, order);
+        }
+    }
+    const orderedSlots = Array.from(activeSlots, ([slotId, order]) => ({ slotId, order }));
+    orderedSlots.sort((a, b) => a.order - b.order || a.slotId.localeCompare(b.slotId));
+    const offsets = new Map<string, number>();
+    orderedSlots.forEach((entry, index) => {
+        // Slots are one-based: even a single effective descriptor visibly responds
+        // to spacing, while removing descriptors compacts ordinals to 1…N.
+        offsets.set(entry.slotId, (index + 1) * spacingCells);
+    });
+    return offsets;
+}
 
 export function resolveWorldMapRepresentationStage(
     snapshot: Readonly<ChunkRepresentationSnapshot>,
@@ -211,7 +254,8 @@ export class WorldMapSchematicLayers extends Group {
     private _descriptors: readonly WorldMapSchematicLayerDescriptor[] = [];
     private readonly _liveStates = new Map<string, MutableGuiState>();
     private readonly _pools = new Map<string, DescriptorPools>();
-    private readonly _surfaceOffsetsCells = new Map<string, number>();
+    /** One presentation slot per effective descriptor group/key, never source.ownerId. */
+    private readonly _presentationOffsetsCells = new Map<string, number>();
     private readonly _matrix = new Matrix4();
     private readonly _position = new Vector3();
     private readonly _scale = new Vector3();
@@ -237,8 +281,9 @@ export class WorldMapSchematicLayers extends Group {
         grass: new BoxGeometry(1, 1, 1),
         scalar: new BoxGeometry(1, 1, 1),
         grassDensity: new PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5),
-        island: new SphereGeometry(0.5, 12, 8),
-        volume: new SphereGeometry(0.5, 10, 7),
+        islandOverview: new OctahedronGeometry(0.5, 0),
+        islandDetail: new IcosahedronGeometry(0.5, 1),
+        volume: new IcosahedronGeometry(0.5, 1),
         landmark: new IcosahedronGeometry(0.5, 1),
         edge: new CylinderGeometry(0.5, 0.5, 1, 6, 1, false),
         vectorShaft: new CylinderGeometry(0.5, 0.5, 1, 6, 1, false),
@@ -259,7 +304,7 @@ export class WorldMapSchematicLayers extends Group {
     setDescriptors(descriptors: readonly WorldMapSchematicLayerDescriptor[]) {
         this._descriptors = descriptors.slice();
         this._liveStates.clear();
-        this._surfaceOffsetsCells.clear();
+        this._presentationOffsetsCells.clear();
         this._renderStateKey = "";
         this._disposePools();
     }
@@ -276,9 +321,9 @@ export class WorldMapSchematicLayers extends Group {
         return this._lastVectorInstances;
     }
 
-    getDisplayOffsetCells(ownerId: string, layerId: string, channelId: string) {
-        return this._surfaceOffsetsCells.get(
-            getWorldAuthoredSchematicChannelKey(ownerId, layerId, channelId),
+    getDisplayOffsetCells(descriptor: Readonly<WorldMapPresentationSlotDescriptor>) {
+        return this._presentationOffsetsCells.get(
+            getWorldMapPresentationSlotId(descriptor),
         ) ?? 0;
     }
 
@@ -359,8 +404,10 @@ export class WorldMapSchematicLayers extends Group {
             };
         }
         this._renderStateKey = stateKey;
-        this._resolveSurfaceOffsets(config);
-        this.position.y = layout.reference.baseCellSize * config.layer_lift_cells;
+        this._resolvePresentationOffsets(config);
+        this.position.y = config.layer_stack_enabled
+            ? layout.reference.baseCellSize * config.layer_lift_cells
+            : 0;
         this._resetPoolCounts();
         let shown = 0;
         let edgeInstances = 0;
@@ -387,11 +434,12 @@ export class WorldMapSchematicLayers extends Group {
                 vector: 0,
             };
             let total = 0;
+            const islandLayer = descriptor.groupId === "islands";
             const budget = {
-                maxTotal: DEFAULT_DATUM_CAPACITY,
+                maxTotal: islandLayer ? ISLAND_DATUM_CAPACITY : DEFAULT_DATUM_CAPACITY,
                 maxScalars: DEFAULT_DATUM_CAPACITY,
                 maxPoints: DEFAULT_DATUM_CAPACITY,
-                maxVolumes: DEFAULT_DATUM_CAPACITY,
+                maxVolumes: islandLayer ? ISLAND_DATUM_CAPACITY : DEFAULT_DATUM_CAPACITY,
                 maxEdges: EDGE_CAPACITY,
                 maxVectors: DEFAULT_VECTOR_CAPACITY,
             };
@@ -419,6 +467,7 @@ export class WorldMapSchematicLayers extends Group {
                     channel,
                     datum,
                     layout,
+                    detailBounds,
                     config,
                     morphSurface,
                     liveState.mapAvailability.muted,
@@ -502,33 +551,25 @@ export class WorldMapSchematicLayers extends Group {
         };
     }
 
-    private _resolveSurfaceOffsets(config: Readonly<WorldMapConfig>) {
-        this._surfaceOffsetsCells.clear();
-        if (!config.layer_stack_enabled || config.layer_spacing_cells <= 0) return;
-        const active: Array<{
-            key: string;
-            order: number;
-        }> = [];
+    private _resolvePresentationOffsets(config: Readonly<WorldMapConfig>) {
+        this._presentationOffsetsCells.clear();
+        if (!config.layer_stack_enabled) return;
+        const activeDescriptors: WorldMapPresentationSlotDescriptor[] = [];
         for (const descriptor of this._descriptors) {
             const state = this._liveStates.get(descriptor.key);
             if (!state?.mapAvailability.available || !this._isDescriptorEnabled(descriptor, config)) continue;
-            for (const channel of descriptor.source.channels) {
-                if (channel.surfaceStackOrder == null) continue;
-                if (descriptor.groupId === "morph" && channel.id !== config.surface_mode) continue;
-                if (!this._isChannelEnabled(descriptor, channel, config)) continue;
-                active.push({
-                    key: getWorldAuthoredSchematicChannelKey(
-                        descriptor.source.ownerId,
-                        descriptor.source.layerId,
-                        channel.id,
-                    ),
-                    order: channel.surfaceStackOrder,
-                });
-            }
+            const hasEffectiveChannel = descriptor.source.channels.some((channel) => (
+                (descriptor.groupId !== "morph" || channel.id === config.surface_mode)
+                && this._isChannelEnabled(descriptor, channel, config)
+            ));
+            if (!hasEffectiveChannel) continue;
+            activeDescriptors.push(descriptor);
         }
-        active.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
-        active.forEach((entry, index) => {
-            this._surfaceOffsetsCells.set(entry.key, index * config.layer_spacing_cells);
+        resolveWorldMapPresentationSlotOffsets(
+            activeDescriptors,
+            config.layer_spacing_cells,
+        ).forEach((offset, slotId) => {
+            this._presentationOffsetsCells.set(slotId, offset);
         });
     }
 
@@ -561,30 +602,31 @@ export class WorldMapSchematicLayers extends Group {
         channel: Readonly<WorldAuthoredSchematicChannel>,
         datum: Readonly<WorldAuthoredSchematicDatum>,
         layout: Readonly<WorldMapDocumentLayout>,
+        detailBounds: Readonly<WorldMapBounds>,
         config: Readonly<WorldMapConfig>,
         morphSurface: MorphMeshMapProjectionProvider | null,
         muted: boolean,
     ) {
         const baseCellSize = layout.reference.baseCellSize;
-        const channelKey = getWorldAuthoredSchematicChannelKey(
-            descriptor.source.ownerId,
-            descriptor.source.layerId,
-            channel.id,
-        );
-        const stackOffset = this._surfaceOffsetsCells.get(channelKey) ?? 0;
+        const ownerOffsetWorld = this.getDisplayOffsetCells(descriptor) * baseCellSize;
         if (datum.kind === "edge") {
+            const windEdge = descriptor.groupId === "wind";
             const written = this._writeSegment(
                 descriptor,
                 "edge",
                 datum.startX,
-                datum.startY,
+                datum.startY + ownerOffsetWorld,
                 datum.startZ,
                 datum.endX,
-                datum.endY,
+                datum.endY + ownerOffsetWorld,
                 datum.endZ,
-                Math.max(0.002, datum.thickness ?? baseCellSize * 0.016),
+                Math.max(
+                    0.002,
+                    datum.thickness ?? baseCellSize * (windEdge ? 0.034 : 0.016),
+                ),
                 channel.color,
                 muted,
+                windEdge ? WIND_EDGE_INSTANCE_CAPACITY : EDGE_CAPACITY,
             );
             return { written, edgeInstances: written ? 1 : 0, vectorInstances: 0 };
         }
@@ -598,7 +640,7 @@ export class WorldMapSchematicLayers extends Group {
             const strength = Math.max(0.08, Math.min(4, finite(datum.strength ?? rawLength, rawLength)));
             const displayLength = baseCellSize * config.wind_vector_scale_cells * strength;
             this._direction.multiplyScalar(1 / rawLength);
-            this._start.set(datum.startX, datum.startY, datum.startZ);
+            this._start.set(datum.startX, datum.startY + ownerOffsetWorld, datum.startZ);
             this._end.copy(this._start).addScaledVector(this._direction, displayLength);
             const thickness = Math.max(
                 baseCellSize * 0.002,
@@ -640,7 +682,14 @@ export class WorldMapSchematicLayers extends Group {
             };
         }
         if (datum.kind === "volume" && datum.shape !== "ellipsoid") {
-            const edges = this._writeBoxEdges(descriptor, datum, channel.color, muted, baseCellSize);
+            const edges = this._writeBoxEdges(
+                descriptor,
+                datum,
+                channel.color,
+                muted,
+                baseCellSize,
+                ownerOffsetWorld,
+            );
             return { written: edges > 0, edgeInstances: edges, vectorInstances: 0 };
         }
 
@@ -660,15 +709,22 @@ export class WorldMapSchematicLayers extends Group {
         }
         const pivotY = layout.reference.originWorld.y;
         centerY = pivotY + (centerY - pivotY) * config.height_exaggeration
-            + stackOffset * baseCellSize;
+            + ownerOffsetWorld;
         const isGrassDensity = descriptor.groupId === "grass" && datum.kind === "scalar";
+        const isIslandVolume = descriptor.groupId === "islands" && datum.kind === "volume";
+        const isIslandDetail = isIslandVolume && this._volumeOverlapsBounds(datum, detailBounds);
         const poolId = datum.kind === "scalar"
             ? (isGrassDensity ? "grassDensity" : "scalar")
             : datum.kind === "volume"
-                ? "island"
+                ? (isIslandVolume
+                    ? (isIslandDetail ? "islandDetail" : "islandOverview")
+                    : "volume")
                 : datum.glyph ?? "point";
-        const pool = this._getPool(descriptor, poolId, muted, DEFAULT_DATUM_CAPACITY);
-        if (pool.count >= DEFAULT_DATUM_CAPACITY) {
+        const poolCapacity = poolId === "islandOverview"
+            ? ISLAND_OVERVIEW_CAPACITY
+            : poolId === "islandDetail" ? ISLAND_DETAIL_CAPACITY : DEFAULT_DATUM_CAPACITY;
+        const pool = this._getPool(descriptor, poolId, muted, poolCapacity);
+        if (pool.count >= poolCapacity) {
             return { written: false, edgeInstances: 0, vectorInstances: 0 };
         }
         const sizeX = Math.max(0.02, Math.abs(finite(datum.sizeX, 1)));
@@ -685,11 +741,20 @@ export class WorldMapSchematicLayers extends Group {
                     : 0),
             datum.centerZ,
         );
-        this._scale.set(
-            isGrassDensity ? sizeX : sizeX * value,
-            isGrassDensity ? 1 : sizeY * (datum.kind === "volume" ? value : 1),
-            isGrassDensity ? sizeZ : sizeZ * value,
-        );
+        if (poolId === "islandOverview") {
+            const footprint = Math.max(sizeX, sizeZ);
+            const markerSize = Math.max(
+                baseCellSize * 0.08,
+                Math.min(baseCellSize * 0.34, footprint * 0.16),
+            );
+            this._scale.set(markerSize, markerSize * 1.2, markerSize);
+        } else {
+            this._scale.set(
+                isGrassDensity ? sizeX : sizeX * value,
+                isGrassDensity ? 1 : sizeY * (datum.kind === "volume" ? value : 1),
+                isGrassDensity ? sizeZ : sizeZ * value,
+            );
+        }
         this._rotation.identity();
         this._matrix.compose(this._position, this._rotation, this._scale);
         pool.mesh.setMatrixAt(pool.count, this._matrix);
@@ -699,6 +764,7 @@ export class WorldMapSchematicLayers extends Group {
             muted,
             pool.count,
             isGrassDensity ? value : null,
+            descriptor.groupId === "islands",
         );
         pool.count++;
         return { written: true, edgeInstances: 0, vectorInstances: 0 };
@@ -710,6 +776,7 @@ export class WorldMapSchematicLayers extends Group {
         color: string | number,
         muted: boolean,
         baseCellSize: number,
+        ownerOffsetWorld: number,
     ) {
         const hx = Math.abs(volume.sizeX) * 0.5;
         const hy = Math.abs(volume.sizeY) * 0.5;
@@ -717,11 +784,16 @@ export class WorldMapSchematicLayers extends Group {
         if (!(hx > 0 && hy > 0 && hz > 0)) return 0;
         const x0 = volume.centerX - hx;
         const x1 = volume.centerX + hx;
-        const y0 = volume.centerY - hy;
-        const y1 = volume.centerY + hy;
+        const y0 = volume.centerY - hy + ownerOffsetWorld;
+        const y1 = volume.centerY + hy + ownerOffsetWorld;
         const z0 = volume.centerZ - hz;
         const z1 = volume.centerZ + hz;
-        const thickness = Math.max(baseCellSize * 0.008, baseCellSize * 0.018);
+        const thickness = descriptor.groupId === "wind"
+            ? baseCellSize * 0.034
+            : baseCellSize * 0.018;
+        const capacity = descriptor.groupId === "wind"
+            ? WIND_EDGE_INSTANCE_CAPACITY
+            : EDGE_CAPACITY;
         const edges = [
             [x0, y0, z0, x1, y0, z0], [x1, y0, z0, x1, y0, z1],
             [x1, y0, z1, x0, y0, z1], [x0, y0, z1, x0, y0, z0],
@@ -739,6 +811,7 @@ export class WorldMapSchematicLayers extends Group {
                 thickness,
                 color,
                 muted,
+                capacity,
             )) written++;
         }
         return written;
@@ -771,7 +844,14 @@ export class WorldMapSchematicLayers extends Group {
         this._scale.set(thickness, length, thickness);
         this._matrix.compose(this._midpoint, this._rotation, this._scale);
         pool.mesh.setMatrixAt(pool.count, this._matrix);
-        this._writePoolColor(pool, color, muted, pool.count);
+        this._writePoolColor(
+            pool,
+            color,
+            muted,
+            pool.count,
+            null,
+            descriptor.groupId === "wind" || descriptor.groupId === "islands",
+        );
         pool.count++;
         return true;
     }
@@ -795,7 +875,6 @@ export class WorldMapSchematicLayers extends Group {
         const geometry = this._geometries[poolId] ?? this._geometries.point;
         const material = new MeshBasicMaterial({
             color: 0xffffff,
-            vertexColors: true,
             depthTest: true,
         });
         this._configurePoolMaterial(material, descriptor, poolId, muted);
@@ -818,6 +897,7 @@ export class WorldMapSchematicLayers extends Group {
         muted: boolean,
         index: number,
         density: number | null = null,
+        preserveMutedHue = false,
     ) {
         this._instanceColor.set(color);
         if (density != null) {
@@ -834,7 +914,7 @@ export class WorldMapSchematicLayers extends Group {
             this._instanceColor.getHSL(this._colorHsl);
             this._instanceColor.setHSL(
                 this._colorHsl.h,
-                this._colorHsl.s * 0.3,
+                this._colorHsl.s * (preserveMutedHue ? 0.68 : 0.3),
                 Math.min(1, 0.04 + this._colorHsl.l * 0.82),
             );
         }
@@ -848,26 +928,53 @@ export class WorldMapSchematicLayers extends Group {
         muted: boolean,
     ) {
         const grassDensity = descriptor.groupId === "grass" && poolId === "grassDensity";
-        const islandWireframe = descriptor.groupId === "islands" && poolId === "island";
+        const islandProxy = descriptor.groupId === "islands"
+            && (poolId === "islandOverview" || poolId === "islandDetail");
+        const islandDetail = descriptor.groupId === "islands" && poolId === "islandDetail";
         const authoredLine = poolId === "edge" || poolId === "vectorShaft" || poolId === "vectorHead";
+        const windLine = descriptor.groupId === "wind" && authoredLine;
         const baseOpacity = grassDensity
             ? 0.62
-            : islandWireframe
-                ? 0.58
+            : islandProxy
+                ? islandDetail ? 0.28 : 0.82
                 : authoredLine
-                    ? 0.86
+                    ? windLine ? 0.96 : 0.86
                     : 1;
-        const transparent = muted || baseOpacity < 1;
-        const depthWrite = !transparent;
+        const transparent = islandProxy || authoredLine || muted || baseOpacity < 1;
+        const depthWrite = islandProxy || authoredLine ? false : !transparent;
+        const depthTest = !windLine;
+        const side = islandProxy ? DoubleSide : FrontSide;
+        const toneMapped = !(islandProxy || windLine);
         const opacity = muted ? baseOpacity * 0.34 : baseOpacity;
         const needsUpdate = material.transparent !== transparent
             || material.depthWrite !== depthWrite
-            || material.wireframe !== islandWireframe;
+            || material.depthTest !== depthTest
+            || material.side !== side
+            || material.toneMapped !== toneMapped
+            || material.wireframe !== false;
         material.transparent = transparent;
         material.depthWrite = depthWrite;
+        material.depthTest = depthTest;
+        material.side = side;
+        material.toneMapped = toneMapped;
         material.opacity = opacity;
-        material.wireframe = islandWireframe;
+        material.wireframe = false;
         if (needsUpdate) material.needsUpdate = true;
+    }
+
+    private _volumeOverlapsBounds(
+        volume: Extract<WorldAuthoredSchematicDatum, { kind: "volume" }>,
+        bounds: Readonly<WorldMapBounds>,
+    ) {
+        const halfX = Math.abs(volume.sizeX) * 0.5;
+        const halfY = Math.abs(volume.sizeY) * 0.5;
+        const halfZ = Math.abs(volume.sizeZ) * 0.5;
+        return volume.centerX + halfX >= bounds.minX
+            && volume.centerX - halfX <= bounds.maxX
+            && volume.centerY + halfY >= bounds.minY
+            && volume.centerY - halfY <= bounds.maxY
+            && volume.centerZ + halfZ >= bounds.minZ
+            && volume.centerZ - halfZ <= bounds.maxZ;
     }
 
     private _getLiveState(

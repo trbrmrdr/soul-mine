@@ -183,7 +183,13 @@ export const WORLD_MAP_OWNER_GROUP_META: Readonly<Record<string, WorldMapOwnerGr
         schematicKey: WORLD_MAP_REPRESENTATION_LAYER_KEYS.wind,
         info: ownerInfo(
             "Wind · Map schematic",
-            "Authored source публикует фиксированные bounds регионов Ground, Mid и Sky и опциональный deterministic vector channel. Runtime residency fragments и Legacy Slab не являются Map channels.",
+            "Map Authored публикует фиксированные bounds Ground/Mid/Sky и отдельный optional Vectors channel. Это один из четырёх независимых каналов Wind и он не включает остальные.",
+            [
+                "Map Authored — текущая authored-проекция документа: 36 внешних рёбер Ground/Mid/Sky и optional bounded Vectors.",
+                "Chunks D — production planned/residency trace Region Grid; Map Authored его не вызывает и не заменяет.",
+                "Scene Vectors D — отдельный owner debug sampler в игровой сцене; его D не связан с Map D/Vectors.",
+                "Wind Particles — production GPU pool частиц; Map D не включает, не выключает и не перенастраивает его.",
+            ],
         ),
         defaultDebugEnabled: true,
     },
@@ -272,12 +278,14 @@ export const WORLD_MAP_DISPLAY_INFO: ConfigDescriptionItem[] = [
         fieldHelp: false,
         bullets: [
             "Show disabled layers показывает доступный deterministic source в muted-виде и не обходит unavailable source.",
-            "Layer lift применяется ко всем effective Map channels; Layer spacing разделяет только effective surface channels.",
+            "Layer stack назначает один компактный slot каждому available + включённому authored owner; все его datum kinds и channels получают один Y-offset.",
+            "Layer lift поднимает всю authored-группу, Layer spacing разделяет Morph, Grass, Objects, Trees, Wind, Islands и будущих bounded owners.",
+            "Layer stack Off удаляет lift/spacing offsets и возвращает точные authored XYZ.",
         ],
     },
-    { name: "layer_stack_enabled", label: "Layer stack", desc: "Включает компактный presentation spacing для effective surface channels.", showInInfo: false },
-    { name: "layer_lift_cells", label: "Layer lift", desc: "Общий подъём authored-слоёв в canonical base cells.", showInInfo: false },
-    { name: "layer_spacing_cells", label: "Layer spacing", desc: "Расстояние между effective surface slots в canonical base cells.", showInInfo: false },
+    { name: "layer_stack_enabled", label: "Layer stack", desc: "Включает owner-level presentation slots; Off возвращает authored XYZ без lift/spacing.", showInInfo: false },
+    { name: "layer_lift_cells", label: "Layer lift", desc: "Общий подъём authored-группы в canonical base cells при включённом stack.", showInInfo: false },
+    { name: "layer_spacing_cells", label: "Layer spacing", desc: "Расстояние между компактными effective owner slots в canonical base cells.", showInInfo: false },
     { name: "refresh_interval_s", label: "Refresh", desc: "Интервал bounded read-only resampling; Hero proxy может обновляться отдельно.", showInInfo: false },
 ];
 

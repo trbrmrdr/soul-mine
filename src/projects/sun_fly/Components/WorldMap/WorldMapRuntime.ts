@@ -379,8 +379,8 @@ export class WorldMapRuntime extends Group {
         const morphProvider = this._sources.morphSurface;
         const morphMap = morphProvider?.getMorphMeshMapProjectionSnapshot() ?? null;
         this._syncDocumentLayout(morphMap);
-        // Общие descriptors сначала вычисляют availability, channels и display slots,
-        // затем отдельный Morph renderer читает slot выбранного канала в том же цикле.
+        // Общие descriptors сначала вычисляют availability, channels и presentation
+        // slots, затем отдельный Morph renderer читает slot своего descriptor-а.
         this._refreshSchematicLayers(morphProvider);
         this._refreshSurface(morphProvider, morphMap);
         this._refreshWorldLayers(morphProvider, morphMap);
@@ -709,12 +709,8 @@ export class WorldMapRuntime extends Group {
             sourceRevision: sourceSnapshot?.authoredRevision ?? "missing:morph",
             channel,
             channelEnabled,
-            displayOffsetCells: source && channel
-                ? this._schematicLayers.getDisplayOffsetCells(
-                    source.ownerId,
-                    source.layerId,
-                    channel.id,
-                )
+            displayOffsetCells: morphDescriptor && channel
+                ? this._schematicLayers.getDisplayOffsetCells(morphDescriptor)
                 : 0,
             documentRevision: this._documentStateKey,
             layout: this._documentLayout,

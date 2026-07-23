@@ -102,6 +102,21 @@ export type GrassWindGlowConfig = {
     tip_start: number;
 };
 
+export type GrassWindLoadedPoseConfig = {
+    enabled: boolean;
+    max_lean_deg: number;
+    full_lean_speed: number;
+    gust_motion: number;
+    spring: number;
+};
+
+export const GRASS_WIND_LOADED_POSE_LIMITS = {
+    max_lean_deg: { min: 0, max: 82, step: 0.1 },
+    full_lean_speed: { min: 0.05, max: 20, step: 0.01 },
+    gust_motion: { min: 0, max: 1, step: 0.001 },
+    spring: { min: 0, max: 1, step: 0.001 },
+} as const;
+
 /**
  * Художественный adapter ветра травы.
  *
@@ -118,6 +133,10 @@ export type GrassWindConfig = {
     variation: number;
     wave_scale: number;
     smoothing_time: number;
+    elastic_return_enabled: boolean;
+    elasticity: number;
+    elastic_damping: number;
+    loaded_pose: GrassWindLoadedPoseConfig;
 };
 
 export type GrassGroundMaskMode = "off" | "replace" | "multiply";
@@ -255,6 +274,14 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     tip_start: 0.61,
 };
 
+const DEFAULT_LOADED_WIND_POSE: GrassWindLoadedPoseConfig = {
+    enabled: false,
+    max_lean_deg: 72,
+    full_lean_speed: 1.5,
+    gust_motion: 0.45,
+    spring: 0.55,
+};
+
 const DEFAULT_WIND: GrassWindConfig = {
     enabled: true,
     local_direction_deg: 45,
@@ -264,6 +291,10 @@ const DEFAULT_WIND: GrassWindConfig = {
     variation: 0.65,
     wave_scale: 1,
     smoothing_time: 0.35,
+    elastic_return_enabled: false,
+    elasticity: 0.65,
+    elastic_damping: 0.55,
+    loaded_pose: { ...DEFAULT_LOADED_WIND_POSE },
 };
 
 const DEFAULT_ISLAND_SURFACE: GrassIslandSurfaceConfig = {
@@ -442,7 +473,10 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             energy_transfer: { ...DEFAULT_ENERGY_TRANSFER },
             animation: { ...DEFAULT_ANIMATION },
             wind_glow: { ...DEFAULT_WIND_GLOW },
-            wind: { ...DEFAULT_WIND },
+            wind: {
+                ...DEFAULT_WIND,
+                loaded_pose: { ...DEFAULT_LOADED_WIND_POSE },
+            },
             interaction: GrassTrailConfigModel.createDefaults(),
         },
     };
@@ -777,6 +811,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     const legacyNoiseBias = Number(treeRaw.uTest_2);
     const legacyBendGain = Number(treeRaw.uTest_3);
     const legacyWaveScale = Number(treeRaw.wind_wave_scale);
+    const loadedPoseRaw = asRecord(windRaw.loaded_pose);
     const rawDirection = Number(windRaw.local_direction_deg);
     const normalizedDirection = Number.isFinite(rawDirection)
         ? ((rawDirection % 360) + 360) % 360
@@ -824,6 +859,61 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                 ? Number(windRaw.smoothing_time)
                 : DEFAULT_WIND.smoothing_time,
         )),
+        // Old presets deliberately remain on the original direct-bend path.
+        elastic_return_enabled: windRaw.elastic_return_enabled === true,
+        elasticity: Math.max(0, Math.min(
+            1,
+            Number.isFinite(Number(windRaw.elasticity))
+                ? Number(windRaw.elasticity)
+                : DEFAULT_WIND.elasticity,
+        )),
+        elastic_damping: Math.max(0, Math.min(
+            1,
+            Number.isFinite(Number(windRaw.elastic_damping))
+                ? Number(windRaw.elastic_damping)
+                : DEFAULT_WIND.elastic_damping,
+        )),
+        loaded_pose: {
+            // Отсутствующий блок означает preset до v2: он обязан сохранить
+            // прежний direct-bend, пока пользователь явно не включит A/B-режим.
+            enabled: loadedPoseRaw.enabled === true,
+            max_lean_deg: Math.max(
+                GRASS_WIND_LOADED_POSE_LIMITS.max_lean_deg.min,
+                Math.min(
+                    GRASS_WIND_LOADED_POSE_LIMITS.max_lean_deg.max,
+                    Number.isFinite(Number(loadedPoseRaw.max_lean_deg))
+                        ? Number(loadedPoseRaw.max_lean_deg)
+                        : DEFAULT_LOADED_WIND_POSE.max_lean_deg,
+                ),
+            ),
+            full_lean_speed: Math.max(
+                GRASS_WIND_LOADED_POSE_LIMITS.full_lean_speed.min,
+                Math.min(
+                    GRASS_WIND_LOADED_POSE_LIMITS.full_lean_speed.max,
+                    Number.isFinite(Number(loadedPoseRaw.full_lean_speed))
+                        ? Number(loadedPoseRaw.full_lean_speed)
+                        : DEFAULT_LOADED_WIND_POSE.full_lean_speed,
+                ),
+            ),
+            gust_motion: Math.max(
+                GRASS_WIND_LOADED_POSE_LIMITS.gust_motion.min,
+                Math.min(
+                    GRASS_WIND_LOADED_POSE_LIMITS.gust_motion.max,
+                    Number.isFinite(Number(loadedPoseRaw.gust_motion))
+                        ? Number(loadedPoseRaw.gust_motion)
+                        : DEFAULT_LOADED_WIND_POSE.gust_motion,
+                ),
+            ),
+            spring: Math.max(
+                GRASS_WIND_LOADED_POSE_LIMITS.spring.min,
+                Math.min(
+                    GRASS_WIND_LOADED_POSE_LIMITS.spring.max,
+                    Number.isFinite(Number(loadedPoseRaw.spring))
+                        ? Number(loadedPoseRaw.spring)
+                        : DEFAULT_LOADED_WIND_POSE.spring,
+                ),
+            ),
+        },
     } as GrassWindConfig;
     // uTest_* и wind_wave_scale остаются только migration aliases. Новый save
     // содержит один явный nested-config и больше не возвращает технические поля.

@@ -7,17 +7,67 @@ import {
 } from "../../config";
 import {
     TREES_STATIC_WORLD_CONTEXT,
+    type TreesAuthoredWorldPort,
     type TreesChunkWindowState,
     type TreesWorldChunkView,
     type TreesWorldContext,
 } from "../WorldVisualLab/TreesWorldContext";
 import type { MorphMesh } from "./MorphMesh";
+import { morphMeshTerrainConfigKey } from "./MorphMeshEnvironmentConfig";
 
 /** Production-мост MorphMesh/WorldField к узкому world-port деревьев. */
 export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
     readonly kind = "trees_world_context" as const;
+    readonly authored: TreesAuthoredWorldPort;
 
-    constructor(private readonly _source: MorphMesh) {}
+    constructor(private readonly _source: MorphMesh) {
+        const source = this._source;
+        this.authored = {
+            get available() {
+                return source.worldField != null;
+            },
+            get unavailableReason() {
+                return source.worldField ? null : "WorldField authored sampler недоступен";
+            },
+            get originX() {
+                return source.worldField?.origin.x ?? 0;
+            },
+            get originY() {
+                return source.worldField?.origin.y ?? 0;
+            },
+            get originZ() {
+                return source.worldField?.origin.z ?? 0;
+            },
+            get canonicalChunkSize() {
+                return Math.max(
+                    1,
+                    Number(source.worldField?.chunkConfig.chunkSize) || 1,
+                );
+            },
+            get cameraIndependentRevision() {
+                const worldField = source.worldField;
+                if (!worldField) return "trees-authored-world:unavailable";
+                const height = worldField.getHeightParams();
+                return [
+                    "trees-authored-world-v1",
+                    worldField.origin.x,
+                    worldField.origin.y,
+                    worldField.origin.z,
+                    Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1),
+                    Number(height.amplitude).toFixed(6),
+                    Number(height.frequency).toFixed(6),
+                    morphMeshTerrainConfigKey(height.terrain),
+                    worldField.getGroundHeightMaskKey(),
+                ].join("|");
+            },
+            sampleStaticHeightField: (fieldX, fieldZ) => (
+                source.worldField?.sampleStaticHeightField(fieldX, fieldZ) ?? 0
+            ),
+            sampleStaticGroundHeightMaskAtField: (fieldX, fieldZ) => (
+                source.worldField?.sampleStaticGroundHeightMaskAtField(fieldX, fieldZ) ?? 1
+            ),
+        };
+    }
 
     get available() {
         return this._source.worldField != null;

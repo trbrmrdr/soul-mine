@@ -572,7 +572,8 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
 
 export const GRASS_WIND_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает художественный wind-adapter травы. Consumer mode в World Wind выбирает источник, а этот флаг разрешает или полностью останавливает изгиб и Wind Glow." },
-    { name: "source contract", fieldHelp: false, desc: "Local сохраняет старый художественный Morph/Grass путь; World использует только resolved World Wind и bend_gain; Blend плавно соединяет оба пути по consumer mix." },
+    { name: "source contract", fieldHelp: false, desc: "Local сохраняет художественный Morph/Grass вход; World использует resolved World Wind; Blend соединяет их по consumer mix. Legacy масштабирует bend_gain, Loaded Wind Pose читает итоговую physical speed." },
+    { name: "pose contract", fieldHelp: false, desc: "Loaded Wind Pose отделяет постоянную ветровую нагрузку от порывов: сильный непрерывный ветер удерживает траву в наклонённом равновесии, а контакт героя остаётся отдельной финальной позой." },
     { name: "world lock", fieldHelp: false, desc: "Процедурная волна всегда использует тот же WorldField shift, что и корни. Удалённый flow_follow больше не может скользить относительно травы." },
 ];
 
@@ -581,14 +582,32 @@ export const GRASS_WIND_LOCAL_INFO: ConfigDescriptionItem[] = [
     { name: "local_speed", label: "Локальная скорость", desc: "Физическая скорость Local-входа в world units/sec. В World она не участвует; в Blend передаётся World Wind как локальная ветка." },
 ];
 
-export const GRASS_WIND_RESPONSE_INFO: ConfigDescriptionItem[] = [
+export const GRASS_WIND_LOADED_POSE_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", label: "Loaded Wind Pose", desc: "A/B-переключатель нового отклика. Off сохраняет прежний direct-bend и старые Elastic Return настройки без изменения результата." },
+    { name: "max lean, deg", label: "Максимальный наклон", desc: "Предельный угол ветровой позы в градусах. Значение ограничено 82°, чтобы верх травинки не проходил через землю." },
+    { name: "full lean speed", label: "Скорость полного наклона", desc: "Физическая скорость ветра, при которой постоянная нагрузка почти достигает Max Lean. Ниже неё используется плавный smoothstep." },
+    { name: "gust motion", label: "Движение порывов", desc: "Ширина движения вокруг нагруженного равновесия. Даже при 1 сильный непрерывный ветер не возвращает траву полностью вертикально." },
+    { name: "spring", label: "Упругость", desc: "Сила одного ограниченного возвратного импульса после спада локального порыва. Возврат идёт к текущей ветровой позе, а не к вертикали." },
+    { name: "composition", fieldHelp: false, desc: "Высота и стабильный root-вариант автоматически меняют податливость отдельных травинок. Density, chunk, LOD и camera window в отклик не входят." },
+    { name: "cost", fieldHelp: false, desc: "Режим использует существующую world-stable noise-выборку; Spring выше нуля добавляет одну previous-phase выборку. Новых texture, pass, draw call и CPU-state нет." },
+];
+
+export const GRASS_WIND_LEGACY_RESPONSE_INFO: ConfigDescriptionItem[] = [
     { name: "bend, rad", label: "Изгиб", desc: "Базовый угол отклонения в радианах. Итоговый угол жёстко ограничен 60°, поэтому сильный World Wind больше не переворачивает травинку." },
     { name: "variation", label: "Неравномерность", desc: "0 даёт одинаковый изгиб всему фронту, 1 полностью использует локальную simplex-вариацию. Это безопасная замена технического noise_bias." },
-    { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
-    { name: "response, s", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
+    { name: "compatibility", fieldHelp: false, desc: "Эта группа используется только при Loaded Wind Pose Off и сохраняет поведение старых Project Save." },
+];
+
+export const GRASS_WIND_ELASTIC_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", label: "Elastic Return", desc: "Экспериментальный A/B-слой возврата. Off сохраняет прежний прямой изгиб и не выполняет дополнительную noise-выборку; старые пресеты всегда открываются с Off." },
+    { name: "elasticity", label: "Упругость", desc: "Сила короткого перегиба против направления ветра после спада локального порыва. 0 убирает перегиб, 1 даёт самый заметный возврат." },
+    { name: "damping", label: "Затухание", desc: "Гашение возврата. 0 даёт более широкий и живой импульс, 1 быстро возвращает травинку к обычному ветровому изгибу." },
+    { name: "cost", fieldHelp: false, desc: "On добавляет одну детерминированную simplex-выборку в vertex shader. Новых texture, pass, draw call, CPU-state или root/chunk rebuild нет." },
 ];
 
 export const GRASS_WIND_ADVANCED_INFO: ConfigDescriptionItem[] = [
+    { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
+    { name: "response, s", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
     { name: "phase", label: "Фаза", desc: "Дополнительный художественный множитель скорости shader-фазы. Он не меняет физическую скорость World Wind." },
 ];
 
@@ -700,9 +719,12 @@ export const GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND: readonly DebugLegendItem[] 
 
 export const GRASS_WIND_MONITORS: MonitorListItem[] = [
     { key: "source", label: "source" },
+    { key: "pose_mode", label: "pose mode" },
     { key: "direction_deg", label: "direction", format: (v: number) => `${Number(v || 0).toFixed(1)}°` },
     { key: "physical_speed", label: "physical speed", view: "graph", min: 0, max: 4 },
-    { key: "bend_strength", label: "bend strength", view: "graph", min: 0, max: Math.PI / 3 },
+    { key: "wind_load", label: "wind load", view: "graph", min: 0, max: 1 },
+    { key: "equilibrium_deg", label: "equilibrium", format: (v: number) => `${Number(v || 0).toFixed(1)}°` },
+    { key: "bend_strength", label: "bend strength", view: "graph", min: 0, max: 1.45 },
     { key: "phase", label: "phase", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 

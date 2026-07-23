@@ -131,7 +131,7 @@ export const MORPH_ENV_SCATTER_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
         [
             "Production — THREE.InstancedMesh rocks и shrub/cover cards; текущий carrier не использует GLTF.",
             "Simplified — Near LOD 0, общий Mid/Purple LOD 1; Purple/Preload является presence/scale-fade, а не LOD 2.",
-            "Schematic — retained record points либо тот же density/slope candidate sampler без geometry, material и texture assets.",
+            "Schematic — owner-owned authored source запускает общий canonical density/slope cell sampler на static WorldField; runtime retained records, geometry, materials и texture assets не читаются.",
         ],
     ),
     fieldInfo("identityEvidence", "Владелец и слой", "Стабильная пара ownerId/layerId существующего MorphMesh snapshot."),
@@ -142,8 +142,8 @@ export const MORPH_ENV_SCATTER_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     fieldInfo("effectiveMode", "Применённый режим", "Остаётся auto; отдельные availability monitors объясняют готовность production и schematic."),
     fieldInfo("effectiveAvailable", "Production доступен", "Показывает готовность фактических retained records и принятых instances."),
     fieldInfo("effectiveUnavailableReason", "Причина недоступности production", "Объясняет выключенный Morph/environment/scatter, отсутствие WorldField data, records или принятых instances."),
-    fieldInfo("schematicSource", "Источник схемы", "Выбирается автоматически: retained records, asset-free density sampler или none с причиной."),
-    fieldInfo("schematicUnavailableReason", "Причина недоступности схемы", "Объясняет отсутствие WorldField data, active chunks или включённой population."),
+    fieldInfo("schematicSource", "Источник схемы", "Owner-owned authored source использует asset-free canonical cell sampler; runtime retained records не являются fallback карты."),
+    fieldInfo("schematicUnavailableReason", "Причина недоступности схемы", "Объясняет отсутствие static authored WorldField/layout или детерминированной population; Camera, active chunks и runtime records на availability не влияют."),
 ];
 
 export const MORPH_ENV_SCATTER_GROUND_MASK_INFO: ConfigDescriptionItem[] = [

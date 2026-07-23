@@ -116,6 +116,19 @@ Shift сохраняет remote-control Hero Camera и не ускоряет в�
   обновление нижнего сохраняется до снятия верхнего. Удаление контекста из
   середины не перехватывает view/input, а перебазирует snapshot следующего,
   чтобы финальный pop вернул состояние до всей вложенной цепочки.
+- World Map использует симметричный transient-flight (~0.9 с) в обе стороны.
+  При выходе `editor.enabled=false` ещё не снимает `"map_editor"`: общая
+  scene-camera летит из текущей Map pose к return pose и только completion
+  выполняет один `popContext("map_editor")`. Development/Observer/Free
+  возвращаются к сохранённым position/quaternion/zoom + настоящему Orbit target;
+  Hero — к актуальной pose уже существующего Hero rig, которая может двигаться
+  во время flight. Второй camera/input owner и persisted transition config
+  запрещены.
+- Повторный Map On/Off во время flight retarget-ит тот же переход из текущей
+  интерполированной position/quaternion/target. Мгновенный restore/handoff,
+  запись промежуточной или Map pose в Development camera config и pop до
+  completion являются регрессом. После completion Orbit target и remembered
+  state синхронизируются один раз.
 - Временная смена projection mode контекстом (например, XR требует Perspective)
   также обязана быть transient: исходный Perspective/Orthographic mode
   восстанавливается до camera-pose handoff при pop.
@@ -180,7 +193,10 @@ studio lights пока остаются за compatibility boundary
   `CameraCoordinator`, регистрация production Hero c runtime-снапшотом
   (`_ensureCameraCoordinatorActor`), покадровый reconcile, замена
   `_syncWorldMapEditorOwnership`; keyboard-гейт карты читает решение
-  координатора. Travel-слайдеры остаются до флипа флага (3c).
+  координатора. Обновлено 2026-07-23: вход/выход карты используют один
+  двунаправленный `WorldMapCameraFlight`, а обратный flight завершает
+  `map_editor` context только после достижения return pose. Travel-слайдеры
+  остаются до флипа флага (3c).
 - **Фаза 3b (обновлено 2026-07-22):** Quick CAM (`cameraMode`-источник реестра →
   `_applyQuickCameraRuntimeMode`: Game=hero/hero, Observer=development/hero,
   Off=development/inspect свободная камера) и XR (контекст
@@ -199,9 +215,13 @@ studio lights пока остаются за compatibility boundary
 
 ## 7. Критерии приёмки (сценарий карты)
 
-1. Включение Map editor → камера сразу свободная; WASD+Shift дают быстрый
-   перелёт через несколько чанков без ручных переключений.
-2. Выключение Map editor → восстановлен ровно прежний режим и ракурс; сейв
-   персонажа не изменился.
-3. Из панели карты видно и кликабельно, где живёт камера и кто владеет вводом.
-4. `Reset 00` / `Focus actor` работают из режима карты.
+1. Включение Map editor → камера плавно летит из текущего Game/Observer/Free
+   ракурса к Map pose; после входа WASD+Shift дают быстрый перелёт через
+   несколько чанков без ручных переключений.
+2. Выключение Map editor → за сопоставимое время камера плавно возвращается к
+   актуальному прежнему ракурсу; только затем восстанавливаются прежние
+   view/input/follow. Сейв персонажа и Development camera pose не изменяются.
+3. Быстрый `On→Off→On` непрерывен по position/quaternion/Orbit target и
+   retarget-ится без одно-кадрового teleport.
+4. Из панели карты видно и кликабельно, где живёт камера и кто владеет вводом.
+5. `Reset 00` / `Focus actor` работают из режима карты.

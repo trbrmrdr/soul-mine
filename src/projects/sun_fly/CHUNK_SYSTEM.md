@@ -643,7 +643,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   shrubs/ground-cover; текущий production carrier не является GLTF;
 - `Simplified` — два реальных уровня geometry: Near и общий Mid/Purple. Purple
   является Preload/presence scale-fade того же LOD, а не третьей ступенью;
-- `Schematic` — точки retained records либо тот же density/slope sampler без
+- `Schematic` — owner-owned authored source запускает тот же canonical
+  density/slope cell sampler на static WorldField без Camera, retained records,
   geometry, materials, textures и второго scatter lifecycle;
 - force/preview selector не создаётся: у scatter нет отдельной owner capability с
   apply/commit/save path для принудительного LOD.
@@ -682,8 +683,9 @@ Scatter-слой Surface Objects публикует отдельный descripto
   `[aggregate legend][aggregate D][↺][ⓘ]`. Aggregate `D` не хранит новый config-флаг:
   существующая debug-иерархия вычисляет `Off / Mixed / On` по доступным дочерним Map
   bindings, каскадирует только их и немедленно обновляет parent при локальном клике.
-  Unavailable Objects/Trees/Cloud и будущие sources исключены из счётчика/каскада,
-  но их requested `D` и channel mask сохраняются. Дочерний Map binding не имеет права
+  Любой unavailable descriptor, включая пока неподключённый bounded Cloud source,
+  исключён из счётчика/каскада, но его requested `D` и channel mask сохраняются.
+  Дочерний Map binding не имеет права
   ставить `propagateToAncestors: false`.
 - Aggregate legend `Representation` собирается из channel metadata owner-authored
   sources, дедуплицирует общие записи и не создаёт Map-палитру. При aggregate Off она
@@ -708,10 +710,24 @@ Scatter-слой Surface Objects публикует отдельный descripto
   unavailable сохраняет оба requested-state. Source availability не зависит от
   Camera/frustum/focus/retained records/residency/production LOD.
 - Display stack выражается только в canonical base cells:
-  `layer_lift_cells` поднимает всю schematic-композицию, а
-  `layer_spacing_cells` раздвигает только доступные и включённые surface channels в
-  порядке `Morph Height → Morph Noise/Mask → Grass → Objects → Trees`. Wind и
-  Islands сохраняют authored relative Y; unavailable Cloud не занимает slot.
+  `layer_lift_cells` поднимает всю authored-группу, а `layer_spacing_cells` назначает
+  один компактный slot каждому available + включённому presentation identity
+  descriptor-а: `descriptor.groupId`, а при его отсутствии `descriptor.key`.
+  Порядок — `Morph → Grass → Objects → Trees → Wind → Islands`, затем будущие
+  bounded descriptors по стабильной identity. Все channels одного descriptor-а
+  делят один offset; `source.ownerId`, `layerId` и `surfaceStackOrder` slots не
+  назначают. Поэтому Morph и Objects имеют разные Map slots, хотя Objects сохраняет
+  runtime owner `morph_mesh`. Ordinal slots компактен и one-based (`1…N`), поэтому
+  один effective descriptor тоже реагирует на spacing.
+  Одинаковая Y-дельта применяется к
+  `scalar / point / volume / ellipsoid / edge / vector`, сохраняя относительную XYZ
+  геометрию owner-а. Выключенные/unavailable owners не занимают место, оставшиеся
+  slots пересчитываются компактно; unavailable Cloud slot не получает.
+- Stack — только Map-owned presentation transform: он не мутирует authored source,
+  datum identity, owner config/generation/revision и не получает второй persisted
+  master. `layer_stack_enabled = false` удаляет lift/spacing и возвращает authored
+  XYZ без stack-offset. Scoped Reset `Representation` не меняет Map Display
+  `layer_stack_enabled / layer_lift_cells / layer_spacing_cells`.
 
 ### Общий контракт слоя
 
@@ -736,9 +752,11 @@ Scatter-слой Surface Objects публикует отдельный descripto
   форме (эталон MorphMesh закреплён compile-time assert-ом), а общий builder и карта
   читают только её.
   `Production` и `Simplified` обязаны ссылаться на действительно существующие
-  mesh/model/records. `Schematic` строится из тех же records и production-сэмплеров
-  простыми примитивами без GLTF, PBR-текстур и animation mixer и никогда не считается
-  дополнительным LOD. `maximumSupportedLodCount` сам по себе не создаёт
+  mesh/model/records. `Schematic` строится только из owner-authored canonical source:
+  source может переиспользовать production generation sampler, но Map не читает
+  runtime records, Camera или residency. Результат рисуется простыми примитивами без
+  GLTF, PBR-текстур и animation mixer и никогда не считается дополнительным LOD.
+  `maximumSupportedLodCount` сам по себе не создаёт
   force/preview control. Он появляется только если owner descriptor публикует отдельную
   capability: допустимые ступени, availability и реальный apply/commit/save path.
   Production force меняет каноническую LOD-политику owner-а. Preview override меняет только
