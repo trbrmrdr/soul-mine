@@ -4,7 +4,7 @@ uniform sampler2D alphaMap;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
-varying vec2 vWindGlow;
+varying float vWindGlow;
 varying float vInteractionStrength;
 varying float vInteractionPulse;
 varying float vInteractionIslandPulse;
@@ -21,8 +21,7 @@ uniform vec4 uOutlineGlowColor;
 uniform float uAnimationEnabled;
 uniform vec4 uAnimationColor;
 uniform float uAnimationMix;
-uniform vec4 uWindGlowDownColor;
-uniform vec4 uWindGlowUpColor;
+uniform vec4 uWindGlowColor;
 uniform float uWindGlowMix;
 uniform float uInteractionThin;
 uniform highp float uInteractionPulseEnabled;
@@ -139,13 +138,11 @@ void main() {
         }
     }
 
-    vec2 windGlow = clamp(vWindGlow, vec2(0.0), vec2(1.0));
-    float windGlowTotal = clamp(windGlow.x + windGlow.y, 0.0, 1.0);
-    if(windGlowTotal > 0.001) {
-        float glowBlend = windGlow.y / max(windGlowTotal, 0.0001);
-        vec3 windGlowRgb = mix(uWindGlowDownColor.rgb, uWindGlowUpColor.rgb, glowBlend);
+    float windGlow = clamp(vWindGlow, 0.0, 1.0);
+    if(windGlow > 0.001) {
+        vec3 windGlowRgb = uWindGlowColor.rgb;
         float animationMask = outlineEnabled ? outlineMask : fillMask;
-        float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
+        float windGlowStrength = clamp(animationMask * windGlow * uWindGlowMix, 0.0, 1.0);
         windGlowRgb *= 0.35 + windGlowStrength * 1.25;
         finalRgb = mix(finalRgb, screenColor(finalRgb, windGlowRgb), windGlowStrength);
     }

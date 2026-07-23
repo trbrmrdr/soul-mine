@@ -46,31 +46,27 @@ production trail-memory.
 ## 2. Grass Wind
 
 - Canonical художественные параметры живут только в `tree.wind`: `enabled`, Local
-  direction/physical speed, phase scale, bend gain, variation, wave scale, smoothing
-  и optional Elastic Return (`elastic_return_enabled`, `elasticity`, `elastic_damping`).
-  Новый A/B-путь хранится вложенно в `tree.wind.loaded_pose`:
+  direction/physical speed, phase scale, bend gain, variation, wave scale и smoothing.
+  A/B-путь хранится вложенно в `tree.wind.loaded_pose`:
   `enabled`, `max_lean_deg`, `full_lean_speed`, `gust_motion`, `spring`.
 - `uTest_1/2/3`, `wind_wave_scale`, `noise_bias` и `flowMul` допускаются только как
   migration aliases и не возвращаются в нормализованный config.
 - `Local` сохраняет Grass/Surface вход, `World` читает resolved World Wind, `Blend`
   соединяет их по consumer mix, `Off` даёт нулевую скорость и изгиб.
-- Physical speed интегрирует непрерывную фазу. Direction, speed, bend и wave scale
-  сглаживаются экспоненциально и не входят в root/layout key.
+- В Direct Response physical speed интегрирует непрерывную фазу. В `Loaded Wind Pose`
+  physical speed выбирает нагрузку, а скорость художественной фазы ограничена
+  `phase_scale`; сильный постоянный ветер не может ускорить tip-noise. Direction,
+  speed, bend и wave scale сглаживаются экспоненциально и не входят в root/layout key.
 - Wind-domain использует тот же WorldField shift, что и canonical roots. Отдельный
   parallax/world-follow multiplier запрещён: он создаёт скольжение волны по траве.
 - При `loaded_pose.enabled = false` `bend_gain` ограничен 60 градусами,
   `variation` меняет только локальную неравномерность, а технический `noise_bias`
-  не является художественной настройкой. Этот direct-bend path обязан совпадать
-  со старыми Project Save.
-- `Elastic Return` принадлежит только визуальному Grass response и не меняет World
-  Wind, physics, roots, Density/Ground Mask, LOD или chunk lifecycle. `Off` сохраняет
-  прежний direct-bend path и не выполняет дополнительную noise-выборку; поэтому
-  старые presets нормализуются с `elastic_return_enabled = false`.
-- `On` может использовать ровно одну детерминированную previous-phase simplex-выборку,
-  чтобы дать один bounded обратный перегиб на спаде порыва. Texture/state array,
-  history pass, второй material/renderer и CPU-симуляция отдельных травинок запрещены.
-- Wind Glow читает тот же elastic release signal: обратный перегиб использует текущий
-  `up/release` цвет и не создаёт новый цветовой слой.
+  не является художественной настройкой. Этот direct-bend path является рабочим
+  базовым откликом при выключенном Loaded Wind Pose.
+- Wind Glow использует один цвет и читает динамическую часть уже применённого
+  wind envelope. Постоянная loaded-поза сама по себе не вспыхивает; `down_color`,
+  `up_color` и `echo` принимаются только как migration aliases и не возвращаются
+  в нормализованный config.
 - `Loaded Wind Pose` переводит сглаженную physical speed в постоянную нагрузку
   `smoothstep(0, full_lean_speed, speed)`. `max_lean_deg` задаёт абсолютный предел
   до 82 градусов; сильный непрерывный ветер создаёт наклонённое равновесие, а не
@@ -80,12 +76,13 @@ production trail-memory.
   не перегибает её против постоянного ветра.
 - `spring` использует не более одной детерминированной previous-phase simplex-
   выборки и возвращает травинку к текущему нагруженному равновесию. При `spring = 0`
-  эта выборка отсутствует. Старый `Elastic Return` в этом режиме не вычисляется.
+  эта выборка отсутствует.
 - Податливость отдельной травинки выводится только из уже существующих стабильных
-  root/height-данных. Density, chunk, LOD, camera window, новый instance seed и
-  кадровый random запрещены.
+  root/height-данных и остаётся в узком диапазоне `0.90..1.08`, чтобы высокий
+  наклон не превращал кончики в мерцание. Density, chunk, LOD, camera window,
+  новый instance seed и кадровый random запрещены.
 - Композиция поз фиксирована:
-  `restPose → loaded/legacy windPose → mix(windPose, trailPose, contactStrength)`.
+  `restPose → loaded/direct windPose → mix(windPose, trailPose, contactStrength)`.
   Поэтому уход контакта возвращает траву к текущей ветровой позе, а не к вертикали.
 
 ## 3. Color Effects
@@ -105,10 +102,9 @@ production trail-memory.
 - каждый слой обязан быть ограничен `0..1` до смешивания;
 - выключение одного эффекта не сбрасывает и не перенастраивает остальные;
 - `Ambient Pulse` использует собственное время и не называется физическим ветром;
-- `Wind Glow` читает фактически применённый угол resolved Local/World/Blend после
-  smoothing: яркость повторяет нормализованную неравномерную часть текущего bend
-  envelope, а симметричный phase echo выбирает только цвет `down`/`up`;
-  Wind/Consumer `Off` даёт ноль;
+- `Wind Glow` читает динамическую часть resolved Local/World/Blend после smoothing,
+  использует один цвет и одну threshold/softness-огибающую. Он не делает phase-echo
+  выборок и не переключает цвет на развороте травинки; Wind/Consumer `Off` даёт ноль;
 - `Pressure Pulse` имеет два механизма одного owner-config (`pulse.mode`).
   `Press` (default) — состояние: цвет повторяет применённый изгиб (линейно
   отфильтрованный `B`) под гейтом фактического контакта из `A`, поэтому краска
@@ -213,11 +209,9 @@ Group Info объясняет поток данных и стоимость. Н�
 - Одинаковый цвет Pressure + Island не даёт скачка яркости выше bounded результата.
 - `front_fade > 0` может наклонить траву впереди, но Pressure/Island до actual contact там остаются нулевыми.
 - Wind и все эффекты не увеличивают Grass layout rebuild counter.
-- Старый preset без Elastic-полей нормализуется в `Elastic Return Off`; A/B Off
-  совпадает с direct-bend baseline, а On не меняет roots, draw calls и triangles.
-- Старый preset без `loaded_pose` нормализуется в `Loaded Wind Pose Off`. При On
-  постоянный сильный ветер не пересекает нулевой угол, `spring = 0` не делает
-  previous-phase sample, а contact release возвращается в loaded windPose.
+- При Loaded Wind Pose Off работает direct-bend baseline. При On постоянный
+  сильный ветер не пересекает нулевой угол, `spring = 0` не делает previous-phase
+  sample, а contact release возвращается в loaded windPose.
 - При выключенных `D` отсутствуют preview sampling и обновление debug canvas.
 - Legacy/Fast orientation сравниваются при одинаковых roots и camera path; draw
   calls, triangles и layout rebuild counter не меняются.

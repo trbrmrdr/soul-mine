@@ -18,6 +18,11 @@ type GrassIslandEnvelopeConfig = {
     end_falloff_width: number;
 };
 
+type GrassIslandBandConfig = GrassIslandEnvelopeConfig & {
+    fade_in_time: number;
+    release_time: number;
+};
+
 export const getGrassIslandReachWorld = (config: GrassIslandEnvelopeConfig) => {
     const radius = Math.max(0, Number(config.radius) || 0);
     const speed = Math.max(0, Number(config.speed) || 0);
@@ -29,6 +34,20 @@ export const getGrassIslandFullReachWorld = (config: GrassIslandEnvelopeConfig) 
     const reach = getGrassIslandReachWorld(config);
     const falloff = Math.min(reach, Math.max(0, Number(config.end_falloff_width) || 0));
     return Math.max(0, reach - falloff);
+};
+
+export const getGrassIslandBandWidthWorld = (
+    config: GrassIslandBandConfig,
+    pulseTravelTime: number,
+) => {
+    const speed = Math.max(0, Number(config.speed) || 0);
+    const fadeIn = Math.max(0, Number(config.fade_in_time) || 0);
+    const travel = Math.max(0, Number(pulseTravelTime) || 0);
+    const release = Math.max(0, Number(config.release_time) || 0);
+    return Math.min(
+        getGrassIslandReachWorld(config),
+        speed * (Math.max(fadeIn, travel) + release),
+    );
 };
 
 export const evaluateGrassIslandEdgeStrength = (

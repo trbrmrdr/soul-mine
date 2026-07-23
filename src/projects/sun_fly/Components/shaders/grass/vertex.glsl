@@ -19,7 +19,7 @@ uniform float _h;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
-varying vec2 vWindGlow;
+varying float vWindGlow;
 varying float vInteractionStrength;
 varying float vInteractionPulse;
 varying float vInteractionIslandPulse;
@@ -89,7 +89,6 @@ uniform float uAnimationScatter;
 uniform float uWindGlowEnabled;
 uniform float uWindGlowThreshold;
 uniform float uWindGlowSoftness;
-uniform float uWindGlowEcho;
 uniform float uWindGlowTipStart;
 uniform float uWindGlowActivity;
 
@@ -97,9 +96,6 @@ uniform float uAmbientPulseTime;
 uniform float uWindVariation;
 uniform float uWindBendStrength;
 uniform float uWindWaveScale;
-uniform float uWindElasticEnabled;
-uniform float uWindElasticity;
-uniform float uWindElasticDamping;
 uniform float uWindLoadedPoseEnabled;
 uniform float uWindLoadedPoseLoad;
 uniform float uWindLoadedPoseMaxLean;
@@ -397,7 +393,7 @@ void main() {
     vInteractionStrength = 0.0;
     vInteractionPulse = 0.0;
     vInteractionIslandPulse = 0.0;
-    vWindGlow = vec2(0.0);
+    vWindGlow = 0.0;
     vLodVisibility = 1.0;
     vAnimationPulse = 0.0;
     vSideLightFacing = 0.0;
@@ -494,9 +490,9 @@ void main() {
         ? normalize(uWindDirection)
         : normalize(vec2(1.0));
     float windEnvelope = 1.0;
-    float windBendEnvelope = 1.0;
-    float windElasticRelease = 0.0;
+    float windSpringRelease = 0.0;
     float windBendAngle = 0.0;
+    float windGlowSignal = 0.0;
     float loadedPoseEnabled = step(0.5, uWindLoadedPoseEnabled);
     float loadedPoseLoad = clamp(uWindLoadedPoseLoad, 0.0, 1.0);
     float loadedPoseMaxLean = clamp(uWindLoadedPoseMaxLean, 0.0, 1.45);
@@ -515,7 +511,6 @@ void main() {
         float windSample = snoise(windUv);
         float windNoise01 = windNoise01FromSample(windSample);
         windEnvelope = windEnvelopeFromSample(windSample);
-        windBendEnvelope = windEnvelope;
 
         if(loadedPoseEnabled > 0.5) {
             float gustMotion = clamp(uWindLoadedPoseGustMotion, 0.0, 1.0);
@@ -545,7 +540,7 @@ void main() {
                 releasePulse = releasePulse
                     * releasePulse
                     * (3.0 - 2.0 * releasePulse);
-                windElasticRelease = releasePulse
+                windSpringRelease = releasePulse
                     * (1.0 - windNoise01)
                     * spring;
                 float loadedFloor = equilibrium * max(
@@ -554,105 +549,37 @@ void main() {
                 );
                 windBendAngle = max(
                     loadedFloor,
-                    windBendAngle - equilibrium * 0.32 * windElasticRelease
+                    windBendAngle - equilibrium * 0.32 * windSpringRelease
                 );
             }
             windBendAngle = clamp(windBendAngle, 0.0, loadedPoseMaxLean);
+            float gustRange = max(0.0001, maximumLean - minimumLean);
+            windGlowSignal = clamp(
+                (windBendAngle - minimumLean) / gustRange,
+                0.0,
+                1.0
+            ) * gustMotion * loadedPoseLoad;
         } else {
-            if(uWindElasticEnabled > 0.5
-                && uWindElasticity > 0.0001
-                && abs(uWindBendStrength) > 0.00001) {
-                // Старый A/B-path сохраняет один bounded обратный перегиб.
-                float elasticDamping = clamp(uWindElasticDamping, 0.0, 1.0);
-                float elasticEcho = mix(0.34, 0.08, elasticDamping);
-                vec2 elasticPhaseEcho = vec2(elasticEcho, elasticEcho * 0.73);
-                float envelopePastElastic = windEnvelopeFromSample(
-                    snoise(windUv - elasticPhaseEcho)
-                );
-                float currentEnvelopeNormalized = normalizedWindEnvelope(windEnvelope);
-                float pastEnvelopeNormalized = normalizedWindEnvelope(envelopePastElastic);
-                float releaseVelocity = max(
-                    pastEnvelopeNormalized - currentEnvelopeNormalized,
-                    0.0
-                );
-                float releaseGain = mix(3.5, 1.0, elasticDamping);
-                float releasePulse = clamp(releaseVelocity * releaseGain, 0.0, 1.0);
-                releasePulse = releasePulse * releasePulse * (3.0 - 2.0 * releasePulse);
-                windElasticRelease = releasePulse
-                    * (1.0 - currentEnvelopeNormalized)
-                    * clamp(uWindElasticity, 0.0, 1.0);
-                float reboundTarget = -mix(
-                    0.12,
-                    0.55,
-                    clamp(uWindElasticity, 0.0, 1.0)
-                );
-                windBendEnvelope = mix(
-                    windEnvelope,
-                    reboundTarget,
-                    windElasticRelease
-                );
-            }
-            windBendAngle = windBendEnvelope
+            windBendAngle = windEnvelope
                 * min(abs(uWindBendStrength), PI / 3.0);
+            windGlowSignal = normalizedWindEnvelope(windEnvelope)
+                * clamp(uWindGlowActivity, 0.0, 1.0);
         }
 
         if(uWindGlowEnabled > 0.5) {
-            // Симметричная выборка фазы не зависит от frame delta и не мигает.
-            float echo = max(0.001, uWindGlowEcho);
-            vec2 phaseEcho = vec2(echo, echo * 0.73);
-            float samplePast = snoise(windUv - phaseEcho);
-            float sampleNext = snoise(windUv + phaseEcho);
-            float envelopePast = loadedPoseEnabled > 0.5
-                ? windNoise01FromSample(samplePast)
-                : windEnvelopeFromSample(samplePast);
-            float envelopeNext = loadedPoseEnabled > 0.5
-                ? windNoise01FromSample(sampleNext)
-                : windEnvelopeFromSample(sampleNext);
-            float windVariation = clamp(uWindVariation, 0.0, 1.0);
-            float minimumEnvelope = mix(1.0, 0.2, windVariation);
-            float envelopeRange = loadedPoseEnabled > 0.5
-                ? 1.0
-                : max(0.001, 1.0 - minimumEnvelope);
-            float velocityActivity = loadedPoseEnabled > 0.5
-                ? clamp(uWindLoadedPoseGustMotion, 0.0, 1.0) * loadedPoseLoad
-                : clamp(uWindGlowActivity, 0.0, 1.0);
-            float bendVelocity = (envelopeNext - envelopePast)
-                / envelopeRange
-                * velocityActivity;
             float glowSoftness = max(0.001, uWindGlowSoftness);
             float glowThreshold = max(0.0, uWindGlowThreshold);
-            float appliedBend = loadedPoseEnabled > 0.5
-                ? windBendAngle / max(0.0001, loadedPoseMaxLean)
-                : max(normalizedWindEnvelope(windEnvelope), windElasticRelease)
-                    * clamp(uWindGlowActivity, 0.0, 1.0);
             float glowLevel = smoothstep(
                 glowThreshold,
                 glowThreshold + glowSoftness,
-                appliedBend
-            );
-            float bendDirection = smoothstep(
-                -glowSoftness,
-                glowSoftness,
-                bendVelocity
-            );
-            // Elastic release bends against the gust and therefore uses the
-            // existing up/release colour instead of a separate colour layer.
-            bendDirection = mix(
-                bendDirection,
-                0.0,
-                smoothstep(0.0, 1.0, windElasticRelease)
+                windGlowSignal
             );
             float tipMask = smoothstep(
                 clamp(uWindGlowTipStart, 0.0, 0.98),
                 1.0,
                 clamp(frc, 0.0, 1.0)
             );
-            // Brightness follows the current applied bend. The symmetric echo only
-            // selects whether that same bend is increasing or releasing.
-            vWindGlow = vec2(
-                glowLevel * bendDirection,
-                glowLevel * (1.0 - bendDirection)
-            ) * tipMask;
+            vWindGlow = glowLevel * tipMask;
         }
     }
 
@@ -797,20 +724,21 @@ void main() {
     if(abs(windBendAngle) > 0.00001) {
         float bladeWindResponse = 1.0;
         if(loadedPoseEnabled > 0.5) {
-            float heightResponse = clamp(
+            float normalizedHeight = clamp(
                 bladeHeightScale * naturalEdgeHeight / 1.35,
-                0.55,
-                1.15
+                0.0,
+                1.0
             );
+            float heightResponse = mix(0.94, 1.04, normalizedHeight);
             float rootResponseRnd = fract(
                 stretch * 0.754877666
                 + (halfRootAngleCos * 0.5 + 0.5) * 0.569840296
             );
-            float stiffnessResponse = mix(0.92, 1.08, rootResponseRnd);
+            float stiffnessResponse = mix(0.97, 1.03, rootResponseRnd);
             bladeWindResponse = clamp(
                 heightResponse * stiffnessResponse,
-                0.55,
-                1.15
+                0.90,
+                1.08
             );
         }
         float angle = windBendAngle * bladeWindResponse;

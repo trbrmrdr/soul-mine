@@ -238,7 +238,7 @@ export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
 
 export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
     { name: "Ambient Pulse (Legacy)", desc: "Самостоятельная декоративная цветовая волна. Она не является контактом с ветром и использует собственное непрерывное время." },
-    { name: "Wind Glow", desc: "Подсветка реальной фазы ветрового изгиба: фронт волны красит кончики в down_color, обратный склон — в up_color." },
+    { name: "Wind Glow", desc: "Один стабильный цветовой слой текущего порыва. Он повторяет динамическую часть реального изгиба и не переключает цвета на каждом развороте травинки." },
     { name: "Pressure Pulse", desc: "Локальная контактная заливка читает production trail/pressure, но меняет только цвет травинки." },
     { name: "Island Influence", desc: "Распространяет свой фоновый цвет по связной Density × Ground Mask. Реальный Pressure Contact имеет приоритет в зоне перекрытия." },
     { name: "mix order", fieldHelp: false, desc: "Сначала к Blade Renderer подмешивается Ambient, затем Wind Glow. Pressure и Island сводятся в один bounded-слой с приоритетом локального контакта, поэтому стык не удваивает яркость." },
@@ -255,12 +255,11 @@ export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает подсветку фактически применённого изгиба resolved Grass Wind. Яркость и неравномерность повторяют текущий наклон травинок; Wind/Consumer Off даёт ноль." },
-    { name: "down / up", desc: "Цвет текущего изгиба: down используется, пока давление растёт, up — когда тот же изгиб отпускает травинку обратно." },
-    { name: "mix", desc: "Сила подмешивания подсветки к текущему рендеру травы или outline." },
-    { name: "threshold", desc: "Минимальная относительная сила текущего изгиба, с которой появляется подсветка. Больше значение оставляет только самые согнутые травинки фронта." },
-    { name: "soft", desc: "Мягкость проявления вокруг threshold и перехода между цветами down/up." },
-    { name: "echo", desc: "Расстояние по wind phase для определения направления изменения: прижимает ветер травинку или она возвращается. На яркость текущего наклона не влияет." },
+    { name: "enable", desc: "Включает подсветку динамической части фактически применённого Grass Wind. Постоянная нагруженная поза сама по себе не мигает; Wind/Consumer Off даёт ноль." },
+    { name: "color", desc: "Единый цвет ветрового фронта. Старые preset автоматически берут прежний down-цвет; up/echo больше не участвуют." },
+    { name: "intensity", desc: "Сила подмешивания подсветки к текущему рендеру травы или outline." },
+    { name: "trigger", desc: "Минимальная относительная сила динамического порыва, с которой появляется подсветка." },
+    { name: "soft edge", desc: "Мягкость проявления вокруг trigger. Больше значение делает границу фронта шире и спокойнее." },
     { name: "tip", desc: "С какой высоты травинки начинается подсветка. 0 красит почти всю травинку, 0.7-0.9 оставляет только кончики." },
 ];
 
@@ -345,8 +344,12 @@ export const GRASS_INTERACTION_ISLAND_ENVELOPE_INFO: ConfigDescriptionItem[] = [
         desc: "Временная огибающая управляет появлением и уходом каждой клетки, а edge fade отдельно уменьшает максимальную силу у внешней границы волны.",
     },
     { name: "fade_in", label: "Появление", showInInfo: false, desc: "Линейное время разгорания клетки после прихода фронта. Убирает мгновенную вспышку на первом кадре контакта." },
-    { name: "edge_fade", label: "Внешний градиент", showInInfo: false, desc: "Ширина внешнего пространственного пояса в world units. Внутри него достижимая максимальная яркость линейно падает от полной до нулевой." },
-    { name: "release", label: "Уход", showInInfo: false, desc: "Линейное время исчезновения клетки после завершения её появления и прохода заливки от кончика к основанию." },
+    { name: "edge_fade", label: "Внешний градиент", showInInfo: false, desc: "Ширина мягкого пояса только у конечной дальности всей волны. Она не задаёт толщину движущегося кольца." },
+    { name: "tail", label: "Хвост кольца", showInInfo: false, desc: "Время исчезновения пройденной клетки. Пространственная толщина кольца примерно равна speed × (max(fade_in, Pressure travel) + tail); фактическое значение показано ниже." },
+];
+
+export const GRASS_INTERACTION_ISLAND_ENVELOPE_MONITORS: MonitorListItem[] = [
+    { key: "spread_band_width_world", label: "band width, wu", format: (v: number) => Number(v || 0).toFixed(2) },
 ];
 
 export const GRASS_INTERACTION_ISLAND_APPEARANCE_INFO: ConfigDescriptionItem[] = [
@@ -572,7 +575,7 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
 
 export const GRASS_WIND_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает художественный wind-adapter травы. Consumer mode в World Wind выбирает источник, а этот флаг разрешает или полностью останавливает изгиб и Wind Glow." },
-    { name: "source contract", fieldHelp: false, desc: "Local сохраняет художественный Morph/Grass вход; World использует resolved World Wind; Blend соединяет их по consumer mix. Legacy масштабирует bend_gain, Loaded Wind Pose читает итоговую physical speed." },
+    { name: "source contract", fieldHelp: false, desc: "Local сохраняет художественный Morph/Grass вход; World использует resolved World Wind; Blend соединяет их по consumer mix. Direct Response масштабирует bend_gain, Loaded Wind Pose читает итоговую physical speed." },
     { name: "pose contract", fieldHelp: false, desc: "Loaded Wind Pose отделяет постоянную ветровую нагрузку от порывов: сильный непрерывный ветер удерживает траву в наклонённом равновесии, а контакт героя остаётся отдельной финальной позой." },
     { name: "world lock", fieldHelp: false, desc: "Процедурная волна всегда использует тот же WorldField shift, что и корни. Удалённый flow_follow больше не может скользить относительно травы." },
 ];
@@ -583,32 +586,25 @@ export const GRASS_WIND_LOCAL_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_WIND_LOADED_POSE_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", label: "Loaded Wind Pose", desc: "A/B-переключатель нового отклика. Off сохраняет прежний direct-bend и старые Elastic Return настройки без изменения результата." },
+    { name: "enabled", label: "Loaded Wind Pose", desc: "A/B-переключатель отклика. Off использует базовый Direct Response, On удерживает траву вокруг нагруженной ветровой позы." },
     { name: "max lean, deg", label: "Максимальный наклон", desc: "Предельный угол ветровой позы в градусах. Значение ограничено 82°, чтобы верх травинки не проходил через землю." },
     { name: "full lean speed", label: "Скорость полного наклона", desc: "Физическая скорость ветра, при которой постоянная нагрузка почти достигает Max Lean. Ниже неё используется плавный smoothstep." },
     { name: "gust motion", label: "Движение порывов", desc: "Ширина движения вокруг нагруженного равновесия. Даже при 1 сильный непрерывный ветер не возвращает траву полностью вертикально." },
     { name: "spring", label: "Упругость", desc: "Сила одного ограниченного возвратного импульса после спада локального порыва. Возврат идёт к текущей ветровой позе, а не к вертикали." },
-    { name: "composition", fieldHelp: false, desc: "Высота и стабильный root-вариант автоматически меняют податливость отдельных травинок. Density, chunk, LOD и camera window в отклик не входят." },
+    { name: "composition", fieldHelp: false, desc: "Высота и стабильный root-вариант слегка меняют податливость отдельных травинок в узком диапазоне. Density, chunk, LOD и camera window в отклик не входят." },
     { name: "cost", fieldHelp: false, desc: "Режим использует существующую world-stable noise-выборку; Spring выше нуля добавляет одну previous-phase выборку. Новых texture, pass, draw call и CPU-state нет." },
 ];
 
 export const GRASS_WIND_LEGACY_RESPONSE_INFO: ConfigDescriptionItem[] = [
     { name: "bend, rad", label: "Изгиб", desc: "Базовый угол отклонения в радианах. Итоговый угол жёстко ограничен 60°, поэтому сильный World Wind больше не переворачивает травинку." },
     { name: "variation", label: "Неравномерность", desc: "0 даёт одинаковый изгиб всему фронту, 1 полностью использует локальную simplex-вариацию. Это безопасная замена технического noise_bias." },
-    { name: "compatibility", fieldHelp: false, desc: "Эта группа используется только при Loaded Wind Pose Off и сохраняет поведение старых Project Save." },
-];
-
-export const GRASS_WIND_ELASTIC_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", label: "Elastic Return", desc: "Экспериментальный A/B-слой возврата. Off сохраняет прежний прямой изгиб и не выполняет дополнительную noise-выборку; старые пресеты всегда открываются с Off." },
-    { name: "elasticity", label: "Упругость", desc: "Сила короткого перегиба против направления ветра после спада локального порыва. 0 убирает перегиб, 1 даёт самый заметный возврат." },
-    { name: "damping", label: "Затухание", desc: "Гашение возврата. 0 даёт более широкий и живой импульс, 1 быстро возвращает травинку к обычному ветровому изгибу." },
-    { name: "cost", fieldHelp: false, desc: "On добавляет одну детерминированную simplex-выборку в vertex shader. Новых texture, pass, draw call, CPU-state или root/chunk rebuild нет." },
+    { name: "runtime role", fieldHelp: false, desc: "Рабочий базовый отклик при Loaded Wind Pose Off. Он продолжает использовать Local, World или Blend источник и не зависит от наличия общего World Wind." },
 ];
 
 export const GRASS_WIND_ADVANCED_INFO: ConfigDescriptionItem[] = [
     { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
-    { name: "response, s", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
-    { name: "phase", label: "Фаза", desc: "Дополнительный художественный множитель скорости shader-фазы. Он не меняет физическую скорость World Wind." },
+    { name: "response, s", label: "Отклик", desc: "Общее время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
+    { name: "phase", label: "Фаза", desc: "Скорость художественной shader-фазы. В Direct Response она умножает physical speed; в Loaded Pose остаётся ограниченной этим значением, поэтому сильный постоянный ветер не ускоряет дрожание кончиков." },
 ];
 
 export const GRASS_CHUNK_INTERACTION_ATLAS_INFO: ConfigDescriptionItem[] = [

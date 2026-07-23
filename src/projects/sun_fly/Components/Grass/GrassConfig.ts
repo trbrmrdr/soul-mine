@@ -93,12 +93,10 @@ export const GRASS_ENERGY_TRANSFER_LIMITS = {
 
 export type GrassWindGlowConfig = {
     enabled: boolean;
-    down_color: string;
-    up_color: string;
+    color: string;
     mix: number;
     threshold: number;
     softness: number;
-    echo: number;
     tip_start: number;
 };
 
@@ -133,9 +131,6 @@ export type GrassWindConfig = {
     variation: number;
     wave_scale: number;
     smoothing_time: number;
-    elastic_return_enabled: boolean;
-    elasticity: number;
-    elastic_damping: number;
     loaded_pose: GrassWindLoadedPoseConfig;
 };
 
@@ -265,12 +260,10 @@ const DEFAULT_ENERGY_TRANSFER: GrassEnergyTransferConfig = {
 
 const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     enabled: true,
-    down_color: "#0c6bba",
-    up_color: "#c34ba5",
+    color: "#0c6bba",
     mix: 0.468,
     threshold: 0.104,
     softness: 0.136,
-    echo: 0.973,
     tip_start: 0.61,
 };
 
@@ -291,9 +284,6 @@ const DEFAULT_WIND: GrassWindConfig = {
     variation: 0.65,
     wave_scale: 1,
     smoothing_time: 0.35,
-    elastic_return_enabled: false,
-    elasticity: 0.65,
-    elastic_damping: 0.55,
     loaded_pose: { ...DEFAULT_LOADED_WIND_POSE },
 };
 
@@ -793,18 +783,22 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     } as GrassAnimationConfig;
 
     const windGlowRaw = asRecord(tree.wind_glow);
-    tree.wind_glow = {
+    const normalizedWindGlow = {
         ...DEFAULT_WIND_GLOW,
         ...windGlowRaw,
         enabled: windGlowRaw.enabled === true,
-        down_color: windGlowRaw.down_color ?? DEFAULT_WIND_GLOW.down_color,
-        up_color: windGlowRaw.up_color ?? DEFAULT_WIND_GLOW.up_color,
+        color: windGlowRaw.color
+            ?? windGlowRaw.down_color
+            ?? DEFAULT_WIND_GLOW.color,
         mix: Number.isFinite(Number(windGlowRaw.mix)) ? Math.max(0.0, Math.min(1.0, Number(windGlowRaw.mix))) : DEFAULT_WIND_GLOW.mix,
         threshold: Number.isFinite(Number(windGlowRaw.threshold)) ? Math.max(0.0, Math.min(0.25, Number(windGlowRaw.threshold))) : DEFAULT_WIND_GLOW.threshold,
         softness: Number.isFinite(Number(windGlowRaw.softness)) ? Math.max(0.001, Math.min(0.25, Number(windGlowRaw.softness))) : DEFAULT_WIND_GLOW.softness,
-        echo: Number.isFinite(Number(windGlowRaw.echo)) ? Math.max(0.001, Math.min(2.0, Number(windGlowRaw.echo))) : DEFAULT_WIND_GLOW.echo,
         tip_start: Number.isFinite(Number(windGlowRaw.tip_start)) ? Math.max(0.0, Math.min(0.98, Number(windGlowRaw.tip_start))) : DEFAULT_WIND_GLOW.tip_start,
-    } as GrassWindGlowConfig;
+    } as GrassWindGlowConfig & Record<string, unknown>;
+    delete normalizedWindGlow.down_color;
+    delete normalizedWindGlow.up_color;
+    delete normalizedWindGlow.echo;
+    tree.wind_glow = normalizedWindGlow;
 
     const windRaw = asRecord(treeRaw.wind);
     const legacyWindSpeed = Number(treeRaw.uTest_1);
@@ -859,23 +853,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                 ? Number(windRaw.smoothing_time)
                 : DEFAULT_WIND.smoothing_time,
         )),
-        // Old presets deliberately remain on the original direct-bend path.
-        elastic_return_enabled: windRaw.elastic_return_enabled === true,
-        elasticity: Math.max(0, Math.min(
-            1,
-            Number.isFinite(Number(windRaw.elasticity))
-                ? Number(windRaw.elasticity)
-                : DEFAULT_WIND.elasticity,
-        )),
-        elastic_damping: Math.max(0, Math.min(
-            1,
-            Number.isFinite(Number(windRaw.elastic_damping))
-                ? Number(windRaw.elastic_damping)
-                : DEFAULT_WIND.elastic_damping,
-        )),
         loaded_pose: {
-            // Отсутствующий блок означает preset до v2: он обязан сохранить
-            // прежний direct-bend, пока пользователь явно не включит A/B-режим.
             enabled: loadedPoseRaw.enabled === true,
             max_lean_deg: Math.max(
                 GRASS_WIND_LOADED_POSE_LIMITS.max_lean_deg.min,

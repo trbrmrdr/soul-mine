@@ -1,5 +1,6 @@
 import {
     computeGrassWindLoadedPoseLoad,
+    computeGrassWindPhaseRate,
     grassWindDegreesToRadians,
 } from "./GrassWindResponse";
 
@@ -23,7 +24,15 @@ function testAngleConversion() {
     assertNear(grassWindDegreesToRadians(180), Math.PI, "degrees to radians");
 }
 
+function testPhaseRate() {
+    assertNear(computeGrassWindPhaseRate(4, 0.5, false, 1), 2, "legacy physical phase");
+    assertNear(computeGrassWindPhaseRate(20, 0.5, true, 1), 0.5, "loaded phase cap");
+    assertNear(computeGrassWindPhaseRate(1, 0.5, true, 0.5), 0.3, "loaded partial phase");
+    assertNear(computeGrassWindPhaseRate(0, 0.5, true, 0), 0, "loaded zero wind");
+}
+
 testLoadCurve();
 testAngleConversion();
+testPhaseRate();
 
 console.log("GrassWindResponse tests passed");

@@ -9,6 +9,7 @@ import {
 import type { GrassPulseSeedBuffer } from "./GrassInteractionField";
 import {
     evaluateGrassPressure,
+    getGrassIslandBandWidthWorld,
     getGrassIslandFullReachWorld,
     getGrassIslandReachWorld,
 } from "./GrassInteractionMath";
@@ -201,6 +202,7 @@ export class GrassPulsePropagationField {
         spread_window_world: 0,
         spread_reach_world: 0,
         spread_full_reach_world: 0,
+        spread_band_width_world: 0,
         spread_mask_coverage: 0,
         spread_seed_cells: 0,
         spread_reachable_cells: 0,
@@ -311,6 +313,10 @@ export class GrassPulsePropagationField {
         this.debugState.spread_radius = this._lastRadius;
         this.debugState.spread_reach_world = this._lastReachWorld;
         this.debugState.spread_full_reach_world = this._lastFullReachWorld;
+        this.debugState.spread_band_width_world = getGrassIslandBandWidthWorld(
+            input.config,
+            this._lastTravelTime,
+        );
 
         this._syncGrid(input);
         this.debugState.spread_window_world = this._windowSize;
@@ -406,6 +412,7 @@ export class GrassPulsePropagationField {
             spread_window_world: 0,
             spread_reach_world: 0,
             spread_full_reach_world: 0,
+            spread_band_width_world: 0,
             spread_mask_coverage: 0,
             spread_seed_cells: 0,
             spread_reachable_cells: 0,

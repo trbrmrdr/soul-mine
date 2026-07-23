@@ -315,6 +315,9 @@ Island Influence обязан соблюдать следующие правил
 - `fade_in_time` задаёт линейное время разгорания каждой клетки после прихода фронта;
 - `end_falloff_width` задаёт внешний пространственный пояс в world units: до `reach - end_falloff_width` клетка может получить полную силу, затем максимум линейно падает до нуля на границе `reach`;
 - `release_time` задаёт линейный уход клетки после завершения `max(travel_time, fade_in_time)`;
+- видимая толщина движущейся полосы вычисляется, а не хранится вторым control:
+  `min(reach, speed × (max(travel_time, fade_in_time) + release_time))`.
+  UI называет `release_time` хвостом и показывает эту производную ширину;
 - старые `tail_width` и `fade` читаются только миграцией: `tail_width` сохраняет прежнюю world-длину внешнего пояса, а прежнее время `tail_width / speed` становится `release_time`;
 - Island и Pressure имеют разные цвета; в перекрытии local actual contact имеет приоритет и не даёт двойной яркости;
 - propagation texture хранит `R = arrival`, `G = seed strength`, `B = пройденная по связной маске world-distance`, `A = passable mask`; поэтому shader может менять внешний градиент без пересборки карты и без прямого расстояния через пустые разрывы;
