@@ -4,11 +4,11 @@ import type {
 } from "../WorldField/ChunkRepresentation";
 
 export const GRASS_CHUNK_REPRESENTATION_SCHEMA_VERSION = 1 as const;
-/** Фактические зоны Grass: Near / Mid / Far в experimental-раскладке. */
+/** Фактические канонические зоны Grass: Near / Mid / Far. */
 export const GRASS_MAX_SUPPORTED_LOD_COUNT = 3 as const;
 export const GRASS_MAX_SUPPORTED_LOD_INDEX = 2 as const;
 
-export type GrassChunkRepresentationLayoutMode = "near_mid_far" | "center_outer";
+export type GrassChunkRepresentationLayoutMode = "near_mid_far";
 
 export type GrassChunkRepresentationStage = {
     readonly id: "production" | "simplified" | "schematic";
@@ -27,7 +27,7 @@ export const GRASS_CHUNK_REPRESENTATION_STAGES: readonly GrassChunkRepresentatio
     {
         id: "production",
         title: "Blade renderer",
-        evidence: "Инстансированные тайлы травинок (legacy window либо camera tiles) поверх общих uniform-параметров WorldField",
+        evidence: "Canonical Near/Mid/Far camera tiles поверх общих uniform-параметров WorldField",
         usesProductionCarrier: true,
         pbrPolicy: "never",
     },
@@ -40,8 +40,8 @@ export const GRASS_CHUNK_REPRESENTATION_STAGES: readonly GrassChunkRepresentatio
     },
     {
         id: "schematic",
-        title: "Density plane",
-        evidence: "CPU-компактизация GrassDensityField.sample по общему окну без второй текстуры и отдельного shader path",
+        title: "Authored density surface",
+        evidence: "Детерминированные samples Grass Density × Ground Height Mask по canonical WorldField cells без второй texture и shader path",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -89,8 +89,6 @@ export type GrassChunkRepresentationSource = {
     isSchematicSourceAvailable(): boolean;
     getSchematicSourceUnavailableReason(): string;
     sampleSchematicDensity(fieldX: number, fieldZ: number, chunkWorld: number): number;
-    isExperimentalLayout(): boolean;
-    isTileRendererActive(): boolean;
     getAcceptedInstanceCount(): number;
     getSubmittedInstanceCount(): number;
     getNearPerChunk(): number;
@@ -102,14 +100,10 @@ export type GrassChunkRepresentationSource = {
 const REASON_DISABLED = "Слой Grass выключен";
 const REASON_NO_WORLD = "Порт мира Grass не подключён";
 const REASON_NO_INSTANCES = "Инстансы травинок ещё не размещены";
-const REASON_NO_NMF = "Раскладка N / M / F выключена (используется Center / Outer)";
 const REASON_NO_SCHEMATIC_HOST = "Хост Schematic-представления не подключён";
 
 const localizeGrassSourceReason = (reason: string) => {
     const normalized = reason.trim();
-    if (normalized === "GrassDensityField is unavailable until Camera Tiles have published a frame") {
-        return "GrassDensityField недоступен до публикации кадра Camera Tiles";
-    }
     if (normalized === "No grass world provider attached") {
         return "Провайдер мира Grass не подключён";
     }
@@ -138,9 +132,9 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         spatialType: "surface_shell",
         maximumSupportedLodCount: GRASS_MAX_SUPPORTED_LOD_COUNT,
         maximumSupportedLodIndex: GRASS_MAX_SUPPORTED_LOD_INDEX,
-        layoutMode: "center_outer",
-        activeLodCount: 2,
-        activeMaximumLodIndex: 1,
+        layoutMode: "near_mid_far",
+        activeLodCount: 3,
+        activeMaximumLodIndex: 2,
         enabled: false,
         requestedMode: "auto",
         requestedAvailable: true,
@@ -151,7 +145,7 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         productionAvailable: false,
         productionUnavailableReason: REASON_DISABLED,
         simplifiedAvailable: false,
-        simplifiedUnavailableReason: REASON_NO_NMF,
+        simplifiedUnavailableReason: REASON_DISABLED,
         simplifiedActive: false,
         schematicSourceAvailable: false,
         schematicSourceUnavailableReason: REASON_NO_WORLD,
@@ -186,16 +180,15 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
             ? ""
             : localizeGrassSourceReason(source.getSchematicSourceUnavailableReason())
                 || REASON_NO_WORLD;
-        const experimental = source.isExperimentalLayout();
         const accepted = Math.max(0, Math.floor(Number(source.getAcceptedInstanceCount()) || 0));
         const submitted = Math.max(0, Math.min(
             accepted,
             Math.floor(Number(source.getSubmittedInstanceCount()) || 0),
         ));
 
-        snapshot.layoutMode = experimental ? "near_mid_far" : "center_outer";
-        snapshot.activeLodCount = experimental ? 3 : 2;
-        snapshot.activeMaximumLodIndex = snapshot.activeLodCount - 1;
+        snapshot.layoutMode = "near_mid_far";
+        snapshot.activeLodCount = GRASS_MAX_SUPPORTED_LOD_COUNT;
+        snapshot.activeMaximumLodIndex = GRASS_MAX_SUPPORTED_LOD_INDEX;
         snapshot.enabled = enabled;
         snapshot.acceptedInstances = accepted;
         snapshot.submittedInstances = submitted;
@@ -210,17 +203,14 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
                     : REASON_NO_INSTANCES;
 
         // Simplified — это реальный пониженный Mid/Far бюджет того же canonical
-        // prefix, а не отдельная модель. Без N/M/F-раскладки стадия честно
-        // недоступна, а не выдумывается.
+        // prefix, а не отдельная модель.
         const near = Math.max(0, Number(source.getNearPerChunk()) || 0);
         const mid = Math.max(0, Number(source.getMidPerChunk()) || 0);
         const far = Math.max(0, Number(source.getFarPerChunk()) || 0);
-        snapshot.simplifiedAvailable = experimental && snapshot.productionAvailable;
+        snapshot.simplifiedAvailable = snapshot.productionAvailable;
         snapshot.simplifiedUnavailableReason = snapshot.simplifiedAvailable
             ? ""
-            : experimental
-                ? snapshot.productionUnavailableReason
-                : REASON_NO_NMF;
+            : snapshot.productionUnavailableReason;
         snapshot.simplifiedActive = snapshot.simplifiedAvailable && (mid < near || far < mid);
 
         snapshot.schematicSourceAvailable = schematicSourceAvailable;
@@ -247,7 +237,7 @@ export class GrassChunkRepresentationAdapter implements ChunkRepresentationProvi
         return this.refresh();
     }
 
-    /** Плотность schematic-плоскости из того же production GrassDensityField. */
+    /** Плотность schematic-плоскости из owner-authored canonical sampler. */
     sampleSchematicDensity(fieldX: number, fieldZ: number, chunkWorld: number) {
         const snapshot = this.refresh();
         if (!snapshot.schematicSourceAvailable) return 0;

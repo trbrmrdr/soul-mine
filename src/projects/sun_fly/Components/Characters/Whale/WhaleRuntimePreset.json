@@ -1,0 +1,845 @@
+{
+  "confCamera": {
+    "schema_version": 9,
+    "enable": true,
+    "debug": {
+      "camera": true,
+      "socket": true,
+      "follow": true,
+      "collision": true,
+      "focus": true,
+      "preview": true,
+      "channels": {
+        "camera_final": true,
+        "camera_view_arm": true,
+        "camera_frustum_near": true,
+        "camera_frustum_far": true,
+        "camera_axis_forward": true,
+        "camera_axis_right": true,
+        "camera_axis_up": true,
+        "spring_desired": true,
+        "spring_radius_min": true,
+        "spring_radius_max": true,
+        "focus_spring_target": true,
+        "focus_spring_point": true,
+        "focus_spring_volume": true,
+        "focus_spring_link": true,
+        "operator_spring_target": true,
+        "operator_spring_point": true,
+        "operator_spring_volume": true,
+        "operator_spring_link": true,
+        "actor_exclusion": true,
+        "rider_socket": true,
+        "rider_rest": true,
+        "rider_controlled": true,
+        "rider_external": true,
+        "rider_hard": true,
+        "rider_gap": true,
+        "rider_forward": true,
+        "rider_right": true,
+        "rider_up": true,
+        "focus_raw": true,
+        "focus_visual": true,
+        "focus_look": true,
+        "focus_self": true,
+        "focus_world": true,
+        "focus_total": true,
+        "collision_desired": true,
+        "collision_resolved": true,
+        "collision_lift": true,
+        "collision_pull": true,
+        "collision_ray": true,
+        "collision_safe": true,
+        "collision_constrained": true,
+        "collision_ground": true,
+        "collision_ray_safe": true,
+        "collision_ray_block": true,
+        "collision_required": true
+      }
+    },
+    "radius": 6.582831650985807,
+    "radius_min": 2.598,
+    "radius_max": 57.143,
+    "socket_bone": "Head001_041",
+    "focus_offset": {
+      "x": 8.494838610317856e-9,
+      "y": 6.191760558074823,
+      "z": -2.545483905753078
+    },
+    "focus": {
+      "enable": true,
+      "xz_t": 0.07,
+      "anchor_enable": true,
+      "anchor_t": 0.1,
+      "stability_enable": true,
+      "stability_px": 130,
+      "stability_hysteresis_k": 1.35,
+      "rise_y_t": 0.28,
+      "fall_y_t": 0.34,
+      "world_y_t": 0.9,
+      "ground_y_t": 0.8,
+      "y_deadzone": 0,
+      "ground_h": 0.42,
+      "vertical_deadzone": 0.08,
+      "vertical_full_v": 1,
+      "vertical_signal_t": 0.08,
+      "vertical_t": 0.16,
+      "vertical_hold_t": 0.08,
+      "vertical_release_t": 0.36,
+      "vertical_curve": [
+        0,
+        0,
+        0.58,
+        1
+      ],
+      "vertical_curve_preset": "ease_out",
+      "rise_focus_y": 0,
+      "fall_focus_y": 0,
+      "auto_pitch_floor": true,
+      "pitch_clearance": 0.055
+    },
+    "rider_anchor": {
+      "enable": true,
+      "forward": 0.18,
+      "back": 0.12,
+      "side": 0.12,
+      "up": 0.16,
+      "down": 0.1,
+      "hard_scale": 2,
+      "soft_curve": [
+        0.42,
+        0,
+        0.58,
+        1
+      ],
+      "soft_curve_preset": "ease_in_out",
+      "controlled_follow_t": 0.2,
+      "external_follow_t": 0.38,
+      "max_step": 4,
+      "damping_t": 0.07,
+      "max_lag": 0.35,
+      "debug": true
+    },
+    "aim": {
+      "damping_t": 0.06,
+      "damping_y_t": 0.1,
+      "anticipation_k": 0,
+      "anticipation_max": 0.08
+    },
+    "spring_rig": {
+      "enable": true,
+      "focus": {
+        "radius": 0.9999999999999999,
+        "smooth_t": 0.1,
+        "debug": true
+      },
+      "operator": {
+        "radius": 2,
+        "smooth_t": 0.2,
+        "debug": true
+      }
+    },
+    "camera_lab": {
+      "enable": true,
+      "input_smoothing": true,
+      "focus_spring": true,
+      "operator_spring": true,
+      "controlled_motion": false,
+      "external_motion": false,
+      "collision": true
+    },
+    "param": {
+      "yaw": 0.9118853332174361,
+      "pitch": 0.5682355667429471
+    },
+    "cam_follow_t": 0.2,
+    "zoom_t": 0.18,
+    "zoom_input": {
+      "sensitivity": 0.06,
+      "pinch_k": 4
+    },
+    "orbit_input": {
+      "enable": true,
+      "mode": "ALWAYS",
+      "yaw_t": 0.08,
+      "pitch_t": 0.1,
+      "yaw_max_speed": 8,
+      "pitch_max_speed": 6
+    },
+    "vertical_rig": {
+      "enable": false,
+      "strength": 1.2,
+      "lift_k": 0.6,
+      "lift_y_max": 0.14,
+      "lift_in_t": 0.14,
+      "lift_lag_t": 0.28,
+      "dive_k": 0.9,
+      "dive_y_max": 0.18,
+      "dive_in_t": 0.18,
+      "dive_lag_t": 0.34,
+      "fall_enable": false,
+      "fall_follow_k": 0.85,
+      "fall_y_max": 0.18,
+      "fall_in_t": 0.18,
+      "fall_return_t": 0.22,
+      "ride_enable": false,
+      "ride_k": 0.18,
+      "ride_y_max": 0.2,
+      "ride_t": 0.24,
+      "return_t": 0.24,
+      "return_curve": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "return_curve_preset": "linear",
+      "return_hold_t": 0,
+      "signal_enable": false,
+      "signal_t": 0.18
+    },
+    "collision": {
+      "enable": true,
+      "strategy": "RIDER_HYBRID",
+      "surface_enable": true,
+      "ray_enable": true,
+      "pull_out_t": 0.2,
+      "margin": 0.3,
+      "raySamples": 20,
+      "actor_exclusion": {
+        "enable": true,
+        "center_offset": {
+          "x": 0.8607010640461904,
+          "y": -6.610760034448559,
+          "z": 0.28727571889734566
+        },
+        "rotation_offset": {
+          "x": 1.548052620655025,
+          "y": -0.025521631666344816,
+          "z": 0.00419579536024246
+        },
+        "radius": {
+          "x": 6.368032968217806,
+          "y": 6.729404045977944,
+          "z": 21.810597865701137
+        },
+        "bone_volume": {
+          "enable": true,
+          "start_bone": "Head002_04",
+          "end_bone": "Spine007_050"
+        },
+        "debug": true
+      },
+      "diag_enable": false,
+      "diag_log": false,
+      "diag_threshold": 0.08
+    }
+  },
+  "confHero": {
+    "spawn": {
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    },
+    "debug": {
+      "motion": false,
+      "motion_capability": false,
+      "motion_start": false,
+      "motion_cruise": false,
+      "motion_jump": false,
+      "motion_jump_channels": {
+        "jump": true,
+        "jump_camera": true
+      },
+      "motion_dive": false,
+      "motion_glide": false,
+      "motion_boost": false,
+      "motion_landing": false,
+      "motion_pose": false,
+      "motion_gauges": false,
+      "motion_terrain_approach": false,
+      "motion_terrain_approach_channels": {
+        "free_path": true,
+        "planned_path": true,
+        "surface": true,
+        "clearance": true,
+        "radius": true,
+        "timing": true
+      },
+      "interaction": false
+    },
+    "air_capability": "POWERED_FLIGHT",
+    "surface": {
+      "align_h": 1.715
+    },
+    "motion": {
+      "start": {
+        "enabled": true,
+        "duration": 0.20500000000000002,
+        "sync_jump_t": false,
+        "speed_curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "speed_curve_preset": "ease_in_out"
+      },
+      "cruise": {
+        "base_speed": 0.18,
+        "max_speed": 0.34,
+        "acc_time": 0.28,
+        "dec_time": 0.42,
+        "acc_curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "acc_curve_preset": "ease_in_out",
+        "dec_curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "dec_curve_preset": "ease_in_out"
+      },
+      "agility": {
+        "enabled": true,
+        "speed_range": {
+          "min": 0.18,
+          "max": 0.34
+        },
+        "response_mul": {
+          "min": 0.7000000000000001,
+          "max": 2.2
+        },
+        "curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "curve_preset": "ease_in_out"
+      },
+      "glide": {
+        "enabled": true,
+        "support_k": 0,
+        "speed_range": {
+          "min": 0.18,
+          "max": 0.34
+        },
+        "vertical_damping_t": 0.22,
+        "terrain_approach": {
+          "enable": true,
+          "clearance_h": 0.25,
+          "curve_strength": 18
+        }
+      },
+      "control": {
+        "mode": "FREE_ORBIT",
+        "camera_3d_model": "DIRECTIONAL",
+        "directional": {
+          "neutral_pitch": 0,
+          "pitch_deadzone": 0.04,
+          "flight_pitch_range": {
+            "min": -1.4000000000000001,
+            "max": 1.4000000000000001
+          },
+          "response_t": 0.18,
+          "pitch_curve": [
+            0.42,
+            0,
+            0.58,
+            1
+          ],
+          "pitch_curve_preset": "ease_in_out"
+        },
+        "vertical_deadzone": 0.18,
+        "vertical_power": 0.75,
+        "view_forward_k": 1,
+        "fall_guard_enable": true,
+        "fall_guard_k": 0.65,
+        "fall_recover_t": 0.35,
+        "vertical_t": 0.18
+      }
+    },
+    "field": {
+      "enabled": true,
+      "controller": "COLLIDER_ONLY",
+      "world_physics_enabled": true,
+      "gravity": 3.8,
+      "field_h": 0.4,
+      "field_curve_mode": "CURVE",
+      "field_curve": [
+        0.42,
+        0,
+        0.58,
+        1
+      ],
+      "field_curve_preset": "ease_in_out",
+      "near_h": 0.4,
+      "hold_k": 0.18,
+      "hold_target_phi": 0,
+      "block_k": 1,
+      "soft_depth": 0,
+      "stick_k": 0.26,
+      "drag_k": 0.08,
+      "friction_k": 0.42,
+      "arcade": {
+        "move": {
+          "cruise_speed": 0.34,
+          "acc_time": 0.28,
+          "dec_time": 0.42,
+          "inertia_t": 0.72
+        },
+        "capture": {
+          "enabled": false,
+          "enter_speed": 0.12,
+          "full_speed": 0.32,
+          "capture_t": 0.16,
+          "release_t": 0.38,
+          "support_k": 0.92
+        },
+        "layer": {
+          "capture_layer": false,
+          "target_phi": 0,
+          "hold_k": 0.42,
+          "hold_t": 0.24,
+          "acc_max": 3.2,
+          "escape_up_k": 0.72,
+          "escape_down_k": 0.45
+        },
+        "surface": {
+          "enabled": false,
+          "follow_k": 0.7,
+          "follow_t": 0.16,
+          "follow_acc_max": 4.8,
+          "slope_k": 0.26,
+          "boundary_k": 1,
+          "soft_depth": 0,
+          "pass_through_k": 0,
+          "flow_drag_k": 0.05,
+          "rest_speed": 0.035
+        }
+      }
+    },
+    "move": {
+      "world_motion": "HERO_MOVE",
+      "move_speed": 2.2,
+      "acc_time": 0.28,
+      "dec_time": 0.38
+    },
+    "animation": {
+      "idle_speed": 0.18,
+      "auto_landing": {
+        "enabled": false,
+        "predict_t": {
+          "min": 0,
+          "max": 2.4
+        }
+      },
+      "yz_pose": {
+        "min_speed": 0.05,
+        "full_speed": 0.3,
+        "min_height": 0.12,
+        "full_height": 0.55,
+        "takeoff_delay": 0.22,
+        "in_t": 0.28,
+        "out_t": 0.12,
+        "curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "curve_preset": "ease_in_out"
+      },
+      "y_angle_range": {
+        "min": 0.08,
+        "max": 1.2
+      },
+      "y_speed_range": {
+        "min": 2.63,
+        "max": 5.54
+      },
+      "y_curve": [
+        0.42,
+        0,
+        0.58,
+        1
+      ],
+      "y_curve_preset": "ease_in_out",
+      "z_turn_angle_range": {
+        "min": 0.05,
+        "max": 1.2
+      },
+      "z_turn_roll": 1.2,
+      "z_turn_t": 0.084,
+      "z_turn_curve": [
+        0.2,
+        0.8,
+        0.22,
+        1
+      ],
+      "z_turn_curve_preset": "jump_arc",
+      "horizontal_pose": {
+        "enabled": true,
+        "heading_mode": "INTENT",
+        "z_roll_hold": true,
+        "z_roll_hold_min": 0.05,
+        "z_roll_release_t": 0.35
+      },
+      "reverse_brake": {
+        "enable": false,
+        "angle": 2.1,
+        "release_speed": 0.16,
+        "hold_k": 0.85
+      },
+      "vertical_pose": {
+        "enabled": true,
+        "x_up": -0.95,
+        "x_down": 0.76,
+        "x_speed_range": {
+          "min": 0.08,
+          "max": 0.905
+        },
+        "x_in": 0.031,
+        "x_out": 0.3,
+        "x_curve": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "x_curve_preset": "linear"
+      }
+    },
+    "jump": {
+      "enabled": true,
+      "jump_1_h": 1.786,
+      "jump_2_h": 0,
+      "jump_up_t": 1.4669999999999999,
+      "jump_2_window_t": 0.65,
+      "air_repeat_t": 0.65,
+      "requires_shift": false,
+      "ground_jump_visual_t": 0.6,
+      "air_lift_enable": true,
+      "air_lift_speed": 0.95,
+      "air_lift_t": 0.52,
+      "air_lift_release_t": 0.34,
+      "jump_curve": [
+        0.2,
+        0.8,
+        0.22,
+        1
+      ],
+      "jump_curve_preset": "jump_arc",
+      "jump_1_curve": [
+        0.35,
+        0,
+        0.75,
+        1
+      ],
+      "jump_1_curve_preset": "dive_arc",
+      "jump_2_curve": [
+        0.35,
+        0,
+        0.75,
+        1
+      ],
+      "jump_2_curve_preset": "dive_arc",
+      "air_lift_curve": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "air_lift_curve_preset": "linear",
+      "air_lift_release_curve": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "air_lift_release_curve_preset": "linear"
+    },
+    "landing": {
+      "assist_enabled": false,
+      "height_range": {
+        "min": 0.42,
+        "max": 0.42
+      },
+      "down_acc": 0.55,
+      "anti_bounce_t": 0.45
+    },
+    "boost": {
+      "enabled": true,
+      "double_tap_t": 0.32,
+      "active_t": 1.6,
+      "speed_mul": 1.65,
+      "requires_cruise_ready": false,
+      "ready_speed": {
+        "min": 0.18,
+        "max": 0.28
+      },
+      "ready_k": 0.85,
+      "boost_curve": [
+        0.2,
+        0.8,
+        0.22,
+        1
+      ],
+      "boost_curve_preset": "jump_arc"
+    },
+    "fall": {
+      "dive_enabled": true,
+      "dive_acc": 1.2,
+      "dive_t": 0.18,
+      "dive_curve": [
+        0.35,
+        0,
+        0.75,
+        1
+      ],
+      "dive_curve_preset": "dive_arc"
+    },
+    "body": {
+      "mass": 5.2,
+      "contact_t": 0.12,
+      "inertia_t": 0.58
+    },
+    "interaction": {
+      "dpos": {
+        "x": 0,
+        "y": 0.08,
+        "z": 0.16
+      }
+    }
+  },
+  "hero_actor_profile": {
+    "bounds": {
+      "measured": true,
+      "height": 18.750999999999998,
+      "width": 60.714999999999996,
+      "depth": 23.215,
+      "radius": 63.393,
+      "sphereRadius": 100,
+      "center": {
+        "x": -48.462120290519486,
+        "y": -28.350627435956575,
+        "z": -0.0007014964338231207
+      },
+      "updatedAt": 1784760341199
+    },
+    "interaction": {
+      "auto": true,
+      "contactOffset": {
+        "x": 0,
+        "y": -0.02,
+        "z": 0.16
+      },
+      "radiusScale": 0.36700000000000005,
+      "heightScale": 0.8130000000000001,
+      "pressureScale": 0.893,
+      "softnessScale": 0.35
+    },
+    "debug": {
+      "enabled": false,
+      "bounds": false,
+      "interaction": false
+    }
+  },
+  "hero_auto_motion": {
+    "enabled": false,
+    "debug": false,
+    "mix_manual": true,
+    "takeoff_on_enable": true,
+    "forward": {
+      "enabled": true,
+      "ramp_t": {
+        "min": 0,
+        "max": 0.85
+      },
+      "curve": [
+        0.42,
+        0,
+        0.58,
+        1
+      ],
+      "curve_preset": "ease_in_out"
+    },
+    "sequence": {
+      "enabled": false,
+      "loop": true,
+      "cycle_t": 9,
+      "edge_t": 0.22,
+      "vertical": {
+        "enabled": true,
+        "jump_enabled": true,
+        "jump_hold": {
+          "min": 0.5,
+          "max": 1.45
+        },
+        "jump_power": 1,
+        "double_jump_enabled": true,
+        "double_jump_t": 1.1,
+        "dive_enabled": true,
+        "dive_hold": {
+          "min": 4.2,
+          "max": 5.5
+        },
+        "dive_power": 1,
+        "dive_guard_h": 0.45,
+        "dive_full_h": 1.4,
+        "curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "curve_preset": "ease_in_out"
+      },
+      "horizontal": {
+        "enabled": true,
+        "left_enabled": true,
+        "left_hold": {
+          "min": 2,
+          "max": 3
+        },
+        "right_enabled": true,
+        "right_hold": {
+          "min": 6.1000000000000005,
+          "max": 7.1000000000000005
+        },
+        "side_power": 0.45,
+        "curve": [
+          0.42,
+          0,
+          0.58,
+          1
+        ],
+        "curve_preset": "ease_in_out"
+      }
+    }
+  },
+  "hero_confModel": {
+    "debug": false,
+    "mount": {
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": 0.07999999999999992
+    }
+  },
+  "character_animation_config": {
+    "transitionFastFinishEnabled": false,
+    "transitionFastFinishSpeed": 2,
+    "transitionFastFinishMinRemaining": 0.18,
+    "motionSyncEnabled": false,
+    "motionSyncLandContactAt": 0.58,
+    "motionSyncStartMotionAt": 0.42,
+    "motionSyncTimeScaleMax": 1.22,
+    "motionSyncLandTimeScaleMax": 1.6,
+    "motionSyncLeadMargin": 0.08,
+    "motionSyncLandNowT": 0.12
+  },
+  "hero_lab_visual_config": {
+    "assetId": "whale",
+    "enabled": true,
+    "performance": {
+      "enabled": true,
+      "preset": "quality",
+      "opacity": 1,
+      "alphaTest": 0,
+      "depthWrite": true,
+      "roughness": 0.48,
+      "specularIntensity": 0.8999999999999999,
+      "emissiveIntensity": 1,
+      "transmission": 0,
+      "thickness": 0,
+      "bumpScale": 0.07,
+      "edgeGlow": 0.08,
+      "sparkle": 0
+    },
+    "uv2Draft": {
+      "enabled": true,
+      "target": "",
+      "mode": "copy_uv0",
+      "manualMode": false,
+      "overwrite": false,
+      "textureRepeatX": 1,
+      "textureRepeatY": 1,
+      "textureRotation": 0,
+      "textureOffsetX": 0,
+      "textureOffsetY": 0,
+      "alphaSource": "alpha",
+      "invert": false,
+      "opacity": 1,
+      "alphaTest": 0.08,
+      "strength": 0.28,
+      "alphaStrength": 0.12,
+      "darken": 0.16,
+      "brighten": 0.26
+    }
+  },
+  "hero_lab_whale_material_details_config": {
+    "enabled": true,
+    "preset": "quality",
+    "body": {
+      "enabled": true,
+      "roughness": 0.48,
+      "specular": 0.72,
+      "env": 0.9,
+      "normalScale": 0.95
+    },
+    "eyes": {
+      "enabled": true,
+      "tint": false,
+      "roughness": 0.08,
+      "specular": 1.25,
+      "env": 1.45,
+      "clearcoat": 0.9,
+      "clearcoatRoughness": 0.045,
+      "color": "#ffffff"
+    },
+    "mouth": {
+      "enabled": true,
+      "tongue": true,
+      "baleen": true,
+      "tongueTint": false,
+      "baleenTint": false,
+      "tongueColor": "#ff7f8a",
+      "baleenColor": "#d7c2a5",
+      "tongueRoughness": 0.38,
+      "tongueSpecular": 0.78,
+      "tongueEnv": 0.42,
+      "baleenRoughness": 0.56,
+      "baleenSpecular": 0.36,
+      "baleenEnv": 0.24,
+      "baleenAlphaTest": 0.22,
+      "baleenDoubleSide": true
+    }
+  },
+  "hero_light_param": {
+    "enable": false,
+    "plane": {
+      "x": 10,
+      "y": 5,
+      "z": 10
+    },
+    "col": 3,
+    "colI": 2.6,
+    "colD": 0
+  }
+}

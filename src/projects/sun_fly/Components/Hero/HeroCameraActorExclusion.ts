@@ -262,9 +262,14 @@ export class HeroCameraActorVolumeResolver {
 /** Pure endpoint projection for the oriented ellipsoid. */
 export class HeroCameraActorVolumeProjector {
     private readonly _local = new Vector3();
+    private readonly _localDirection = new Vector3();
     private readonly _inverseQuaternion = new Quaternion();
 
-    projectPoint(point: Vector3, volume: HeroCameraResolvedActorVolume | null) {
+    projectPoint(
+        point: Vector3,
+        volume: HeroCameraResolvedActorVolume | null,
+        preferredDirection: Vector3 | null = null,
+    ) {
         if (!volume) return false;
         const { radius } = volume;
         if (radius.x <= 0.0001 || radius.y <= 0.0001 || radius.z <= 0.0001) {
@@ -279,8 +284,28 @@ export class HeroCameraActorVolumeProjector {
         const normalizedSq = this._normalizedSq(this._local, radius);
         if (normalizedSq >= 1) return false;
 
+        // Camera collision должна сохранять сторону пользовательского spring
+        // arm. Радиальная проекция от центра эллипсоида имеет сингулярность:
+        // когда орбита проходит через центр большого actor volume, направление
+        // мгновенно меняет знак и камера телепортируется на противоположную
+        // сторону. Если solver передал направление плеча, продолжаем луч в
+        // эту же сторону до выхода из эллипсоида — результат непрерывен.
+        if (preferredDirection && preferredDirection.lengthSq() > 0.00000001) {
+            this._localDirection
+                .copy(preferredDirection)
+                .applyQuaternion(this._inverseQuaternion)
+                .normalize();
+            if (this._projectAlongDirection(this._local, this._localDirection, radius)) {
+                point
+                    .copy(this._local)
+                    .applyQuaternion(volume.quaternion)
+                    .add(volume.center);
+                return true;
+            }
+        }
+
         // Сохраняем локальную высоту и выталкиваем по XZ-сечению. Это избегает
-        // вертикального прыжка камеры над активной анимацией персонажа.
+        // вертикального прыжка для legacy-вызова без направления spring arm.
         const normalizedY = this._local.y / radius.y;
         const sectionK = Math.sqrt(Math.max(0, 1 - normalizedY * normalizedY));
         const planarNorm = Math.hypot(
@@ -322,5 +347,31 @@ export class HeroCameraActorVolumeProjector {
         const y = local.y / Math.max(0.0001, radius.y);
         const z = local.z / Math.max(0.0001, radius.z);
         return x * x + y * y + z * z;
+    }
+
+    private _projectAlongDirection(
+        localPoint: Vector3,
+        localDirection: Vector3,
+        radius: Vector3,
+    ) {
+        const px = localPoint.x / radius.x;
+        const py = localPoint.y / radius.y;
+        const pz = localPoint.z / radius.z;
+        const dx = localDirection.x / radius.x;
+        const dy = localDirection.y / radius.y;
+        const dz = localDirection.z / radius.z;
+        const a = dx * dx + dy * dy + dz * dz;
+        if (a <= 0.0000000001) return false;
+        const b = 2 * (px * dx + py * dy + pz * dz);
+        const c = px * px + py * py + pz * pz - 1;
+        const discriminant = Math.max(0, b * b - 4 * a * c);
+        const exitT = (-b + Math.sqrt(discriminant)) / (2 * a);
+        if (!Number.isFinite(exitT) || exitT < 0) return false;
+        const padding = Math.max(
+            0.0001,
+            Math.min(radius.x, radius.y, radius.z) * 0.0001,
+        );
+        localPoint.addScaledVector(localDirection, exitT + padding);
+        return true;
     }
 }

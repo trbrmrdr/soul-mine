@@ -119,6 +119,10 @@ production trail-memory.
   «прижимание vs заливка» проверяется графиками `bend applied` / `paint output`
   в Pressure Pulse `ⓘ` — обе кривые собираются с одних и тех же живых текселей;
 - `Island Influence` читает готовое поле распространения и не ищет соседние roots в shader.
+  `pressure_range.min` — только порог запуска волны; принятый seed нормализуется в
+  `strength = 1`, а яркостью управляет `island.mix`. Пер-кадровое давление контакта
+  не модулирует островную волну (оно остаётся у локального `Pressure Pulse`), иначе
+  движущийся seed давал бы клеточную мозаику силы.
 
 `Pressure Pulse` и `Island Influence` имеют разные цвета. Островной канал является
 фоном: `islandVisible = island * (1 - local)`. Материал сводит их в один bounded-слой,

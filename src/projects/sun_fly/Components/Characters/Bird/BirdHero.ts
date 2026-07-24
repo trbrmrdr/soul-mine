@@ -4,7 +4,10 @@ import { CharacterAnimationController } from "../CharacterAnimationController";
 import { BirdProfile } from "./BirdProfile";
 import { FolderApi } from "tweakpane";
 import { WebGLRenderer } from "three";
-import { CharacterProfile } from "../CharacterProfile";
+import {
+    CharacterProfile,
+    shouldLoopCharacterAnimationClip,
+} from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
@@ -192,6 +195,10 @@ export class BirdHero extends Hero {
                     desc: "Активная роль анимации и ожидающая роль. Pending включается на границе loop или конце one-shot, если роль не имеет immediate interrupt.",
                 },
                 {
+                    name: "phase / transition",
+                    desc: "Role означает стабильный цикл. Transition показывает authored одноразовую последовательность from → to; step — текущий клип внутри неё.",
+                },
+                {
                     name: "clip_t / clip_len",
                     desc: "Текущее время активного клипа и его длительность. Нужны для проверки, что loop доигрывается до перехода.",
                 },
@@ -214,6 +221,12 @@ export class BirdHero extends Hero {
             model: animationRuntime,
             items: [
                 { key: "active_role", label: "role" },
+                { key: "active_clip", label: "clip" },
+                { key: "phase", label: "phase" },
+                { key: "transition_from", label: "from" },
+                { key: "transition_to", label: "to" },
+                { key: "transition_step", label: "step" },
+                { key: "transition_steps", label: "steps" },
                 { key: "pending_role", label: "pending" },
                 { key: "clip_time", label: "clip_t", format: (v: number) => Number(v || 0).toFixed(2) },
                 { key: "clip_duration", label: "clip_len", format: (v: number) => Number(v || 0).toFixed(2) },
@@ -253,7 +266,7 @@ export class BirdHero extends Hero {
             model: this._preview,
             key: "enabled",
             onChange: onPreviewEnableChange,
-            tooltip: "Включает ручное preview выбранной анимации птицы вместо автоматического цикла",
+            tooltip: "Включает ручное preview выбранной анимации персонажа вместо автоматического цикла",
             sourceBinding: previewEnabledBinding,
         });
         previewFolder.addInput(this._preview, "clip", {
@@ -261,6 +274,10 @@ export class BirdHero extends Hero {
             options: clipOptions,
         }).on("change", () => {
             this._preview.enabled = true;
+            this._preview.loop = shouldLoopCharacterAnimationClip(
+                this._activeProfile.animations,
+                this._preview.clip,
+            );
             this._playPreviewClip();
         });
         previewFolder.addInput(this._preview, "loop", { label: "loop" });
@@ -280,7 +297,10 @@ export class BirdHero extends Hero {
                 character: this._activeProfile.id,
                 enabled: false,
                 clip: this._getFirstProfileClip(this._activeProfile),
-                loop: true,
+                loop: shouldLoopCharacterAnimationClip(
+                    this._activeProfile.animations,
+                    this._getFirstProfileClip(this._activeProfile),
+                ),
                 reset: true,
             }),
             tooltip: "Reset Preview",
@@ -476,6 +496,10 @@ export class BirdHero extends Hero {
         }
         this._preview.character = profile.id;
         this._preview.clip = this._getFirstProfileClip(profile);
+        this._preview.loop = shouldLoopCharacterAnimationClip(
+            profile.animations,
+            this._preview.clip,
+        );
         this._preview.enabled = false;
         this._animationController.setProfile(profile.animations);
         this._animationController.setFadeOverride(null);

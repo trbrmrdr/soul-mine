@@ -2,8 +2,8 @@ import { RawShaderMaterial, Vector2 } from "three";
 
 import type { GrassVisualDepthConfig } from "./GrassConfig";
 
-// Один source используется legacy, Camera Tiles и Island Surface. Material
-// variants отличаются только compile defines владельцев geometry.
+// Один source используется Camera Tiles и Island Surface. Material variants
+// отличаются только compile defines владельцев geometry.
 export const GRASS_VERTEX_SRC = `
 
 ${require('./../shaders/MorphMesh/noise.glsl')}

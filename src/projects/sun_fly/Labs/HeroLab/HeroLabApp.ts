@@ -15,6 +15,7 @@ import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, placeTweakpaneFoldersInOrder, registerTweakpaneProjectSaveOwner, syncConfigDebugToggles } from "../../../../base/tweakpane/TweakpaneTools";
 import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";
+import { shouldLoopCharacterAnimationClip } from "../../Components/Characters/CharacterProfile";
 import { Hero } from "../../Components/Hero/Hero";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { DebugMapDock } from "../../Components/DebugMap/DebugMapDock";
@@ -142,10 +143,13 @@ export class HeroLabApp extends BaseApp {
     private readonly _motionVisualMeshBounds = new THREE.Box3();
     private readonly _motionVisualBoundsSize = new THREE.Vector3();
     private readonly _motionVisualAnchorOffset = new THREE.Vector3();
+    private readonly _motionClipCenter = new THREE.Vector3();
     private readonly _motionVisualMeshes: THREE.Mesh[] = [];
     private _motionVisualRadius = 0;
     private _motionVisualReady = false;
     private _motionVisualObject: THREE.Object3D | null = null;
+    private _motionClipNear = -1;
+    private _motionClipFar = -1;
     private _motionFrameRequested = false;
     private _motionFrameWaitForVisualChange = false;
     private _motionFramePreviousVisual: THREE.Object3D | null = null;
@@ -711,7 +715,16 @@ export class HeroLabApp extends BaseApp {
             label: "character",
             options: this._makeAssetOptions(),
         }).on("change", () => {
-            this._model.save();
+            // Studio Model и production Hero — разные владельцы одного
+            // character-scoped mount. Скрытая Studio-модель не имеет права
+            // сохраняться поверх активного Motion-персонажа: именно так mount
+            // Bird/Cheetah раньше попадал в namespace Whale, пока camera/bounds
+            // оставались китовыми.
+            if (this._config.mode === "motion") {
+                this._motionHero?.saveCharacterConfig();
+            } else {
+                this._model.save();
+            }
             this._activeAssetId = this._config.selectedAssetId;
             this._saveConfig();
             this._syncMotionAvailability();
@@ -1403,6 +1416,7 @@ export class HeroLabApp extends BaseApp {
             }).on("change", () => {
                 const clip = this._resolveClipForRole(this._config.role);
                 if (clip) this._config.clip = clip;
+                this._config.loop = this._shouldLoopStudioClip(this._config.clip);
                 this._saveConfig();
                 this._playCurrentClip(true);
                 this._scheduleRebuildAnimationGui();
@@ -1417,9 +1431,14 @@ export class HeroLabApp extends BaseApp {
             if (asset.profile) {
                 this._config.role = this._resolveRoleForClip(asset, this._config.clip);
             }
+            this._config.loop = this._shouldLoopStudioClip(this._config.clip);
             this._saveConfig();
             this._playCurrentClip(true);
             if (asset.profile) this._scheduleRebuildAnimationGui();
+        });
+        folder.addInput(this._config, "loop", { label: "loop" }).on("change", () => {
+            this._saveConfig();
+            this._playCurrentClip(true);
         });
         folder.addInput(this._config, "resetOnPlay", { label: "reset" }).on("change", onConfigChange);
         folder.addInput(this._config, "paused", { label: "paused" }).on("change", () => {
@@ -1748,15 +1767,22 @@ export class HeroLabApp extends BaseApp {
         // visual root. Do not touch the hidden Studio mixer/runtime: Hero keeps
         // owning its active action and camera without a synthetic resume.
         if (this._config.mode === "studio" && !this._config.paused) {
-            this._model.resumeActiveAction(true, this._config.timeScale, this._config.clip);
+            this._model.resumeActiveAction(this._config.loop, this._config.timeScale, this._config.clip);
             this._syncActionRuntime();
         }
         this._syncInfo();
     }
 
     private _ensureAnimationAutoRun() {
-        this._config.loop = true;
+        this._config.loop = this._shouldLoopStudioClip(this._config.clip);
         this._config.paused = false;
+    }
+
+    private _shouldLoopStudioClip(clip: string) {
+        const profile = getHeroLabAsset(this._config.selectedAssetId).profile?.animations;
+        return profile
+            ? shouldLoopCharacterAnimationClip(profile, clip, true)
+            : true;
     }
 
     private _syncMaterialRuntime() {
@@ -1775,8 +1801,12 @@ export class HeroLabApp extends BaseApp {
         const clip = this._config.clip || this._sourceAnimations[0]?.name || "";
         this._config.clip = clip;
         if (!clip) return;
-        this._config.loop = true;
-        this._model.setAction(clip, this._config.fade, reset || this._config.resetOnPlay, true);
+        this._model.setAction(
+            clip,
+            this._config.fade,
+            reset || this._config.resetOnPlay,
+            this._config.loop,
+        );
         this._model.setActionTimeScale(this._config.timeScale);
         if (this._config.paused) {
             this._seekClip(this._config.scrub01);
@@ -2067,10 +2097,18 @@ export class HeroLabApp extends BaseApp {
     }
 
     private _resolveRoleForClip(asset: HeroLabAssetProfile, clipName: string) {
-        const roleMap = asset.profile?.animations.roleMap as Record<string, string[] | undefined> | undefined;
+        const animations = asset.profile?.animations;
+        const roleMap = animations?.roleMap as Record<string, string[] | undefined> | undefined;
         if (!roleMap) return "raw";
         const found = Object.entries(roleMap).find(([, clips]) => clips?.includes(clipName));
-        return found?.[0] ?? asset.profile?.animations.defaultRole ?? "raw";
+        if (found) return found[0];
+        const transition = animations?.transitions?.find((item) => item.clips.includes(clipName));
+        if (transition) {
+            return Array.isArray(transition.to)
+                ? transition.to[0] ?? animations.defaultRole
+                : transition.to;
+        }
+        return animations?.defaultRole ?? "raw";
     }
 
     private _syncActionRuntime() {
@@ -2124,7 +2162,35 @@ export class HeroLabApp extends BaseApp {
         this._motionVisualRadius = Math.max(0.001, this._motionVisualBoundsSize.length() * 0.5);
         this._motionVisualObject = visualObject;
         this._motionVisualReady = true;
+        this._syncMotionCameraClipPlanes(hero);
         return true;
+    }
+
+    /**
+     * Hero Lab одновременно обслуживает Bird и 60-unit Whale. Фиксированные
+     * near/far Base camera режут либо нос большой модели, либо её хвост. Это
+     * только projection-композиция лаборатории: scale героя и gameplay-физика
+     * остаются в канонических world units.
+     */
+    private _syncMotionCameraClipPlanes(hero: Hero) {
+        if (!this._motionVisualReady) return;
+        this._motionClipCenter.copy(hero.posHero).add(this._motionVisualAnchorOffset);
+        const distance = this._camera.position.distanceTo(this._motionClipCenter);
+        const radius = Math.max(0.001, this._motionVisualRadius);
+        const nearestSurface = Math.max(0.001, distance - radius);
+        const near = Math.max(0.001, Math.min(0.05, nearestSurface / 100));
+        const far = Math.max(100, distance + radius * 3);
+        if (
+            Math.abs(near - this._motionClipNear) <= 0.0001
+            && Math.abs(far - this._motionClipFar) <= Math.max(0.01, far * 0.002)
+        ) {
+            return;
+        }
+        this._motionClipNear = near;
+        this._motionClipFar = far;
+        this._camera.near = near;
+        this._camera.far = far;
+        this._camera.updateProjectionMatrix();
     }
 
     private _syncMotionMaterialDetails(hero: Hero) {
@@ -2304,6 +2370,7 @@ export class HeroLabApp extends BaseApp {
             this._scaleCalibration.refresh();
             this._syncMotionSurfaceRuntime(hero);
             camera.updateMatrixWorld(true);
+            this._syncMotionCameraClipPlanes(hero);
         } else {
             if (this._config.autoRotate) {
                 this._autoYaw += delta * this._config.autoRotateSpeed;
@@ -2592,6 +2659,8 @@ export class HeroLabApp extends BaseApp {
         this._motionDevelopmentFrameDeferred = false;
         this._motionVisualReady = false;
         this._motionVisualObject = null;
+        this._motionClipNear = -1;
+        this._motionClipFar = -1;
         this._motionVisualBounds.makeEmpty();
         this._motionVisualMeshes.length = 0;
         this._motionBoundsHelper.visible = false;

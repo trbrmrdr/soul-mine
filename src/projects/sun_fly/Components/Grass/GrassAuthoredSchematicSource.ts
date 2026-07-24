@@ -18,7 +18,7 @@ export const GRASS_AUTHORED_SCHEMATIC_CHANNELS: readonly WorldAuthoredSchematicC
     {
         id: "density",
         label: "Density",
-        description: "Детерминированная authored Grass Density в canonical WorldField cells; production records и camera tiles не читаются.",
+        description: "Детерминированная authored Grass Density × Ground Height Mask в canonical WorldField cells; production records и camera tiles не читаются.",
         color: GRASS_AUTHORED_SCHEMATIC_COLORS.density,
         shape: "area",
         defaultEnabled: true,
@@ -78,13 +78,14 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
             return this._snapshot;
         }
 
-        const density = this._getConfig().tree.camera_tiles.density_map;
+        const cameraTiles = this._getConfig().tree.camera_tiles;
+        const density = cameraTiles.density_map;
         const cellSize = Math.max(0.0001, Number(world.getChunkWorldSize()) || 0.0001);
         const period = Math.max(0, Number(world.getWorldPeriod()) || 0);
         target.available = true;
         target.unavailableReason = "";
         target.authoredRevision = [
-            "grass-authored-v1",
+            "grass-authored-v2",
             field.origin.x,
             field.origin.y,
             field.origin.z,
@@ -96,8 +97,27 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
             density.softness,
             density.seed,
             density.samples_per_chunk,
+            cameraTiles.ground_mask.mode,
+            cameraTiles.ground_mask.mode === "off"
+                ? "-"
+                : world.getGroundHeightMaskKey(),
         ].join("|");
         return this._snapshot;
+    }
+
+    sampleDensityAtField(fieldX: number, fieldZ: number, chunkWorld: number) {
+        const world = this._world;
+        if (!world?.worldField) return 0;
+        const cameraTiles = this._getConfig().tree.camera_tiles;
+        return this._sampleEffectiveDensity(
+            world,
+            fieldX,
+            fieldZ,
+            Math.max(0.0001, Number(chunkWorld) || world.getChunkWorldSize()),
+            cameraTiles.density_map,
+            Math.max(0, Number(world.getWorldPeriod()) || 0),
+            cameraTiles.ground_mask.mode,
+        );
     }
 
     forEachWorldAuthoredSchematicDatum(
@@ -116,7 +136,9 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
         )));
         if (limit <= 0) return;
 
-        const config = this._getConfig().tree.camera_tiles.density_map;
+        const cameraTiles = this._getConfig().tree.camera_tiles;
+        const config = cameraTiles.density_map;
+        const groundMaskMode = cameraTiles.ground_mask.mode;
         const origin = field.origin;
         const cellSize = Math.max(0.0001, Number(query.baseCellSize) || 0.0001);
         const firstCellX = Math.ceil((query.bounds.minX - origin.x) / cellSize - 0.5);
@@ -127,39 +149,89 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
 
         const columns = lastCellX - firstCellX + 1;
         const rows = lastCellZ - firstCellZ + 1;
-        const stride = Math.max(1, Math.ceil(Math.sqrt(columns * rows / limit)));
+        const baseCellCount = columns * rows;
+        const stride = Math.max(1, Math.ceil(Math.sqrt(baseCellCount / limit)));
+        const sampledColumns = Math.ceil(columns / stride);
+        const sampledRows = Math.ceil(rows / stride);
+        const sampledCellCount = Math.max(1, sampledColumns * sampledRows);
+        const desiredSubdivision = Math.max(1, Math.min(
+            4,
+            Math.floor(Number(config.samples_per_chunk) || 1),
+        ));
+        const budgetSubdivision = Math.max(
+            1,
+            Math.floor(Math.sqrt(limit / sampledCellCount)),
+        );
+        const subdivision = Math.min(desiredSubdivision, budgetSubdivision);
+        const subCellSize = cellSize / subdivision;
         const densityCellSize = Math.max(0.0001, Number(world.getChunkWorldSize()) || cellSize);
         const period = Math.max(0, Number(world.getWorldPeriod()) || 0);
         const datum = this._datum;
-        datum.sizeX = cellSize * 0.86;
-        datum.sizeZ = cellSize * 0.86;
+        datum.sizeX = subCellSize;
+        datum.sizeZ = subCellSize;
         datum.centerY = origin.y;
         let sampled = 0;
         let emitted = 0;
 
         for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ += stride) {
-            const centerZ = origin.z + (cellZ + 0.5) * cellSize;
-            const fieldZ = centerZ - origin.z;
             for (let cellX = firstCellX; cellX <= lastCellX; cellX += stride) {
-                if (sampled >= limit) return;
-                sampled++;
-                const centerX = origin.x + (cellX + 0.5) * cellSize;
-                const fieldX = centerX - origin.x;
-                const density = Math.max(0, Math.min(1, sampleGrassDensityMap(
-                    fieldX,
-                    fieldZ,
-                    densityCellSize,
-                    config,
-                    period,
-                )));
-                if (density <= 0.001) continue;
-                datum.id = `density:${cellX}:${cellZ}`;
-                datum.centerX = centerX;
-                datum.centerZ = centerZ;
-                datum.value = density;
-                emitted++;
-                if (!visitor(datum) || emitted >= limit) return;
+                for (let subZ = 0; subZ < subdivision; subZ++) {
+                    const centerZ = origin.z
+                        + cellZ * cellSize
+                        + (subZ + 0.5) * subCellSize;
+                    const fieldZ = centerZ - origin.z;
+                    for (let subX = 0; subX < subdivision; subX++) {
+                        if (sampled >= limit) return;
+                        sampled++;
+                        const centerX = origin.x
+                            + cellX * cellSize
+                            + (subX + 0.5) * subCellSize;
+                        const fieldX = centerX - origin.x;
+                        const density = this._sampleEffectiveDensity(
+                            world,
+                            fieldX,
+                            fieldZ,
+                            densityCellSize,
+                            config,
+                            period,
+                            groundMaskMode,
+                        );
+                        if (density <= 0.001) continue;
+                        datum.id = `density:${cellX}:${cellZ}:${subX}:${subZ}:${subdivision}`;
+                        datum.centerX = centerX;
+                        datum.centerZ = centerZ;
+                        datum.value = density;
+                        emitted++;
+                        if (!visitor(datum) || emitted >= limit) return;
+                    }
+                }
             }
         }
+    }
+
+    private _sampleEffectiveDensity(
+        world: GrassWorldContext,
+        fieldX: number,
+        fieldZ: number,
+        chunkWorld: number,
+        config: GrassConfigRoot["tree"]["camera_tiles"]["density_map"],
+        worldPeriod: number,
+        groundMaskMode: GrassConfigRoot["tree"]["camera_tiles"]["ground_mask"]["mode"],
+    ) {
+        const ownDensity = sampleGrassDensityMap(
+            fieldX,
+            fieldZ,
+            chunkWorld,
+            config,
+            worldPeriod,
+        );
+        if (groundMaskMode === "off") return ownDensity;
+        const groundDensity = Math.max(
+            0,
+            Math.min(1, world.sampleGroundHeightMaskAtField(fieldX, fieldZ)),
+        );
+        return groundMaskMode === "replace"
+            ? groundDensity
+            : ownDensity * groundDensity;
     }
 }

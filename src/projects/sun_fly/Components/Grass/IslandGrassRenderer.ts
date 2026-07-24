@@ -289,8 +289,6 @@ export class IslandGrassRenderer extends Group {
             uInteractionPulseSpreadEnabled: { value: 0 },
             uGrassGroundMaskEnabled: { value: 0 },
             uGroundHeightMaskEnabled: { value: 0 },
-            uLodExperimental: { value: 0 },
-            uOrganicRootsEnabled: { value: 0 },
             uGrassChunkFade: { value: 1 },
             uGrassSourcePerChunk: { value: 1 },
             uLodPerChunk: { value: new Vector3(1, 1, 1) },

@@ -21,6 +21,13 @@ export type CharacterAnimationRole =
 
 export type CharacterAnimationMap = Partial<Record<CharacterAnimationRole, string[]>>;
 
+export type CharacterAnimationTransition = {
+    from: CharacterAnimationRole | CharacterAnimationRole[];
+    to: CharacterAnimationRole | CharacterAnimationRole[];
+    clips: string[];
+    fade?: number;
+};
+
 export type CharacterAnimationRule = {
     loop?: boolean;
     oneShot?: boolean;
@@ -45,6 +52,7 @@ export type CharacterMotionSyncProfile = {
 export type CharacterAnimationProfile = {
     defaultRole: CharacterAnimationRole;
     roleMap: CharacterAnimationMap;
+    transitions?: CharacterAnimationTransition[];
     rules?: Partial<Record<CharacterAnimationRole, CharacterAnimationRule>>;
     motionSync?: CharacterMotionSyncProfile;
     idleVariantEvery?: number;
@@ -65,3 +73,26 @@ export type CharacterProfile = {
     configSeed?: CharacterConfigSeed;
     animations: CharacterAnimationProfile;
 };
+
+export function shouldLoopCharacterAnimationClip(
+    profile: CharacterAnimationProfile,
+    clip: string,
+    fallback = true,
+) {
+    if (!clip) return fallback;
+    if (profile.transitions?.some((transition) => transition.clips.includes(clip))) {
+        return false;
+    }
+
+    const roles = Object.entries(profile.roleMap)
+        .filter(([, clips]) => clips?.includes(clip))
+        .map(([role]) => role as CharacterAnimationRole);
+    for (const role of roles) {
+        const rule = profile.rules?.[role];
+        if (rule?.oneShot === true || rule?.loop === false) return false;
+    }
+    for (const role of roles) {
+        if (profile.rules?.[role]?.loop === true) return true;
+    }
+    return fallback;
+}

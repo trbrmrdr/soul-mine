@@ -6,16 +6,22 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 
 ## Режимы
 
-- `organic roots` всегда включены (приёмка 2026-07-21, normalize форсирует ключ): root имеет canonical identity `(field chunk x, field chunk z, root index)` и движется общей фазой WorldField без локального tile-wrap. Старая R2-ветка остаётся в коде внутренним эталоном тестов, не пользовательским режимом; ключ в сейвах — только совместимость.
-- `camera tiles` (frustum culling) всегда включены — постоянный инвариант чанк-канона (приёмка 2026-07-21), переключателя в GUI нет. Culling не меняет root identity и плотность.
-- `experimental N/M/F` выбирает количество LOD-зон и остаётся единственным переключателем режима (Center/Outer — совместимый legacy-режим).
+- Наземная Grass имеет один canonical layout: root identity
+  `(field chunk x, field chunk z, root index)` движется общей фазой WorldField
+  без локального tile-wrap.
+- `Near / Mid / Far` — единственная production LOD-раскладка. Отдельных
+  Center/Outer, R2 fallback и экспериментального переключателя в config/runtime
+  больше нет.
+- Frustum culling постоянных render tiles всегда включён. Он не меняет root
+  identity, density или production window.
 - `ground mask = Off / Height / Height × Density` выбирает источник принятия canonical root. `Height` использует общий Morph/WorldField Ground Height Mask вместо Grass Density, а `Height × Density` перемножает оба поля.
 
 ## Граница ответственности
 
 - Grass получает поле только через `GrassWorldContext`, а ветер — только через
-  отдельный `GrassWindContext`. Static-заглушки сохраняют blade renderer: без
-  поверхности используется нейтральная плоскость, без ветра трава неподвижна.
+  отдельный `GrassWindContext`. Без world-port production ground renderer
+  недоступен; authored planned debug остаётся независимым. Без ветра трава
+  неподвижна.
 - Island roots/presence приходят через read-only `IslandFieldSurfaceContext`;
   no-record stub отключает только островной adapter и не затрагивает ground Grass.
 - Distribution публикует единый effective Density × Ground Mask sampler для roots и
@@ -67,14 +73,14 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 ## Обязательные инварианты
 
 1. `candidate zone total = instances per chunk × zone chunks` до общего safety cap.
-2. Без Density Map сумма Organic Roots по зоне обязана совпадать с candidate total. С картой фактический accepted total меньше либо равен candidate total и именно он выделяется в GPU buffers.
+2. Без Density Map сумма canonical roots по зоне обязана совпадать с candidate total. С картой фактический accepted total меньше либо равен candidate total и именно он выделяется в GPU buffers.
 3. Tile является только render/frustum-контейнером. Его граница не должна wrap-ать logical root, участвовать в density или создавать высотную полосу.
 4. Камера, время, wind и движение WorldField не входят в layout key и не вызывают rebuild.
 5. Позиция root берётся из `(field chunk x/z, root index)` и стабильного hash-jitter. Density Map только принимает или отбрасывает эту identity и не создаёт второй layout.
 6. Near/Mid/Far не выделяют скрытый Near-pool. GPU buffer каждого tile содержит только фактический budget его зоны.
 7. На LOD-границе общий редкий набор остаётся на месте и полного размера. Только добавочные roots проявляются через alpha coverage по стабильному birth threshold; менять их высоту запрещено.
 8. Нельзя снова смешивать всю полосу одинаковым height scale: это создаёт квадратную траншею.
-9. R2-ветка (`organic roots = off`) обязана продолжать собираться как внутренний эталон тестов, пока legacy-путь не удалён целиком; пользовательского переключателя у неё нет.
+9. Второй root-layout, fallback geometry и скрытый runtime-переключатель запрещены.
 10. Density Map компактизируется на CPU до создания geometry. Shader-only discard не считается оптимизацией instances.
 11. Изменение density-параметров делает один отложенный rebuild. Движение карты не меняет `rebuilds`: на пересечении WorldField-клетки допускается только edge-stream update с reuse пересечения окна.
 12. Preview Density Map живёт слоем общей `World / Morph / Grass` карты и включается существующим Grass `D`, без отдельного canvas/WebGL renderer.
@@ -91,7 +97,7 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 16. Трёхоктавный Density noise не вычисляется для каждого candidate root. Raw noise хранится в `GrassDensityField` по canonical WorldField-чанкам, а root получает значение билинейной выборкой.
 17. Кэш Density покрывает render window и автоматическую кромку в один чанк. При переходе границы переиспользуется пересечение и генерируется только новая внешняя полоса.
 18. `coverage` и `softness` применяются после интерполяции raw noise. Их изменение не регенерирует samples карты, но может один раз пересобрать accepted root buffers.
-19. Разрешение карты допускает только `2 / 4 / 8 / 16 samples per chunk`; нормальный runtime-дефолт — `4`. Качество меняет карту, но не root identity и не WorldField.
+19. Разрешение карты допускает только `2 / 4 / 8 / 16 samples per chunk`; runtime-дефолт — `8`. Качество меняет карту, но не root identity и не WorldField.
 20. Внешний stream edge и внутренний LOD density transition — разные системы.
     Stream edge проявляет входящую и обратимо гасит исходящую геометрию через
     общий linear presence и одну MotionCurve; `Time / Depth / Hybrid` остаются
@@ -127,8 +133,10 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     и не схлопывает bounds вместе с визуальным scale-fade.
 37. `GrassChunkRepresentationAdapter` структурно удовлетворяет generic contract:
     Production — текущий blade renderer, Simplified — фактический N/M/F blend,
-    Schematic — выборка `GrassDensityField` без blade assets. World Map читает этот
-    же asset-free source через owner descriptor; отдельный sampler-loop не создаётся.
+    Schematic — authored-выборка `Density × Ground Height Mask` из canonical
+    config/WorldField без blade assets и без зависимости от Production Enable.
+    World Map читает этот же asset-free source через owner descriptor; отдельный
+    sampler-loop не создаётся.
 38. Локальная chunk-проекция — обычная вложенная Folder `Chunks · Grass`.
     Production Enable живёт только в корне Grass. Folder создаётся один раз первой,
     изначально полностью скрыта, а общий соседний `▦` показывает её раскрытой и
@@ -146,7 +154,26 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     Near/Mid/Far prefix. Shader использует его только для природного visual taper.
 40. `rootDensity` вычисляется в уже существующем allocation pass. Новый density
     sample, root scan, GPU readback, вторая density texture или кадровое обновление
-    attribute запрещены. Legacy/uniform layout получает нейтральное значение `1`.
+    attribute запрещены. Consumer без Density получает нейтральное значение `1`.
+41. `Vertical LOD` Grass создаётся только общим
+    `createSurfaceVerticalLodSection(...)` как normal collapsed Folder
+    `[⏻][legend][D][↺][ⓘ]`. Header enable, thresholds, hysteresis и smoothing
+    напрямую используют один owner-owned `SurfaceVerticalLodConfig` и один
+    apply/save path. Локальный Vertical `D` хранится отдельно, но является
+    дочерним каналом root `Chunks D`; mirror-config и второй root `D` запрещены.
+42. Grass planned trace следует Surface Chunk Debug Contract v2: canonical XZ
+    cells привязаны к `WorldField.origin`/layout identity и не зависят от active
+    residency. Continuous `WORLD_SCROLL` меняет только transform pooled
+    `ChunkLayerTraceView`; active bands меняются при crossing focus cell/config
+    revision. Vertical D показывает XY/ZY thresholds и отдельные 12-edge bounds
+    с собственным XZ footprint Near/Mid/Far. `D Off` не sampling/rebuild/update.
+43. `Quality` и trace используют только `ChunkTierColors` (Near green, Mid/Fit
+    yellow, Far red). `Edge Transition` отдельно называет
+    `External Enter/Leave`, `Near↔Mid / Mid↔Far LOD Handoff` и
+    `Outer Edge Fade`. `Interaction Atlas` остаётся normal Folder, чтобы
+    `ch_size/resolution` сохраняли semantic Folder-контекст в UI/clipboard.
+    Fake Grass Representation selector, второй renderer и второй debug
+    lifecycle запрещены.
 
 ## Read-only Energy target port
 
@@ -175,12 +202,13 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 
 ## Проверка перед приёмкой
 
-- ~~Сравнить Organic On/Off при одинаковых Near/Mid/Far budgets~~ — приёмка пройдена 2026-07-21; Organic всегда включён, off-ветка — внутренний эталон.
 - Проверить Near `3×3` сверху и под низким контрастным светом: внутренние tile-границы не должны читаться.
-- Проверить `Experimental N/M/F off`: Center/Outer использует Organic Roots и frustum culling без высотной траншеи.
-- Legacy full-window renderer достижим только через port-stub fallback (лаборатории без world-порта) и обязан продолжать загружаться там.
+- Проверить, что config/runtime/shader не публикуют Center/Outer, R2 fallback или
+  experimental/organic переключатели.
+- При отсутствии world-port production ground renderer не создаётся; authored
+  planned representation остаётся доступным без fake geometry.
 - Во время полёта `rebuilds` не растёт; на границе клетки может расти только `field edge updates`.
-- При Camera Tiles On количество visible instances меньше либо равно total instances.
+- При frustum culling количество visible instances меньше либо равно total instances.
 - При Density Map On `instances` показывает accepted total и не превышает candidate budget/safety cap.
 - Изменение density/window выполняет один отложенный rebuild и не превышает общий safety cap.
 - На повторном проходе через уже покрытую кромкой границу Density noise не пересчитывается для всех candidate roots.

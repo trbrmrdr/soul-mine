@@ -1,23 +1,15 @@
-import { Vector3 } from "three";
-
 import { CharacterProfile } from "../CharacterProfile";
-import { BIRD_MOTION_DEFAULTS_V01 } from "./BirdMotionDefaults";
+import BirdRuntimePreset from "./BirdRuntimePreset.json";
 
 export const BirdProfile: CharacterProfile = {
     id: "bird",
     label: "Bird",
     assetName: "bird",
     assetSrc: "assets/sun_fly/bird/glb_common_kingfisher_runtime/scene.gltf",
-    configSeed: {
-        confHero: BIRD_MOTION_DEFAULTS_V01,
-        hero_confModel: {
-            mount: {
-                position: new Vector3(0, 0, 0),
-                rotation: new Vector3(0, 0.3553326884892325, 0),
-                scale: 1,
-            },
-        },
-    },
+    // Проверенный production-профиль SunFly: motion, camera, actor volume,
+    // auto-motion, mount, animation sync, material details и light живут
+    // вместе с персонажем и одинаково стартуют в игре и Hero Lab.
+    configSeed: BirdRuntimePreset,
     animations: {
         defaultRole: "fly_forward",
         defaultFade: 0.38,

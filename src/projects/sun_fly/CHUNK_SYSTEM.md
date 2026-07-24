@@ -238,17 +238,27 @@ Camera. Camera может запросить визуализацию удалё
 Каждый chunk-aware owner обязан объявить один пространственный тип:
 
 - `surface_2d` — только WorldField height-data и другие поля, определённые на XZ.
-- `surface_shell` — MorphMesh, Grass, Surface Objects и Trees. Они сохраняют XZ records
-  и terrain height; вертикальная оптимизация является visibility/residency policy
-  поверхности, а не массивом пустых Y-чанков.
-- `volume_3d` — IslandField placement, Wind Particles и будущие dust/air/space/gameplay volumes. Они используют
-  стабильные XYZ cell IDs и раздельные XZ/Y окна.
+- `surface_shell` — MorphMesh, Grass, Surface Objects и Trees. Это capability
+  `Surface XZ Grid` плюс опциональная `Surface Vertical LOD Policy`: владельцы
+  сохраняют XZ records и terrain height, а вертикальная оптимизация меняет
+  representation/visibility поверхности. Она не создаёт пустые Y-чанки и не
+  выдаётся за `volume_3d`.
+- `volume_3d` — IslandField placement, Wind Particles и будущие
+  dust/air/space/gameplay volumes. Это отдельная capability настоящей XYZ-grid:
+  стабильные `(cellX, cellY, cellZ)` identities и раздельные XZ/Y окна.
 - `fullscreen_field` — текущий CloudScreenPass. Он семплирует непрерывное поле внутри
   world-space slab и получает общий spatial/domain snapshot, но не называется
   production chunk-storage до появления реальных brick records.
 - `global_analytic` — физика World Wind. Она доступна в любой позиции без streaming;
   volume chunks сначала управляют только визуализацией/debug. Генерируемый cache ветра
   добавляется лишь при доказанной необходимости persistence или gameplay state.
+
+Spatial capability объявляется owner-ом и не выводится из текущего количества
+records/draw calls. `Owner Off`, нулевой output либо ещё не созданные production
+buffers не означают `capability unavailable`: canonical planned debug остаётся
+доступен, если owner публикует deterministic config/source. Runtime-grid нельзя
+останавливать, замораживать или переадресовывать ради debug. Canonical reference
+grid независима от active residency и никогда не становится вторым runtime.
 
 ### Реализованный общий adapter-контракт
 
@@ -741,7 +751,10 @@ Scatter-слой Surface Objects публикует отдельный descripto
   Density/Height/custom map, без второй общей texture. Он не оформляется disabled
   select-ом. Selector появляется только после реализации двух или более реальных
   provider-ов и owner-owned apply/save path;
-- `Edge Transition` — fade/blend, если он поддержан runtime владельца;
+- `Edge Transition` — перечисляет только точные переходы, которые реально
+  обслуживает runtime владельца (`External Enter/Leave`, конкретные LOD Handoff,
+  `Outer Edge Fade` и т. п.). Один общий `Blend` без указания границы и
+  несуществующие transition controls запрещены;
 - `Representation` — стабильная декларация возможностей владельца и единый
   полноширинный набор строк:
   `ownerId/layerId`, `spatialType`, `runtimeKind`, реальный
@@ -756,9 +769,10 @@ Scatter-слой Surface Objects публикует отдельный descripto
   source может переиспользовать production generation sampler, но Map не читает
   runtime records, Camera или residency. Результат рисуется простыми примитивами без
   GLTF, PBR-текстур и animation mixer и никогда не считается дополнительным LOD.
-  `maximumSupportedLodCount` сам по себе не создаёт
-  force/preview control. Он появляется только если owner descriptor публикует отдельную
-  capability: допустимые ступени, availability и реальный apply/commit/save path.
+  `maximumSupportedLodCount` сам по себе не создаёт selector
+  `Representation`. Он появляется только если owner descriptor публикует отдельную
+  настоящую capability: допустимые ступени, availability и реальный
+  apply/commit/save path.
   Production force меняет каноническую LOD-политику owner-а. Preview override меняет только
   явно объявленный owner preview-path и не выдаётся за текущий production LOD.
   Runtime evidence включает фактический effective/requested mode, topology revision
@@ -766,7 +780,9 @@ Scatter-слой Surface Objects публикует отдельный descripto
   настоящий control остаётся disabled с причиной; скрытый fake mode запрещён.
   Нереализованная стадия показывается disabled с причиной,
   а карта читает descriptor владельца и не создаёт свою копию;
-- `D` — полная planned-layout сетка, не включающая production master;
+- `D` — полная planned-layout сетка, не включающая production master. Нулевой
+  production output и `Owner Off` не делают deterministic debug capability
+  недоступной;
 - `Debug Display / Trace Height Offset, world` — отдельное сохраняемое смещение
   сетки по Y для каждого владельца, диапазон `-20…20`, шаг `0.05`. Поле есть в
   локальной и центральной Chunk-панели, но не разрастается в Quick `CHK`.
@@ -779,14 +795,19 @@ Scatter-слой Surface Objects публикует отдельный descripto
   Edge Transition → Representation → Advanced`. Локальные синонимы одинаковых
   секций и полей запрещены; новое имя допустимо только для действительно
   уникальной возможности владельца.
-- `Vertical LOD (Вертикаль)` — единственный заголовок вертикальной политики у
-  всех владельцев. Схема одна — общий `SurfaceVerticalLodConfig`
+- `Vertical LOD (Вертикаль)` — normal collapsed Folder и единственный заголовок
+  вертикальной политики у surface-owner. Header строго
+  `[⏻][legend][D][↺][ⓘ]`: `⏻` привязан через `headerEnableFieldId` к
+  `SurfaceVerticalLodConfig.enabled`, а локальный `D` является отдельным
+  owner-owned дочерним debug binding. Корневой `Chunks D` остаётся parent master
+  всего поддерева. Схема одна — общий `SurfaceVerticalLodConfig`
   (`near_end_cells / fit_end_cells / far_end_cells / hysteresis_cells /
-  smoothing_s` — временнáя затяжка применения веса; владельцы с дискретной
-  пересборкой по tier могут её игнорировать); пороги
-  задаются только в целых клетках базового куба, подпись поля оканчивается на
-  `, cells`, шаг 1. Собственные дубли схемы запрещены: владельцы используют
-  общий тип напрямую.
+  smoothing_s`). Пороги задаются только в целых клетках базового куба, подпись
+  оканчивается на `, cells`, шаг 1. `smoothing_s` показывается активным только
+  когда owner действительно применяет его; иначе поле скрыто либо disabled с
+  точной причиной. Собственные дубли схемы, mirror-config и второй apply/save
+  path запрещены; секция создаётся общим
+  `createSurfaceVerticalLodSection(...)`.
 - Цвета residency-тиров едины во всех проекциях (band-подписи `Window Bands`,
   легенды, planned-trace, карта): Near — зелёный, Mid — жёлтый, Far — красный,
   Preload — фиолетовый. Единственный источник —
@@ -814,20 +835,29 @@ Scatter-слой Surface Objects публикует отдельный descripto
   (например, LOD Records map), секция и группа не создаются вовсе. Disabled с
   причиной применяется к конкретному control-у возможности, а не к пустой папке.
 - Стиль planned-trace и debug-сеток един: цвета тиров — только токены
-  `ChunkTierColors`; у всех trace один depth-режим (`depthTest: true`,
-  `depthWrite: false`), локальные отключения глубины запрещены. В XZ-раскладке
-  рисуется полная сетка зон; в ОБЪЁМЕ — только рёбра границ тиров без заливки и
-  внутренних линий, прозрачность падает от Near к Preload. Плотная внутренняя
-  решётка объёма допустима только у одного явно выбранного владельца/региона —
-  слои обязаны оставаться читаемыми при одновременном включении и наложении.
-- Объёмная сетка vertical LOD в D-trace — общий `ChunkLayerTraceView`: на
-  каждую границу тира (`near/fit/far_end_cells`) рисуются рамка уровня,
-  диагональное перекрестие её плоскости и угловые стойки до верхнего уровня
-  (только рёбра, без граней); прозрачность падает с высотой. Владельцы,
-  рисующие окно через `update()`, передают `verticalLevels`; владельцы на
-  `updateCells()` вызывают `updateVerticalLevels()` (эталоны:
-  `MorphMeshLodDebug`, Grass camera-tiles, `TreeChunkLodRenderer`). Родная
-  объёмная XYZ-решётка островов — `IslandFieldVolumeTraceView`, тот же канон.
+  `ChunkTierColors` (`Near=green`, `Mid/Fit=yellow`, `Far=red`,
+  `Preload=purple`); у всех trace один depth-режим (`depthTest: true`,
+  `depthWrite: false`). `surface_shell` рисует canonical Surface XZ grid.
+  `volume_3d` использует собственную настоящую XYZ-grid и не переиспользует
+  surface-политику как fake cells.
+- Surface Chunk Debug Contract v2 реализует общий `ChunkLayerTraceView`.
+  Canonical grid адресуется относительно `WorldField.origin`; continuous
+  `WORLD_SCROLL` применяется transform-ом корневой trace-группы. Active
+  Near/Mid/Far bands пересчитываются только при смене focus cell либо config/
+  topology revision. При неподвижной cell запрещены per-frame recreation
+  геометрии и GPU upload.
+- Vertical D рисует реальные `near/fit/far` thresholds как XY/ZY cross-section
+  и `Policy Bounds`: для каждого tier отдельная 12-рёберная призма с его
+  собственным XZ footprint и vertical threshold. Грани, диагональные
+  перекрестия, внутренняя паутина и fake XYZ cells запрещены. Геометрия и
+  атрибуты pooled/reused; `D Off` не выполняет sampling, rebuild или update.
+  Legacy `update()/updateCells()` сохраняются только для ещё не мигрировавших
+  owners; эталон v2 — Grass через `updateSurface(...)`. Родная объёмная
+  XYZ-решётка островов остаётся `IslandFieldVolumeTraceView`.
+- Контрольный размер v2: при base cell `5`, XZ windows `5/9/31` имеют world
+  spans `25/45/155`, а vertical thresholds `5/9/31 cells` находятся на
+  `25/45/155 world units` над base plane. Canonical cells не скользят по terrain;
+  crossing focus cell меняет active address один раз.
 - Не-chunk владельцы (SkyBox, погодные и другие глобальные/полноэкранные
   эффекты) используют тот же канон заголовка и подписей (`⏻ / ⓘ / D / ↺`,
   naming, цвета токенов), но без chunk-осей: Window Bands, Representation и
@@ -838,7 +868,13 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - MorphMesh: Near/Mid/Far windows, per-band surface resolution, постоянный
   frustum submission и единый настоящий Representation selector; второй legacy
   topology и пустая оболочка `Advanced` запрещены;
-- Grass: Camera Tiles, Organic Roots, per-band grass count, transition blend и одна проекция настоящего `Interaction Atlas` config (`Full Atlas / Dirty Chunks`, trail window, resolution);
+- Grass: canonical field tiles/roots и per-band grass count; `Quality` маркирует
+  Near/Mid/Far только через `ChunkTierColors`. `Edge Transition` отдельно
+  называет `External Enter/Leave`, общий production
+  `Near↔Mid / Mid↔Far LOD Handoff` и `Outer Edge Fade`. `Interaction Atlas` —
+  normal Folder с canonical `ch_size/resolution`, чтобы Folder-контекст
+  сохранялся в UI и clipboard. Fake Representation selector и второй renderer/D
+  запрещены;
 - Surface Objects: Rocks/Shrubs/Cover records, реальные Near/Mid/Preload bands и
   camera-height Vertical LOD через production apply path;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.

@@ -737,11 +737,17 @@ export class GrassPulsePropagationField {
             const index = this._resolveSeedIndex(Number(values[offset]) || 0, Number(values[offset + 1]) || 0);
             if (index < 0 || this._sourceMark[index] === this._sourceMarkTick) continue;
             const peak = clamp01(Number(values[offset + 2]) || 0);
-            const strength = evaluateGrassPressure(peak, {
+            // pressure_range.min — только порог запуска острова: ниже него seed нет.
+            // Сама волна получает нормализованную strength = 1, поэтому движущийся
+            // seed с меняющимся кадровым давлением больше не превращает поле в
+            // клеточную мозаику per-frame силы. Яркостью острова управляет
+            // island.mix в материале; pressure-зависимым остаётся только локальный
+            // Pressure Pulse (канал B/A атласа), а не эта распространяющаяся волна.
+            if (evaluateGrassPressure(peak, {
                 min: input.pulsePressureMin,
                 max: input.pulsePressureMax,
-            });
-            if (strength <= 0) continue;
+            }) <= 0) continue;
+            const strength = 1;
             this._sourceMark[index] = this._sourceMarkTick;
             hasFreshSeed = true;
             seedCells++;

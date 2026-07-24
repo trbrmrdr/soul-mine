@@ -1,14 +1,15 @@
-import { Box3, Camera, Color, DataTexture, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Mesh, MeshPhongMaterial, RawShaderMaterial, RGBAFormat, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
-import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
-
-
-
-//Variables for blade mesh
-var joints = 10;
-
-
-import * as noise from '../../../_grass/helper/perlin.js';
-import { multiplyQuaternions } from "../../../../helper/GeometryMath";
+import {
+	Camera,
+	DataTexture,
+	DoubleSide,
+	Group,
+	LinearFilter,
+	RawShaderMaterial,
+	RGBAFormat,
+	Vector2,
+	Vector3,
+	WebGLRenderer,
+} from "three";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
@@ -80,11 +81,12 @@ import {
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
 	GRASS_CHUNK_INTERACTION_ATLAS_INFO,
-	GRASS_CHUNK_LAYOUT_MODE_INFO,
-	GRASS_CHUNK_LEGACY_INFO,
+	GRASS_CHUNK_EDGE_TRANSITION_INFO,
 	GRASS_CHUNK_LOD_TRANSITION_INFO,
+	GRASS_CHUNK_OUTER_EDGE_INFO,
 	GRASS_CHUNK_POPULATION_INFO,
 	GRASS_CHUNK_REPRESENTATION_INFO,
+	GRASS_CHUNK_SHARED_CURVE_INFO,
 	GRASS_CHUNK_STREAM_INFO,
 	GRASS_CHUNK_VERTICAL_INFO,
 	GRASS_BLADE_RENDERER_INFO,
@@ -111,7 +113,6 @@ import {
 	applyGrassVisualDepthUniforms,
 	createGrassVisualDepthUniforms,
 	GRASS_FRAGMENT_SRC,
-	GRASS_ROOT_DENSITY_ATTRIBUTE,
 	GRASS_VERTEX_SRC,
 } from "./GrassBladeMaterial";
 import {
@@ -132,7 +133,6 @@ import {
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
-	GRASS_STATIC_WORLD_CONTEXT,
 	resolveGrassWorldContext,
 	type GrassWorldFieldPort,
 	type GrassWorldContext,
@@ -157,6 +157,7 @@ import {
 	resolveSurfaceVerticalLod,
 	type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const GRASS_LOD_CURVE_SAMPLES = 64;
@@ -184,11 +185,9 @@ const decorateGrassRenderLayoutFolder = (folder: FolderApi) => {
 };
 
 type GrassZoneBudget = {
-	mode: "Legacy Center / Outer" | "Full Tiles N / M / F" | "Camera Tiles Center / Outer" | "Camera Tiles N / M / F";
-	layoutMode: "Center / Outer" | "Near / Mid / Far";
-	rendererMode: "Legacy full window" | "Full tile layout" | "Camera culled tiles";
-	cameraTiles: boolean;
-	experimental: boolean;
+	mode: "Camera Tiles N / M / F";
+	layoutMode: "Near / Mid / Far";
+	rendererMode: "Camera culled tiles";
 	chunkWorld: number;
 	windowTiles: number;
 	nearTiles: number;
@@ -207,7 +206,7 @@ type GrassZoneBudget = {
 
 type StableGrassRenderLayout = {
 	spawnWidth: number;
-	centerSpawnWidth: number;
+	nearSpawnWidth: number;
 	zoneBudget: GrassZoneBudget;
 };
 
@@ -280,17 +279,7 @@ const bindGrassDebugLegendChannels = (
 });
 
 export default class Grass extends Group {
-
-	base_geometry: EditsPlaneGeometry | null = null
-	instanced_geometry: InstancedBufferGeometry | null = null
 	green_mat: RawShaderMaterial | null = null
-
-	getYPosition(x, z) {
-		var y = 2 * noise.simplex2(x / 50, z / 50);
-		y += 4 * noise.simplex2(x / 100, z / 100);
-		y += 0.2 * noise.simplex2(x / 10, z / 10);
-		return y;
-	};
 
 	config: GrassConfigRoot = createGrassConfigDefaults();
 	private readonly _energySurfaceState = new GrassEnergySurfaceState();
@@ -348,8 +337,6 @@ export default class Grass extends Group {
 		if (touches(
 			"tree.ch_size",
 			"tree.ch_size_c",
-			"tree.camera_tiles.enabled",
-			"tree.camera_tiles.experimental_enabled",
 			"tree.camera_tiles.mid_ch_size",
 			"tree.camera_tiles.near_per_chunk",
 			"tree.camera_tiles.mid_per_chunk",
@@ -373,7 +360,6 @@ export default class Grass extends Group {
 
 		const enabled = this.config.tree.enabled !== false;
 		this.visible = enabled;
-		if (this._grassMesh) this._grassMesh.visible = enabled;
 		if (!enabled) this.releaseHeavyResources();
 	}
 
@@ -408,6 +394,11 @@ export default class Grass extends Group {
 		const interactionApplication = interaction.application;
 		const interactionPreview = interaction.preview;
 
+		for (const key of Object.keys(tree)) {
+			if (!(key in nextTree)) {
+				delete (tree as unknown as Record<string, unknown>)[key];
+			}
+		}
 		Object.assign(tree, nextTree);
 		Object.assign(outline, nextTree.outline);
 		tree.outline = outline;
@@ -441,6 +432,11 @@ export default class Grass extends Group {
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
 		Object.assign(groundMask, nextTree.camera_tiles.ground_mask);
 		Object.assign(verticalLod, nextTree.camera_tiles.vertical_lod);
+		for (const key of Object.keys(cameraTiles)) {
+			if (!(key in nextTree.camera_tiles)) {
+				delete (cameraTiles as unknown as Record<string, unknown>)[key];
+			}
+		}
 		Object.assign(cameraTiles, nextTree.camera_tiles);
 		cameraTiles.debug = cameraTilesDebug;
 		cameraTiles.stream_fade = streamFade;
@@ -520,17 +516,8 @@ export default class Grass extends Group {
 		this._lodTransitionCurveTexture.needsUpdate = true;
 	}
 
-	public changeSizeWeed(w = this.config.tree.w, h = this.config.tree.h) {
-		// console.log("changeSizeWeed");
-		if (!this.base_geometry || !this.instanced_geometry) {
-			this._layoutKey = "";
-			return;
-		}
-		this.base_geometry.setAttributes(w, h);
-
-		this.instanced_geometry.setIndex(this.base_geometry.index);
-		this.instanced_geometry.attributes.position = this.base_geometry.attributes.position;
-		this.instanced_geometry.attributes.uv = this.base_geometry.attributes.uv;
+	public changeSizeWeed() {
+		this._layoutKey = "";
 	}
 
 	static guiFolder: FolderApi | null = null
@@ -544,22 +531,14 @@ export default class Grass extends Group {
 		isEnabled: () => this.config.tree.enabled !== false,
 		isWorldAttached: () => this._lastWorldAttached === true,
 		isSchematicSourceAvailable: () => (
-			this._lastWorldAttached === true && this._cameraTileRenderer != null
+			this.authoredSchematicSource.getWorldAuthoredSchematicSnapshot().available
 		),
-		getSchematicSourceUnavailableReason: () => this._lastWorldAttached === true
-			? "GrassDensityField is unavailable until Camera Tiles have published a frame"
-			: GRASS_STATIC_WORLD_CONTEXT.unavailableReason ?? "Grass world port is not attached",
+		getSchematicSourceUnavailableReason: () => (
+			this.authoredSchematicSource.getWorldAuthoredSchematicSnapshot().unavailableReason ?? ""
+		),
 		sampleSchematicDensity: (fieldX, fieldZ, chunkWorld) => (
-			this._cameraTileRenderer?.sampleDensityMapAtField(
-				fieldX,
-				fieldZ,
-				chunkWorld,
-				this.config.tree.camera_tiles.density_map,
-				this._densityMapPeriod,
-			) ?? 0
+			this.authoredSchematicSource.sampleDensityAtField(fieldX, fieldZ, chunkWorld)
 		),
-		isExperimentalLayout: () => this.config.tree.camera_tiles.experimental_enabled === true,
-		isTileRendererActive: () => this._cameraTileRenderer != null,
 		getAcceptedInstanceCount: () => this._cameraTileMonitor.instances,
 		getSubmittedInstanceCount: () => this._cameraTileMonitor.visible_instances,
 		getNearPerChunk: () => this.config.tree.camera_tiles.near_per_chunk,
@@ -570,11 +549,10 @@ export default class Grass extends Group {
 	/** Owner-authored density source; independent from production Enable/records. */
 	readonly authoredSchematicSource = new GrassAuthoredSchematicSource(() => this.config);
 	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
-	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
 	private _islandGrassRenderer: IslandGrassRenderer | null = null;
 	private _spawnWidth = 100;
-	private _centerSpawnWidth = 100;
+	private _nearSpawnWidth = 100;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
 	private readonly _groundWorldLayerAdapter = new GrassGroundWorldLayerAdapter();
@@ -603,7 +581,6 @@ export default class Grass extends Group {
 	private _renderLayoutEditing = false;
 	private _renderLayoutApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
-	private _legacyRebuilds = 0;
 	private _densityMapPeriod = 0;
 	private _windPhase = 0;
 	private _ambientPulseTime = 0;
@@ -620,13 +597,19 @@ export default class Grass extends Group {
 	private _verticalLodTier: SurfaceVerticalLod = "near";
 	private _verticalDetail = 1;
 	private readonly _verticalCameraPosition = new Vector3();
-	/** Переиспользуемые рамки Y-границ для planned trace (без аллокаций). */
-	private readonly _verticalTraceLevels = [
-		{ id: "near_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near, alpha: 0.85 },
-		{ id: "fit_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid, alpha: 0.6 },
-		{ id: "far_end", height: 0, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far, alpha: 0.35 },
+	private readonly _chunkTraceLayoutFieldCenter = new Vector2();
+	private readonly _chunkTraceWorldCenter = new Vector3();
+	private readonly _chunkTraceBands = [
+		{ id: "near", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
+		{ id: "mid", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
+		{ id: "far", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
 	];
-	private readonly _emptyVerticalTraceLevels: typeof this._verticalTraceLevels = [];
+	/** Reused surface-policy levels; each tier owns its true XZ footprint. */
+	private readonly _verticalTraceLevels = [
+		{ id: "near_end", height: 0, outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near, alpha: 0.85 },
+		{ id: "fit_end", height: 0, outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid, alpha: 0.6 },
+		{ id: "far_end", height: 0, outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far, alpha: 0.35 },
+	];
 	private _windStateInitialized = false;
 	private _smoothedWindDirectionRad = Math.PI * 0.25;
 	private _smoothedWindSpeed = 0;
@@ -655,9 +638,9 @@ export default class Grass extends Group {
 		phase: 0,
 	};
 	private _cameraTileMonitor = {
-		mode: "Center / Outer",
-		layout_mode: "Center / Outer",
-		renderer_mode: "Legacy full window",
+		mode: "Camera Tiles N / M / F",
+		layout_mode: "Near / Mid / Far",
+		renderer_mode: "Camera culled tiles",
 		layout_state: "stable",
 		chunk_world: 0,
 		near_chunks: 0,
@@ -669,12 +652,10 @@ export default class Grass extends Group {
 		requested_instances: 0,
 		budget_cap: GRASS_TOTAL_INSTANCE_MAX,
 		budget_limited: "no",
-		root_layout: "legacy random",
+		root_layout: "canonical field chunks",
 		transition_blend_ch: 0,
 		transition_blend_world: 0,
 		visible_instances: 0,
-		center_tiles: 0,
-		outer_tiles: 0,
 		near_tiles: 0,
 		mid_tiles: 0,
 		far_tiles: 0,
@@ -730,9 +711,6 @@ export default class Grass extends Group {
 		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		const enabled = this.config.tree.enabled !== false;
 		this.visible = enabled;
-		if (this._grassMesh) {
-			this._grassMesh.visible = enabled;
-		}
 		if (!enabled) {
 			this.releaseHeavyResources();
 		}
@@ -1043,8 +1021,7 @@ export default class Grass extends Group {
 			options: { Off: "off", "Height only": "replace", "Height × Density": "multiply" },
 		}).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
 
-		// Camera Tiles и Organic Roots всегда включены (normalize форсирует),
-		// поэтому Density-поля больше не дизейблятся по режиму.
+		// Канонический N/M/F renderer всегда использует owner Density-поля.
 		if (this._guiFolder) {
 			const rootAncestors = [this._guiFolder, folder];
 			const densityAncestors = [...rootAncestors, densityFolder];
@@ -1083,8 +1060,9 @@ export default class Grass extends Group {
 			tabTitle: "Grass",
 			accent: GRASS_GUI.accent,
 			distributionSource: "Density Map × Ground Height Mask",
-				enabled: {
-					id: "enabled", label: "Grass Layer",
+			enabled: {
+				id: "enabled",
+				label: "Grass Layer",
 				model: tree as unknown as Record<string, any>, key: "enabled", kind: "boolean",
 				onChange: () => this.applyChunkGuiConfig(), quick: true,
 			},
@@ -1100,7 +1078,7 @@ export default class Grass extends Group {
 				onChange: () => this.saveConfig(),
 				heightOffset: {
 					id: "debug_height_offset",
-						label: "Trace Height Offset, world",
+					label: "Trace Height Offset, world",
 					model: tiles.debug as unknown as Record<string, any>,
 					key: "height_offset",
 					min: -20,
@@ -1117,7 +1095,6 @@ export default class Grass extends Group {
 						ch_size: defaults.ch_size,
 						ch_size_c: defaults.ch_size_c,
 						camera_tiles: {
-							experimental_enabled: defaults.camera_tiles.experimental_enabled,
 							mid_ch_size: defaults.camera_tiles.mid_ch_size,
 							near_per_chunk: defaults.camera_tiles.near_per_chunk,
 							mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
@@ -1134,153 +1111,122 @@ export default class Grass extends Group {
 							ch_size: defaults.interaction.ch_size,
 							resolution: defaults.interaction.resolution,
 						},
-						border_blend: defaults.border_blend,
 					};
 				},
 				onReset: () => this.applyChunkGuiConfig(),
 				tooltip: "Reset Grass chunk layout (Сбросить чанки травы)",
 			},
-				bands: [
-					{ band: "near", title: "Near", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("near") },
-					{ band: "mid", title: "Mid", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("mid") },
-					{ band: "far", title: "Far", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("far") },
+			bands: [
+				{ band: "near", title: "Near", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, onChange: applyWindow("near") },
+				{ band: "mid", title: "Mid", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, onChange: applyWindow("mid") },
+				{ band: "far", title: "Far", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, onChange: applyWindow("far") },
 			],
 			sections: [
-				{
-					// Вертикаль по общему SurfaceVerticalLodPolicy: только вес
-					// детализации и off-гейт, без rebuild — onChange дешёвый.
-					id: "vertical_lod",
-					title: "Vertical LOD (Вертикаль)",
+				createSurfaceVerticalLodSection({
+					config: tiles.vertical_lod,
+					debug: {
+						model: tiles.debug as unknown as Record<string, any>,
+						key: "vertical_lod_enabled",
+						tooltip: "Surface XY/ZY sections and tier policy bounds",
+						legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
+						onChange: () => this.saveConfig(),
+					},
 					info: GRASS_CHUNK_VERTICAL_INFO,
+					getDefaults: () => createGrassConfigDefaults().tree.camera_tiles.vertical_lod,
+					onChange: material,
+					onReset: () => material({ last: true }),
+					resetTooltip: "Reset Grass vertical LOD",
+					smoothing: { applied: true },
+					quickEnable: true,
+				}),
+				{
+					id: "island_surface",
+					title: "Grass on Islands",
+					info: GRASS_ISLAND_SURFACE_INFO,
+					monitors: {
+						model: this._cameraTileMonitor,
+						items: GRASS_ISLAND_SURFACE_MONITORS,
+					},
+					headerEnableFieldId: "island_grass_enabled",
 					reset: {
-						target: tiles.vertical_lod as unknown as Record<string, any>,
-						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.vertical_lod }),
-						onReset: material,
-						tooltip: "Reset Grass vertical LOD",
+						target: islandSurface as unknown as Record<string, any>,
+						getDefaults: () => ({
+							...normalizeGrassConfig(createGrassConfigDefaults()).tree.island_surface,
+						}),
+						onReset: () => this._commitIslandSurfaceConfig(),
+						tooltip: "Reset Grass on Islands",
 					},
 					fields: [
-						{ id: "vertical_enabled", label: "Enabled", model: tiles.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: material, quick: true },
-						// Пороги — только целые клетки, шаг 1 (Единообразие owner-групп).
-						{ id: "vertical_near_end", label: "near end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: material },
-						{ id: "vertical_fit_end", label: "fit end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: material },
-						{ id: "vertical_far_end", label: "far end, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: material },
-						{ id: "vertical_hysteresis", label: "hysteresis, cells", model: tiles.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: material },
-						{ id: "vertical_smoothing", label: "smoothing, s", model: tiles.vertical_lod as unknown as Record<string, any>, key: "smoothing_s", min: 0, max: 5, step: 0.05, onChange: material },
+						{ id: "island_grass_enabled", label: "Enabled", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
+						{ id: "island_use_density_map", label: "Grass Density Map", model: islandSurface as unknown as Record<string, any>, key: "use_density_map", kind: "boolean", onChange: islandSurfaceStorage },
+						{ id: "island_interaction_enabled", label: "Direct Contact", model: islandSurface as unknown as Record<string, any>, key: "interaction_enabled", kind: "boolean", onChange: islandSurfaceStorage },
+						{ id: "island_density_scale", label: "Density Scale", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
+						{ id: "island_edge_inset", label: "Edge Inset", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
+						{ id: "island_max_instances", label: "Max Instances", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
 					],
 				},
 				{
-					id: "mode", title: "Distribution / Generation (Распределение / Генерация)",
-					info: GRASS_CHUNK_LAYOUT_MODE_INFO,
+					id: "population", title: "Quality (Качество)",
+					info: GRASS_CHUNK_POPULATION_INFO,
 					reset: {
 						target: tiles as unknown as Record<string, any>,
 						getDefaults: () => {
 							const defaults = createGrassConfigDefaults().tree.camera_tiles;
 							return {
-								experimental_enabled: defaults.experimental_enabled,
+								near_per_chunk: defaults.near_per_chunk,
+								mid_per_chunk: defaults.mid_per_chunk,
+								far_per_chunk: defaults.far_per_chunk,
 							};
 						},
 						onReset: () => this.applyChunkGuiConfig(),
-						tooltip: "Reset Grass layout mode",
+						tooltip: "Reset Grass population",
 					},
-					// Camera Tiles (frustum-инвариант канона) и Organic Roots
-					// (canonical identity) всегда включены — приёмка 2026-07-21,
-					// переключателей нет; normalize форсирует оба ключа.
 					fields: [
-						{ id: "experimental", label: "N / M / F Layout", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
+						{ id: "near_per_chunk", label: "Near / Chunk", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true, tierColor: "near" },
+						{ id: "mid_per_chunk", label: "Mid / Chunk", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true, tierColor: "mid" },
+						{ id: "far_per_chunk", label: "Far / Chunk", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true, tierColor: "far" },
 					],
 				},
-					{
-						id: "island_surface",
-						title: "Grass on Islands",
-						info: GRASS_ISLAND_SURFACE_INFO,
-						monitors: {
-							model: this._cameraTileMonitor,
-							items: GRASS_ISLAND_SURFACE_MONITORS,
-						},
-						headerEnableFieldId: "island_grass_enabled",
-						reset: {
-							target: islandSurface as unknown as Record<string, any>,
-							getDefaults: () => ({
-								...normalizeGrassConfig(createGrassConfigDefaults()).tree.island_surface,
-							}),
-							onReset: () => this._commitIslandSurfaceConfig(),
-							tooltip: "Reset Grass on Islands",
-						},
-						fields: [
-							{ id: "island_grass_enabled", label: "Enabled", model: islandSurface as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: islandSurfaceStorage, quick: true },
-							{ id: "island_use_density_map", label: "Grass Density Map", model: islandSurface as unknown as Record<string, any>, key: "use_density_map", kind: "boolean", onChange: islandSurfaceStorage },
-							{ id: "island_interaction_enabled", label: "Direct Contact", model: islandSurface as unknown as Record<string, any>, key: "interaction_enabled", kind: "boolean", onChange: islandSurfaceStorage },
-							{ id: "island_density_scale", label: "Density Scale", model: islandSurface as unknown as Record<string, any>, key: "density_scale", min: 0, max: 2, step: 0.01, onChange: islandSurfaceStorage, quick: true },
-							{ id: "island_edge_inset", label: "Edge Inset", model: islandSurface as unknown as Record<string, any>, key: "edge_inset", min: 0, max: 0.45, step: 0.01, onChange: islandSurfaceStorage },
-							{ id: "island_max_instances", label: "Max Instances", model: islandSurface as unknown as Record<string, any>, key: "max_instances", min: 0, max: 100_000, step: 100, onChange: islandSurfaceStorage, quick: true },
-						],
-					},
-					{
-						id: "population", title: "Quality (Качество)",
-						info: GRASS_CHUNK_POPULATION_INFO,
-						reset: {
-							target: tiles as unknown as Record<string, any>,
-							getDefaults: () => {
-								const defaults = createGrassConfigDefaults().tree.camera_tiles;
-								return {
-									near_per_chunk: defaults.near_per_chunk,
-									mid_per_chunk: defaults.mid_per_chunk,
-									far_per_chunk: defaults.far_per_chunk,
-								};
-							},
-							onReset: () => this.applyChunkGuiConfig(),
-							tooltip: "Reset Grass population",
-						},
-						fields: [
-						{ id: "near_per_chunk", label: "Near / Chunk", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "mid_per_chunk", label: "Mid / Chunk", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
-						{ id: "far_per_chunk", label: "Far / Chunk", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
-						],
-					},
 				{
 					id: "stream_transition", title: "Edge Transition (Переход края)",
-					info: GRASS_CHUNK_STREAM_INFO,
-					reset: {
-						target: tiles.stream_fade as unknown as Record<string, any>,
-						getDefaults: () => ({ ...createGrassConfigDefaults().tree.camera_tiles.stream_fade }),
-						onReset: () => this.applyChunkGuiConfig(),
-						tooltip: "Reset Grass streaming edge",
-					},
-					fields: [
-						{ id: "stream_mode", label: "Driver", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { Time: "time", Depth: "depth", Hybrid: "hybrid" }, onChange: material, quick: true },
-						{ id: "stream_time", label: "Time, s", model: tiles.stream_fade as unknown as Record<string, any>, key: "time", min: 0, max: 10, step: 0.01, onChange: material, quick: true },
-						{ id: "stream_depth", label: "Depth, ch", model: tiles.stream_fade as unknown as Record<string, any>, key: "depth_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
-					], curves: [
-						{ id: "stream_curve", model: tiles.stream_fade as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
-					],
-				},
-				{
-					id: "lod_transition", title: "LOD Density Transition", advanced: true,
-					info: GRASS_CHUNK_LOD_TRANSITION_INFO,
+					foldable: true,
+					info: GRASS_CHUNK_EDGE_TRANSITION_INFO,
 					reset: {
 						target: tiles as unknown as Record<string, any>,
 						getDefaults: () => {
 							const defaults = createGrassConfigDefaults().tree.camera_tiles;
 							return {
+								stream_fade: { ...defaults.stream_fade },
 								transition_blend_ch: defaults.transition_blend_ch,
 								edge_fade_ch: defaults.edge_fade_ch,
 								lod_transition: { ...defaults.lod_transition },
 							};
 						},
 						onReset: () => this.applyChunkGuiConfig(),
-						tooltip: "Reset Grass LOD transition",
+						tooltip: "Reset Grass edge transitions",
 					},
 					fields: [
-						{ id: "transition_blend", label: "Blend, ch", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
-						{ id: "edge_fade", label: "Outer Edge Fade, ch", model: tiles as unknown as Record<string, any>, key: "edge_fade_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
-					], curves: [
-						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
+						{ id: "stream_mode", label: "Driver", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { Time: "time", Depth: "depth", Hybrid: "hybrid" }, onChange: material, quick: true },
+						{ id: "stream_time", label: "Time, s", model: tiles.stream_fade as unknown as Record<string, any>, key: "time", min: 0, max: 10, step: 0.01, onChange: material, quick: true },
+						{ id: "stream_depth", label: "Depth, ch", model: tiles.stream_fade as unknown as Record<string, any>, key: "depth_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
+						{ id: "transition_blend", label: "Width, ch", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
+						{ id: "edge_fade", label: "Width, ch", model: tiles as unknown as Record<string, any>, key: "edge_fade_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
+					],
+					curves: [
+						{ id: "stream_curve", model: tiles.stream_fade as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "Easing", labelCurve: "Curve", onChange: () => material({ last: true }) },
+						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "Easing", labelCurve: "Curve", onChange: () => material({ last: true }) },
+					],
+					groups: [
+						{ id: "external", title: "External Enter / Leave", fieldIds: ["stream_mode", "stream_time", "stream_depth"], curveIds: ["stream_curve"], info: GRASS_CHUNK_STREAM_INFO },
+						{ id: "internal", title: "Internal LOD Handoff", fieldIds: ["transition_blend"], info: GRASS_CHUNK_LOD_TRANSITION_INFO, tierFlow: ["near", "mid", "far"] },
+						{ id: "outer", title: "Outer Edge Fade", fieldIds: ["edge_fade"], info: GRASS_CHUNK_OUTER_EDGE_INFO, tierFlow: ["far"] },
+						{ id: "coverage_curve", title: "Shared Coverage Curve", curveIds: ["lod_curve"], info: GRASS_CHUNK_SHARED_CURVE_INFO, tierFlow: ["near", "mid", "far"] },
 					],
 				},
 				{
 					id: "interaction_storage",
 					title: "Interaction Atlas",
-					advanced: true,
+					foldable: true,
 					info: GRASS_CHUNK_INTERACTION_ATLAS_INFO,
 					reset: {
 						target: interaction as unknown as Record<string, any>,
@@ -1301,30 +1247,29 @@ export default class Grass extends Group {
 						{ id: "interaction_resolution", label: "Atlas Resolution", model: interaction as unknown as Record<string, any>, key: "resolution", min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step, onChange: interactionStorage },
 					],
 				},
-				{
-					// Legacy-блок Center/Outer: скрыт, пока активен новый N/M/F
-					// layout (правило legacy-блоков «Единообразия owner-групп»);
-					// удаляется вместе со всем legacy-путём отдельным проходом.
-					id: "legacy_transition", title: "Legacy Edge", advanced: true,
-					foldable: true,
-					visible: () => tiles.experimental_enabled !== true,
-					info: GRASS_CHUNK_LEGACY_INFO,
-					reset: {
-						target: tree as unknown as Record<string, any>,
-						getDefaults: () => ({ border_blend: createGrassConfigDefaults().tree.border_blend }),
-						onReset: () => this.applyChunkGuiConfig(),
-						tooltip: "Reset legacy Grass edge",
+			],
+			representation: {
+				getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
+				info: GRASS_CHUNK_REPRESENTATION_INFO,
+				evidenceRows: [
+					{
+						label: "Layout",
+						getValue: () => "Near / Mid / Far · Camera Tiles · canonical roots",
 					},
-					fields: [
-						{ id: "border_blend", label: "Legacy Blend", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
-					],
-				},
+					{
+						label: "Population",
+						getValue: () => `${this._cameraTileMonitor.instances} accepted · ${this._cameraTileMonitor.visible_instances} submitted`,
+					},
+					{
+						label: "Density",
+						getValue: () => {
+							const density = this.config.tree.camera_tiles.density_map;
+							return `${density.enabled ? "On" : "Off"} · ${density.samples_per_chunk} samples/ch · coverage ${density.coverage.toFixed(2)}`;
+						},
+					},
 				],
-				representation: {
-					getSnapshot: () => this.chunkRepresentationProvider.getChunkRepresentationSnapshot(),
-					info: GRASS_CHUNK_REPRESENTATION_INFO,
-				},
-			});
+			},
+		});
 		return this._chunkLayerControl;
 	}
 
@@ -2555,19 +2500,7 @@ export default class Grass extends Group {
 		return this.config.tree.enabled !== false;
 	}
 
-	private _usesTileRenderer() {
-		return this.config.tree.camera_tiles.enabled === true
-			|| this.config.tree.camera_tiles.experimental_enabled === true;
-	}
-
 	private _disposeCurrentGrass() {
-		const meshGeometry = this._grassMesh?.geometry;
-		this._grassMesh?.removeFromParent();
-		if (meshGeometry && meshGeometry !== this.instanced_geometry) {
-			meshGeometry.dispose();
-		}
-		this.base_geometry?.dispose();
-		this.instanced_geometry?.dispose();
 		this.green_mat?.dispose();
 		// Camera-tile material шарит uniform-map с green_mat — после его
 		// пересоздания renderer обязан пересобраться от нового map.
@@ -2576,11 +2509,7 @@ export default class Grass extends Group {
 		this._islandGrassRenderer?.dispose();
 		this._islandGrassRenderer = null;
 		this._clearIslandGrassMonitors();
-		this._grassMesh = null;
-		this.base_geometry = null;
-		this.instanced_geometry = null;
 		this.green_mat = null;
-		this.offsets_start = [];
 		this._layoutKey = "";
 	}
 
@@ -2597,7 +2526,6 @@ export default class Grass extends Group {
 			error,
 		);
 		this.config.tree.enabled = false;
-		this.config.tree.camera_tiles.experimental_enabled = false;
 		this._renderLayoutEditing = false;
 		this._stableRenderLayout = null;
 		this.saveConfig();
@@ -2605,199 +2533,18 @@ export default class Grass extends Group {
 		(options.gui as any)?.refresh?.();
 	}
 
-	offsets_start: number[] = [];
-	initWeed(
-		width = 100,
-		particlesCenter = this._usesTileRenderer()
-			? 0
-			: Math.round(this.config.tree.camera_tiles.near_per_chunk * this.config.tree.ch_size_c ** 2),
-		particlesOuter = this._usesTileRenderer()
-			? 0
-			: Math.round(
-				this.config.tree.camera_tiles.mid_per_chunk
-				* Math.max(0, this.config.tree.ch_size ** 2 - this.config.tree.ch_size_c ** 2),
-			)
-	): Group {
+	initWeed(width = 100): Group {
 		const nextSpawnWidth = Math.max(1, Number(width) || 1);
-		const centerSpawnWidth = Math.min(nextSpawnWidth, Math.max(1, Number(this._centerSpawnWidth) || 1));
+		const nearSpawnWidth = Math.min(nextSpawnWidth, Math.max(1, Number(this._nearSpawnWidth) || 1));
 		const fullHalf = nextSpawnWidth * 0.5;
-		const centerHalf = Math.min(fullHalf, centerSpawnWidth * 0.5);
-		const hasOuterRing = centerHalf < fullHalf - 0.0001;
-		const requestedCenterParticles = Math.max(0, Math.floor(Number(particlesCenter) || 0));
-		const requestedOuterParticles = hasOuterRing
-			? Math.max(0, Math.floor(Number(particlesOuter) || 0))
-			: 0;
-		const requestedTotalParticles = requestedCenterParticles + requestedOuterParticles;
-		const safeScale = requestedTotalParticles > GRASS_TOTAL_INSTANCE_MAX
-			? GRASS_TOTAL_INSTANCE_MAX / requestedTotalParticles
-			: 1;
-		const safeCenterParticles = Math.floor(requestedCenterParticles * safeScale);
-		const safeOuterParticles = Math.floor(requestedOuterParticles * safeScale);
-		const totalParticles = safeCenterParticles + safeOuterParticles;
-		const nextLayoutKey = `${safeCenterParticles}|${safeOuterParticles}|${nextSpawnWidth.toFixed(6)}|${centerSpawnWidth.toFixed(6)}`;
+		const nearHalf = Math.min(fullHalf, nearSpawnWidth * 0.5);
 		this._spawnWidth = nextSpawnWidth;
-		this._centerSpawnWidth = centerSpawnWidth;
-		this._layoutKey = nextLayoutKey;
+		this._nearSpawnWidth = nearSpawnWidth;
+		this._layoutKey = "";
 		this.visible = this._isEnabled();
 		if (!this._isEnabled()) {
 			return this;
 		}
-		this._legacyRebuilds++;
-
-
-		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
-		var base_geometry = new EditsPlaneGeometry(this.config.tree.w, this.config.tree.h, 1, joints);
-		// this.base_geometry.translateY(options.tree.h / 2);
-		// var base_material = new MeshPhongMaterial({ color: "#ff0000", side: DoubleSide });
-		// var base_blade = new Mesh(base_geometry, base_material);
-
-		//From:
-		//https://github.com/mrdoob/js/blob/master/examples/webgl_buffergeometry_instancing_dynamic.html
-		var instanced_geometry = new InstancedBufferGeometry();
-
-		//----------ATTRIBUTES----------//
-		instanced_geometry.setIndex(base_geometry.index);
-		instanced_geometry.attributes.position = base_geometry.attributes.position;
-		instanced_geometry.attributes.uv = base_geometry.attributes.uv;
-
-		// Each instance has its own data for position, rotation and scale
-
-		//Temp variables
-		var quaternion_0 = new Vector4();
-		var quaternion_1 = new Vector4();
-		var x, y, z, w;
-
-		//The min and max angle for the growth direction (in radians)
-		var min = -0.35;
-		var max = 0.35;
-		// Center and outer ring must stay spatially stable inside the same grass window.
-		// Overlapping wrap regions make those zones visibly drift as separate sectors,
-		// so each region keeps its own non-overlapping wrap bounds.
-		const sideStripHalfX = Math.max(0.0001, (fullHalf - centerHalf) * 0.5);
-		const sideStripHalfZ = Math.max(0.0001, fullHalf);
-		const sideStripCenterOffsetX = centerHalf + sideStripHalfX;
-		const topBottomStripHalfX = Math.max(0.0001, centerHalf);
-		const topBottomStripHalfZ = Math.max(0.0001, (fullHalf - centerHalf) * 0.5);
-		const topBottomStripCenterOffsetZ = centerHalf + topBottomStripHalfZ;
-		const verticalStripWeight = fullHalf / Math.max(fullHalf + centerHalf, 0.0001);
-		const offsetArray = new Float32Array(totalParticles * 3);
-		const orientationArray = new Float32Array(totalParticles * 4);
-		const regionRectArray = new Float32Array(totalParticles * 4);
-		const stretchArray = new Float32Array(totalParticles);
-		const rootDensityArray = new Uint8Array(totalParticles);
-		rootDensityArray.fill(255);
-		const halfRootAngleSinArray = new Float32Array(totalParticles);
-		const halfRootAngleCosArray = new Float32Array(totalParticles);
-
-		//For each instance of the grass blade
-		for (var i = 0; i < totalParticles; i++) {
-			const offsetIndex = i * 3;
-			const rectIndex = i * 4;
-			const orientationIndex = i * 4;
-			//Offset of the roots
-			if (i < safeCenterParticles) {
-				x = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
-				z = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
-				regionRectArray[rectIndex + 0] = 0;
-				regionRectArray[rectIndex + 1] = 0;
-				regionRectArray[rectIndex + 2] = centerHalf;
-				regionRectArray[rectIndex + 3] = centerHalf;
-			} else {
-				const useVerticalStrip = Math.random() < verticalStripWeight;
-				if (useVerticalStrip) {
-					const isLeft = Math.random() < 0.5;
-					const centerX = isLeft ? -sideStripCenterOffsetX : sideStripCenterOffsetX;
-					x = centerX + (Math.random() * 2 - 1) * sideStripHalfX;
-					z = (Math.random() * 2 - 1) * sideStripHalfZ;
-					regionRectArray[rectIndex + 0] = centerX;
-					regionRectArray[rectIndex + 1] = 0;
-					regionRectArray[rectIndex + 2] = sideStripHalfX;
-					regionRectArray[rectIndex + 3] = sideStripHalfZ;
-				} else {
-					const isTop = Math.random() < 0.5;
-					const centerZ = isTop ? -topBottomStripCenterOffsetZ : topBottomStripCenterOffsetZ;
-					x = (Math.random() * 2 - 1) * topBottomStripHalfX;
-					z = centerZ + (Math.random() * 2 - 1) * topBottomStripHalfZ;
-					regionRectArray[rectIndex + 0] = 0;
-					regionRectArray[rectIndex + 1] = centerZ;
-					regionRectArray[rectIndex + 2] = topBottomStripHalfX;
-					regionRectArray[rectIndex + 3] = topBottomStripHalfZ;
-				}
-			}
-			// y = this.getYPosition(x, z);
-			offsetArray[offsetIndex + 0] = x;
-			offsetArray[offsetIndex + 1] = 0;
-			offsetArray[offsetIndex + 2] = z;
-
-			//@ts-checkDefine random growth directions
-			//Rotate around Y
-			var angle = Math.PI - Math.random() * (2 * Math.PI);
-			halfRootAngleSinArray[i] = Math.sin(0.5 * angle);
-			halfRootAngleCosArray[i] = Math.cos(0.5 * angle);
-
-			var RotationAxis = new Vector3(0, 1, 0);
-			x = RotationAxis.x * Math.sin(angle / 2.0);
-			y = RotationAxis.y * Math.sin(angle / 2.0);
-			z = RotationAxis.z * Math.sin(angle / 2.0);
-			w = Math.cos(angle / 2.0);
-			quaternion_0.set(x, y, z, w).normalize();
-
-			//Rotate around X
-			angle = Math.random() * (max - min) + min;
-			// angle = 3.14/2;
-			RotationAxis = new Vector3(1, 0, 0);
-			x = RotationAxis.x * Math.sin(angle / 2.0);
-			y = RotationAxis.y * Math.sin(angle / 2.0);
-			z = RotationAxis.z * Math.sin(angle / 2.0);
-			w = Math.cos(angle / 2.0);
-			quaternion_1.set(x, y, z, w).normalize();
-
-			//Combine rotations to a single quaternion
-			quaternion_0 = multiplyQuaternions(quaternion_0, quaternion_1);
-
-			//Rotate around Z
-			angle = Math.random() * (max - min) + min;
-			// angle = 3.14/2;
-			RotationAxis = new Vector3(0, 0, 1);
-			x = RotationAxis.x * Math.sin(angle / 2.0);
-			y = RotationAxis.y * Math.sin(angle / 2.0);
-			z = RotationAxis.z * Math.sin(angle / 2.0);
-			w = Math.cos(angle / 2.0);
-			quaternion_1.set(x, y, z, w).normalize();
-
-			//Combine rotations to a single quaternion
-			quaternion_0 = multiplyQuaternions(quaternion_0, quaternion_1);
-
-			orientationArray[orientationIndex + 0] = quaternion_0.x;
-			orientationArray[orientationIndex + 1] = quaternion_0.y;
-			orientationArray[orientationIndex + 2] = quaternion_0.z;
-			orientationArray[orientationIndex + 3] = quaternion_0.w;
-
-			//Define variety in height
-			// if (i < particles / 3) {
-			// stretches.push(1. );
-			// } else {
-			stretchArray[i] = Math.random();
-			// }
-		}
-
-		var offsetAttribute = new InstancedBufferAttribute(offsetArray, 3);
-		var regionRectAttribute = new InstancedBufferAttribute(regionRectArray, 4);
-		var stretchAttribute = new InstancedBufferAttribute(stretchArray, 1);
-		var rootDensityAttribute = new InstancedBufferAttribute(rootDensityArray, 1, true);
-		var halfRootAngleSinAttribute = new InstancedBufferAttribute(halfRootAngleSinArray, 1);
-		var halfRootAngleCosAttribute = new InstancedBufferAttribute(halfRootAngleCosArray, 1);
-		var orientationAttribute = new InstancedBufferAttribute(orientationArray, 4);
-
-		instanced_geometry.setAttribute('offset', offsetAttribute);
-		instanced_geometry.setAttribute('regionRect', regionRectAttribute);
-		instanced_geometry.setAttribute('orientation', orientationAttribute);
-		instanced_geometry.setAttribute('stretch', stretchAttribute);
-		instanced_geometry.setAttribute(GRASS_ROOT_DENSITY_ATTRIBUTE, rootDensityAttribute);
-		instanced_geometry.setAttribute('halfRootAngleSin', halfRootAngleSinAttribute);
-		instanced_geometry.setAttribute('halfRootAngleCos', halfRootAngleCosAttribute);
-
-
 		const green_mat = new RawShaderMaterial({
 			// wireframe:true,
 			// lights: true,
@@ -2824,16 +2571,12 @@ export default class Grass extends Group {
 					uMeshFieldOffset: { value: new Vector2() },
 				} as WorldFieldHeightTextureUniforms),
 				uGrassWindowSize: { value: nextSpawnWidth },
-				uGrassTileSize: { value: nextSpawnWidth },
-				uCenterHalf: { value: centerHalf },
-				uMidHalf: { value: centerHalf },
-				uBorderBlend: { value: 0 },
+				uNearHalf: { value: nearHalf },
+				uMidHalf: { value: nearHalf },
 				uLodTransitionBlend: { value: 0 },
 				uLodTransitionCurveMap: { value: this._lodTransitionCurveTexture },
-				uLodExperimental: { value: 0 },
-					uVerticalDetail: { value: 1 },
-					uOuterEdgeFade: { value: 0 },
-				uOrganicRootsEnabled: { value: 0 },
+				uVerticalDetail: { value: 1 },
+				uOuterEdgeFade: { value: 0 },
 				uGrassGroundMaskEnabled: { value: 0 },
 				uGroundHeightMaskEnabled: { value: 0 },
 				uGroundHeightMaskMode: { value: 1 },
@@ -2918,27 +2661,11 @@ export default class Grass extends Group {
 			},
 			vertexShader: GRASS_VERTEX_SRC,
 			fragmentShader: GRASS_FRAGMENT_SRC,
-			// side: DoubleSide
 		});
-		green_mat.name = "Grass:LegacyInstancedSurface";
-
-
-		var mesh = new Mesh(instanced_geometry, green_mat);
+		green_mat.name = "Grass:SharedBladeUniformSource";
 
 		this._disposeCurrentGrass();
-		this.base_geometry = base_geometry;
-		this.instanced_geometry = instanced_geometry;
 		this.green_mat = green_mat;
-		this._grassMesh = mesh;
-		this._layoutKey = nextLayoutKey;
-		this.add(mesh);
-
-		//Show base geometry
-		// this.add(base_blade);
-
-		let half_w3 = new Vector3(nextSpawnWidth * 0.5, nextSpawnWidth * 0.5, nextSpawnWidth * 0.5)
-		mesh.geometry.boundingBox = new Box3(half_w3.clone().multiplyScalar(-1), half_w3.clone());
-		mesh.geometry.boundingSphere = new Sphere(new Vector3(), half_w3.x * 2)
 		return this;
 	}
 
@@ -2957,7 +2684,7 @@ export default class Grass extends Group {
 		return world.getWindowWidth(this.config.tree.ch_size);
 	}
 
-	private _getCenterWindowWidth(world: GrassWorldContext) {
+	private _getNearWindowWidth(world: GrassWorldContext) {
 		return Math.min(
 			this._getWindowWidth(world),
 			world.getWindowWidth(this.config.tree.ch_size_c)
@@ -2977,29 +2704,26 @@ export default class Grass extends Group {
 				world.getWindowChSize(this.config.tree.camera_tiles.mid_ch_size, nearTiles),
 			),
 		);
-		const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
 		const nearChunks = nearTiles * nearTiles;
 		const totalChunks = windowTiles * windowTiles;
-		const midWindowChunks = experimental ? midTiles * midTiles : totalChunks;
+		const midWindowChunks = midTiles * midTiles;
 		return {
 			windowTiles,
 			nearTiles,
 			midTiles,
 			nearChunks,
 			midChunks: Math.max(0, midWindowChunks - nearChunks),
-			farChunks: experimental ? Math.max(0, totalChunks - midWindowChunks) : 0,
+			farChunks: Math.max(0, totalChunks - midWindowChunks),
 		};
 	}
 
 	private _getZoneBudget(world: GrassWorldContext): GrassZoneBudget {
 		const counts = this._getZoneChunkCounts(world);
-		const cameraTiles = this.config.tree.camera_tiles.enabled === true;
-		const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
 		const requestedNearInstances = Math.round(this.config.tree.camera_tiles.near_per_chunk * counts.nearChunks);
 		const requestedMidInstances = Math.round(this.config.tree.camera_tiles.mid_per_chunk * counts.midChunks);
-		const requestedFarInstances = experimental
-			? Math.round(this.config.tree.camera_tiles.far_per_chunk * counts.farChunks)
-			: 0;
+		const requestedFarInstances = Math.round(
+			this.config.tree.camera_tiles.far_per_chunk * counts.farChunks,
+		);
 		const requestedInstances = requestedNearInstances + requestedMidInstances + requestedFarInstances;
 		const budgetScale = requestedInstances > GRASS_TOTAL_INSTANCE_MAX
 			? GRASS_TOTAL_INSTANCE_MAX / requestedInstances
@@ -3010,19 +2734,13 @@ export default class Grass extends Group {
 		const maxPerChunk = budgetScale * Math.max(
 			this.config.tree.camera_tiles.near_per_chunk,
 			this.config.tree.camera_tiles.mid_per_chunk,
-			experimental ? this.config.tree.camera_tiles.far_per_chunk : 0,
+			this.config.tree.camera_tiles.far_per_chunk,
 		);
 
 		return {
-			mode: cameraTiles
-				? experimental ? "Camera Tiles N / M / F" : "Camera Tiles Center / Outer"
-				: experimental ? "Full Tiles N / M / F" : "Legacy Center / Outer",
-			layoutMode: experimental ? "Near / Mid / Far" : "Center / Outer",
-			rendererMode: cameraTiles
-				? "Camera culled tiles"
-				: experimental ? "Full tile layout" : "Legacy full window",
-			cameraTiles,
-			experimental,
+			mode: "Camera Tiles N / M / F",
+			layoutMode: "Near / Mid / Far",
+			rendererMode: "Camera culled tiles",
 			chunkWorld: Math.max(1, Number(world.getChunkWorldSize()) || 1),
 			windowTiles: counts.windowTiles,
 			nearTiles: counts.nearTiles,
@@ -3050,9 +2768,6 @@ export default class Grass extends Group {
 	// same deterministic field sampler/config; no second debug-only map exists.
 	public isDensityMapEnabled() {
 		return this.config.tree.enabled !== false
-			&& (this.config.tree.camera_tiles.experimental_enabled === true
-				|| this.config.tree.camera_tiles.enabled === true)
-			&& this.config.tree.camera_tiles.organic_roots_enabled === true
 			&& this.config.tree.camera_tiles.density_map.enabled === true;
 	}
 
@@ -3071,10 +2786,7 @@ export default class Grass extends Group {
 	}
 
 	public isDensityMapDebugEnabled() {
-		return (this.config.tree.camera_tiles.experimental_enabled === true
-				|| this.config.tree.camera_tiles.enabled === true)
-			&& this.config.tree.camera_tiles.organic_roots_enabled === true
-			&& this.config.tree.camera_tiles.density_map.enabled === true
+		return this.config.tree.camera_tiles.density_map.enabled === true
 			&& this.config.tree.camera_tiles.debug.enabled === true;
 	}
 
@@ -3218,66 +2930,30 @@ export default class Grass extends Group {
 		world.getAnchorPosition(this.position);
 		world.worldToFieldPosition(this.position, this._meshFieldCenter);
 		this._densityMapPeriod = world.getWorldPeriod();
-		if (this._grassMesh) {
-			this._grassMesh.visible = enabled;
-		}
 
 		let nextSpawnWidth: number;
-		let nextCenterSpawnWidth: number;
+		let nextNearSpawnWidth: number;
 		let zoneBudget: GrassZoneBudget;
 		if (this._renderLayoutEditing && this._stableRenderLayout) {
 			nextSpawnWidth = this._stableRenderLayout.spawnWidth;
-			nextCenterSpawnWidth = this._stableRenderLayout.centerSpawnWidth;
+			nextNearSpawnWidth = this._stableRenderLayout.nearSpawnWidth;
 			zoneBudget = this._stableRenderLayout.zoneBudget;
 		} else {
 			nextSpawnWidth = this._getWindowWidth(world);
-			nextCenterSpawnWidth = this._getCenterWindowWidth(world);
+			nextNearSpawnWidth = this._getNearWindowWidth(world);
 			zoneBudget = this._getZoneBudget(world);
 			this._stableRenderLayout = {
 				spawnWidth: nextSpawnWidth,
-				centerSpawnWidth: nextCenterSpawnWidth,
+				nearSpawnWidth: nextNearSpawnWidth,
 				zoneBudget,
 			};
 		}
-		// Tile renderer читает structural carrier world-port. Без него честный
-		// fallback — legacy-окно над пустой плоскостью.
-		const tileRendererActive = (zoneBudget.experimental || zoneBudget.cameraTiles)
-			&& world.worldField != null;
+		const tileRendererActive = world.worldField != null;
 		this._syncVerticalLod(world, camera, zoneBudget.chunkWorld, delta);
 		// Слой гаснет только когда сглаженный вес дошёл до нуля — off не режет
 		// последние травинки посреди их alpha-рампы.
 		const verticalOff = this._verticalLodTier === "off" && this._verticalDetail <= 0.012;
-
-		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
-			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
-			: 0;
-		const traceCenterZ = this.config.tree.camera_tiles.organic_roots_enabled
-			? Math.round(this._meshFieldCenter.y / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.y
-			: 0;
-		// Y-границы вертикали рисуются рамками тех же tier-токенов, что XZ-сетка.
-		const verticalLodConfig = this.config.tree.camera_tiles.vertical_lod;
-		let verticalTraceLevels = this._emptyVerticalTraceLevels;
-		if (traceEnabled && verticalLodConfig.enabled) {
-			this._verticalTraceLevels[0].height = verticalLodConfig.near_end_cells * zoneBudget.chunkWorld;
-			this._verticalTraceLevels[1].height = verticalLodConfig.fit_end_cells * zoneBudget.chunkWorld;
-			this._verticalTraceLevels[2].height = verticalLodConfig.far_end_cells * zoneBudget.chunkWorld;
-			verticalTraceLevels = this._verticalTraceLevels;
-		}
-		this._chunkTrace.update(
-			traceEnabled,
-			zoneBudget.chunkWorld,
-			[
-				{ id: "near", outerWindow: zoneBudget.nearTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
-				{ id: "mid", outerWindow: zoneBudget.midTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
-				{ id: "far", outerWindow: zoneBudget.windowTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
-			],
-			Math.abs(world.getTerrainAmplitude())
-				+ 0.08
-				+ this.config.tree.camera_tiles.debug.height_offset,
-			traceCenterX,
-			traceCenterZ,
-			verticalTraceLevels,
-		);
+		this._syncChunkTrace(world, zoneBudget, traceEnabled);
 		if (!enabled) {
 			this.releaseHeavyResources();
 			this._chunkTrace.visible = traceEnabled;
@@ -3291,30 +2967,28 @@ export default class Grass extends Group {
 			return;
 		}
 		this.visible = true;
-		// N/M/F использует один и тот же tile-layout с оптимизацией камеры и без
-		// неё. Legacy-мегабуфер остаётся только для Center/Outer без Camera Tiles.
 		this._cameraTileMonitor.layout_state = this._renderLayoutEditing ? "pending" : "stable";
 		this._cameraTileMonitor.root_layout = tileRendererActive
-			? this.config.tree.camera_tiles.organic_roots_enabled ? "canonical field chunks" : "R2 fallback"
-			: "legacy random";
-		this._cameraTileMonitor.transition_blend_ch = zoneBudget.experimental
-			? this.config.tree.camera_tiles.transition_blend_ch
-			: 0;
-		this._cameraTileMonitor.transition_blend_world = zoneBudget.experimental
-			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
-			: 0;
+			? "canonical field chunks"
+			: "world port unavailable";
+		this._cameraTileMonitor.transition_blend_ch = this.config.tree.camera_tiles.transition_blend_ch;
+		this._cameraTileMonitor.transition_blend_world = (
+			this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
+		);
 		const nextInteractionWidth = this._getInteractionWindowWidth(world, nextSpawnWidth);
 		const nextInteractionThin = this._getInteractionThin(zoneBudget);
 		this._interactionField.setDebugUiState({
 			showHeightMeter: this.config.tree.interaction.preview.enabled === true,
 		});
-		const legacyCenterCount = tileRendererActive ? 0 : zoneBudget.nearInstances;
-		const legacyOuterCount = tileRendererActive ? 0 : zoneBudget.midInstances;
-		const nextLayoutKey = `${legacyCenterCount}|${legacyOuterCount}|${nextSpawnWidth.toFixed(6)}|${nextCenterSpawnWidth.toFixed(6)}`;
-		this._centerSpawnWidth = nextCenterSpawnWidth;
+		const nextLayoutKey = [
+			nextSpawnWidth.toFixed(6),
+			nextNearSpawnWidth.toFixed(6),
+		].join("|");
+		this._nearSpawnWidth = nextNearSpawnWidth;
 		if (!this.green_mat || this._layoutKey !== nextLayoutKey) {
 			try {
-				this.initWeed(nextSpawnWidth, legacyCenterCount, legacyOuterCount);
+				this.initWeed(nextSpawnWidth);
+				this._layoutKey = nextLayoutKey;
 			} catch (ex) {
 				this._disableAfterAllocationFailure(ex);
 				return;
@@ -3488,23 +3162,18 @@ export default class Grass extends Group {
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
-		this.green_mat.uniforms.uCenterHalf.value = Math.min(nextSpawnWidth, nextCenterSpawnWidth) * 0.5;
+		this.green_mat.uniforms.uNearHalf.value = Math.min(nextSpawnWidth, nextNearSpawnWidth) * 0.5;
 		this.green_mat.uniforms.uMidHalf.value = zoneBudget.midTiles * zoneBudget.chunkWorld * 0.5;
-		this.green_mat.uniforms.uLodExperimental.value = zoneBudget.experimental ? 1 : 0;
 		this.green_mat.uniforms.uVerticalDetail.value = this._verticalDetail;
 		// Растворение внешнего края окна: чанки → world units, не шире полуокна.
 		this.green_mat.uniforms.uOuterEdgeFade.value = Math.min(
 			this.config.tree.camera_tiles.edge_fade_ch * zoneBudget.chunkWorld,
 			nextSpawnWidth * 0.5,
 		);
-		this.green_mat.uniforms.uOrganicRootsEnabled.value = this.config.tree.camera_tiles.organic_roots_enabled ? 1 : 0;
 		this.green_mat.uniforms.uGrassGroundMaskEnabled.value = this.config.tree.camera_tiles.ground_mask.mode === "off" ? 0 : 1;
-		this.green_mat.uniforms.uLodTransitionBlend.value = zoneBudget.experimental
-			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
-			: 0;
-		this.green_mat.uniforms.uBorderBlend.value = zoneBudget.midChunks > 0
-			? this.config.tree.border_blend * nextCenterSpawnWidth
-			: 0;
+		this.green_mat.uniforms.uLodTransitionBlend.value = (
+			this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
+		);
 		// this.time += 1 / 100;
 		// this.green_mat.uniforms.time.value = this.time;
 
@@ -3516,7 +3185,6 @@ export default class Grass extends Group {
 		// но буферы и streaming сохраняются для мгновенного возврата; гистерезис
 		// не даёт миганию на границе. Островная трава живёт своей политикой.
 		if (verticalOff) {
-			if (this._grassMesh) this._grassMesh.visible = false;
 			if (this._cameraTileRenderer) this._cameraTileRenderer.visible = false;
 		}
 		if (world.worldField) {
@@ -3525,6 +3193,89 @@ export default class Grass extends Group {
 		this.chunkRepresentationProvider.refresh();
 		this._chunkLayerControl?.refreshRepresentation();
 		this._debugGizmoAdapter.sync(world.worldField, heroInteraction, this._interactionField.debugState);
+	}
+
+	private _syncChunkTrace(
+		world: GrassWorldContext,
+		zoneBudget: GrassZoneBudget,
+		enabled: boolean,
+	) {
+		if (!enabled) {
+			this._chunkTrace.hide();
+			return;
+		}
+
+		const tiles = this.config.tree.camera_tiles;
+		const vertical = tiles.vertical_lod;
+		const chunkWorld = Math.max(0.01, zoneBudget.chunkWorld);
+		let focusCellX = Math.round(this._meshFieldCenter.x / chunkWorld);
+		let focusCellZ = Math.round(this._meshFieldCenter.y / chunkWorld);
+		let centerX = focusCellX * chunkWorld - this._meshFieldCenter.x;
+		let centerZ = focusCellZ * chunkWorld - this._meshFieldCenter.y;
+		let baseY = Math.abs(world.getTerrainAmplitude())
+			+ 0.08
+			+ tiles.debug.height_offset;
+
+		const worldField = world.worldField;
+		if (worldField) {
+			worldField.worldToLayoutFieldXZ(
+				this.position.x,
+				this.position.z,
+				this._chunkTraceLayoutFieldCenter,
+			);
+			focusCellX = worldField.generator.getChunkIndex(
+				this._chunkTraceLayoutFieldCenter.x,
+				chunkWorld,
+			);
+			focusCellZ = worldField.generator.getChunkIndex(
+				this._chunkTraceLayoutFieldCenter.y,
+				chunkWorld,
+			);
+			worldField.layoutFieldToWorldPosition(
+				focusCellX * chunkWorld,
+				focusCellZ * chunkWorld,
+				worldField.origin.y,
+				this._chunkTraceWorldCenter,
+			);
+			centerX = this._chunkTraceWorldCenter.x - this.position.x;
+			centerZ = this._chunkTraceWorldCenter.z - this.position.z;
+			baseY += this._chunkTraceWorldCenter.y - this.position.y;
+		}
+
+		const effectiveMidWindow = zoneBudget.midTiles;
+		this._chunkTraceBands[0].outerWindow = zoneBudget.nearTiles;
+		this._chunkTraceBands[1].outerWindow = effectiveMidWindow;
+		this._chunkTraceBands[2].outerWindow = zoneBudget.windowTiles;
+		this._verticalTraceLevels[0].height = vertical.near_end_cells * chunkWorld;
+		this._verticalTraceLevels[0].outerWindow = zoneBudget.nearTiles;
+		this._verticalTraceLevels[1].height = vertical.fit_end_cells * chunkWorld;
+		this._verticalTraceLevels[1].outerWindow = effectiveMidWindow;
+		this._verticalTraceLevels[2].height = vertical.far_end_cells * chunkWorld;
+		this._verticalTraceLevels[2].outerWindow = zoneBudget.windowTiles;
+
+		const configRevision = [
+			chunkWorld.toFixed(4),
+			zoneBudget.nearTiles,
+			effectiveMidWindow,
+			zoneBudget.windowTiles,
+			vertical.near_end_cells,
+			vertical.fit_end_cells,
+			vertical.far_end_cells,
+			tiles.debug.height_offset.toFixed(3),
+		].join("|");
+		this._chunkTrace.updateSurface({
+			enabled: true,
+			cellSize: chunkWorld,
+			bands: this._chunkTraceBands,
+			focusCellX,
+			focusCellZ,
+			configRevision,
+			centerX,
+			centerZ,
+			baseY,
+			verticalDebugEnabled: tiles.debug.vertical_lod_enabled === true,
+			verticalLevels: this._verticalTraceLevels,
+		});
 	}
 
 	/**
@@ -3819,9 +3570,7 @@ export default class Grass extends Group {
 			config,
 			nearPerChunk: this.config.tree.camera_tiles.near_per_chunk,
 			midPerChunk: this.config.tree.camera_tiles.mid_per_chunk,
-			farPerChunk: zoneBudget.experimental
-				? this.config.tree.camera_tiles.far_per_chunk
-				: this.config.tree.camera_tiles.mid_per_chunk,
+			farPerChunk: this.config.tree.camera_tiles.far_per_chunk,
 			bladeW: this.config.tree.w,
 			bladeH: this.config.tree.h,
 			densityKey: [
@@ -3911,8 +3660,6 @@ export default class Grass extends Group {
 				budget_cap: GRASS_TOTAL_INSTANCE_MAX,
 				budget_limited: zoneBudget.budgetLimited ? "yes" : "no",
 				visible_instances: zoneBudget.totalInstances,
-				center_tiles: 0,
-				outer_tiles: 0,
 				near_tiles: 0,
 				mid_tiles: 0,
 				far_tiles: 0,
@@ -3928,16 +3675,13 @@ export default class Grass extends Group {
 				visible_near_instances: zoneBudget.nearInstances,
 				visible_mid_instances: zoneBudget.midInstances,
 				visible_far_instances: zoneBudget.farInstances,
-				rebuilds: this._legacyRebuilds,
 				stream_updates: 0,
 				stream_active: 0,
 				stream_k: 1,
 			});
-			if (this._grassMesh) this._grassMesh.visible = this._isEnabled();
 			return;
 		}
 
-		if (this._grassMesh) this._grassMesh.visible = false;
 		if (!this._cameraTileRenderer) {
 			this._cameraTileRenderer = new GrassCameraTileRenderer({
 				uniforms: this.green_mat!.uniforms,
@@ -3956,10 +3700,8 @@ export default class Grass extends Group {
 				delta,
 				tileSize: zoneBudget.chunkWorld,
 				windowTiles: zoneBudget.windowTiles,
-				centerTiles: zoneBudget.nearTiles,
+				nearTiles: zoneBudget.nearTiles,
 				midTiles: zoneBudget.midTiles,
-				experimentalEnabled: zoneBudget.experimental,
-				organicRootsEnabled: this.config.tree.camera_tiles.organic_roots_enabled,
 				densityMap: this.config.tree.camera_tiles.density_map,
 				groundMaskMode: this.config.tree.camera_tiles.ground_mask.mode,
 				worldField,
@@ -3972,7 +3714,7 @@ export default class Grass extends Group {
 					depthCh: this.config.tree.camera_tiles.stream_fade.depth_ch,
 					curve: this.config.tree.camera_tiles.stream_fade.curve,
 				},
-				frustumCullingEnabled: zoneBudget.cameraTiles,
+				frustumCullingEnabled: true,
 				// Planned zones are drawn once by ChunkLayerTraceView. The old
 				// camera-visible filled tiles would duplicate and obscure that grid.
 				debugEnabled: false,
@@ -3980,9 +3722,9 @@ export default class Grass extends Group {
 				midInstances: zoneBudget.midInstances,
 				farInstances: zoneBudget.farInstances,
 				maxInstances: GRASS_TOTAL_INSTANCE_MAX,
-				lodTransitionBlendWorld: zoneBudget.experimental
-					? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
-					: 0,
+				lodTransitionBlendWorld: (
+					this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
+				),
 				amplitude: worldField.amplitude,
 				bladeW: this.config.tree.w,
 				bladeH: this.config.tree.h,

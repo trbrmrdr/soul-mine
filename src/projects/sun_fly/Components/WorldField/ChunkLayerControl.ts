@@ -19,6 +19,7 @@ import {
     type ChunkWindowBandDefinition,
     type ChunkWindowDimensions,
 } from "./ChunkWindowGui";
+import { CHUNK_TIER_COLORS, type ChunkTierColorKey } from "./ChunkTierColors";
 import type { ChunkRepresentationSnapshot } from "./ChunkRepresentation";
 
 export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
@@ -37,6 +38,8 @@ export type ChunkLayerField = {
     disabledReason?: () => string;
     onChange: (event?: { last?: boolean }) => void;
     quick?: boolean;
+    /** Optional shared tier token for Quality/Population labels. */
+    tierColor?: ChunkTierColorKey;
 };
 
 export type ChunkLayerSection = {
@@ -44,6 +47,11 @@ export type ChunkLayerSection = {
     title: string;
     fields: readonly ChunkLayerField[];
     curves?: readonly ChunkLayerCurveField[];
+    /**
+     * Semantic blades inside one owner Folder. They arrange existing bindings
+     * without introducing another config, apply or save path.
+     */
+    groups?: readonly ChunkLayerSectionGroup[];
     info?: readonly ConfigDescriptionItem[];
     monitors?: {
         model: Record<string, any>;
@@ -51,10 +59,22 @@ export type ChunkLayerSection = {
     };
     reset?: ChunkLayerReset;
     headerEnableFieldId?: string;
+    /** Owner-owned child debug channel rendered in this section header. */
+    debug?: Omit<ChunkLayerDebug, "heightOffset">;
     advanced?: boolean;
     foldable?: boolean;
     /** Dynamic owner-owned availability; hidden sections keep their config intact. */
     visible?: () => boolean;
+};
+
+export type ChunkLayerSectionGroup = {
+    id: string;
+    title: string;
+    fieldIds?: readonly string[];
+    curveIds?: readonly string[];
+    info?: readonly ConfigDescriptionItem[];
+    /** Shared residency-tier tokens rendered next to the group title. */
+    tierFlow?: readonly ChunkTierColorKey[];
 };
 
 export type ChunkLayerMountedTarget = {
@@ -95,6 +115,11 @@ export type ChunkLayerRepresentation = {
     /** Only a real owner apply/commit/save capability may provide this selector. */
     selector?: ChunkLayerField;
     info?: readonly ConfigDescriptionItem[];
+    /** Extra owner facts; these rows are strictly read-only. */
+    evidenceRows?: readonly {
+        label: string;
+        getValue: () => string;
+    }[];
 };
 
 export type ChunkLayerDefinition = {
@@ -304,32 +329,39 @@ export class ChunkLayerControl {
         });
         const values: Record<string, string | number | boolean> = {};
         const quickFields: ChunkLayerSnapshot["quickFields"] = [];
-        definition.sections?.forEach((section) => section.fields.forEach((field) => {
-            const value = field.model[field.key];
-            if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-                values[field.id] = value;
-                if (field.quick && field.kind !== "monitor") {
-                    const description = section.info?.find(item => (
-                        item.name === field.id || item.name === field.key
-                    ))?.desc;
-                    quickFields.push({
-                        id: field.id,
-                        label: field.label,
-                        value,
-                        kind: field.kind ?? (typeof value === "boolean" ? "boolean" : "number"),
-                        min: field.min,
-                        max: field.max,
-                        step: field.step,
-                        options: field.options,
-                        disabled: field.disabled?.() === true,
-                        disabledReason: field.disabled?.() === true
-                            ? field.disabledReason?.()
-                            : undefined,
-                        description,
-                    });
+        definition.sections?.forEach((section) => {
+            const info = [
+                ...(section.info ?? []),
+                ...(section.groups?.flatMap((group) => group.info ?? []) ?? []),
+            ];
+            section.fields.forEach((field) => {
+                const value = field.model[field.key];
+                if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+                    values[field.id] = value;
+                    if (field.quick && field.kind !== "monitor") {
+                        const description = info.find(item => (
+                            item.name === field.id || item.name === field.key
+                            || item.name === field.label
+                        ))?.desc;
+                        quickFields.push({
+                            id: field.id,
+                            label: field.label,
+                            value,
+                            kind: field.kind ?? (typeof value === "boolean" ? "boolean" : "number"),
+                            min: field.min,
+                            max: field.max,
+                            step: field.step,
+                            options: field.options,
+                            disabled: field.disabled?.() === true,
+                            disabledReason: field.disabled?.() === true
+                                ? field.disabledReason?.()
+                                : undefined,
+                            description,
+                        });
+                    }
                 }
-            }
-        }));
+            });
+        });
         return {
             id: definition.id,
             title: definition.title,
@@ -484,6 +516,9 @@ export class ChunkLayerControl {
         addRow("Active LOD", () => {
             return `${snapshot.activeLodCount} levels · active max index ${snapshot.activeMaximumLodIndex}`;
         });
+        representation.evidenceRows?.forEach((row) => {
+            addRow(row.label, row.getValue);
+        });
         addRow("Production", () => this._formatRepresentationStage(
             snapshot,
             "production",
@@ -619,6 +654,20 @@ export class ChunkLayerControl {
                     lazyMonitors: true,
                 });
             }
+            if (section.debug) {
+                addConfigDebugToggle({
+                    folder: host,
+                    model: section.debug.model,
+                    key: section.debug.key,
+                    tooltip: section.debug.tooltip,
+                    legend: section.debug.legend,
+                    propagateToAncestors: true,
+                    onChange: (enabled) => {
+                        section.debug?.onChange(enabled);
+                        this.refresh();
+                    },
+                });
+            }
             if (section.reset) {
                 addConfigResetButton({
                     folder: host,
@@ -632,7 +681,7 @@ export class ChunkLayerControl {
                 });
             }
         } else {
-            if (section.info || section.reset) {
+            if (section.info || section.reset || section.debug) {
                 addConfigSectionBlade({
                     folder,
                     title: section.title,
@@ -642,6 +691,17 @@ export class ChunkLayerControl {
                         expanded: false,
                         model: infoMonitors?.model,
                         monitors: infoMonitors ? [...infoMonitors.items] : undefined,
+                    } : undefined,
+                    debug: section.debug ? {
+                        model: section.debug.model,
+                        key: section.debug.key,
+                        tooltip: section.debug.tooltip,
+                        legend: section.debug.legend,
+                        propagateToAncestors: true,
+                        onChange: (enabled) => {
+                            section.debug?.onChange(enabled);
+                            this.refresh();
+                        },
                     } : undefined,
                     reset: section.reset ? {
                         target: section.reset.target,
@@ -678,30 +738,95 @@ export class ChunkLayerControl {
             });
             this._storeMountedTarget(headerEnable.id, host, mount, ancestors);
         }
+        const renderedFields = new Set<string>();
+        const renderedCurves = new Set<string>();
+        section.groups?.forEach((group) => {
+            const control = group.info
+                ? addConfigSectionBlade({
+                    folder: host,
+                    title: group.title,
+                    accent,
+                    info: {
+                        items: [...group.info],
+                        expanded: false,
+                    },
+                })
+                : { api: addLabeledSectionBlade({ folder: host, title: group.title, accent }) };
+            this._decorateTierFlow(control.api, group.tierFlow);
+            group.fieldIds?.forEach((id) => {
+                const field = section.fields.find((candidate) => candidate.id === id);
+                if (!field || field === headerEnable || renderedFields.has(id)) return;
+                renderedFields.add(id);
+                this._addField(host, field, mount, ancestors);
+            });
+            group.curveIds?.forEach((id) => {
+                const curve = section.curves?.find((candidate) => candidate.id === id);
+                if (!curve || renderedCurves.has(id)) return;
+                renderedCurves.add(id);
+                this._addCurve(host, curve);
+            });
+        });
         section.fields.forEach((field) => {
-            if (field === headerEnable) return;
+            if (field === headerEnable || renderedFields.has(field.id)) return;
             this._addField(host, field, mount, ancestors);
         });
         section.curves?.forEach((field) => {
-            const control = addCustomBezierControl({
-                folder: host,
-                model: field.model,
-                curveKey: field.curveKey,
-                presetKey: field.presetKey,
-                labelPreset: field.labelPreset,
-                labelCurve: field.labelCurve,
-                onChange: () => {
-                    field.onChange();
-                    this.refresh();
-                },
-            });
-            this._refreshers.add(() => control.sync());
+            if (renderedCurves.has(field.id)) return;
+            this._addCurve(host, field);
         });
         if (hasFolder && section.visible) {
             this._refreshers.add(() => {
                 host.hidden = section.visible?.() === false;
             });
         }
+    }
+
+    private _addCurve(folder: FolderApi, field: ChunkLayerCurveField) {
+        const control = addCustomBezierControl({
+            folder,
+            model: field.model,
+            curveKey: field.curveKey,
+            presetKey: field.presetKey,
+            labelPreset: field.labelPreset,
+            labelCurve: field.labelCurve,
+            onChange: () => {
+                field.onChange();
+                this.refresh();
+            },
+        });
+        this._refreshers.add(() => control.sync());
+    }
+
+    private _decorateTierFlow(api: any, tiers: readonly ChunkTierColorKey[] | undefined) {
+        if (!tiers || tiers.length === 0 || typeof document === "undefined") return;
+        const root = api?.element as HTMLElement | undefined;
+        const section = root?.querySelector(".tp-section-blade");
+        if (!(section instanceof HTMLElement)) return;
+
+        const flow = document.createElement("span");
+        flow.style.display = "inline-flex";
+        flow.style.alignItems = "center";
+        flow.style.gap = "3px";
+        flow.style.marginLeft = "6px";
+        flow.style.fontSize = "9px";
+        flow.style.fontVariantNumeric = "tabular-nums";
+        tiers.forEach((tier, index) => {
+            if (index > 0) {
+                const arrow = document.createElement("span");
+                arrow.textContent = "→";
+                arrow.style.opacity = "0.55";
+                flow.appendChild(arrow);
+            }
+            const token = document.createElement("span");
+            token.textContent = tier === "preload"
+                ? "Preload"
+                : tier[0].toUpperCase() + tier.slice(1);
+            token.style.color = CHUNK_TIER_COLORS[tier];
+            token.title = `${token.textContent}: ${CHUNK_TIER_COLORS[tier]}`;
+            flow.appendChild(token);
+        });
+        const actions = section.querySelector(".tp-section-actions");
+        section.insertBefore(flow, actions ?? null);
     }
 
     private _addField(
@@ -729,6 +854,16 @@ export class ChunkLayerControl {
             field.onChange(event);
             this.refresh();
         });
+        if (field.tierColor) {
+            binding.element?.classList.add(
+                "sunfly-chunk-window-band",
+                `sunfly-chunk-window-band--${field.tierColor}`,
+            );
+            binding.element?.style.setProperty(
+                "--sunfly-chunk-band-color",
+                CHUNK_TIER_COLORS[field.tierColor],
+            );
+        }
         this._mountedFieldBindings.set(field.id, binding);
         this._storeMountedTarget(field.id, binding, mount, ancestors);
         let appliedDisabledReason = "";

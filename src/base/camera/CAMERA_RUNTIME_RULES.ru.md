@@ -21,6 +21,11 @@
   позу и в режиме game записывает её в общую scene-camera. Собственной
   main-камерой и владельцем ввода она не является; её preview-камера служит
   только debug-pass и никогда не забирает input.
+- Actor Exclusion изменяет только конечную render-позицию камеры. При проекции
+  изнутри ориентированного ellipsoid solver продолжает текущий spring-arm до
+  выхода из объёма; радиальное направление от центра с неопределённым знаком
+  запрещено, потому что при проходе через центр оно телепортирует камеру на
+  противоположную сторону. User yaw/pitch/radius collision не переписывает.
 - Инструмент выбора bone socket монтируется только как transient overlay в
   существующий `GameHudRoot`: он не создаёт camera/canvas/input owner. В save
   хранится одна выбранная кость либо пустой `Object origin`; `Main / All` —
@@ -151,6 +156,10 @@ Shift сохраняет remote-control Hero Camera и не ускоряет в�
   локальный mode-switch, а `Quick CAM` остаётся видимым и availability-aware
   поверх того же координатора. Без подключённого Hero он disabled, а не создаёт
   второй camera/input owner.
+- Hero Lab может адаптировать projection `near/far` общей scene-camera по
+  фактическим visual bounds активного Motion Hero. Это lab-композиция:
+  `mount.scale`, actor bounds, camera radius и gameplay-физика персонажа не
+  нормализуются под размер другого героя.
 - Чистый double-click по canvas в активном Development/Operator view вызывает
   тот же `Reset to actor` через `CameraCoordinator`; отдельная reset-математика
   запрещена. Double-click-hold с заметным движением остаётся pan-жестом и reset

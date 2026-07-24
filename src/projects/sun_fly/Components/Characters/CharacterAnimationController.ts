@@ -1,4 +1,8 @@
-import { CharacterAnimationProfile, CharacterAnimationRole } from "./CharacterProfile";
+import {
+    CharacterAnimationProfile,
+    CharacterAnimationRole,
+    CharacterAnimationTransition,
+} from "./CharacterProfile";
 import { HeroMotionAnimationState } from "../Hero/HeroMotionTypes";
 
 export type CharacterAnimationTarget = {
@@ -22,6 +26,14 @@ type PendingAnimation = {
     variantIndex: number;
 };
 
+type ActiveAnimationTransition = {
+    fromRole: CharacterAnimationRole;
+    toRole: CharacterAnimationRole;
+    clips: string[];
+    index: number;
+    fade: number;
+};
+
 export type CharacterAnimationTransitionOptions = {
     fastFinishEnabled?: boolean;
     fastFinishSpeed?: number;
@@ -40,6 +52,11 @@ export type CharacterAnimationRuntime = {
     active_clip: string;
     pending_role: string;
     pending_clip: string;
+    phase: string;
+    transition_from: string;
+    transition_to: string;
+    transition_step: number;
+    transition_steps: number;
     loop: number;
     one_shot: number;
     clip_time: number;
@@ -64,6 +81,7 @@ export class CharacterAnimationController {
     private _variantCursor = new Map<CharacterAnimationRole, number>();
     private _lastTriggerAt = new Map<CharacterAnimationRole, number>();
     private _pending: PendingAnimation | null = null;
+    private _transition: ActiveAnimationTransition | null = null;
     private _lastActionCycleTime = 0;
     private _lastMotionState: HeroMotionAnimationState | null = null;
     private _motionSyncScaleActive = false;
@@ -84,6 +102,11 @@ export class CharacterAnimationController {
         active_clip: "",
         pending_role: "",
         pending_clip: "",
+        phase: "role",
+        transition_from: "",
+        transition_to: "",
+        transition_step: 0,
+        transition_steps: 0,
         loop: 0,
         one_shot: 0,
         clip_time: 0,
@@ -161,6 +184,7 @@ export class CharacterAnimationController {
         this._roleElapsed = 0;
         this._time = 0;
         this._pending = null;
+        this._transition = null;
         this._lastMotionState = null;
         this._lastActionCycleTime = 0;
         this._motionSyncScaleActive = false;
@@ -176,6 +200,20 @@ export class CharacterAnimationController {
         this._roleElapsed += dt;
         this._lastMotionState = state;
 
+        const desiredRole = this._resolveRole(state);
+        if (this._transition) {
+            this._updateActiveTransition(desiredRole, dt);
+            this._syncRuntime();
+            return;
+        }
+        if (this._activeRole && desiredRole !== this._activeRole) {
+            const transition = this._findTransition(this._activeRole, desiredRole);
+            if (transition && this._startTransition(this._activeRole, desiredRole, transition)) {
+                this._syncRuntime();
+                return;
+            }
+        }
+
         if (this._pending) {
             this._updatePendingTarget(state);
         }
@@ -190,7 +228,7 @@ export class CharacterAnimationController {
             this._target.setActionTimeScale?.(1);
         }
 
-        const role = this._resolveRole(state);
+        const role = desiredRole;
         const shouldRotateIdle = role === "idle"
             && this._roleElapsed >= Math.max(0.1, this._profile.idleVariantEvery ?? 4.5);
         const shouldRotateRole = !shouldRotateIdle
@@ -317,6 +355,139 @@ export class CharacterAnimationController {
         return { clip: clips[next], variantIndex: next };
     }
 
+    private _findTransition(fromRole: CharacterAnimationRole, toRole: CharacterAnimationRole) {
+        return this._profile.transitions?.find((transition) => (
+            this._transitionRoleMatches(transition.from, fromRole)
+            && this._transitionRoleMatches(transition.to, toRole)
+        )) ?? null;
+    }
+
+    private _transitionRoleMatches(
+        source: CharacterAnimationRole | CharacterAnimationRole[],
+        role: CharacterAnimationRole,
+    ) {
+        return Array.isArray(source) ? source.includes(role) : source === role;
+    }
+
+    private _startTransition(
+        fromRole: CharacterAnimationRole,
+        toRole: CharacterAnimationRole,
+        transition: CharacterAnimationTransition,
+    ) {
+        const clips = transition.clips.filter((clip) => typeof clip === "string" && !!clip);
+        if (!clips.length) return false;
+
+        const fade = Math.max(
+            0.01,
+            Number(transition.fade)
+                || this._rule(toRole).fade
+                || this._profile.defaultFade
+                || 0.35,
+        );
+        this._pending = null;
+        this._transition = {
+            fromRole,
+            toRole,
+            clips,
+            index: 0,
+            fade,
+        };
+        this._activateTransitionClip();
+        return true;
+    }
+
+    private _activateTransitionClip() {
+        const transition = this._transition;
+        const clip = transition?.clips[transition.index] ?? "";
+        if (!transition || !clip) return;
+
+        this._activeRole = transition.toRole;
+        this._activeClip = clip;
+        this._roleElapsed = 0;
+        this._lastActionCycleTime = 0;
+        this._target.setActionTimeScale?.(1);
+        this._target.setAction(clip, transition.fade, true, false);
+    }
+
+    private _updateActiveTransition(desiredRole: CharacterAnimationRole, delta: number) {
+        const transition = this._transition;
+        if (!transition) return;
+
+        if (desiredRole !== transition.toRole && this._retargetActiveTransition(desiredRole)) {
+            return;
+        }
+
+        const state = this._target.getActionState?.() ?? null;
+        if (!state || state.name !== this._activeClip) {
+            this._finishActiveTransition();
+            return;
+        }
+
+        const duration = Math.max(0.0001, state.duration);
+        const reachedClipEnd = state.time >= duration - Math.max(0.001, delta * 0.5);
+        if (!reachedClipEnd) return;
+
+        if (transition.index + 1 < transition.clips.length) {
+            transition.index++;
+            this._activateTransitionClip();
+            return;
+        }
+        this._finishActiveTransition();
+    }
+
+    private _retargetActiveTransition(desiredRole: CharacterAnimationRole) {
+        const transition = this._transition;
+        if (!transition) return false;
+
+        const sameSource = this._findTransition(transition.fromRole, desiredRole);
+        if (sameSource && this._canRetargetTransitionPrefix(transition, sameSource)) {
+            transition.toRole = desiredRole;
+            transition.clips = sameSource.clips.slice();
+            transition.fade = Math.max(
+                0.01,
+                Number(sameSource.fade)
+                    || this._rule(desiredRole).fade
+                    || this._profile.defaultFade
+                    || 0.35,
+            );
+            this._activeRole = desiredRole;
+            return false;
+        }
+
+        const redirected = this._findTransition(transition.toRole, desiredRole);
+        if (redirected) {
+            return this._startTransition(transition.toRole, desiredRole, redirected);
+        }
+
+        this._transition = null;
+        const next = this._resolveClip(desiredRole, true);
+        if (next.clip) {
+            this._activate(desiredRole, next.clip, next.variantIndex);
+        }
+        return true;
+    }
+
+    private _canRetargetTransitionPrefix(
+        active: ActiveAnimationTransition,
+        candidate: CharacterAnimationTransition,
+    ) {
+        if (candidate.clips.length <= active.index) return false;
+        for (let i = 0; i <= active.index; i++) {
+            if (candidate.clips[i] !== active.clips[i]) return false;
+        }
+        return true;
+    }
+
+    private _finishActiveTransition() {
+        const transition = this._transition;
+        if (!transition) return;
+        const role = transition.toRole;
+        this._transition = null;
+        const next = this._resolveClip(role, false);
+        if (!next.clip) return;
+        this._activate(role, next.clip, next.variantIndex);
+    }
+
     private _hasRole(role: CharacterAnimationRole) {
         return !!this._profile.roleMap[role]?.length;
     }
@@ -392,6 +563,7 @@ export class CharacterAnimationController {
         const rule = this._rule(role);
         const fade = Math.max(0.01, this._fadeOverride ?? rule.fade ?? this._profile.defaultFade ?? 0.35);
 
+        this._transition = null;
         this._activeRole = role;
         this._activeClip = clip;
         this._roleElapsed = 0;
@@ -525,7 +697,8 @@ export class CharacterAnimationController {
     }
 
     private _isActiveOneShot() {
-        return !!this._activeRole && this._rule(this._activeRole).oneShot === true;
+        return !!this._transition
+            || (!!this._activeRole && this._rule(this._activeRole).oneShot === true);
     }
 
     private _shouldLoop(role: CharacterAnimationRole) {
@@ -711,6 +884,11 @@ export class CharacterAnimationController {
         this._runtime.active_clip = this._activeClip;
         this._runtime.pending_role = this._pending?.role ?? "";
         this._runtime.pending_clip = this._pending?.clip ?? "";
+        this._runtime.phase = this._transition ? "transition" : "role";
+        this._runtime.transition_from = this._transition?.fromRole ?? "";
+        this._runtime.transition_to = this._transition?.toRole ?? "";
+        this._runtime.transition_step = this._transition ? this._transition.index + 1 : 0;
+        this._runtime.transition_steps = this._transition?.clips.length ?? 0;
         this._runtime.loop = state?.loop ? 1 : 0;
         this._runtime.one_shot = this._isActiveOneShot() ? 1 : 0;
         this._runtime.clip_time = state?.time ?? 0;

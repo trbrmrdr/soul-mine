@@ -22,6 +22,8 @@ export interface GrassWorldFieldPort {
     getFieldShiftWorld(scale: number, out?: Vector3): Vector3;
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
     fieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
+    worldToLayoutFieldXZ(worldX: number, worldZ: number, out: Vector2): Vector2;
+    layoutFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
     getWorldPeriod(): number;
     sampleHeightWorld(position: Vector3): number;
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
@@ -40,7 +42,7 @@ export interface GrassWorldContext {
     /**
      * Concrete carrier для chunk-подсистем травы (interaction atlas, tile
      * renderer, snapshot adapters). В заглушке null: эти подсистемы честно
-     * простаивают, а трава рисуется legacy-окном над пустой плоскостью.
+     * простаивают; production ground renderer без world-port не создаётся.
      */
     readonly worldField: GrassWorldFieldPort | null;
     /** Мировая позиция якоря слоя травы. */

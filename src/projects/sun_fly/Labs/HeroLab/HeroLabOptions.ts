@@ -7,6 +7,7 @@ import {
     HERO_LAB_SAVE_DIRECTORY,
     loadHeroLabProjectSaveCatalog,
 } from "./saves/ProjectSaveCatalog";
+import { prepareHeroLabProjectSaveSnapshot } from "./HeroLabProjectSaveDefaults";
 import { migrateSunFlyLocalStorageNamespace } from "../../RuntimeConfig/SunFlyStorageKeys";
 import { HERO_LAB_CHEETAH_MATERIAL_CONFIG_KEY } from "./HeroLabCharacterMaterialDefaults";
 
@@ -31,6 +32,7 @@ export default class HeroLabOptions extends BaseOptions {
     static mainKey = "Sun-Flye-HeroLab";
     static projectSaveCatalogLoader = loadHeroLabProjectSaveCatalog;
     static projectSaveDirectoryPath = HERO_LAB_SAVE_DIRECTORY;
+    static projectSaveSnapshotPrepare = prepareHeroLabProjectSaveSnapshot;
     static _inited = false;
     static preferCharacterSeedForNewKeys = true;
     static readonly isolatedCharacterScopedStorageKeys = new Set<string>([

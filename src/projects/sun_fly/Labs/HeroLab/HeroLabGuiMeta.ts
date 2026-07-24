@@ -127,6 +127,10 @@ export const HERO_LAB_ANIMATION_INFO: ConfigDescriptionItem[] = [
         desc: "Raw AnimationClip из загруженного glTF. Это честный список того, что реально есть в модели.",
     },
     {
+        name: "loop",
+        desc: "Для стабильных ролей включается автоматически; authored Start/End, transition и one-shot клипы открываются без loop. В Studio это можно временно переопределить вручную.",
+    },
+    {
         name: "scrub",
         desc: "Нормализованная позиция внутри активного клипа. При paused можно смотреть pose по кадрам.",
     },

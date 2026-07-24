@@ -28,7 +28,6 @@ varying float vSideLightFacing;
 
 uniform vec4 uColor;
 uniform vec2 uInteractionRootOffset;
-uniform float uGrassTileSize;
 uniform vec2 uInteractionWindowCenter;
 uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
@@ -55,18 +54,15 @@ uniform float uInteractionPulseSpreadEndFalloffWidth;
 uniform float uInteractionPulseSpreadReleaseTime;
 uniform float uInteractionPulseSpreadReach;
 uniform float uInteractionPulseElapsed;
-uniform float uCenterHalf;
+uniform float uNearHalf;
 uniform float uMidHalf;
-uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
 uniform sampler2D uLodTransitionCurveMap;
-uniform float uLodExperimental;
 // Вертикальный вес детализации (1 на земле → 0 к far-границе подлёта).
 // Применяется только к наземной tile-раскладке; острова живут своей политикой.
 uniform float uVerticalDetail;
 // Пространственное растворение внешнего края окна, world units (0 = резкий край).
 uniform float uOuterEdgeFade;
-uniform float uOrganicRootsEnabled;
 uniform float uGrassGroundMaskEnabled;
 uniform float uGroundHeightMaskEnabled;
 uniform float uGroundHeightMaskMode;
@@ -197,13 +193,7 @@ float getLodRootVisibility(float band, float rootRadius) {
         ? nearCount
         : band < 1.5 ? midCount : farCount;
     float targetCount = ownCount;
-    float blendWidth = uLodExperimental > 0.5
-        ? max(0.0, uLodTransitionBlend)
-        : max(0.0, uBorderBlend);
-
-    if (uLodExperimental < 0.5 && uOrganicRootsEnabled < 0.5) {
-        return 1.0;
-    }
+    float blendWidth = max(0.0, uLodTransitionBlend);
     // Внешний край окна растворяется тем же alpha coverage и той же curve, что
     // внутренние N/M/F переходы: последняя полоса uOuterEdgeFade доводит
     // плотность до нуля к границе окна. blend, ch на край не влияет — это
@@ -218,8 +208,11 @@ float getLodRootVisibility(float band, float rootRadius) {
     }
     if (blendWidth <= 0.0001) {
         float hardSourceCount = max(0.0, uGrassSourcePerChunk);
+        float hardTargetCount = ownCount
+            * clamp(uVerticalDetail, 0.0, 1.0)
+            * edgeK;
         return hardSourceCount > 0.0001
-            ? clamp(ownCount * edgeK / hardSourceCount, 0.0, 1.0)
+            ? clamp(hardTargetCount / hardSourceCount, 0.0, 1.0)
             : 0.0;
     }
 
@@ -228,19 +221,19 @@ float getLodRootVisibility(float band, float rootRadius) {
     // добавочные roots через alpha coverage; hidden Near-pool для Far нет.
     if (band < 0.5) {
         if (nearCount > midCount) {
-            float k = getLodTransitionK(uCenterHalf - rootRadius, blendWidth);
+            float k = getLodTransitionK(uNearHalf - rootRadius, blendWidth);
             targetCount = mix(midCount, nearCount, k);
         }
     } else if (band < 1.5) {
         if (midCount > nearCount) {
-            float nearK = getLodTransitionK(rootRadius - uCenterHalf, blendWidth);
+            float nearK = getLodTransitionK(rootRadius - uNearHalf, blendWidth);
             targetCount = min(targetCount, mix(nearCount, midCount, nearK));
         }
-        if (uLodExperimental > 0.5 && midCount > farCount && uMidHalf > uCenterHalf + 0.0001) {
+        if (midCount > farCount && uMidHalf > uNearHalf + 0.0001) {
             float farK = getLodTransitionK(uMidHalf - rootRadius, blendWidth);
             targetCount = min(targetCount, mix(farCount, midCount, farK));
         }
-    } else if (uLodExperimental > 0.5 && farCount > midCount && uMidHalf > uCenterHalf + 0.0001) {
+    } else if (farCount > midCount && uMidHalf > uNearHalf + 0.0001) {
         float k = getLodTransitionK(rootRadius - uMidHalf, blendWidth);
         targetCount = mix(midCount, farCount, k);
     }
@@ -407,16 +400,10 @@ void main() {
     vec2 rootOffset = tileLocalRoot + tileOffset;
     vec2 tOffset = rootOffset;
 #elif defined(CAMERA_TILE)
-    // Organic path: mesh является canonical WorldField chunk и целиком едет с
-    // общей фазой MorphMesh. Root identity никогда не wrap-ается внутри render
-    // tile. Старый R2 fallback сохраняет прежний локальный torus для A/B.
+    // Mesh является canonical WorldField chunk и целиком едет с общей фазой
+    // MorphMesh. Root identity не wrap-ается внутри render tile.
     vec2 tileOffset = modelMatrix[3].xz - uDpos.xz;
-    vec2 tileLocalRoot = uOrganicRootsEnabled > 0.5
-        ? offset.xz
-        : sm_path(
-            offset.xz + uInteractionRootOffset,
-            vec2(max(0.25, uGrassTileSize) * 0.5)
-        );
+    vec2 tileLocalRoot = offset.xz;
     vec2 rootOffset = tileLocalRoot + tileOffset;
     vec2 tOffset = rootOffset;
 #else
@@ -637,55 +624,27 @@ void main() {
         vSideLightFacing = dot(rootNormal, lightDirection);
     }
 
-    // Organic Roots превращает Center/Outer и N/M/F blend в индивидуальное
-    // появление roots. При выключенном fallback сохраняет прежнюю высотную
-    // Center/Outer-полосу для точного визуального A/B.
+    // Канонические roots меняют только alpha coverage на N/M/F переходах.
     float rootRadius = max(abs(rootOffset.x), abs(rootOffset.y));
-    float fullHalf = grassWindowSize * 0.5;
-    float borderWidth = uBorderBlend;
-    float borderDist = abs(rootRadius - uCenterHalf);
-#ifndef CAMERA_TILE
-    if (uLodExperimental > 0.5) {
-        borderWidth = uLodTransitionBlend;
-        borderDist = 1e8;
-        if (uCenterHalf < fullHalf - 0.0001) {
-            borderDist = abs(rootRadius - uCenterHalf);
-        }
-        if (uMidHalf > uCenterHalf + 0.0001 && uMidHalf < fullHalf - 0.0001) {
-            borderDist = min(borderDist, abs(rootRadius - uMidHalf));
-        }
-    }
-#endif
-    float borderHeightK = borderWidth > 0.0001 && borderDist < 1e7
-        ? mix(0.35, 1.0, smoothstep(0.0, borderWidth, borderDist))
-        : 1.0;
-    if (uOrganicRootsEnabled > 0.5) {
-        borderHeightK = 1.0;
-    }
-#ifdef ISLAND_SURFACE
-    // Island roots have no Center/Outer border. Reusing the ground window
-    // distance would shorten arbitrary world-space stripes across the shell.
-    borderHeightK = 1.0;
-#endif
+    float borderHeightK = 1.0;
 #ifdef CAMERA_TILE
     float lodRootVisibility = 1.0;
-    if (uLodExperimental > 0.5 || uOrganicRootsEnabled > 0.5) {
-        borderHeightK = 1.0;
-        float rootLodBand = rootRadius < uCenterHalf
-            ? 0.0
-            : (uLodExperimental > 0.5 && rootRadius >= uMidHalf) ? 2.0 : 1.0;
-        float visibility = getLodRootVisibility(rootLodBand, rootRadius);
-        // Общий редкий набор остаётся полного размера. Только добавочные
-        // roots меняют alpha coverage по стабильному birth threshold.
-        if (visibility <= 0.0001) {
-            lodRootVisibility = 0.0;
-        } else if (visibility >= 0.9999) {
-            lodRootVisibility = 1.0;
-        } else {
-            lodRootVisibility = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
-        }
-        vLodVisibility = lodRootVisibility;
+#ifndef ISLAND_SURFACE
+    float rootLodBand = rootRadius < uNearHalf
+        ? 0.0
+        : rootRadius >= uMidHalf ? 2.0 : 1.0;
+    float visibility = getLodRootVisibility(rootLodBand, rootRadius);
+    // Общий редкий набор остаётся полного размера. Только добавочные
+    // roots меняют alpha coverage по стабильному birth threshold.
+    if (visibility <= 0.0001) {
+        lodRootVisibility = 0.0;
+    } else if (visibility >= 0.9999) {
+        lodRootVisibility = 1.0;
+    } else {
+        lodRootVisibility = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
     }
+    vLodVisibility = lodRootVisibility;
+#endif
 #ifdef ISLAND_SURFACE
     // Текущий и уходящий LOD делят стабильные roots строго комплементарно.
     // Поэтому совпадающие prefix-травинки никогда не пишут depth одновременно.

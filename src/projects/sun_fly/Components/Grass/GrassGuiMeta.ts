@@ -71,21 +71,21 @@ export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     {
         id: "grass_camera_tiles_near",
         label: "Near",
-        description: "Полная planned-зона Near (геометрия 10 сегментов). При включённой вертикали тем же цветом рисуется рамка Y-границы near end.",
+        description: "Реальное production-окно Near на canonical Surface XZ grid. Vertical D тем же цветом показывает XY/ZY threshold и 12-рёберную policy-призму Near.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.near,
         shape: "area",
     },
     {
         id: "grass_camera_tiles_mid",
         label: "Mid",
-        description: "Полная planned-зона Mid, независимо от frustum и density (5 сегментов). Тем же цветом — рамка Y-границы fit end.",
+        description: "Реальное production-окно Mid на canonical Surface XZ grid. Vertical D показывает Fit threshold с собственным Mid footprint.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid,
         shape: "area",
     },
     {
         id: "grass_camera_tiles_far",
         label: "Far",
-        description: "Полная planned-зона Far, включая пустые клетки (2 сегмента). Тем же цветом — рамка Y-границы far end; прозрачность рамок падает с высотой.",
+        description: "Реальное production-окно Far, включая planned canonical cells без resident record. Vertical D показывает Far threshold и внешний policy bound.",
         color: GRASS_CAMERA_TILES_DEBUG_COLORS.far,
         shape: "area",
     },
@@ -98,20 +98,12 @@ export const GRASS_GUI = {
     bladeRenderFolder: "Blade Renderer",
     energyTransferFolder: "Energy Transfer",
     surfaceLayoutFolder: "Surface Layout",
-    renderWindow: "render window",
-    centerWindow: "center window",
-    borderBlend: "border blend",
-    cameraTiles: "camera tiles",
-    cameraTilesExperimental: "experimental N/M/F",
-    organicRoots: "organic roots",
     cameraTilesMidWindow: "mid window",
     nearWindow: "near window",
     farWindow: "far window",
     nearPerChunk: "near / chunk",
     midPerChunk: "mid / chunk",
     farPerChunk: "far / chunk",
-    centerPerChunk: "center / chunk",
-    outerPerChunk: "outer / chunk",
     transitionBlend: "transition blend, ch",
 } as const;
 
@@ -613,20 +605,6 @@ export const GRASS_CHUNK_INTERACTION_ATLAS_INFO: ConfigDescriptionItem[] = [
     { name: "Atlas Resolution", desc: "Полное разрешение карты следа. Влияет на CPU compose, upload и память, но не на плотность Grass roots." },
 ];
 
-export const GRASS_CHUNK_LAYOUT_MODE_INFO: ConfigDescriptionItem[] = [
-    { name: "N / M / F Layout", desc: "Переключает Center/Outer на полноценные Near/Mid/Far зоны без создания второго Grass owner." },
-    {
-        name: "camera tiles",
-        desc: "Frustum submission — постоянный инвариант (приёмка 2026-07-21): тайлы всегда отсекаются активной игровой камерой, identity и плотность от этого не меняются. Переключателя нет; ключ в сейвах — только совместимость.",
-        fieldHelp: false,
-    },
-    {
-        name: "organic roots",
-        desc: "Canonical WorldField identity roots, Density Map и streaming всегда включены (приёмка 2026-07-21). Старый R2 seed остаётся в коде внутренним эталоном тестов, не пользовательским режимом.",
-        fieldHelp: false,
-    },
-];
-
 export const GRASS_CHUNK_POPULATION_INFO: ConfigDescriptionItem[] = [
     { name: "Near / Chunk", desc: "Candidate budget одного Near-чанка максимального качества." },
     { name: "Mid / Chunk", desc: "Candidate budget одного Mid-чанка среднего качества." },
@@ -642,17 +620,17 @@ export const GRASS_CHUNK_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "production",
-        desc: "Blade renderer: instanced-травинки legacy-окна или camera tiles поверх общих uniforms WorldField. PBR не используется.",
+        desc: "Blade renderer: canonical Near/Mid/Far camera tiles поверх общих uniforms WorldField. PBR не используется.",
         showInInfo: false,
     },
     {
         name: "simplified",
-        desc: "Реальный пониженный путь: те же canonical roots, где Mid/Far зоны рисуют стабильный префикс с меньшим per-chunk бюджетом и alpha coverage blend. Доступен только в раскладке N / M / F; отдельной упрощённой модели у травы нет.",
+        desc: "Реальный пониженный путь: те же canonical roots, где Mid/Far зоны рисуют стабильный префикс с меньшим per-chunk бюджетом и alpha coverage blend. Отдельной упрощённой модели у травы нет.",
         showInInfo: false,
     },
     {
         name: "schematic",
-        desc: "Density-плоскость из существующего CPU-сэмплера GrassDensityField.sample: без второй texture и без шейдерного пути. Стадия становится доступной, когда composition root подключит schematic host карты; до этого причина недоступности показывается честно.",
+        desc: "Authored Density × Ground Height Mask из канонического CPU-сэмплера config/WorldField: без второй texture и без шейдерного пути. Стадия не зависит от Production Grass и становится доступной, когда composition root подключит schematic host карты.",
         showInInfo: false,
     },
     {
@@ -664,17 +642,18 @@ export const GRASS_CHUNK_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
 
 export const GRASS_CHUNK_VERTICAL_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Vertical LOD",
+        name: "Enabled",
         label: "Вертикаль",
-        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над фактической поверхностью в клетках чанка выбирает стабильный tier near/fit/far/off с гистерезисом. Подлёт растворяет только добавочные roots поверх стабильного префикса (identity не пересеивается, rebuild нет); выше far-границы слой перестаёт рисоваться, но буферы и streaming сохраняются для мгновенного возврата. Работает в tile-раскладке (N/M/F или Camera Tiles); legacy-окно получает только полное выключение. Островная трава живёт своей политикой записей.",
+        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над фактической поверхностью в клетках чанка выбирает стабильный tier near/fit/far/off с гистерезисом. Подлёт растворяет только добавочные roots поверх стабильного префикса (identity не пересеивается, rebuild нет); выше far-границы слой перестаёт рисоваться, но буферы и streaming сохраняются для мгновенного возврата. Островная трава живёт своей политикой записей.",
         fieldHelp: false,
     },
-    { name: "near end, cells", label: "Конец полного качества", desc: "До этой высоты (в клетках чанка над поверхностью) трава рисуется в полном качестве.", showInInfo: false },
-    { name: "fit end, cells", label: "Конец среднего", desc: "До этой высоты действует средний вес; дальше плотность плавно падает к нулю на far.", showInInfo: false },
-    { name: "far end, cells", label: "Конец видимости", desc: "На этой высоте плотность доходит до нуля и слой выключается (tier off).", showInInfo: false },
-    { name: "hysteresis, cells", label: "Мёртвая зона", desc: "Запас у каждой границы против мигания tier при зависании на границе.", showInInfo: false },
+    { name: "D", desc: "Локальный дочерний канал: показывает Surface XY/ZY thresholds и 12-рёберные policy bounds. Корневой Chunks D остаётся parent master; production Grass и Vertical Enable не определяют доступность этого planned debug." },
+    { name: "Near End, cells", label: "Конец полного качества", desc: "До этой высоты (в клетках чанка над поверхностью) трава рисуется в полном качестве.", showInInfo: false },
+    { name: "Fit End, cells", label: "Конец среднего", desc: "До этой высоты действует средний вес; дальше плотность плавно падает к нулю на far.", showInInfo: false },
+    { name: "Far End, cells", label: "Конец видимости", desc: "На этой высоте плотность доходит до нуля и слой выключается (tier off).", showInInfo: false },
+    { name: "Hysteresis, cells", label: "Мёртвая зона", desc: "Запас у каждой границы против мигания tier при зависании на границе.", showInInfo: false },
     {
-        name: "smoothing, s",
+        name: "Smoothing, s",
         label: "Затяжка перехода",
         desc: "Временнóе сглаживание применённого веса: при быстром подъёме или снижении плотность догоняет цель экспоненциально за это время, и каждая травинка успевает пройти свою alpha-рампу — вместо смены «травы в другую траву» в кадр пересечения границы. 0 = мгновенно. Слой гаснет (off) только когда сглаженный вес дошёл до нуля.",
         showInInfo: false,
@@ -683,27 +662,40 @@ export const GRASS_CHUNK_VERTICAL_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_CHUNK_STREAM_INFO: ConfigDescriptionItem[] = [
-    { name: "Driver", desc: "Time, Depth или Hybrid выбирает источник линейного progress только для входящего/выходящего внешнего края." },
+    { name: "Driver", desc: "Time, Depth или Hybrid выбирает источник линейного progress только для входящего и уходящего внешнего record." },
     { name: "Time, s", desc: "Длительность time-driven появления и ухода внешнего края." },
-    { name: "Depth, ch", desc: "Глубина движения входящего края внутрь окна. MotionCurve применяется один раз после вычисления progress." },
+    { name: "Depth, ch", desc: "Глубина движения входящего края внутрь окна." },
+    { name: "Easing", desc: "Preset временной/пространственной кривой External Enter/Leave." },
+    { name: "Curve", desc: "Одна MotionCurve применяется к уже вычисленному External progress ровно один раз." },
 ];
 
 export const GRASS_CHUNK_LOD_TRANSITION_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Blend, ch",
+        name: "Width, ch",
         label: "Внутренние границы",
         desc: "Пространственная ширина перехода ТОЛЬКО внутренних границ Near↔Mid и Mid↔Far. Внешний край окна этой настройкой не управляется — для него отдельный Outer Edge Fade. Stable roots не пересеиваются; меняется только coverage дополнительных roots.",
     },
+];
+
+export const GRASS_CHUNK_OUTER_EDGE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "Outer Edge Fade, ch",
+        name: "Width, ch",
         label: "Растворение внешнего края",
         desc: "Ширина полосы (в чанках), на которой плотность Far-зоны спадает до нуля к внешней границе окна — вместо резкой «стены» травы, видимой сверху. Использует ту же curve и тот же alpha-coverage механизм, что внутренние переходы; 0 возвращает резкий край.",
     },
-    { name: "curve4", desc: "Форма пространственного LOD-перехода; применяется и к внутренним границам, и к растворению внешнего края. Она не является вторым покадровым fade." },
 ];
 
-export const GRASS_CHUNK_LEGACY_INFO: ConfigDescriptionItem[] = [
-    { name: "Legacy Blend", desc: "Совместимый Center/Outer border blend. Используется только когда новый N/M/F layout выключен; при активном N/M/F вся секция скрыта (правило legacy-блоков) и удалится вместе с legacy-путём." },
+export const GRASS_CHUNK_SHARED_CURVE_INFO: ConfigDescriptionItem[] = [
+    { name: "Easing", desc: "Preset общей пространственной кривой coverage." },
+    { name: "Curve", desc: "Одна MotionCurve обслуживает Near↔Mid, Mid↔Far и Outer Edge Fade. Она не является вторым покадровым fade." },
+];
+
+export const GRASS_CHUNK_EDGE_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "boundaries",
+        fieldHelp: false,
+        desc: "External Enter/Leave обслуживает рождение и уход records на внешней границе runtime-окна. Internal LOD Handoff обслуживает Near↔Mid и Mid↔Far. Outer Edge Fade растворяет только последнюю Far-полосу.",
+    },
 ];
 
 export const GRASS_INTERACTION_PREVIEW_DEBUG_LEGEND: readonly DebugLegendItem[] = [
@@ -725,10 +717,6 @@ export const GRASS_WIND_MONITORS: MonitorListItem[] = [
 ];
 
 export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
-    { name: GRASS_GUI.renderWindow, label: "Окно рендера", desc: "Полная ширина внешней Center/Outer зоны в WorldField-чанках.", showInInfo: false },
-    { name: GRASS_GUI.centerWindow, label: "Центральное окно", desc: "Полная ширина центральной зоны полного качества.", showInInfo: false },
-    { name: GRASS_GUI.centerPerChunk, label: "Center на чанк", desc: "Candidate budget травинок на один центральный чанк.", showInInfo: false },
-    { name: GRASS_GUI.outerPerChunk, label: "Outer на чанк", desc: "Candidate budget травинок на один внешний fallback-чанк.", showInInfo: false },
     { name: GRASS_GUI.nearWindow, label: "Окно Near", desc: "Полная ширина Near-зоны максимального качества.", showInInfo: false },
     { name: GRASS_GUI.cameraTilesMidWindow, label: "Окно Mid", desc: "Полная ширина Mid-зоны среднего качества.", showInInfo: false },
     { name: GRASS_GUI.farWindow, label: "Окно Far", desc: "Полная ширина Far-зоны минимального качества.", showInInfo: false },
@@ -736,24 +724,8 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     { name: GRASS_GUI.midPerChunk, label: "Mid на чанк", desc: "Candidate budget травинок на один Mid-чанк.", showInInfo: false },
     { name: GRASS_GUI.farPerChunk, label: "Far на чанк", desc: "Candidate budget травинок на один Far-чанк.", showInInfo: false },
     {
-        name: GRASS_GUI.organicRoots,
-        desc: "Включает canonical WorldField roots: identity задаётся field chunk x/z и root index, Density/height/LOD используют её же, а render tile служит только culling-контейнером. Off возвращает предыдущий R2 tile-wrap для безопасного A/B.",
-    },
-    {
-        name: GRASS_GUI.cameraTiles,
-        desc: "Включает только оптимизацию фактической камерой: из уже настроенного layout рисуются прошедшие frustum-test плитки. N/M/F без Camera Tiles показывает тот же tile-layout целиком, без смены количества и позиций.",
-    },
-    {
-        name: GRASS_GUI.cameraTilesExperimental,
-        desc: "Независимо выбирает структуру травы. Off — Center/Outer с center/outer per chunk; On — Near/Mid/Far с независимыми окнами, плотностями и геометрией 10/5/2 сегмента.",
-    },
-    {
         name: "window units",
         desc: "Near/Mid/Far window — полная нечётная ширина квадратной зоны в базовых WorldField-чанках. Изменение окна каскадно сохраняет near <= mid <= far; фактическая ширина ограничена общим окном WorldField и отражается в zone chunks.",
-    },
-    {
-        name: GRASS_GUI.borderBlend,
-        desc: "В Center/Outer задаёт ширину появления добавочной плотности. С Organic Roots On отдельные blades растут через smoothstep; Off возвращает прежнюю полосу физически укороченной травы.",
     },
     {
         name: "instances / chunk",

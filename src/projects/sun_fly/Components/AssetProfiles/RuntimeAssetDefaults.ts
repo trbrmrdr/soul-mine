@@ -1,5 +1,8 @@
 import { Vector3 } from "three";
 
+import BirdRuntimePreset from "../Characters/Bird/BirdRuntimePreset.json";
+import WhaleRuntimePreset from "../Characters/Whale/WhaleRuntimePreset.json";
+
 type Vec3Like = { x: number; y: number; z: number; };
 type MountDefaults = {
     position: Vec3Like;
@@ -34,8 +37,8 @@ export const RUNTIME_ASSET_DEFAULTS: Record<string, RuntimeAssetDefaults> = {
     bird: {
         configSeed: mountSeed({
             position: { x: 0, y: 0, z: 0 },
-            rotation: { x: 0, y: 0.3553326884892325, z: 0 },
-            scale: 1,
+            rotation: BirdRuntimePreset.hero_confModel.mount.rotation,
+            scale: BirdRuntimePreset.hero_confModel.mount.scale,
         }),
         visual: {
             assetId: "bird",
@@ -75,81 +78,13 @@ export const RUNTIME_ASSET_DEFAULTS: Record<string, RuntimeAssetDefaults> = {
                 brighten: 0.26,
             },
         },
-        birdPerformanceDetails: {
-            enabled: true,
-            preset: "quality",
-            environment: {
-                enabled: true,
-                path: "assets/sun_fly/bird/environment/sunset_forest_1k.hdr",
-                intensity: 1.15,
-            },
-            eyes: {
-                enabled: true,
-                lens: true,
-                eyelids: true,
-                eyeRoughness: 0.12,
-                eyeSpecular: 1,
-                eyeEnv: 1.45,
-                lensOpacity: 0.24,
-                lensRoughness: 0.015,
-                lensEnv: 1.75,
-                renderOrder: 3,
-            },
-            feathers: {
-                enabled: true,
-                saturation: 1.18,
-                contrast: 1.08,
-                brightness: 1.04,
-                roughness: 0.52,
-                specularIntensity: 0.72,
-                normalScale: 1.75,
-                normalUv: 1,
-                alphaUv: 1,
-                specGlossUv: 0,
-                glossBoost: 1.75,
-                roughnessMin: 0.22,
-                roughnessMax: 0.78,
-                alphaTest: 0.34,
-                env: 0.95,
-                reflection: 0.62,
-                sheen: 0.5,
-                relief: 0.34,
-                debugMap: "off",
-            },
-            detailMaps: {
-                enabled: true,
-                bump: true,
-                subsur: true,
-                bodyBumpScale: 0.055,
-                hardBumpScale: 0.04,
-                featherBumpStrength: 0.18,
-                subsurStrength: 0.16,
-                subsurContrast: 1.25,
-            },
-            hardParts: {
-                enabled: true,
-                beak: true,
-                legs: true,
-                tongue: true,
-                beakRoughness: 0.34,
-                beakSpecular: 0.9,
-                beakEnv: 0.72,
-                beakClearcoat: 0.18,
-                legRoughness: 0.92,
-                legSpecular: 0.08,
-                legEnv: 0.02,
-                tongueRoughness: 0.68,
-                tongueSpecular: 0.32,
-                tongueEnv: 0.1,
-                debugMap: "off",
-            },
-        },
+        birdPerformanceDetails: BirdRuntimePreset.bird_performance_details_config,
     },
     whale: {
         configSeed: mountSeed({
             position: { x: 0, y: 0, z: 0 },
             rotation: { x: 0, y: 0, z: 0 },
-            scale: 0.08,
+            scale: WhaleRuntimePreset.hero_confModel.mount.scale,
         }),
         visual: {
             assetId: "whale",

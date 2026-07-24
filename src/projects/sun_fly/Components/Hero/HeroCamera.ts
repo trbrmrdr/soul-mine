@@ -144,6 +144,7 @@ export class HeroCamera {
     private readonly _actorFrameBeforeQuaternion = new Quaternion();
     private readonly _actorFrameAfterOrigin = new Vector3();
     private readonly _actorFrameAfterQuaternion = new Quaternion();
+    private readonly _actorProjectionDirection = new Vector3();
     private readonly _actorVolumeResolver: HeroCameraActorVolumeResolver;
     readonly actorExclusionRuntime = {
         source: "ROOT" as "ROOT" | "BONES",
@@ -1455,6 +1456,7 @@ export class HeroCamera {
             if (actorVolume && this._collisionSolver.projectActorExclusionPoint(
                 renderCameraPos,
                 actorVolume,
+                this._actorProjectionDirection.copy(renderCameraPos).sub(cameraFocus),
             )) {
                 hybridActorConstraint = true;
                 collisionConstrained = true;

@@ -19,6 +19,7 @@ import {
 import { HeroCameraCollisionDebugSample } from "./HeroCameraCollision";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
 import type { HeroCameraResolvedActorVolume } from "./HeroCameraActorExclusion";
+import { computeDebugScreenScale } from "../../../../base/debug/DebugScreenScale";
 
 const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
@@ -104,6 +105,7 @@ export class HeroCameraDebugRenderer {
     private readonly _actorAxisX = new Vector3();
     private readonly _actorAxisY = new Vector3();
     private readonly _actorAxisZ = new Vector3();
+    private readonly _observerPosition = new Vector3();
     private readonly _linePool: Object3D[] = [];
     private readonly _spherePool: Object3D[] = [];
     private readonly _shellPool: Mesh[] = [];
@@ -149,9 +151,6 @@ export class HeroCameraDebugRenderer {
         lastScenePerspective,
     }: HeroCameraDebugRendererSyncArgs) {
         this.group.visible = show;
-        this._lineScale = Math.max(0.05, Number(lineScale) || 1);
-        this._pointScale = Math.max(0.05, Number(pointScale) || 1);
-
         const focus = state.focus;
         const rawFocus = state.rawFocus;
         const visualFocus = state.visualFocus;
@@ -171,6 +170,14 @@ export class HeroCameraDebugRenderer {
         const showFocus = !conf.spring_rig.enable && conf.debug.focus === true;
         const showCollision = collisionDebugVisible;
         const showFinal = showCamera || showFollow || showFocus || showCollision;
+        state.sceneCamera.getWorldPosition(this._observerPosition);
+        const observerDistance = this._observerPosition.distanceTo(focus);
+        const screenScale = computeDebugScreenScale(
+            state.sceneCamera,
+            observerDistance,
+        );
+        this._lineScale = Math.max(0.05, Number(lineScale) || 1) * screenScale;
+        this._pointScale = Math.max(0.05, Number(pointScale) || 1) * screenScale;
 
         if (preview || (show && showFinal)) {
             this._syncPreviewCamera(state, lastScenePerspective);

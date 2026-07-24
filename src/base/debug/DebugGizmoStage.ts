@@ -40,6 +40,7 @@ import {
     resolveDebugGizmoQuaternion,
     syncDebugGizmoCameraBasis,
 } from "./DebugGizmoSpaceMath";
+import { computeDebugScreenScale } from "./DebugScreenScale";
 
 // Общий pooled renderer Debug Gizmo Contract.
 // Владелец регистрирует статический DebugGizmoSetMeta один раз и публикует
@@ -77,16 +78,12 @@ export type DebugGizmoStageOptions = {
 // Стиль stage: размеры шкал/дуг — стиль renderer-а, а не данные датумов.
 const ARROW_RADIUS = 0.0018;
 const ARROW_BASE_THICKNESS = 1.6;
-const ARROW_DISTANCE_K = 0.35;
-const ARROW_DISTANCE_MAX = 6;
 const AXIS_COMPONENT_RADIUS_K = 0.62;
 const AXIS_COMPONENT_EPSILON = 0.000001;
 const GAUGE_HEIGHT = 0.3;
 const GAUGE_WIDTH = 0.026;
 const GAUGE_GAP = 0.024;
 const GAUGE_SIDE_OFFSET = 0.4;
-const GAUGE_DISTANCE_K = 0.05;
-const GAUGE_DISTANCE_MAX = 3;
 const SECTOR_RADIUS = 0.5;
 const ARC_RADIUS = 0.55;
 const POINT_SIZE = 0.02;
@@ -149,6 +146,7 @@ export class DebugGizmoStage extends Group {
 
     // Контекст текущего кадра (без длинных сигнатур и без объектов на кадр).
     private _snapshot: DebugGizmoOwnerSnapshot | null = null;
+    private _frameCamera: Camera | null = null;
     private _thicknessScale = 1;
     private _gaugeScale = 1;
     private _lineScale = 1;
@@ -227,6 +225,7 @@ export class DebugGizmoStage extends Group {
 
         this._hideAllEntries();
         syncDebugGizmoCameraBasis(frame.camera.matrixWorld, this._cameraBasis);
+        this._frameCamera = frame.camera;
         this._lineScale = frame.lineScale ?? 1;
         this._vectorScale = frame.vectorScale ?? 1;
         this._axisDecomposition = frame.axisDecomposition !== false;
@@ -253,6 +252,7 @@ export class DebugGizmoStage extends Group {
             }
         }
         this._snapshot = null;
+        this._frameCamera = null;
         this._poolVisible = anyVisible;
         this.visible = anyVisible;
     }
@@ -282,11 +282,11 @@ export class DebugGizmoStage extends Group {
         const dy = camera.y - snapshot.origin.y;
         const dz = camera.z - snapshot.origin.z;
         const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        this._thicknessScale = Math.min(
-            ARROW_DISTANCE_MAX,
-            ARROW_BASE_THICKNESS * (1 + distance * ARROW_DISTANCE_K),
-        );
-        this._gaugeScale = Math.min(GAUGE_DISTANCE_MAX, 1 + distance * GAUGE_DISTANCE_K);
+        const screenScale = this._frameCamera
+            ? computeDebugScreenScale(this._frameCamera, distance)
+            : 1;
+        this._thicknessScale = ARROW_BASE_THICKNESS * screenScale;
+        this._gaugeScale = screenScale;
     }
 
     private _updateEntry(entry: StageEntry, datum: DebugGizmoDatum): boolean {

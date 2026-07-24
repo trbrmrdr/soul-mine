@@ -79,6 +79,7 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpHybridTest = new Vector3();
     private readonly _tmpHybridFullSafe = new Vector3();
     private readonly _tmpHybridDirection = new Vector3();
+    private readonly _tmpActorDirection = new Vector3();
     private readonly _actorVolumeProjector = new HeroCameraActorVolumeProjector();
     private readonly _tmpSurfaceDelta = new Vector3();
     private readonly _pullInResult: HeroCameraPullInResolveResult = {
@@ -273,6 +274,7 @@ export class HeroCameraCollisionSolver {
         result.actorConstrained = this._projectActorExclusion(
             out,
             actorVolume,
+            this._tmpActorDirection.copy(out).sub(orbitFocus),
         )
             || result.actorConstrained;
         if (this._conf.collision.surface_enable) {
@@ -285,7 +287,7 @@ export class HeroCameraCollisionSolver {
 
     private _prepareHybridCandidate(
         mesh: HeroWorldMotionContext,
-        _orbitFocus: Vector3,
+        orbitFocus: Vector3,
         candidate: Vector3,
         actorVolume: HeroCameraResolvedActorVolume | null,
     ) {
@@ -300,6 +302,7 @@ export class HeroCameraCollisionSolver {
         const actorConstrained = this._projectActorExclusion(
             candidate,
             actorVolume,
+            this._tmpActorDirection.copy(candidate).sub(orbitFocus),
         );
         if (this._conf.collision.surface_enable) {
             groundClamp = !this._isHybridEndpointSafe(mesh, candidate) || groundClamp;
@@ -502,6 +505,7 @@ export class HeroCameraCollisionSolver {
         this._projectActorExclusion(
             out,
             actorVolume,
+            armDirection,
         );
         // Lift уже был отдельной предыдущей стадией. Pull обязан только
         // сокращать плечо; вертикальный ground-clamp здесь превратил бы короткий
@@ -524,8 +528,13 @@ export class HeroCameraCollisionSolver {
     private _projectActorExclusion(
         point: Vector3,
         actorVolume: HeroCameraResolvedActorVolume | null,
+        preferredDirection: Vector3 | null = null,
     ) {
-        return this._actorVolumeProjector.projectPoint(point, actorVolume);
+        return this._actorVolumeProjector.projectPoint(
+            point,
+            actorVolume,
+            preferredDirection,
+        );
     }
 
     // Публичная проекция для финального render-clamp координатора: тот же
@@ -533,8 +542,9 @@ export class HeroCameraCollisionSolver {
     projectActorExclusionPoint(
         point: Vector3,
         actorVolume: HeroCameraResolvedActorVolume | null,
+        preferredDirection: Vector3 | null = null,
     ) {
-        return this._projectActorExclusion(point, actorVolume);
+        return this._projectActorExclusion(point, actorVolume, preferredDirection);
     }
 
     private _isActorAtLimit(
@@ -569,6 +579,7 @@ export class HeroCameraCollisionSolver {
         if (!this._conf.collision.surface_enable && !this._conf.collision.ray_enable) {
             return this._completePullInResult(
                 mesh,
+                focus,
                 out,
                 result,
                 actorVolume,
@@ -579,6 +590,7 @@ export class HeroCameraCollisionSolver {
         if (armLength <= 0.000001) {
             return this._completePullInResult(
                 mesh,
+                focus,
                 out,
                 result,
                 actorVolume,
@@ -600,6 +612,7 @@ export class HeroCameraCollisionSolver {
             if (this._getPullInProbeDepth(endpoint, desiredCameraPos) <= hitSlack) {
                 return this._completePullInResult(
                     mesh,
+                    focus,
                     out,
                     result,
                     actorVolume,
@@ -654,6 +667,7 @@ export class HeroCameraCollisionSolver {
                 out.lerpVectors(focus, desiredCameraPos, result.safeT);
                 return this._completePullInResult(
                     mesh,
+                    focus,
                     out,
                     result,
                     actorVolume,
@@ -667,6 +681,7 @@ export class HeroCameraCollisionSolver {
 
         return this._completePullInResult(
             mesh,
+            focus,
             out,
             result,
             actorVolume,
@@ -675,6 +690,7 @@ export class HeroCameraCollisionSolver {
 
     private _completePullInResult(
         mesh: HeroWorldMotionContext,
+        focus: Vector3,
         out: Vector3,
         result: HeroCameraPullInResolveResult,
         actorVolume: HeroCameraResolvedActorVolume | null,
@@ -682,12 +698,14 @@ export class HeroCameraCollisionSolver {
         let actorConstrained = this._projectActorExclusion(
             out,
             actorVolume,
+            this._tmpActorDirection.copy(out).sub(focus),
         );
         if (actorConstrained && this._conf.collision.surface_enable) {
             out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
             const reprojected = this._projectActorExclusion(
                 out,
                 actorVolume,
+                this._tmpActorDirection.copy(out).sub(focus),
             );
             if (reprojected) {
                 // Повторный вынос сменил XZ — ground перепроверяется в новой

@@ -758,16 +758,49 @@ mirror-config.
   Distribution / Generation → Quality → Edge Transition → Representation → Advanced`.
   Пустая секция не создаётся; уникальная owner-секция занимает ближайшее по смыслу
   место и не переименовывает общий канон;
+- spatial capability задаётся самим owner-ом и не выводится из текущего output.
+  `surface_shell` публикует canonical `Surface XZ Grid` и, при наличии, отдельную
+  `Surface Vertical LOD Policy`; `volume_3d` публикует настоящую XYZ-grid со
+  стабильными `(cellX, cellY, cellZ)`. `Owner Off`, нулевое число records/instances
+  или ещё не созданный production buffer не означают `capability unavailable` и
+  не выключают deterministic planned debug;
 - `Window Bands` показывает полные нечётные окна. Всегда выполняется
   `near ≤ mid ≤ far ≤ preload`; внутренняя граница каждой зоны равна внешней
   границе предыдущей, поэтому зоны не пересекаются и не оставляют промежутков.
   Radius-based config продолжает хранить radius, но GUI показывает полный размер
   окна (`radius 6 → 13×13`);
+- `Vertical LOD (Вертикаль)` у `surface_shell` создаётся только общим
+  `createSurfaceVerticalLodSection(...)` как normal collapsed Folder. Header строго
+  `[⏻][legend][D][↺][ⓘ]`: `⏻` использует `headerEnableFieldId` и напрямую меняет
+  единственный owner-owned `SurfaceVerticalLodConfig.enabled`; локальный `D`
+  привязан к отдельному owner-owned vertical debug field и является дочерним
+  каналом. Корневой `Chunks D` остаётся parent master всего debug-поддерева.
+  Пороги, hysteresis и smoothing читают тот же config и тот же apply/save path;
+  mirror-config запрещён. Если owner не применяет `smoothing_s`, поле скрывается
+  либо честно disabled с точной причиной;
+- residency/quality labels, легенды и trace используют только
+  `ChunkTierColors`: `Near=green`, `Mid/Fit=yellow`, `Far=red`,
+  `Preload=purple`. Локальная HEX-палитра этих semantic tiers запрещена;
+- canonical reference grid независима от active residency. Runtime grid нельзя
+  замораживать, останавливать или переводить на debug-координаты ради картинки.
+  Для `surface_shell` continuous `WORLD_SCROLL` применяется transform-ом общего
+  `ChunkLayerTraceView`; active bands обновляются только при смене focus cell
+  либо config/topology revision. При неподвижной cell запрещены per-frame
+  geometry recreation и GPU upload, а `D Off` не выполняет sampling/rebuild/update;
+- Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и
+  `Policy Bounds`: отдельную 12-рёберную призму каждого tier с его собственным
+  XZ footprint. Грани, диагональная паутина и fake XYZ cells запрещены;
+- `Edge Transition` перечисляет точные реально обслуживаемые границы
+  (`External Enter/Leave`, конкретные LOD Handoff, `Outer Edge Fade` и т. п.).
+  Обобщённый `Blend`, скрывающий разные переходы, и control несуществующего
+  перехода запрещены;
 - `Representation` единообразно показывает `ownerId/layerId`, `spatialType`,
   `maximumSupportedLodCount/index`, активный LOD, `Production`, `Simplified`,
   `Schematic`, availability/unavailable reason и runtime evidence. Selector
   допустим только если owner публикует настоящую apply/commit/save capability;
-  фиктивные force/preview режимы из одного лишь LOD count запрещены;
+  фиктивные force/preview режимы из одного лишь LOD count запрещены. `Owner Off`
+  или zero output не скрывают capability: unavailable допустим только по
+  owner-authored причине отсутствия самой capability/source;
 - config object и его вложенные объекты не заменяются после создания bindings:
   normalize/reset работают in-place. Локальный chunk Reset сбрасывает только
   spatial/chunk параметры владельца, а не весь runtime-owner;
@@ -782,6 +815,10 @@ mirror-config.
   в центральные `Chunks`, второй config/runtime/lifecycle запрещены. Header
   `Chunks · Map` следует `[legend][D][↺][ⓘ]`, а `D` управляет только authored
   document/page trace;
+- runtime `Surface XZ Grid` принадлежит owner `Chunks D`; authored schematic
+  принадлежит `Map → Representation D`. Эти каналы могут переиспользовать
+  owner-authored canonical source и semantic colors, но не один debug binding,
+  renderer или lifecycle;
 - `CloudField` остаётся `fullscreen_field`: локальная Folder `Cloud Intervals`
   показывает demand/visibility/quality/Representation без выдуманных
   Near/Mid/Far и без центральной production chunk-вкладки. Корневой `▦`
