@@ -274,7 +274,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private readonly _solidRecordPosition = new Vector3();
     private readonly _solidCandidate = createIslandFieldSolidSample();
 
-    private _materials: IslandFadeMaterial[] | null = null;
     private _debugTrace: IslandFieldVolumeTraceView | null = null;
     private _chunkLayerControl: ChunkLayerControl | null = null;
     private _localIslandLayoutGuiFolder: FolderApi | null = null;
@@ -1153,30 +1152,38 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 				: 1;
 		}
         const result = createIslandFieldGeometry(record.shape, resolution, this._grid.cellSize);
-        const mesh = new Mesh(result.geometry, this._ensureMaterials());
+        // Каждый mesh несёт СВОЙ трио-набор материалов: three сортирует opaque по
+        // material.id и загружает material-uniforms только при смене материала
+        // (WebGLRenderer refreshMaterial), поэтому общие материалы с per-mesh
+        // onBeforeRender-значениями рисуют весь батч состоянием одного острова —
+        // dither одного края «штамповался» на все острова. Compiled program при
+        // этом остаётся одна на весь слой через общий customProgramCacheKey.
+        const mesh = new Mesh(result.geometry, this._createIslandFadeMaterialTrio());
         mesh.name = `IslandField:${record.key}:${record.tier}`;
         mesh.position.set(record.localX, record.localY, record.localZ);
         mesh.castShadow = this.config.appearance.cast_shadows;
         mesh.receiveShadow = this.config.appearance.receive_shadows;
         mesh.frustumCulled = false;
-        mesh.userData.islandPresence = record.renderFade;
-        mesh.userData.islandLodProgress = record.mesh ? 0 : 1;
-        mesh.userData.islandLodRole = record.mesh ? 1 : 0;
-        mesh.userData.islandFadeSeed = hashIslandFieldCell(
+        const fadeSeed = hashIslandFieldCell(
             record.cellX,
             record.cellY,
             record.cellZ,
             this.config.generation.seed,
             149,
         ) * 4096;
-        this._bindMeshFadeUniforms(mesh);
+        this._writeMeshFadeUniforms(mesh, {
+            seed: fadeSeed,
+            presence: record.renderFade,
+            lodProgress: record.mesh ? 0 : 1,
+            lodRole: record.mesh ? 1 : 0,
+        });
         this.add(mesh);
         if (record.lodMesh) this._disposeMesh(record.lodMesh);
         if (record.mesh) {
             record.lodMesh = record.mesh;
             record.lodTriangles = record.triangles;
             record.lodGeometryBytes = record.geometryBytes;
-            record.lodMesh.userData.islandLodRole = -1;
+            this._writeMeshFadeUniforms(record.lodMesh, { lodRole: -1 });
             record.lodProgress = 0;
         } else {
             record.lodTriangles = 0;
@@ -1199,34 +1206,28 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         return 0;
     }
 
-    private _ensureMaterials() {
-        if (this._materials) return this._materials;
+    /**
+     * Per-mesh материалы верх/бок/низ. Материалы НЕ общие: three r169 сортирует
+     * opaque по material.id и перезаливает material-uniforms в GPU только при
+     * смене материала, поэтому общий материал показывал per-mesh dither одного
+     * острова на всех остальных. Скомпилированный shader program при этом один
+     * на весь слой: одинаковый customProgramCacheKey у всех трио.
+     */
+    private _createIslandFadeMaterialTrio(): IslandFadeMaterial[] {
         const appearance = this.config.appearance;
-        this._materials = [
-            new MeshStandardMaterial({
-                color: appearance.top_color,
+        const names = ["IslandFieldTop", "IslandFieldSide", "IslandFieldBottom"] as const;
+        const colors = [appearance.top_color, appearance.side_color, appearance.bottom_color];
+        return names.map((name, index) => {
+            const material = new MeshStandardMaterial({
+                color: colors[index],
                 roughness: appearance.roughness,
                 metalness: appearance.metalness,
                 flatShading: appearance.flat_shading,
-            }) as IslandFadeMaterial,
-            new MeshStandardMaterial({
-                color: appearance.side_color,
-                roughness: appearance.roughness,
-                metalness: appearance.metalness,
-                flatShading: appearance.flat_shading,
-            }) as IslandFadeMaterial,
-            new MeshStandardMaterial({
-                color: appearance.bottom_color,
-                roughness: appearance.roughness,
-                metalness: appearance.metalness,
-                flatShading: appearance.flat_shading,
-            }) as IslandFadeMaterial,
-        ];
-        this._materials[0].name = "IslandFieldTop";
-        this._materials[1].name = "IslandFieldSide";
-        this._materials[2].name = "IslandFieldBottom";
-        this._materials.forEach(material => this._patchFadeMaterial(material));
-        return this._materials;
+            }) as IslandFadeMaterial;
+            material.name = name;
+            this._patchFadeMaterial(material);
+            return material;
+        });
     }
 
     private _patchFadeMaterial(material: IslandFadeMaterial) {
@@ -1273,43 +1274,53 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         material.customProgramCacheKey = () => "island-field-fade-v1";
     }
 
-    private _bindMeshFadeUniforms(mesh: Mesh) {
-        mesh.onBeforeRender = () => {
-            const presence = Number(mesh.userData.islandPresence) || 0;
-            const lodProgress = Number(mesh.userData.islandLodProgress) || 0;
-            const lodRole = Number(mesh.userData.islandLodRole) || 0;
-            const seed = Number(mesh.userData.islandFadeSeed) || 0;
-            const ditherEnabled = this.config.transition.enabled
-                && this.config.transition.fade_mode === "dither_scale";
-            this._materials?.forEach((material) => {
-                const uniforms = material.userData.islandFadeUniforms;
-                if (!uniforms) return;
-                uniforms.presence.value = presence;
-                uniforms.lodProgress.value = lodProgress;
-                uniforms.lodRole.value = lodRole;
-                uniforms.seed.value = seed;
-                uniforms.ditherEnabled.value = ditherEnabled ? 1 : 0;
-            });
-        };
+    /**
+     * Пишет per-mesh fade-состояние в собственные материалы этого mesh.
+     * Вызывается CPU-side раз в кадр из _updateTransitions (и при создании);
+     * per-draw onBeforeRender-транспорт не нужен и запрещён: он совместим
+     * только с материалом на каждый mesh, а не с общими uniform-объектами.
+     */
+    private _writeMeshFadeUniforms(
+        mesh: Mesh,
+        values: {
+            presence?: number;
+            lodProgress?: number;
+            lodRole?: number;
+            seed?: number;
+            ditherEnabled?: boolean;
+        },
+    ) {
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const material of materials as IslandFadeMaterial[]) {
+            const uniforms = material.userData.islandFadeUniforms;
+            if (!uniforms) continue;
+            if (values.presence != null) uniforms.presence.value = values.presence;
+            if (values.lodProgress != null) uniforms.lodProgress.value = values.lodProgress;
+            if (values.lodRole != null) uniforms.lodRole.value = values.lodRole;
+            if (values.seed != null) uniforms.seed.value = values.seed;
+            if (values.ditherEnabled != null) {
+                uniforms.ditherEnabled.value = values.ditherEnabled ? 1 : 0;
+            }
+        }
     }
 
     private _applyAppearance() {
-        if (!this._materials) return;
         const appearance = this.config.appearance;
         const colors = [appearance.top_color, appearance.side_color, appearance.bottom_color];
-        this._materials.forEach((material, index) => {
-            material.color.set(colors[index]);
-            material.roughness = appearance.roughness;
-            material.metalness = appearance.metalness;
-            const flatShadingChanged = material.flatShading !== appearance.flat_shading;
-            material.flatShading = appearance.flat_shading;
-            if (flatShadingChanged) material.needsUpdate = true;
-        });
         this._records.forEach((record) => {
             [record.mesh, record.lodMesh].forEach((mesh) => {
                 if (!mesh) return;
                 mesh.castShadow = appearance.cast_shadows;
                 mesh.receiveShadow = appearance.receive_shadows;
+                const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                (materials as IslandFadeMaterial[]).forEach((material, index) => {
+                    material.color.set(colors[index]);
+                    material.roughness = appearance.roughness;
+                    material.metalness = appearance.metalness;
+                    const flatShadingChanged = material.flatShading !== appearance.flat_shading;
+                    material.flatShading = appearance.flat_shading;
+                    if (flatShadingChanged) material.needsUpdate = true;
+                });
             });
         });
     }
@@ -1443,18 +1454,24 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 				&& record.renderFade > 0.0001;
             if (record.mesh) {
                 record.mesh.scale.setScalar(record.renderScale);
-                record.mesh.userData.islandPresence = record.renderFade;
-                record.mesh.userData.islandLodProgress = record.lodProgress;
-                record.mesh.userData.islandLodRole = record.lodMesh ? 1 : 0;
+                this._writeMeshFadeUniforms(record.mesh, {
+                    presence: record.renderFade,
+                    lodProgress: record.lodProgress,
+                    lodRole: record.lodMesh ? 1 : 0,
+                    ditherEnabled: ditherLod,
+                });
                 record.mesh.visible = record.visible
                     && record.renderFade > 0.0001
                     && (ditherLod || !record.lodMesh || record.lodProgress >= 0.5);
             }
             if (record.lodMesh) {
                 record.lodMesh.scale.setScalar(record.renderScale);
-                record.lodMesh.userData.islandPresence = record.renderFade;
-                record.lodMesh.userData.islandLodProgress = record.lodProgress;
-                record.lodMesh.userData.islandLodRole = -1;
+                this._writeMeshFadeUniforms(record.lodMesh, {
+                    presence: record.renderFade,
+                    lodProgress: record.lodProgress,
+                    lodRole: -1,
+                    ditherEnabled: ditherLod,
+                });
                 record.lodMesh.visible = record.visible
                     && record.renderFade > 0.0001
                     && (ditherLod || record.lodProgress < 0.5);
@@ -1463,7 +1480,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     record.lodMesh = null;
                     record.lodTriangles = 0;
                     record.lodGeometryBytes = 0;
-                    if (record.mesh) record.mesh.userData.islandLodRole = 0;
+                    if (record.mesh) this._writeMeshFadeUniforms(record.mesh, { lodRole: 0 });
                 }
             }
 
@@ -1581,7 +1598,10 @@ export class IslandField extends Group implements IslandFieldSolidSource {
 
     private _disposeMesh(mesh: Mesh) {
         mesh.geometry.dispose();
-        mesh.onBeforeRender = () => undefined;
+        // Материалы принадлежат mesh (per-mesh трио); compiled program общая и
+        // остаётся в renderer-кэше для остальных островов.
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach(material => material.dispose());
         mesh.removeFromParent();
     }
 
@@ -1600,11 +1620,8 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     }
 
     private _releaseProductionResources() {
+        // Материалы освобождаются вместе со своими mesh в _releaseRecords.
         this._releaseRecords();
-        if (this._materials) {
-            this._materials.forEach(material => material.dispose());
-            this._materials = null;
-        }
         this._residencyDirty = true;
     }
 

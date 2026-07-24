@@ -163,6 +163,129 @@ function testGlobalFadeNotCenterFirst() {
     field.dispose();
 }
 
+// 4b. Повторное СЛАБОЕ касание уже залитой зоны не крадёт ещё светящиеся клетки
+//     (репро пользователя: «шахматка через квадрат при двойной заливке»).
+//     Окно рассинхрона: старая per-cell формула считала клетку отпущенной в
+//     arrival + max(travel,fadeIn) + release, а рендер держит её до
+//     arrival + (reach-distance)/speed + ... — в этом окне клетки светятся,
+//     но раньше отдавались второй сессии (мгновенная тёмная дыра + слабый refill).
+function testWeakRetouchDoesNotStealLitCells() {
+    const config = makeConfig();
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    // Сильная заливка в центре.
+    let elapsed = drive(field, config, 4, 0, step, () => [0, 0, 0.6, 0]);
+    // Ждём в окно рассинхрона: старая формула (travel+release = 1.45s) уже
+    // «истекла» для приствольных клеток, а общий фейд ещё держит их яркими.
+    while (elapsed < 1.7) { field.update(makeInput(elapsed, [], config)); elapsed += step; }
+    const baseline = texData(field).slice();
+    const res = field.resolution;
+
+    // Слабое мерцающее повторное касание едет поперёк залитой зоны (новая сессия).
+    let frame = 0;
+    while (elapsed < 2.05) {
+        const seeds = frame % 2 === 0 ? [-0.4 + (elapsed - 1.7) * 2, 0.15, 0.22, 0] : [];
+        field.update(makeInput(elapsed, seeds, config));
+        elapsed += step; frame++;
+    }
+
+    // Каждая клетка, которая по BASELINE-состоянию должна светиться СЕЙЧАС,
+    // обязана сохранить свой arrival (не украдена) и остаться видимой (не дыра).
+    const data = texData(field);
+    let litChecked = 0, stolen = 0, holes = 0;
+    for (let i = 0; i < res * res; i++) {
+        const o = i * 4;
+        const baseOut = cellOutput(baseline[o], baseline[o + 1], baseline[o + 2], elapsed);
+        if (baseOut <= 0.05) continue;
+        litChecked++;
+        if (Math.abs(data[o] - baseline[o]) > 1e-4) stolen++;
+        if (cellOutput(data[o], data[o + 1], data[o + 2], elapsed) <= 1e-4) holes++;
+    }
+    assert(litChecked >= 20, `retouch: мало проверяемых светящихся клеток (${litChecked})`);
+    assert(stolen === 0, `retouch: вторая сессия украла ${stolen} ещё светящихся клеток (шахматка/дыры)`);
+    assert(holes === 0, `retouch: ${holes} видимых дыр в ещё живой заливке`);
+    field.dispose();
+}
+
+// 4c. Слабый МЕРЦАЮЩИЙ контакт (паузы > SOURCE_REARM_TIME => новая сессия каждые
+//     ~0.25 c) обязан давать СПЛОШНУЮ растущую заливку, а не цепочку крошечных
+//     оборванных волн (живой дамп пользователя: клочки по 1-3 клетки разного
+//     возраста вдоль пути). Причина была в _queueEvent: новая сессия глобально
+//     перехватывала traversal-владение и убивала расползание предыдущей волны.
+function testFlutterSessionsProduceContinuousFill() {
+    const config = makeConfig();
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    let elapsed = 0;
+    // Стационарное «еле касание»: одна вспышка на 0.25 c (пауза > 0.16 => каждая
+    // вспышка = новая сессия) почти в одной точке. Шаг волны = 0.0625 c/клетку,
+    // 0.25 c = ровно 4 клетки — кольца соседних сессий приходят одновременно и
+    // старый глобальный epoch-перехват выбивал события старой волны с гонкой.
+    let burst = 0;
+    while (elapsed < 1.5) {
+        const inBurst = Math.floor(elapsed / 0.25);
+        const seeds = elapsed - inBurst * 0.25 < step * 0.9
+            ? [(inBurst % 2) * 0.3 - 0.15, 0, 0.22, 0]
+            : [];
+        if (seeds.length) burst = inBurst;
+        field.update(makeInput(elapsed, seeds, config));
+        elapsed += step;
+    }
+    // Дать первой волне время идти (её никто не должен был оборвать).
+    while (elapsed < 2.2) { field.update(makeInput(elapsed, [], config)); elapsed += step; }
+
+    const data = texData(field);
+    const res = field.resolution;
+    const active: number[] = [];
+    const lit = new Uint8Array(res * res);
+    for (let i = 0; i < res * res; i++) {
+        const o = i * 4;
+        const v = cellOutput(data[o], data[o + 1], data[o + 2], elapsed);
+        if (v > 1e-4) { lit[i] = 1; active.push(i); }
+    }
+    // 8-связные компоненты активной области.
+    const seen = new Uint8Array(res * res);
+    let components = 0;
+    for (const start of active) {
+        if (seen[start]) continue;
+        components++;
+        const stack = [start]; seen[start] = 1;
+        while (stack.length) {
+            const i = stack.pop()!;
+            const x = i % res, z = (i / res) | 0;
+            for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+                if (!dx && !dz) continue;
+                const nx = x + dx, nz = z + dz;
+                if (nx < 0 || nx >= res || nz < 0 || nz >= res) continue;
+                const ni = nz * res + nx;
+                if (lit[ni] && !seen[ni]) { seen[ni] = 1; stack.push(ni); }
+            }
+        }
+    }
+    assert(burst >= 4, `flutter: должно быть несколько сессий (bursts=${burst + 1})`);
+    // Эталон: одна непрерванная волна того же возраста/конфига из одной точки.
+    const ref = new GrassPulsePropagationField();
+    let refElapsed = 0;
+    while (refElapsed < 0.2) { ref.update(makeInput(refElapsed, [0, 0, 0.22, 0], config)); refElapsed += step; }
+    while (refElapsed < elapsed) { ref.update(makeInput(refElapsed, [], config)); refElapsed += step; }
+    const refData = texData(ref);
+    let refActive = 0;
+    for (let i = 0; i < res * res; i++) {
+        const o = i * 4;
+        if (cellOutput(refData[o], refData[o + 1], refData[o + 2], refElapsed) > 1e-4) refActive++;
+    }
+    ref.dispose();
+    // На баге: события старых волн выпадают в гонке epoch-перехвата — заливка
+    // рвётся на клочки/сильно отстаёт от эталона. После фикса: фронты
+    // сосуществуют, покрытие сопоставимо с непрерванной волной.
+    assert(components === 1, `flutter: заливка порвана на ${components} клочков (обрыв волн новой сессией)`);
+    assert(
+        active.length >= refActive * 0.8,
+        `flutter: мерцающие сессии затормозили волну (active=${active.length} vs эталон=${refActive})`,
+    );
+    field.dispose();
+}
+
 // 5. pressure_range.min — только порог запуска; локальная pressure-зависимость
 //    (тот же evaluateGrassPressure, что кормит Local Pressure Pulse) сохранена.
 function testPressureRangeIsLaunchThresholdOnly() {
@@ -200,6 +323,8 @@ testMovingSeedUniformSessionStrength();
 testPressureControlsUniformSaturation();
 testUniformBodyDuringFill();
 testGlobalFadeNotCenterFirst();
+testWeakRetouchDoesNotStealLitCells();
+testFlutterSessionsProduceContinuousFill();
 testPressureRangeIsLaunchThresholdOnly();
 testNewSessionDoesNotEraseOldWave();
 

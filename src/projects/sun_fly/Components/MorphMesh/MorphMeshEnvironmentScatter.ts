@@ -2,11 +2,14 @@ import * as THREE from "three";
 
 import {
     ChunkLayerTraceView,
-    type ChunkLayerTraceCell,
+    type ChunkLayerTraceBand,
+    type ChunkLayerTraceVerticalLevel,
 } from "../WorldField/ChunkLayerTraceView";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
+import { chunkRadiusToOuterWindow } from "../WorldField/ChunkWindowGui";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
     computeSurfaceRepresentationWeight,
     resolveSurfaceVerticalLod,
@@ -153,6 +156,25 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _verticalLodTier: SurfaceVerticalLod = "near";
     private _verticalDetail = 1;
     private readonly _verticalCameraPosition = new THREE.Vector3();
+    // Canonical Production Focus (Hero-адрес): задаёт canonical окно planned trace
+    // и публикуемый focus. Field-домен стриминг records не пересеивается — focus
+    // задаёт только адрес/окно (эталон Grass).
+    private readonly _productionFocusCell = { x: 0, y: 0, z: 0 };
+    private _productionFocusCellSize = 1;
+    private _productionFocusValid = false;
+    private readonly _traceWorldCenter = new THREE.Vector3();
+    private readonly _traceFieldCenter = new THREE.Vector2();
+    // Пул для v2 trace: bands (near/mid/preload) и 12-рёберные vertical-призмы.
+    private readonly _traceBands: ChunkLayerTraceBand[] = [
+        { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
+        { id: "mid", outerWindow: 1, color: CHUNK_TIER_COLORS.mid },
+        { id: "preload", outerWindow: 1, color: CHUNK_TIER_COLORS.preload },
+    ];
+    private readonly _traceVerticalLevels: ChunkLayerTraceVerticalLevel[] = [
+        { id: "near_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.near, alpha: 0.85 },
+        { id: "fit_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.mid, alpha: 0.6 },
+        { id: "far_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.far, alpha: 0.4 },
+    ];
     private _worldLayerWorldField: WorldField | null = null;
     private _worldLayerEnvironment: MorphMeshEnvironmentConfig | null = null;
     private _worldLayerMorphEnabled = false;
@@ -238,6 +260,20 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._debugRoot.add(this._chunkTrace, this._debugPoints);
         this.add(this._debugRoot);
         this.visible = false;
+    }
+
+    /**
+     * Canonical Production Focus (Hero-адрес) от MorphMesh для planned trace и
+     * публикуемого focus. Field-домен residency records не пересеивается: focus
+     * задаёт только canonical адрес/окно. Camera приходит через `update(...)`.
+     */
+    setProductionFocus(focus: ProductionFocusSnapshot) {
+        if (!focus || !focus.valid) return;
+        this._productionFocusCell.x = Math.round(focus.focusCell.x);
+        this._productionFocusCell.y = Math.round(focus.focusCell.y);
+        this._productionFocusCell.z = Math.round(focus.focusCell.z);
+        this._productionFocusCellSize = Math.max(0.0001, focus.cellSize);
+        this._productionFocusValid = true;
     }
 
     update(
@@ -939,62 +975,89 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     private _syncPlannedChunkTrace(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
-        if (!environment.scatter.debug_enabled) {
+        const scatter = environment.scatter;
+        if (!scatter.debug_enabled) {
             this._chunkTrace.hide();
             return;
         }
-        const cells: ChunkLayerTraceCell[] = this._traceChunks.map((chunk) => ({
-            key: chunk.key,
-            centerX: chunk.centerX,
-            centerZ: chunk.centerZ,
-            size: chunk.size,
-            color: chunk.band === "near" ? CHUNK_TIER_COLORS.near
-                : chunk.band === "mid" ? CHUNK_TIER_COLORS.mid
-                    : CHUNK_TIER_COLORS.preload,
-        }));
-        const stateKey = this._traceChunks
-            .map((chunk) => `${chunk.key}:${chunk.band}`)
-            .sort()
-            .join("|");
-        const yOffset = 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
-            + environment.scatter.debug_height_offset;
-        this._chunkTrace.updateCells(true, cells, {
-            stateKey,
-            yOffset,
-            sampleHeight: (x, z) => worldField.sampleHeightField(x, z),
-        });
-        const verticalLod = environment.scatter.vertical_lod;
-        if (verticalLod.enabled && cells.length > 0) {
-            let minX = Infinity;
-            let maxX = -Infinity;
-            let minZ = Infinity;
-            let maxZ = -Infinity;
-            let maxSize = 0;
-            cells.forEach((cell) => {
-                minX = Math.min(minX, cell.centerX);
-                maxX = Math.max(maxX, cell.centerX);
-                minZ = Math.min(minZ, cell.centerZ);
-                maxZ = Math.max(maxZ, cell.centerZ);
-                maxSize = Math.max(maxSize, cell.size);
-            });
-            const centerX = (minX + maxX) * 0.5;
-            const centerZ = (minZ + maxZ) * 0.5;
-            const chunkSize = Math.max(0.0001, Number(worldField.chunkDebug.chunkSize) || maxSize || 1);
-            const halfExtent = Math.max(maxX - minX, maxZ - minZ) * 0.5 + maxSize * 0.5;
-            this._chunkTrace.updateVerticalLevels(
-                [
-                    { id: "near_end", height: verticalLod.near_end_cells * chunkSize, color: CHUNK_TIER_COLORS.near, alpha: 0.85 },
-                    { id: "fit_end", height: verticalLod.fit_end_cells * chunkSize, color: CHUNK_TIER_COLORS.mid, alpha: 0.6 },
-                    { id: "far_end", height: verticalLod.far_end_cells * chunkSize, color: CHUNK_TIER_COLORS.far, alpha: 0.4 },
-                ],
-                halfExtent,
-                worldField.sampleHeightField(centerX, centerZ) + yOffset,
-                centerX,
-                centerZ,
+        const cellSize = this._productionFocusValid
+            ? this._productionFocusCellSize
+            : Math.max(0.0001, Number(worldField.chunkDebug.chunkSize) || 1);
+        // Near/Mid/Preload как полные нечётные окна (radius → окно). Far у scatter
+        // нет — внешняя зона всегда Preload.
+        const nearWindow = chunkRadiusToOuterWindow(scatter.near_chunks);
+        const midWindow = chunkRadiusToOuterWindow(scatter.mid_chunks);
+        const preloadWindow = chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks);
+        this._traceBands[0].outerWindow = nearWindow;
+        this._traceBands[1].outerWindow = midWindow;
+        this._traceBands[2].outerWindow = preloadWindow;
+        // Canonical focus cell → field-space центр (локальный кадр scatter Group,
+        // где живут records; Group уже сдвинут getFieldShiftWorld). Геометрия trace
+        // локальна к focus-cell, WORLD_SCROLL уходит только в transform.
+        // Fallback без integration hook — field-domain центр, чтобы trace остался
+        // у Hero (как раньше) до подключения setProductionFocus.
+        let focusCellX: number;
+        let focusCellZ: number;
+        let centerX: number;
+        let centerZ: number;
+        if (this._productionFocusValid) {
+            focusCellX = this._productionFocusCell.x;
+            focusCellZ = this._productionFocusCell.z;
+            worldField.layoutFieldToWorldPosition(
+                focusCellX * cellSize,
+                focusCellZ * cellSize,
+                worldField.origin.y,
+                this._traceWorldCenter,
             );
+            worldField.worldToFieldXZ(
+                this._traceWorldCenter.x,
+                this._traceWorldCenter.z,
+                this._traceFieldCenter,
+            );
+            centerX = this._traceFieldCenter.x;
+            centerZ = this._traceFieldCenter.y;
         } else {
-            this._chunkTrace.updateVerticalLevels([], 0, 0, 0, 0);
+            focusCellX = worldField.chunkDebug.centerChunkX;
+            focusCellZ = worldField.chunkDebug.centerChunkZ;
+            centerX = focusCellX * cellSize;
+            centerZ = focusCellZ * cellSize;
         }
+        const yOffset = 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
+            + scatter.debug_height_offset;
+        const baseY = worldField.sampleHeightField(centerX, centerZ) + yOffset;
+        const verticalLod = scatter.vertical_lod;
+        this._traceVerticalLevels[0].height = verticalLod.near_end_cells * cellSize;
+        this._traceVerticalLevels[0].outerWindow = nearWindow;
+        this._traceVerticalLevels[1].height = verticalLod.fit_end_cells * cellSize;
+        this._traceVerticalLevels[1].outerWindow = midWindow;
+        this._traceVerticalLevels[2].height = verticalLod.far_end_cells * cellSize;
+        this._traceVerticalLevels[2].outerWindow = preloadWindow;
+        this._chunkTrace.updateSurface({
+            enabled: true,
+            cellSize,
+            bands: this._traceBands,
+            focusCellX,
+            focusCellZ,
+            // Непрерывное движение в revision не входит → нет geometry upload
+            // внутри одной focus-cell (WORLD_SCROLL остаётся transform-only).
+            configRevision: [
+                cellSize,
+                nearWindow,
+                midWindow,
+                preloadWindow,
+                verticalLod.near_end_cells,
+                verticalLod.fit_end_cells,
+                verticalLod.far_end_cells,
+                scatter.debug_height_offset,
+            ].join("|"),
+            centerX,
+            centerZ,
+            baseY,
+            // Planned vertical bounds доступны независимо от runtime enable; показ
+            // гейтит дочерний Vertical D.
+            verticalDebugEnabled: scatter.debug_vertical_lod_enabled,
+            verticalLevels: this._traceVerticalLevels,
+        });
     }
 
     private _replaceDebugPointGeometry(points: number[], pointColors: number[]) {
@@ -1095,12 +1158,39 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         target.originZ = worldField.origin.z;
         this.updateWorldMatrix(true, false);
         this._worldLayerOriginWorld.setFromMatrixPosition(this.matrixWorld);
-        this._worldLayerFocusWorld
-            .set(
-                worldField.chunkDebug.centerChunkX * chunkSize,
+        // Canonical focus (Hero-адрес): HERO_MOVE и WORLD_SCROLL публикуют один
+        // focusCell. Field-space центр canonical cell кладём в тот же matrixWorld
+        // кадр, что и records. Fallback без integration hook — WorldField-центр.
+        const hasFocus = this._productionFocusValid;
+        const focusCellSize = hasFocus ? this._productionFocusCellSize : chunkSize;
+        let focusCellX: number;
+        let focusCellZ: number;
+        let focusFieldX: number;
+        let focusFieldZ: number;
+        if (hasFocus) {
+            focusCellX = this._productionFocusCell.x;
+            focusCellZ = this._productionFocusCell.z;
+            worldField.layoutFieldToWorldPosition(
+                focusCellX * focusCellSize,
+                focusCellZ * focusCellSize,
                 worldField.origin.y,
-                worldField.chunkDebug.centerChunkZ * chunkSize,
-            )
+                this._traceWorldCenter,
+            );
+            worldField.worldToFieldXZ(
+                this._traceWorldCenter.x,
+                this._traceWorldCenter.z,
+                this._traceFieldCenter,
+            );
+            focusFieldX = this._traceFieldCenter.x;
+            focusFieldZ = this._traceFieldCenter.y;
+        } else {
+            focusCellX = worldField.chunkDebug.centerChunkX;
+            focusCellZ = worldField.chunkDebug.centerChunkZ;
+            focusFieldX = focusCellX * chunkSize;
+            focusFieldZ = focusCellZ * chunkSize;
+        }
+        this._worldLayerFocusWorld
+            .set(focusFieldX, worldField.origin.y, focusFieldZ)
             .applyMatrix4(this.matrixWorld);
         target.layoutToWorldOffsetX = this._worldLayerOriginWorld.x - worldField.origin.x;
         target.layoutToWorldOffsetY = this._worldLayerOriginWorld.y - worldField.origin.y;
@@ -1110,13 +1200,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         target.cellSizeX = chunkSize;
         target.cellSizeY = chunkSize;
         target.cellSizeZ = chunkSize;
-        target.focusSource = "custom";
+        target.focusSource = hasFocus ? "hero" : "custom";
         target.focusWorldX = this._worldLayerFocusWorld.x;
         target.focusWorldY = this._worldLayerFocusWorld.y;
         target.focusWorldZ = this._worldLayerFocusWorld.z;
-        target.focusCellX = worldField.chunkDebug.centerChunkX;
+        target.focusCellX = focusCellX;
         target.focusCellY = 0;
-        target.focusCellZ = worldField.chunkDebug.centerChunkZ;
+        target.focusCellZ = focusCellZ;
         target.nearWindowXZ = nearWindow;
         target.midWindowXZ = midWindow;
         target.farWindowXZ = null;

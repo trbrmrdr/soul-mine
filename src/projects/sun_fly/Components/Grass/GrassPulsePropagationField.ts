@@ -978,10 +978,19 @@ export class GrassPulsePropagationField {
         if (this._epoch[index] === 0 || currentArrival < 0 || this._strength[index] <= EPS) {
             return true;
         }
-        const visibleUntil = currentArrival
-            + Math.max(this._lastTravelTime, this._lastFadeInTime)
-            + this._lastReleaseTime;
-        if (this._lastElapsed > visibleUntil + EPS) return true;
+        // «Клетка отпущена» определяется ТОЙ ЖЕ моделью видимости, что рендер
+        // (общий сессионный фейд, waveBirth = arrival - distance/speed). Прежняя
+        // per-cell формула недооценивала жизнь внутренних клеток на
+        // (reach - distance)/speed, и вторая (слабая) сессия крала ещё
+        // светящиеся клетки — тёмные/тусклые квадраты внутри уже залитой зоны
+        // при повторном касании.
+        if (this._islandGlobalFade(this._lastElapsed, currentArrival, this._distance[index]) <= EPS) {
+            return true;
+        }
+        // const visibleUntil = currentArrival
+        //     + Math.max(this._lastTravelTime, this._lastFadeInTime)
+        //     + this._lastReleaseTime;
+        // if (this._lastElapsed > visibleUntil + EPS) return true;
 
         // Before either front becomes visible, the earlier arrival may win.
         // Once the incumbent is active, changing arrival would restart fade and

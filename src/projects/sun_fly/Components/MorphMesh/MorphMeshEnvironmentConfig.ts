@@ -114,7 +114,10 @@ export type MorphMeshEnvironmentConfig = {
         cast_shadows: boolean;
         /** 2D production-record map in DebugMapDock; independent from 3D chunk trace. */
         map_debug_enabled: boolean;
+        /** Мастер planned trace scatter (root Chunks D слоя Objects). */
         debug_enabled: boolean;
+        /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
+        debug_vertical_lod_enabled: boolean;
         debug_height_offset: number;
     };
     sun: {
@@ -245,6 +248,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             cast_shadows: false,
             map_debug_enabled: false,
             debug_enabled: false,
+            debug_vertical_lod_enabled: false,
             debug_height_offset: 0,
         },
         sun: {
@@ -445,6 +449,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             cast_shadows: bool(scatter.cast_shadows),
             map_debug_enabled: bool(scatter.map_debug_enabled),
             debug_enabled: bool(scatter.debug_enabled),
+            debug_vertical_lod_enabled: bool(scatter.debug_vertical_lod_enabled),
             debug_height_offset: clamp(
                 scatter.debug_height_offset,
                 defaults.scatter.debug_height_offset,

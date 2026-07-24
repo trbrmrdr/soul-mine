@@ -143,7 +143,7 @@ export const ISLAND_FIELD_RESIDENCY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const ISLAND_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
-    group("Three materials", "Верх, боковой contour и низ используют три общих материала всех resident islands; материалы не создаются при выключенной системе."),
+    group("Island materials", "Верх, боковой contour и низ — трио материалов на каждый mesh (иначе per-остров dither утекает на весь батч), но все делят одну compiled shader-программу; при выключенной системе материалы не создаются."),
     field("top_color", "Цвет верхней поверхности", "Базовый цвет будущего грунта до подключения PBR/biome adapter."),
     field("side_color", "Цвет бокового корпуса", "Цвет вертикального перехода между верхом и нижней частью."),
     field("bottom_color", "Цвет нижней поверхности", "Базовый цвет каменного underside."),

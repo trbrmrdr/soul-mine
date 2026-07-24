@@ -10,7 +10,7 @@ export type MorphMeshLodWindowKey = MorphMeshLodBand;
 export type MorphMeshLodResolutionKey = MorphMeshLodBand;
 
 export type MorphMeshLodConfig = {
-    schema_version: 6;
+    schema_version: 7;
     frustum_visibility: boolean;
     near_window: number;
     mid_window: number;
@@ -21,7 +21,10 @@ export type MorphMeshLodConfig = {
     /** Вертикальная политика по общему WorldField/SurfaceVerticalLodPolicy. */
     vertical_lod: SurfaceVerticalLodConfig;
     debug: {
+        /** Мастер planned/vertical trace (root Chunks D слоя Morph). */
         enabled: boolean;
+        /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
+        vertical_lod_enabled: boolean;
         height_offset: number;
     };
 };
@@ -84,7 +87,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
     const farResolution = 96;
 
     return {
-        schema_version: 6,
+        schema_version: 7,
         frustum_visibility: true,
         near_window: nearWindow,
         mid_window: getMorphMeshMidWindowDefault(nearWindow, farWindow),
@@ -95,6 +98,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
         vertical_lod: createSurfaceVerticalLodConfig(),
         debug: {
             enabled: false,
+            vertical_lod_enabled: false,
             height_offset: 0,
         },
     };
@@ -120,7 +124,7 @@ export function normalizeMorphMeshLodConfig(
     const nearResolution = clampInt(raw.near_resolution, defaults.near_resolution, RESOLUTION_MIN, RESOLUTION_MAX);
     const farResolution = clampInt(raw.far_resolution, defaults.far_resolution, RESOLUTION_MIN, nearResolution);
     return {
-        schema_version: 6,
+        schema_version: 7,
         frustum_visibility: raw.frustum_visibility !== false,
         near_window: nearWindow,
         mid_window: midWindow,
@@ -136,6 +140,7 @@ export function normalizeMorphMeshLodConfig(
         vertical_lod: normalizeSurfaceVerticalLodConfig(raw.vertical_lod, defaults.vertical_lod),
         debug: {
             enabled: rawDebug.enabled === true,
+            vertical_lod_enabled: rawDebug.vertical_lod_enabled === true,
             height_offset: Math.max(-20, Math.min(
                 20,
                 Number.isFinite(Number(rawDebug.height_offset))

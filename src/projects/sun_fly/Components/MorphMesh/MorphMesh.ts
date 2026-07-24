@@ -21,6 +21,8 @@ import {
     resolveSurfaceVerticalLod,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
     advanceWorldFieldSamplingTime,
     computeWorldFieldSamplingTimeScale,
@@ -310,6 +312,14 @@ export class MorphMesh extends THREE.Group {
     /** Вертикальная политика по общему SurfaceVerticalLodPolicy. */
     private _verticalLodTier: SurfaceVerticalLod = "near";
     private readonly _verticalCameraPosition = new Vector3();
+    // Canonical Production Focus (Hero-адрес): задаёт canonical окно planned
+    // trace и публикуемый focus снапшота. Копируется целиком из snapshot, чтобы
+    // читать согласованно (snapshot переиспользуется владельцем кадра).
+    private readonly _productionFocusCell = { x: 0, y: 0, z: 0 };
+    private readonly _productionFocusOrigin = new Vector3();
+    private readonly _productionFocusScroll = new Vector3();
+    private _productionFocusCellSize = 1;
+    private _productionFocusValid = false;
 
     config = createMorphMeshConfigDefaults();
 
@@ -810,8 +820,13 @@ export class MorphMesh extends THREE.Group {
     private _writeSurfaceWorldLayerAggregate(target: MorphWorldLayerAggregateState) {
         const worldField = this.worldField;
         const chunkSize = this._getMainChunkSize();
-        const centerChunkX = worldField.chunkDebug.centerChunkX;
-        const centerChunkZ = worldField.chunkDebug.centerChunkZ;
+        // Canonical focus (Hero-адрес): HERO_MOVE и WORLD_SCROLL публикуют один
+        // focusCell. Fallback на WorldField-центр, если integration hook ещё не
+        // подключён. Реальный carrier-стриминг не пересеивается — это read-only
+        // проекция (эталон Grass).
+        const hasFocus = this._productionFocusValid;
+        const focusCellX = hasFocus ? this._productionFocusCell.x : worldField.chunkDebug.centerChunkX;
+        const focusCellZ = hasFocus ? this._productionFocusCell.z : worldField.chunkDebug.centerChunkZ;
         const availableWindow = normalizeWorldDataWindowSize(worldField.chunkConfig.ch_size);
         const farWindow = Math.min(this.config.lod.far_window, availableWindow);
         const nearWindow = Math.min(this.config.lod.near_window, farWindow);
@@ -823,8 +838,8 @@ export class MorphMesh extends THREE.Group {
             this._surfaceWorldLayerLayoutOrigin,
         );
         worldField.layoutFieldToWorldPosition(
-            centerChunkX * chunkSize,
-            centerChunkZ * chunkSize,
+            focusCellX * chunkSize,
+            focusCellZ * chunkSize,
             worldField.origin.y,
             this._surfaceWorldLayerFocusWorld,
         );
@@ -856,13 +871,13 @@ export class MorphMesh extends THREE.Group {
         target.cellSizeX = chunkSize;
         target.cellSizeY = chunkSize;
         target.cellSizeZ = chunkSize;
-        target.focusSource = "custom";
+        target.focusSource = hasFocus ? "hero" : "custom";
         target.focusWorldX = this.position.x + this._surfaceWorldLayerFocusWorld.x;
         target.focusWorldY = this.position.y + this._surfaceWorldLayerFocusWorld.y;
         target.focusWorldZ = this.position.z + this._surfaceWorldLayerFocusWorld.z;
-        target.focusCellX = centerChunkX;
+        target.focusCellX = focusCellX;
         target.focusCellY = 0;
-        target.focusCellZ = centerChunkZ;
+        target.focusCellZ = focusCellZ;
         target.nearWindowXZ = nearWindow;
         target.midWindowXZ = midWindow;
         target.farWindowXZ = farWindow;
@@ -1394,8 +1409,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     private _syncLodDebug() {
-        const enabled = this.config.lod.debug.enabled;
-        if (!enabled) {
+        const debug = this.config.lod.debug;
+        if (!debug.enabled) {
             this._lodDebug?.hide();
             return;
         }
@@ -1405,22 +1420,57 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this.add(this._lodDebug);
         }
         const layout = this._getActiveDebugLodLayout();
-        const chunkSize = this._getMainChunkSize();
         const verticalLod = this.config.lod.vertical_lod;
+        // Canonical cell + масштаб берём из ProductionFocus (unwrapped layout),
+        // чтобы HERO_MOVE и WORLD_SCROLL давали одинаковый focus. Без wiring focus
+        // остаётся invalid — trace дегрейдится к origin-anchored (не ломается).
+        const cellSize = this._productionFocusValid
+            ? this._productionFocusCellSize
+            : this._getMainChunkSize();
+        // Центр canonical focus-cell в мировых координатах → в MorphMesh-local.
+        // Непрерывное движение уходит только в transform trace-root (updateSurface),
+        // геометрия остаётся локальной к focus-cell.
+        const worldCenterX = this._productionFocusValid
+            ? this._productionFocusOrigin.x
+                + this._productionFocusCell.x * cellSize
+                + this._productionFocusScroll.x
+            : this.position.x;
+        const worldCenterZ = this._productionFocusValid
+            ? this._productionFocusOrigin.z
+                + this._productionFocusCell.z * cellSize
+                + this._productionFocusScroll.z
+            : this.position.z;
+        const baseY = Math.abs(Number(this.config.shaderMat.amplitude) || 0)
+            + 0.12 + debug.height_offset - this.position.y;
         this._lodDebug.sync({
-            chunkSize,
-            amplitude: this.config.shaderMat.amplitude,
+            cellSize,
             nearWindow: layout.nearWindow,
             midWindow: layout.midWindow,
             farWindow: layout.farWindow,
-            heightOffset: this.config.lod.debug.height_offset,
-            verticalLod: verticalLod.enabled
-                ? {
-                    nearEndCells: verticalLod.near_end_cells,
-                    fitEndCells: verticalLod.fit_end_cells,
-                    farEndCells: verticalLod.far_end_cells,
-                }
-                : null,
+            focusCellX: this._productionFocusValid ? this._productionFocusCell.x : 0,
+            focusCellZ: this._productionFocusValid ? this._productionFocusCell.z : 0,
+            centerX: worldCenterX - this.position.x,
+            centerZ: worldCenterZ - this.position.z,
+            baseY,
+            configRevision: [
+                cellSize,
+                layout.nearWindow,
+                layout.midWindow,
+                layout.farWindow,
+                verticalLod.near_end_cells,
+                verticalLod.fit_end_cells,
+                verticalLod.far_end_cells,
+                debug.height_offset,
+            ].join("|"),
+            // Planned vertical bounds доступны независимо от runtime enable
+            // (правило «Planned D независим от production master»). Показ гейтит
+            // дочерний Vertical D.
+            verticalDebugEnabled: debug.vertical_lod_enabled,
+            verticalLod: {
+                nearEndCells: verticalLod.near_end_cells,
+                fitEndCells: verticalLod.fit_end_cells,
+                farEndCells: verticalLod.far_end_cells,
+            },
         });
     }
 
@@ -2078,6 +2128,28 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this.prepareFrameState(elapsed, hero, camera, renderer);
     }
 
+    /**
+     * Canonical Production Focus (Hero-адрес) для planned trace и публикуемого
+     * focus снапшота. Читается лениво в следующем `draw`/`prepareFrameState`.
+     * Реальный field-домен стриминг поверхности не пересеивается — focus задаёт
+     * только canonical окно/адрес (эталон Grass). `camera` остаётся отдельной
+     * frustum/vertical-LOD зависимостью и приходит через `draw(...)`; параметр
+     * принят ради симметрии с owner-контрактом IslandField.
+     */
+    setProductionFocus(focus: ProductionFocusSnapshot, camera: Camera | null = null) {
+        if (focus && focus.valid) {
+            this._productionFocusCell.x = Math.round(focus.focusCell.x);
+            this._productionFocusCell.y = Math.round(focus.focusCell.y);
+            this._productionFocusCell.z = Math.round(focus.focusCell.z);
+            this._productionFocusOrigin.copy(focus.origin);
+            this._productionFocusScroll.copy(focus.layoutScrollOffset);
+            this._productionFocusCellSize = Math.max(0.0001, focus.cellSize);
+            this._productionFocusValid = true;
+        }
+        this._environmentScatter.setProductionFocus(focus);
+        void camera;
+    }
+
     update_uniform() {
         this._materialConfigDirty = true;
         this._applyShaderConfigToMaterials();
@@ -2494,26 +2566,31 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 { band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => lod.far_window, setOuterWindow: value => { lod.far_window = value; }, onChange: windowChanged("far") },
             ],
             sections: [
-                {
-                    // Вертикаль по общему SurfaceVerticalLodPolicy: границы меняют
-                    // только выбор tier; пересборка идёт штатным stateKey-путём.
-                    id: "vertical_lod",
-                    title: "Vertical LOD (Вертикаль)",
-                    info: MORPH_MESH_VERTICAL_LOD_INFO,
-                    reset: {
-                        target: lod.vertical_lod as unknown as Record<string, any>,
-                        getDefaults: () => ({ ...createMorphMeshLodConfig().vertical_lod }),
-                        onReset: () => this.applySurfaceLayoutRuntimeChange(),
-                        tooltip: "Reset MorphMesh vertical LOD",
+                // Вертикаль по общему SurfaceVerticalLodPolicy через canonical
+                // helper: границы меняют только выбор tier, пересборка идёт штатным
+                // stateKey-путём. Surface temporal smoothing не применяет → поле
+                // smoothing скрыто.
+                createSurfaceVerticalLodSection({
+                    config: lod.vertical_lod,
+                    debug: {
+                        model: lod.debug as unknown as Record<string, any>,
+                        key: "vertical_lod_enabled",
+                        tooltip: "Planned vertical LOD: XY/ZY thresholds + 12-рёберные Near/Fit/Far призмы",
+                        legend: [
+                            { id: "morph_vertical_near", label: "Near end", description: "Полная детализация: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.near, shape: "volume" },
+                            { id: "morph_vertical_fit", label: "Fit end", description: "Среднее качество: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.mid, shape: "volume" },
+                            { id: "morph_vertical_far", label: "Far end", description: "Грубая детализация: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.far, shape: "volume" },
+                        ],
+                        onChange: () => this.applySurfaceLayoutRuntimeChange(),
                     },
-                    fields: [
-                        { id: "vertical_enabled", label: "Enabled", model: lod.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applySurfaceLayoutRuntimeChange(), quick: true },
-                        { id: "vertical_near_end", label: "near end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_fit_end", label: "fit end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_far_end", label: "far end, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: lod.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: () => this.applySurfaceLayoutRuntimeChange() },
-                    ],
-                },
+                    info: MORPH_MESH_VERTICAL_LOD_INFO,
+                    getDefaults: () => createMorphMeshLodConfig().vertical_lod,
+                    onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                    onReset: () => this.applySurfaceLayoutRuntimeChange(),
+                    resetTooltip: "Reset MorphMesh vertical LOD",
+                    smoothing: { applied: false, hidden: true },
+                    quickEnable: true,
+                }),
                 {
                     id: "quality", title: "Quality (Качество)",
                     info: MORPH_MESH_SURFACE_RESOLUTION_INFO,
@@ -2611,6 +2688,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         cover_per_chunk: defaults.cover_per_chunk,
                         vertical_lod: { ...defaults.vertical_lod },
                         debug_enabled: defaults.debug_enabled,
+                        debug_vertical_lod_enabled: defaults.debug_vertical_lod_enabled,
                         debug_height_offset: defaults.debug_height_offset,
                     };
                 },
@@ -2625,25 +2703,30 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 { band: "preload", title: "Preload (Предзагрузка)", min: 1, max: 71, getInnerWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks), getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks), setOuterWindow: value => { scatter.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - scatter.mid_chunks); }, onChange: apply },
             ],
             sections: [
-                {
-                    id: "vertical_lod",
-                    title: "Vertical LOD (Вертикаль)",
-                    info: MORPH_ENV_SCATTER_VERTICAL_LOD_INFO,
-                    reset: {
-                        target: scatter.vertical_lod as unknown as Record<string, any>,
-                        getDefaults: () => ({ ...createMorphMeshEnvironmentConfig().scatter.vertical_lod }),
-                        onReset: apply,
-                        tooltip: "Reset Surface Objects vertical LOD",
+                // Вертикаль через canonical helper. Scatter реально применяет
+                // temporal smoothing (computeSurfaceRepresentationWeight +
+                // smoothing_s) → поле smoothing показано.
+                createSurfaceVerticalLodSection({
+                    config: scatter.vertical_lod,
+                    debug: {
+                        model: scatter as unknown as Record<string, any>,
+                        key: "debug_vertical_lod_enabled",
+                        tooltip: "Planned vertical LOD: XY/ZY thresholds + 12-рёберные Near/Fit/Far призмы",
+                        legend: [
+                            { id: "scatter_vertical_near", label: "Near end", description: "Полная детализация: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.near, shape: "volume" },
+                            { id: "scatter_vertical_fit", label: "Fit end", description: "Среднее качество: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.mid, shape: "volume" },
+                            { id: "scatter_vertical_far", label: "Far end", description: "Грубая детализация: порог высоты + XZ footprint призмы", color: CHUNK_TIER_COLORS.far, shape: "volume" },
+                        ],
+                        onChange: apply,
                     },
-                    fields: [
-                        { id: "vertical_enabled", label: "Enabled", model: scatter.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply, quick: true },
-                        { id: "vertical_near_end", label: "near end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: apply },
-                        { id: "vertical_fit_end", label: "fit end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 128, step: 1, onChange: apply },
-                        { id: "vertical_far_end", label: "far end, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 256, step: 1, onChange: apply },
-                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: scatter.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 4, step: 0.05, onChange: apply },
-                        { id: "vertical_smoothing", label: "smoothing, s", model: scatter.vertical_lod as unknown as Record<string, any>, key: "smoothing_s", min: 0, max: 5, step: 0.05, onChange: apply },
-                    ],
-                },
+                    info: MORPH_ENV_SCATTER_VERTICAL_LOD_INFO,
+                    getDefaults: () => createMorphMeshEnvironmentConfig().scatter.vertical_lod,
+                    onChange: apply,
+                    onReset: apply,
+                    resetTooltip: "Reset Surface Objects vertical LOD",
+                    smoothing: { applied: true },
+                    quickEnable: true,
+                }),
                 {
                     id: "distribution_generation", title: "Distribution / Generation (Распределение / Генерация)",
                     info: MORPH_ENV_SCATTER_POPULATION_INFO,

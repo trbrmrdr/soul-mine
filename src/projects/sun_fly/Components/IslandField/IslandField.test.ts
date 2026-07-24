@@ -519,7 +519,60 @@ function testPresenceReversibleAtFullScale() {
     island.dispose();
 }
 
+// ─── Per-mesh материалы: dither одного острова не утекает на остальные ────────
+// three сортирует opaque по material.id и заливает material-uniforms только при
+// смене материала, поэтому per-mesh значения обязаны жить в СОБСТВЕННЫХ
+// материалах mesh, а compiled program остаётся общей через customProgramCacheKey.
+function testPerMeshMaterialsIsolateDitherState() {
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 260);
+
+    type FadeMaterial = {
+        userData: { islandFadeUniforms?: { presence: { value: number } } };
+        customProgramCacheKey: () => string;
+    };
+    const meshes: Array<{ key: string; materials: FadeMaterial[]; fade: number }> = [];
+    island.forEachRecord(record => {
+        const anyRecord = record as unknown as { mesh: { material: FadeMaterial[] } | null };
+        if (anyRecord.mesh) {
+            meshes.push({
+                key: record.key,
+                materials: anyRecord.mesh.material,
+                fade: record.renderFade,
+            });
+        }
+    });
+    assert(meshes.length >= 2, "test setup: need at least two island meshes");
+
+    // 1) Материалы разных mesh — разные объекты (нет общих uniform-носителей).
+    const [a, b] = meshes;
+    for (let index = 0; index < 3; index++) {
+        assert(a.materials[index] !== b.materials[index],
+            "meshes must not share material instances (uniform leak guard)");
+        assert(a.materials[index].userData.islandFadeUniforms
+            !== b.materials[index].userData.islandFadeUniforms,
+            "meshes must not share fade uniform objects");
+    }
+    // 2) Но shader-программа одна: одинаковый customProgramCacheKey у всех трио.
+    const cacheKey = a.materials[0].customProgramCacheKey();
+    meshes.forEach(entry => entry.materials.forEach(material => {
+        assert(material.customProgramCacheKey() === cacheKey,
+            "all island materials must share one compiled program cache key");
+    }));
+    // 3) Uniform presence каждого mesh равен fade ЕГО записи (после update-кадра).
+    meshes.forEach(entry => entry.materials.forEach(material => {
+        const uniforms = material.userData.islandFadeUniforms;
+        assert(!!uniforms, "island material must carry its fade uniforms");
+        assertNear(uniforms!.presence.value, entry.fade,
+            `material presence must match its own record fade @${entry.key}`, 0.01);
+    }));
+    island.dispose();
+}
+
 testCameraMotionDoesNotChangeResidency();
+testPerMeshMaterialsIsolateDitherState();
 testHeroMovesWithinOneCellNoRebuild();
 testHeroCrossesOneBoundaryUpdatesOnce();
 testHeroMoveWorldScrollParity();

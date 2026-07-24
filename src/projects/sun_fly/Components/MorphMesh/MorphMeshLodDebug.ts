@@ -1,16 +1,30 @@
 import { Group } from "three";
 
-import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
+import {
+    ChunkLayerTraceView,
+    type ChunkLayerTraceBand,
+    type ChunkLayerTraceVerticalLevel,
+} from "../WorldField/ChunkLayerTraceView";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 export type MorphMeshLodDebugInput = {
-    chunkSize: number;
-    amplitude: number;
+    /** Базовый размер куба (ProductionFocus.cellSize / WorldField.chunkSize). */
+    cellSize: number;
     nearWindow: number;
     midWindow: number;
     farWindow: number;
-    heightOffset: number;
-    /** Вертикальный LOD: границы тиров в клетках над поверхностью; null — выкл. */
+    /** Canonical focus cell (ProductionFocus, unwrapped layout). */
+    focusCellX: number;
+    focusCellZ: number;
+    /** Центр canonical focus-cell + база trace в MorphMesh-local (Grass-формула). */
+    centerX: number;
+    centerZ: number;
+    baseY: number;
+    /** Owner topology/config revision; непрерывное движение в неё не входит. */
+    configRevision: string;
+    /** Дочерний Vertical D; root Chunks D остаётся мастером через видимость Group. */
+    verticalDebugEnabled: boolean;
+    /** Планируемые границы тиров в клетках над поверхностью; null — нет политики. */
     verticalLod?: {
         nearEndCells: number;
         fitEndCells: number;
@@ -18,9 +32,26 @@ export type MorphMeshLodDebugInput = {
     } | null;
 };
 
-/** Planned MorphMesh layout. Production visibility/frustum never clips this grid. */
+/**
+ * Planned MorphMesh layout по Surface Chunk Debug Contract v2. Геометрия локальна
+ * к canonical focus cell, WORLD_SCROLL уходит только в transform trace-root, а
+ * при неподвижной cell нет geometry upload. Production visibility/frustum эту
+ * сетку не отсекают.
+ */
 export class MorphMeshLodDebug extends Group {
     private readonly _trace = new ChunkLayerTraceView("MorphMeshLodLayoutTrace");
+    private readonly _bands: ChunkLayerTraceBand[] = [
+        { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
+        { id: "mid", outerWindow: 1, color: CHUNK_TIER_COLORS.mid },
+        { id: "far", outerWindow: 1, color: CHUNK_TIER_COLORS.far },
+    ];
+    // Пер-tier 12-рёберные призмы: своя высота (near/fit/far end) и свой XZ
+    // footprint (near/mid/far окно). Буферы переиспользуются — ноль аллокаций.
+    private readonly _verticalLevels: ChunkLayerTraceVerticalLevel[] = [
+        { id: "near_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.near, alpha: 0.85 },
+        { id: "fit_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.mid, alpha: 0.6 },
+        { id: "far_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.far, alpha: 0.4 },
+    ];
 
     constructor() {
         super();
@@ -30,44 +61,31 @@ export class MorphMeshLodDebug extends Group {
 
     sync(input: MorphMeshLodDebugInput) {
         this.visible = true;
-        // Объёмная сетка vertical LOD: рамка+перекрестие на каждую границу
-        // тира (near/fit/far, высоты в клетках → мир), прозрачность падает
-        // с высотой (канон «Единообразие owner-групп»).
-        const verticalLevels = input.verticalLod
-            ? [
-                {
-                    id: "near_end",
-                    height: input.verticalLod.nearEndCells * input.chunkSize,
-                    color: CHUNK_TIER_COLORS.near,
-                    alpha: 0.85,
-                },
-                {
-                    id: "fit_end",
-                    height: input.verticalLod.fitEndCells * input.chunkSize,
-                    color: CHUNK_TIER_COLORS.mid,
-                    alpha: 0.6,
-                },
-                {
-                    id: "far_end",
-                    height: input.verticalLod.farEndCells * input.chunkSize,
-                    color: CHUNK_TIER_COLORS.far,
-                    alpha: 0.4,
-                },
-            ]
-            : [];
-        this._trace.update(
-            true,
-            input.chunkSize,
-            [
-                { id: "near", outerWindow: input.nearWindow, color: CHUNK_TIER_COLORS.near },
-                { id: "mid", outerWindow: input.midWindow, color: CHUNK_TIER_COLORS.mid },
-                { id: "far", outerWindow: input.farWindow, color: CHUNK_TIER_COLORS.far },
-            ],
-            Math.abs(Number(input.amplitude) || 0) + 0.12 + input.heightOffset,
-            0,
-            0,
-            verticalLevels,
-        );
+        this._bands[0].outerWindow = input.nearWindow;
+        this._bands[1].outerWindow = input.midWindow;
+        this._bands[2].outerWindow = input.farWindow;
+        const vertical = input.verticalLod;
+        if (vertical) {
+            this._verticalLevels[0].height = vertical.nearEndCells * input.cellSize;
+            this._verticalLevels[0].outerWindow = input.nearWindow;
+            this._verticalLevels[1].height = vertical.fitEndCells * input.cellSize;
+            this._verticalLevels[1].outerWindow = input.midWindow;
+            this._verticalLevels[2].height = vertical.farEndCells * input.cellSize;
+            this._verticalLevels[2].outerWindow = input.farWindow;
+        }
+        this._trace.updateSurface({
+            enabled: true,
+            cellSize: input.cellSize,
+            bands: this._bands,
+            focusCellX: input.focusCellX,
+            focusCellZ: input.focusCellZ,
+            configRevision: input.configRevision,
+            centerX: input.centerX,
+            centerZ: input.centerZ,
+            baseY: input.baseY,
+            verticalDebugEnabled: input.verticalDebugEnabled && vertical != null,
+            verticalLevels: vertical ? this._verticalLevels : [],
+        });
     }
 
     hide() {

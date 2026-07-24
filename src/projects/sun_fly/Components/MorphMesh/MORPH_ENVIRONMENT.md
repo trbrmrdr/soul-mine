@@ -100,6 +100,20 @@ GUI намеренно разделён по ответственности, н�
   `near / fit / far / off` реально переключают geometry detail и draw visibility; XZ identity,
   records и residency не пересеиваются. В `off` GPU draw гасится после smoothing, но retained records
   остаются у одного production lifecycle; 3D `D` показывает те же vertical tier-границы.
+- Planned/debug отображение поверхности MorphMesh и Surface Objects переведено на
+  canonical **Production Focus** + Surface Chunk Debug Contract v2. Trace идёт через
+  `ChunkLayerTraceView.updateSurface(...)`: pooled canonical XZ grid, WORLD_SCROLL
+  только transform-ом trace-root, без geometry upload внутри одной focus cell,
+  12-рёберные Near/Fit/Far призмы с собственным XZ footprint. Вертикальная секция GUI
+  строится общим `createSurfaceVerticalLodSection(...)` (у поверхности `smoothing`
+  скрыт — production не применяет; у scatter показан — применяет). Дочерний Vertical D
+  хранится отдельно от root Chunks D: `lod.debug.vertical_lod_enabled` (schema 7) и
+  `scatter.debug_vertical_lod_enabled` (additive). Focus приходит через
+  `MorphMesh.setProductionFocus(focus)` и прокидывается в scatter; он задаёт canonical
+  окно planned trace и публикуемый snapshot (`focusSource:"hero"`, canonical `focusCell`),
+  а реальный field-домен стриминг carrier/records НЕ пересеивается (эталон Grass).
+  Camera (`optimizationCamera`) остаётся frustum + camera-height Vertical LOD. Пока
+  adapter не подключён строкой в `Sun-FlayApp` — активен field-domain fallback центра.
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
