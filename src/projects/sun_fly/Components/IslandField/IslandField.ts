@@ -54,6 +54,7 @@ import {
     type IslandFieldSolidSource,
 } from "./IslandFieldSolid";
 import type { WorldLayerSnapshotProvider } from "../WorldField/WorldLayerSnapshot";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import { IslandFieldAuthoredSchematicSource } from "./IslandFieldAuthoredSchematicSource";
 import { IslandFieldWorldLayerAdapter } from "./IslandFieldWorldLayerAdapter";
 import { IslandFieldChunkRepresentationAdapter } from "./IslandFieldChunkRepresentation";
@@ -229,18 +230,6 @@ const smoothstep01 = (value: number) => {
     return t * t * (3 - 2 * t);
 };
 
-const resolveFocusPosition = (
-    cameraOrPosition: Camera | { x: number; y: number; z: number },
-    out: Vector3,
-) => {
-    const possibleCamera = cameraOrPosition as Camera;
-    if (possibleCamera && typeof possibleCamera.getWorldPosition === "function") {
-        return possibleCamera.getWorldPosition(out);
-    }
-    const position = cameraOrPosition as { x: number; y: number; z: number };
-    return out.set(position.x, position.y, position.z);
-};
-
 /**
  * Experimental owner of sparse floating-island records. WorldVolumeGrid owns
  * coordinate conversion only; this class owns records, geometry and materials.
@@ -274,7 +263,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private readonly _records = new Map<string, IslandFieldRecord>();
     private readonly _desiredKeys = new Set<string>();
     private readonly _configListeners = new Set<IslandFieldConfigListener>();
-    private readonly _focusWorld = new Vector3();
     private readonly _focusCell = new Vector3(Number.NaN, Number.NaN, Number.NaN);
     private readonly _nextFocusCell = new Vector3();
     private readonly _rootWorld = new Vector3();
@@ -392,10 +380,18 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     }
 
     /**
-     * Camera must be the active render/optimization camera. Position selects
-     * residency; its projection frustum controls actual mesh visibility.
+     * Production Focus (canonical Hero-адрес внутри карты) выбирает XYZ residency,
+     * focus cell, stable IDs, seed и shape. Отдельный `optimizationCamera` выполняет
+     * только frustum/visibility: его движение и поворот при неподвижном Hero не
+     * меняют focus cell, residency revision, retained records и seed — меняются лишь
+     * `frustumVisible` и submitted. Камера как residency focus не используется.
+     * `camera = null` допустим: тогда frustum не отсекает и все resident-меши видимы.
      */
-    update(camera: Camera | { x: number; y: number; z: number }, delta = 1 / 60) {
+    update(
+        focus: ProductionFocusSnapshot,
+        camera: Camera | null = null,
+        delta = 1 / 60,
+    ) {
         if (this._disposed || (!this.config.enabled && !this.config.debug.enabled)) return;
 
         this._grid.sync(this._worldField);
@@ -412,8 +408,10 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             this._rootWorld,
         );
         this.position.copy(this._rootWorld);
-        resolveFocusPosition(camera, this._focusWorld);
-        this._grid.worldToCell(this._focusWorld, this._nextFocusCell);
+        // Canonical focus cell приходит из Production Focus (Hero-адрес), а не из
+        // камеры: тот же center-index общей решётки WorldField обеспечивает единый
+        // адрес для HERO_MOVE и WORLD_SCROLL.
+        this._nextFocusCell.set(focus.focusCell.x, focus.focusCell.y, focus.focusCell.z);
         const focusChanged = this._nextFocusCell.x !== this._focusCell.x
             || this._nextFocusCell.y !== this._focusCell.y
             || this._nextFocusCell.z !== this._focusCell.z;
@@ -1316,9 +1314,11 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         });
     }
 
-    private _updateCameraFrustum(cameraOrPosition: Camera | { x: number; y: number; z: number }) {
-        const camera = cameraOrPosition as Camera;
-        if (!camera.projectionMatrix || !camera.matrixWorldInverse) {
+    private _updateCameraFrustum(camera: Camera | null) {
+        // Камера — только зависимость frustum/visibility. Отсутствие камеры или её
+        // проекции означает «показывать все resident-меши», но не влияет на focus,
+        // residency или identity records.
+        if (!camera || !camera.projectionMatrix || !camera.matrixWorldInverse) {
             this._hasCameraFrustum = false;
             return;
         }
@@ -1499,6 +1499,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             this._focusCell.z,
             this.config.debug.trace_height_offset,
             [
+                { id: "preload", window: residency.preload_window, color: ISLAND_FIELD_RESIDENCY_COLORS.preload },
                 { id: "far", window: residency.far_window, color: ISLAND_FIELD_RESIDENCY_COLORS.far },
                 { id: "mid", window: residency.mid_window, color: ISLAND_FIELD_RESIDENCY_COLORS.mid },
                 { id: "near", window: residency.near_window, color: ISLAND_FIELD_RESIDENCY_COLORS.near },

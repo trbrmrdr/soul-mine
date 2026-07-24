@@ -48,7 +48,7 @@
   контракт первой World Map без второго runtime.
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
 - `Components/CloudField/CLOUD_FIELD_RULES.md` - stable/experimental CloudField, общая палитра, SkyTime, solar debug, Island underside по WorldField mask и opt-in IslandField flow в существующем GPU State Field.
-- `Components/IslandField/ISLAND_FIELD_RULES.md` - отдельный experimental IslandField: stable XYZ identity, Near/Mid/Far/Preload, camera-frustum allocation и zero-cost Off.
+- `Components/IslandField/ISLAND_FIELD_RULES.md` - отдельный experimental IslandField: stable XYZ identity, Production-Focus (Hero) residency Near/Mid/Far/Preload, camera-frustum visibility и zero-cost Off.
 - `DEBUG_MAP_DOCK.md` - единый стек/вкладки карт в левом нижнем углу; новые карты не создают собственные перекрывающиеся overlay.
 - `MOVEMENT_RULES.md` - главный контракт движения пространства, героя и слоёв среды.
 - `../../base/input/INPUT_CONTROLS_RULES.ru.md` - общий контракт Keyboard/Touch/XR router, единого игрового HUD и переиспользуемого touch-интерфейса.

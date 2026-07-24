@@ -53,6 +53,7 @@ uniform float uInteractionPulseSpreadFadeInTime;
 uniform float uInteractionPulseSpreadEndFalloffWidth;
 uniform float uInteractionPulseSpreadReleaseTime;
 uniform float uInteractionPulseSpreadReach;
+uniform float uInteractionPulseSpreadSpeed;
 uniform float uInteractionPulseElapsed;
 uniform float uNearHalf;
 uniform float uMidHalf;
@@ -276,27 +277,33 @@ float islandSpreadOutputFromState(
     }
     float age = max(0.0, uInteractionPulseElapsed - arrival);
     float fadeInTime = max(0.0, uInteractionPulseSpreadFadeInTime);
+    // Вертикальный reveal травинки (корень→кончик) — сохраняем в 3D.
     float activation = fadeInTime <= 0.0001
         ? 1.0
         : clamp(age / fadeInTime, 0.0, 1.0);
     float travelK = clamp(age / travelTime, 0.0, 1.0);
     float front = 1.0 - travelK;
     float fill = smoothstep(front - pulseSoftness, front, heightFrc);
-    float releaseStart = max(travelTime, fadeInTime);
+    float reach = max(0.0, uInteractionPulseSpreadReach);
+    // Общий (сессионный) фейд: вся волна гаснет вместе, а не из центра.
+    // waveBirth = arrival - distance/speed выводится из каналов, т.к. шаг волны
+    // stepTime = cellSize/speed даёт arrival = waveBirth + distance/speed.
+    float speed = max(0.0001, uInteractionPulseSpreadSpeed);
+    float sessionAge = age + pathDistance / speed;
+    float fadeStartAge = reach / speed + max(travelTime, fadeInTime);
     float releaseTime = max(0.0, uInteractionPulseSpreadReleaseTime);
-    float release = age < releaseStart
+    float globalFade = sessionAge <= fadeStartAge
         ? 1.0
         : releaseTime <= 0.0001
             ? 0.0
-            : 1.0 - clamp((age - releaseStart) / releaseTime, 0.0, 1.0);
-    float reach = max(0.0, uInteractionPulseSpreadReach);
+            : clamp(1.0 - (sessionAge - fadeStartAge) / releaseTime, 0.0, 1.0);
     float endFalloff = min(reach, max(0.0, uInteractionPulseSpreadEndFalloffWidth));
     float edgeStrength = pathDistance > reach + 0.0001
         ? 0.0
         : endFalloff <= 0.0001
             ? 1.0
             : clamp((reach - pathDistance) / endFalloff, 0.0, 1.0);
-    return fill * activation * release * edgeStrength * strength;
+    return fill * activation * globalFade * edgeStrength * strength;
 }
 
 // Выход вычисляется в центрах четырёх соседних клеток и билинейно

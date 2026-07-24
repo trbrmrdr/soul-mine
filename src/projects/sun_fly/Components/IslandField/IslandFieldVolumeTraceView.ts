@@ -12,7 +12,11 @@ export interface IslandFieldTraceBand {
     color: string | number;
 }
 
-/** One draw call for nested Near/Mid/Far XYZ lattice windows. */
+/**
+ * Один draw call для вложенных Near/Mid/Far/Preload XYZ bounds. Каждый band —
+ * ровно 12 рёбер своего окна (чистая кубическая рамка), без внутренней per-cell
+ * паутины: объём остаётся пустым, читаются только границы residency-зон.
+ */
 export class IslandFieldVolumeTraceView extends LineSegments<BufferGeometry, LineBasicMaterial> {
     private _stateKey = "";
 
@@ -77,34 +81,29 @@ export class IslandFieldVolumeTraceView extends LineSegments<BufferGeometry, Lin
 
         normalized.forEach((band) => {
             color.set(band.color);
-            const cells = band.window;
-            const half = cells * safeCellSize * 0.5;
+            const half = band.window * safeCellSize * 0.5;
             const minX = centerX - half;
             const maxX = centerX + half;
             const minY = centerY - half;
             const maxY = centerY + half;
             const minZ = centerZ - half;
             const maxZ = centerZ + half;
-            for (let index = 0; index <= cells; index++) {
-                const axis = -half + index * safeCellSize;
-                const x = centerX + axis;
-                const y = centerY + axis;
-                const z = centerZ + axis;
-                push(x, minY, minZ, x, minY, maxZ);
-                push(x, maxY, minZ, x, maxY, maxZ);
-                push(x, minY, minZ, x, maxY, minZ);
-                push(x, minY, maxZ, x, maxY, maxZ);
+            // Ровно 12 рёбер окна: 4 вдоль X, 4 вдоль Y, 4 вдоль Z. Внутренних
+            // per-cell линий нет — объём читается только границами зоны.
+            push(minX, minY, minZ, maxX, minY, minZ);
+            push(minX, minY, maxZ, maxX, minY, maxZ);
+            push(minX, maxY, minZ, maxX, maxY, minZ);
+            push(minX, maxY, maxZ, maxX, maxY, maxZ);
 
-                push(minX, y, minZ, maxX, y, minZ);
-                push(minX, y, maxZ, maxX, y, maxZ);
-                push(minX, y, minZ, minX, y, maxZ);
-                push(maxX, y, minZ, maxX, y, maxZ);
+            push(minX, minY, minZ, minX, maxY, minZ);
+            push(maxX, minY, minZ, maxX, maxY, minZ);
+            push(minX, minY, maxZ, minX, maxY, maxZ);
+            push(maxX, minY, maxZ, maxX, maxY, maxZ);
 
-                push(minX, minY, z, maxX, minY, z);
-                push(minX, maxY, z, maxX, maxY, z);
-                push(minX, minY, z, minX, maxY, z);
-                push(maxX, minY, z, maxX, maxY, z);
-            }
+            push(minX, minY, minZ, minX, minY, maxZ);
+            push(maxX, minY, minZ, maxX, minY, maxZ);
+            push(minX, maxY, minZ, minX, maxY, maxZ);
+            push(maxX, maxY, minZ, maxX, maxY, maxZ);
         });
 
         this.geometry.dispose();

@@ -2643,6 +2643,7 @@ export default class Grass extends Group {
 					uInteractionPulseSpreadEndFalloffWidth: { value: this.config.tree.interaction.pulse.island.end_falloff_width },
 					uInteractionPulseSpreadReleaseTime: { value: this.config.tree.interaction.pulse.island.release_time },
 					uInteractionPulseSpreadReach: { value: getGrassIslandReachWorld(this.config.tree.interaction.pulse.island) },
+					uInteractionPulseSpreadSpeed: { value: Math.max(0.1, this.config.tree.interaction.pulse.island.speed) },
 					uInteractionPulseElapsed: { value: 0 },
 
 				uAmbientPulseTime: { value: this._ambientPulseTime },
@@ -3156,6 +3157,7 @@ export default class Grass extends Group {
 				this.green_mat.uniforms.uInteractionPulseSpreadEndFalloffWidth.value = pulseIsland.end_falloff_width;
 				this.green_mat.uniforms.uInteractionPulseSpreadReleaseTime.value = pulseIsland.release_time;
 				this.green_mat.uniforms.uInteractionPulseSpreadReach.value = getGrassIslandReachWorld(pulseIsland);
+				this.green_mat.uniforms.uInteractionPulseSpreadSpeed.value = Math.max(0.1, pulseIsland.speed);
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;
 
 		this._updateWindUniforms(this.green_mat, delta, world, heroInteraction, wind);

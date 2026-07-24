@@ -264,7 +264,9 @@ export class IslandFieldWorldLayerAdapter implements WorldLayerSnapshotProvider 
         presenceAuthorityOwnerId: null,
         metersPerWorldUnit: null,
         cellSize: { x: 1, y: 1, z: 1 },
-        focusSource: "camera",
+        // Residency-адрес выбирает Production Focus (Hero), а не камера; камера
+        // остаётся только зависимостью frustum/visibility.
+        focusSource: "hero",
         focusWorld: { x: 0, y: 0, z: 0 },
         focusCell: { x: 0, y: 0, z: 0 },
         windows: {

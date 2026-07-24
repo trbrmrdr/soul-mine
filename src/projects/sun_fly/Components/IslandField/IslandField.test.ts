@@ -1,14 +1,17 @@
-import { PerspectiveCamera } from "three";
+import { PerspectiveCamera, Vector2, Vector3 } from "three";
 
 import { IslandField, type IslandFieldRecordView } from "./IslandField";
 import {
     createIslandFieldConfig,
     type IslandFieldConfig,
 } from "./IslandFieldConfig";
+import { ProductionFocus, type ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
+import type { WorldVolumeGridWorldField } from "../WorldWind/WorldVolumeGrid";
 
 // Compile-time guard: owner-local задача не имеет права вводить productionFocus,
-// camera-anchor или Hero/Camera selector в сам config островов. Camera остаётся
-// только переданной в update() зависимостью для visibility/culling.
+// camera-anchor или Hero/Camera selector в сам config островов. Production Focus
+// приходит в update() как отдельный аргумент, а камера остаётся только
+// зависимостью visibility/culling.
 type ForbiddenConfigKey = Extract<
 keyof IslandFieldConfig,
 "productionFocus" | "focus" | "camera" | "anchor" | "focusSource"
@@ -17,6 +20,7 @@ const ISLAND_CONFIG_HAS_NO_FOCUS_SELECTOR:
 ForbiddenConfigKey extends never ? true : false = true;
 
 const EPSILON = 1e-4;
+const CELL = 5; // совпадает с identity-заглушкой WorldField.chunkSize
 
 function assert(condition: boolean, label: string) {
     if (!condition) throw new Error(label);
@@ -40,24 +44,61 @@ function makeConfig(patch?: Partial<IslandFieldConfig>): IslandFieldConfig {
     return { ...config, ...patch };
 }
 
-/** Камера-заглушка с реальной проекцией: focus = позиция, frustum = проекция. */
+/**
+ * Fake WorldField, повторяющий формулы WorldField.worldToLayoutFieldXZ /
+ * layoutFieldToWorldPosition с контролируемым unwrapped WORLD_SCROLL смещением.
+ * scroll = (-travel) моделирует WORLD_SCROLL (мир уехал под неподвижным Hero);
+ * scroll = 0 моделирует HERO_MOVE (Hero прошёл сквозь мир).
+ */
+function makeWorld(scrollX = 0, scrollZ = 0, chunkSize = CELL): WorldVolumeGridWorldField {
+    const origin = new Vector3(0, 0, 0);
+    return {
+        chunkConfig: { chunkSize },
+        origin,
+        worldToLayoutFieldXZ: (x: number, z: number, out: Vector2) =>
+            out.set(x - origin.x - scrollX, z - origin.z - scrollZ),
+        layoutFieldToWorldPosition: (fx: number, fz: number, y: number, out: Vector3) =>
+            out.set(origin.x + fx + scrollX, y, origin.z + fz + scrollZ),
+    };
+}
+
+/** Камера-заглушка с реальной проекцией: используется только как frustum-owner. */
 function makeCamera(): PerspectiveCamera {
     const camera = new PerspectiveCamera(90, 1.6, 0.1, 4000);
     camera.matrixAutoUpdate = true;
     return camera;
 }
 
-function placeCamera(camera: PerspectiveCamera, x: number, y: number, z: number, yaw = 0) {
-    camera.position.set(x, y, z);
-    camera.rotation.set(0, yaw, 0);
+/** Наводит камеру из позиции в цель (для проверки frustum-only visibility). */
+function lookCamera(camera: PerspectiveCamera, from: Vector3, at: Vector3) {
+    camera.position.copy(from);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(at);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
 }
 
-function frame(island: IslandField, camera: PerspectiveCamera, count: number, dt = 1 / 60) {
+/** Один экземпляр Production Focus на тест; пересэмплируется при движении Hero. */
+function sampleFocus(
+    pf: ProductionFocus,
+    world: WorldVolumeGridWorldField,
+    x: number,
+    y: number,
+    z: number,
+): ProductionFocusSnapshot {
+    return pf.sample(world, { worldPosition: { x, y, z } });
+}
+
+function frame(
+    island: IslandField,
+    focus: ProductionFocusSnapshot,
+    camera: PerspectiveCamera | null,
+    count: number,
+    dt = 1 / 60,
+) {
     for (let i = 0; i < count; i++) {
-        camera.updateMatrixWorld(true);
-        island.update(camera, dt);
+        camera?.updateMatrixWorld(true);
+        island.update(focus, camera, dt);
     }
 }
 
@@ -65,6 +106,12 @@ function collectRecords(island: IslandField): IslandFieldRecordView[] {
     const records: IslandFieldRecordView[] = [];
     island.forEachRecord(record => records.push(record));
     return records;
+}
+
+function recordKeySet(island: IslandField): Set<string> {
+    const keys = new Set<string>();
+    island.forEachRecord(record => keys.add(record.key));
+    return keys;
 }
 
 function findRecord(island: IslandField, key: string): IslandFieldRecordView | null {
@@ -77,72 +124,255 @@ function findRecord(island: IslandField, key: string): IslandFieldRecordView | n
 // воздушного слоя островов, вокруг неё есть Near/Mid/Far записи по всем осям.
 const BAND_Y = 30;
 
-function testStationaryIsStable() {
-    const island = new IslandField({ worldField: null, config: makeConfig() });
+// ─── Acceptance #1: камера меняет только frustum/visibility, не residency ────
+function testCameraMotionDoesNotChangeResidency() {
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    const focus = sampleFocus(pf, world, 0, BAND_Y, 0);
+
+    // Оседание без камеры: все resident-записи полностью появляются (frustum не
+    // отсекает, everAppeared латчится), поэтому дальше камера трогает только draw.
+    frame(island, focus, null, 220);
+
+    const focusCellX = island.metrics.focusCellX;
+    const focusCellY = island.metrics.focusCellY;
+    const focusCellZ = island.metrics.focusCellZ;
+    const rebuilds = island.metrics.geometryRebuilds;
+    const created = island.metrics.createdRecords;
+    const released = island.metrics.releasedRecords;
+    const revision = island.metrics.residencyRevision;
+    const keys0 = recordKeySet(island);
+    const meshCount = island.metrics.meshCount;
+    assert(meshCount > 0, "test setup: expected resident island meshes after settle");
+
     const camera = makeCamera();
-    placeCamera(camera, 0, BAND_Y, 0);
-    frame(island, camera, 200); // settle
+    const target = new Vector3(0, BAND_Y, 0);
+    let sawAllVisible = false;
+    let sawNoneVisible = false;
+    // Полный оборот + облёт вокруг неподвижного focus. Focus НЕ пересэмплируется:
+    // Hero стоит, двигается только камера.
+    for (let i = 0; i < 240; i++) {
+        const angle = (i / 240) * Math.PI * 2;
+        const radius = 18 + (i % 3) * 6;
+        lookCamera(
+            camera,
+            new Vector3(Math.sin(angle) * radius, BAND_Y + Math.sin(angle * 2) * 8, Math.cos(angle) * radius),
+            target,
+        );
+        island.update(focus, camera, 1 / 60);
+        if (island.metrics.meshCount > 0 && island.metrics.visibleMeshes === island.metrics.meshCount) {
+            sawAllVisible = true;
+        }
+    }
+    // Явная поза «камера смотрит прочь от островов» — frustum обязан их скрыть.
+    lookCamera(camera, new Vector3(0, BAND_Y, -600), new Vector3(0, BAND_Y, -1200));
+    island.update(focus, camera, 1 / 60);
+    if (island.metrics.visibleMeshes === 0) sawNoneVisible = true;
+
+    // Residency-инварианты не изменились ни на одном кадре сдвига/поворота камеры.
+    assert(island.metrics.focusCellX === focusCellX
+        && island.metrics.focusCellY === focusCellY
+        && island.metrics.focusCellZ === focusCellZ,
+        "camera motion must not move focus cell");
+    assert(island.metrics.residencyRevision === revision,
+        "camera motion must not bump residency revision");
+    assert(island.metrics.createdRecords === created,
+        "camera motion must not create records");
+    assert(island.metrics.releasedRecords === released,
+        "camera motion must not release records");
+    assert(island.metrics.geometryRebuilds === rebuilds,
+        `camera motion must not recreate geometry: ${rebuilds} -> ${island.metrics.geometryRebuilds}`);
+    const keys1 = recordKeySet(island);
+    assert(keys0.size === keys1.size && [...keys0].every(k => keys1.has(k)),
+        "camera motion must not change the retained record identity set");
+    // Proof, что камера ДЕЙСТВИТЕЛЬНО правит visibility: её frustum дал и полный
+    // набор видимых мешей, и ноль видимых, пока residency оставался неизменным.
+    assert(sawAllVisible, "camera must be able to submit all resident meshes when aimed at them");
+    assert(sawNoneVisible, "camera must be able to cull all meshes (frustum-only) without touching residency");
+    island.dispose();
+}
+
+// ─── Acceptance #2: движение Hero внутри одной cell не перестраивает residency ─
+function testHeroMovesWithinOneCellNoRebuild() {
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 200);
+
+    const focusCellX = island.metrics.focusCellX;
+    const focusCellY = island.metrics.focusCellY;
+    const focusCellZ = island.metrics.focusCellZ;
+    const revision = island.metrics.residencyRevision;
+    const created = island.metrics.createdRecords;
+    const rebuilds = island.metrics.geometryRebuilds;
+
+    // Клетка 0 по каждой оси покрывает layout [-2.5, 2.5). Двигаем Hero под-клеточно
+    // по всем осям, оставаясь в тех же (0,6,0): focus cell не имеет права сместиться.
+    const subCell = [
+        [2.4, 0, 0], [0, 2.4, 0], [0, 0, 2.4], [-2.4, -2.4, 2.4], [2.4, 2.4, -2.4], [1.1, -1.9, 0.7],
+    ];
+    for (const [dx, dy, dz] of subCell) {
+        const focus = sampleFocus(pf, world, dx, BAND_Y + dy, dz);
+        assert(focus.focusCell.x === focusCellX
+            && focus.focusCell.y === focusCellY
+            && focus.focusCell.z === focusCellZ,
+            `sub-cell move must stay in same focus cell (${dx},${dy},${dz})`);
+        frame(island, focus, null, 20);
+    }
+
+    assert(island.metrics.residencyRevision === revision,
+        "sub-cell Hero motion must not bump residency revision");
+    assert(island.metrics.createdRecords === created,
+        "sub-cell Hero motion must not create records");
+    assert(island.metrics.geometryRebuilds === rebuilds,
+        "sub-cell Hero motion must not recreate geometry");
+    island.dispose();
+}
+
+// ─── Acceptance #3: пересечение одной X/Z/Y границы обновляет residency один раз ─
+function testHeroCrossesOneBoundaryUpdatesOnce() {
+    for (const axis of ["x", "y", "z"] as const) {
+        const world = makeWorld();
+        const island = new IslandField({ worldField: world, config: makeConfig() });
+        const pf = new ProductionFocus();
+        frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 200);
+
+        const revisionBefore = island.metrics.residencyRevision;
+        const keysBefore = recordKeySet(island);
+        const shapesBefore = new Map<string, IslandFieldRecordView["shape"]>();
+        island.forEachRecord(r => shapesBefore.set(r.key, r.shape));
+
+        // Смещаем Hero ровно на одну клетку по выбранной оси: пересекается одна
+        // граница (0 -> 1 по этой оси), остальные оси неизменны.
+        const px = axis === "x" ? CELL : 0;
+        const py = axis === "y" ? BAND_Y + CELL : BAND_Y;
+        const pz = axis === "z" ? CELL : 0;
+        const crossed = sampleFocus(pf, world, px, py, pz);
+        const expectCell = {
+            x: axis === "x" ? 1 : 0,
+            y: axis === "y" ? 7 : 6,
+            z: axis === "z" ? 1 : 0,
+        };
+        assert(crossed.focusCell.x === expectCell.x
+            && crossed.focusCell.y === expectCell.y
+            && crossed.focusCell.z === expectCell.z,
+            `boundary cross must move focus exactly one cell on ${axis}`);
+
+        // Один update с новым focus: ровно одна перестройка residency.
+        island.update(crossed, null, 1 / 60);
+        assert(island.metrics.residencyRevision === revisionBefore + 1,
+            `single boundary cross on ${axis} must rebuild residency exactly once`);
+
+        // Удержание нового focus не перестраивает residency повторно.
+        frame(island, crossed, null, 60);
+        assert(island.metrics.residencyRevision === revisionBefore + 1,
+            `holding new cell on ${axis} must not rebuild residency again`);
+
+        // Пересечение окон переиспользуется: общие записи сохраняют identity/seed.
+        const keysAfter = recordKeySet(island);
+        const intersection = [...keysBefore].filter(k => keysAfter.has(k));
+        assert(intersection.length > 0,
+            `boundary cross on ${axis} must reuse the overlapping window records`);
+        for (const key of intersection) {
+            const before = shapesBefore.get(key)!;
+            const after = findRecord(island, key)!.shape;
+            assertNear(after.radiusXCells, before.radiusXCells, `reuse shape.radiusX @${key} on ${axis}`);
+            assertNear(after.rotation, before.rotation, `reuse shape.rotation @${key} on ${axis}`);
+            assertNear(after.topReliefCells, before.topReliefCells, `reuse shape.topRelief @${key} on ${axis}`);
+        }
+        island.dispose();
+    }
+}
+
+// ─── Acceptance #4: HERO_MOVE и WORLD_SCROLL в одной точке = одинаковые cells/IDs/seed ─
+function testHeroMoveWorldScrollParity() {
+    const spawn = new Vector3(0, BAND_Y, 0);
+    const travel = new Vector3(37, 0, -23);
+
+    // (a) Паритет самого Production Focus.
+    const worldMove = makeWorld(0, 0);
+    const focusMove = new ProductionFocus().sample(worldMove, {
+        worldPosition: { x: spawn.x + travel.x, y: spawn.y + travel.y, z: spawn.z + travel.z },
+    });
+    const worldScroll = makeWorld(-travel.x, -travel.z);
+    const focusScroll = new ProductionFocus().sample(worldScroll, {
+        worldPosition: { x: spawn.x, y: spawn.y, z: spawn.z },
+    });
+    assert(focusMove.focusCell.x === focusScroll.focusCell.x
+        && focusMove.focusCell.y === focusScroll.focusCell.y
+        && focusMove.focusCell.z === focusScroll.focusCell.z,
+        "HERO_MOVE and WORLD_SCROLL must resolve to the same focus cell");
+    assertNear(focusMove.canonicalLayoutPosition.x, focusScroll.canonicalLayoutPosition.x, "parity canonical layout X");
+    assertNear(focusMove.canonicalLayoutPosition.y, focusScroll.canonicalLayoutPosition.y, "parity canonical layout Y");
+    assertNear(focusMove.canonicalLayoutPosition.z, focusScroll.canonicalLayoutPosition.z, "parity canonical layout Z");
+
+    // (b) Паритет IslandField residency: одинаковые cells, IDs и seed-детерминированная форма.
+    const islandMove = new IslandField({ worldField: worldMove, config: makeConfig() });
+    const islandScroll = new IslandField({ worldField: worldScroll, config: makeConfig() });
+    frame(islandMove, focusMove, null, 200);
+    frame(islandScroll, focusScroll, null, 200);
+
+    const keysMove = recordKeySet(islandMove);
+    const keysScroll = recordKeySet(islandScroll);
+    assert(keysMove.size > 0, "parity test setup: expected records around the focus point");
+    assert(keysMove.size === keysScroll.size && [...keysMove].every(k => keysScroll.has(k)),
+        "HERO_MOVE and WORLD_SCROLL must retain identical record identity sets");
+    islandMove.forEachRecord(record => {
+        const other = findRecord(islandScroll, record.key)!;
+        assertNear(record.cellX, other.cellX, `parity cellX @${record.key}`);
+        assertNear(record.cellY, other.cellY, `parity cellY @${record.key}`);
+        assertNear(record.cellZ, other.cellZ, `parity cellZ @${record.key}`);
+        assertNear(record.shape.radiusXCells, other.shape.radiusXCells, `parity shape.radiusX @${record.key}`);
+        assertNear(record.shape.rotation, other.shape.rotation, `parity shape.rotation @${record.key}`);
+        assertNear(record.shape.contourSegments, other.shape.contourSegments, `parity contour @${record.key}`);
+    });
+    islandMove.dispose();
+    islandScroll.dispose();
+}
+
+// ─── Стабильность при неподвижных Hero и камере ──────────────────────────────
+function testStationaryIsStable() {
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    const focus = sampleFocus(pf, world, 0, BAND_Y, 0);
+    frame(island, focus, null, 200); // settle
 
     const rebuilds = island.metrics.geometryRebuilds;
     const created = island.metrics.createdRecords;
     const released = island.metrics.releasedRecords;
     const revision = island.metrics.residencyRevision;
 
-    frame(island, camera, 180); // stay put
+    frame(island, focus, null, 180); // stay put
 
     assert(island.metrics.geometryRebuilds === rebuilds,
-        "stationary camera must not rebuild geometry");
+        "stationary focus must not rebuild geometry");
     assert(island.metrics.createdRecords === created,
-        "stationary camera must not create records");
+        "stationary focus must not create records");
     assert(island.metrics.releasedRecords === released,
-        "stationary camera must not release records");
+        "stationary focus must not release records");
     assert(island.metrics.residencyRevision === revision,
-        "stationary camera must not re-run residency");
+        "stationary focus must not re-run residency");
     island.dispose();
 }
 
-function testRotationDoesNotRecreateGeometry() {
-    const island = new IslandField({ worldField: null, config: makeConfig() });
-    const camera = makeCamera();
-    placeCamera(camera, 0, BAND_Y, 0);
-    frame(island, camera, 220); // settle with meshes resident on all sides
-
-    const rebuilds = island.metrics.geometryRebuilds;
-    const created = island.metrics.createdRecords;
-    const revision = island.metrics.residencyRevision;
-
-    // Полный оборот на месте: позиция фиксирована => focus-cell не меняется,
-    // меняется только frustum. Геометрия обязана остаться прежней.
-    for (let i = 0; i < 240; i++) {
-        placeCamera(camera, 0, BAND_Y, 0, (i / 240) * Math.PI * 2);
-        island.update(camera, 1 / 60);
-    }
-
-    assert(island.metrics.residencyRevision === revision,
-        "pure rotation must not change residency (focus fixed)");
-    assert(island.metrics.createdRecords === created,
-        "pure rotation must not create records");
-    assert(island.metrics.geometryRebuilds === rebuilds,
-        `pure rotation must not recreate geometry: rebuilds ${rebuilds} -> ${island.metrics.geometryRebuilds}`);
-    island.dispose();
-}
-
+// ─── Requirement: renderScale монотонен по identity записи ───────────────────
 function testRenderScaleIsMonotonePerIdentity() {
-    const island = new IslandField({ worldField: null, config: makeConfig() });
-    const camera = makeCamera();
-    placeCamera(camera, 0, BAND_Y, 0);
-    frame(island, camera, 200);
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 200);
 
     const lastScale = new Map<string, number>();
     const present = new Set<string>();
     let violations = 0;
 
-    // Колебание focus вокруг band: записи мигрируют между Near/Mid/Far/Preload,
+    // Колебание Hero вокруг band: записи мигрируют между Near/Mid/Far/Preload,
     // но остаются retained. Ни одна живая запись не должна уменьшить renderScale.
     for (let i = 0; i < 900; i++) {
         const x = Math.sin(i / 40 * Math.PI) * 10; // ±2 клетки, внутри preload
-        placeCamera(camera, x, BAND_Y, 0, (i / 120) * Math.PI * 2);
-        island.update(camera, 1 / 60);
+        island.update(sampleFocus(pf, world, x, BAND_Y, 0), null, 1 / 60);
 
         present.clear();
         island.forEachRecord(record => {
@@ -151,8 +381,6 @@ function testRenderScaleIsMonotonePerIdentity() {
             if (prev != null && record.renderScale + EPSILON < prev) violations++;
             lastScale.set(record.key, Math.max(prev ?? 0, record.renderScale));
         });
-        // Запись, покинувшая residency (удалена), при возврате законно стартует
-        // заново — сбрасываем её baseline, чтобы не считать это регрессом.
         for (const key of [...lastScale.keys()]) {
             if (!present.has(key)) lastScale.delete(key);
         }
@@ -163,17 +391,13 @@ function testRenderScaleIsMonotonePerIdentity() {
     island.dispose();
 }
 
+// ─── Уход в Preload и возврат сохраняют identity и полный масштаб ────────────
 function testLeaveToPreloadAndReturnKeepsIdentityAndScale() {
-    const island = new IslandField({ worldField: null, config: makeConfig() });
-    const camera = makeCamera();
-    placeCamera(camera, 0, BAND_Y, 0);
-    // Оборот на месте + оседание, чтобы записи со всех сторон реально появились.
-    for (let i = 0; i < 320; i++) {
-        placeCamera(camera, 0, BAND_Y, 0, (i / 80) * Math.PI * 2);
-        island.update(camera, 1 / 60);
-    }
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 320);
 
-    // Берём запись, которая полностью появилась (renderScale==1) и лежит сбоку.
     const fullyGrown = collectRecords(island).find(record =>
         record.renderScale >= 1 - EPSILON && record.cellX !== 0);
     assert(!!fullyGrown, "test setup: need a fully grown side record");
@@ -181,86 +405,76 @@ function testLeaveToPreloadAndReturnKeepsIdentityAndScale() {
     const shapeBefore = fullyGrown!.shape;
     const cellBefore = { x: fullyGrown!.cellX, y: fullyGrown!.cellY, z: fullyGrown!.cellZ };
 
-    // Уводим focus далеко по X, чтобы запись ушла в Preload/за край и растворилась,
-    // но осталась retained (в пределах preload) либо была удалена — проверяем оба.
-    for (let i = 0; i < 200; i++) {
-        placeCamera(camera, fullyGrown!.cellX < 0 ? 60 : -60, BAND_Y, 0);
-        island.update(camera, 1 / 60);
-    }
+    // Уводим Hero далеко по X, чтобы запись ушла за край и растворилась.
+    frame(island, sampleFocus(pf, world, fullyGrown!.cellX < 0 ? 60 : -60, BAND_Y, 0), null, 200);
 
-    // Возврат focus на исходную точку и повторное оседание.
-    let minScaleAfterReturn = 1;
+    // Возврат Hero на исходную точку и повторное оседание.
     let sawKey = false;
     for (let i = 0; i < 320; i++) {
-        placeCamera(camera, 0, BAND_Y, 0, (i / 80) * Math.PI * 2);
-        island.update(camera, 1 / 60);
-        const record = findRecord(island, key);
-        if (record) { sawKey = true; minScaleAfterReturn = Math.min(minScaleAfterReturn, record.renderScale); }
+        island.update(sampleFocus(pf, world, 0, BAND_Y, 0), null, 1 / 60);
+        if (findRecord(island, key)) sawKey = true;
     }
 
     const after = findRecord(island, key);
     assert(!!after, "canonical record identity must return under same cell key");
-    // Identity: та же ячейка и та же детерминированная форма (seed/shape сохранены).
     assertNear(after!.cellX, cellBefore.x, "returned record cellX identity");
     assertNear(after!.cellY, cellBefore.y, "returned record cellY identity");
     assertNear(after!.cellZ, cellBefore.z, "returned record cellZ identity");
     assertNear(after!.shape.radiusXCells, shapeBefore.radiusXCells, "returned record shape.radiusXCells stable");
     assertNear(after!.shape.radiusZCells, shapeBefore.radiusZCells, "returned record shape.radiusZCells stable");
     assertNear(after!.shape.rotation, shapeBefore.rotation, "returned record shape.rotation stable");
-    // Финальное присутствие снова полное.
     assertNear(after!.renderScale, 1, "returned record settles back to full authored scale");
     assert(sawKey, "record key must have been observed during return");
     island.dispose();
 }
 
+// ─── Смена LOD не перезапускает appearance ──────────────────────────────────
 function testLodChangeDoesNotRestartAppearance() {
-    const island = new IslandField({ worldField: null, config: makeConfig() });
-    const camera = makeCamera();
-    // Ставим focus выше band, чтобы записи были Far, затем опускаем к band -> Near.
-    placeCamera(camera, 0, BAND_Y, 0);
-    for (let i = 0; i < 320; i++) {
-        placeCamera(camera, 0, BAND_Y, 0, (i / 80) * Math.PI * 2);
-        island.update(camera, 1 / 60);
-    }
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 320);
+
     const grown = collectRecords(island).find(record =>
         record.renderScale >= 1 - EPSILON && record.tier !== "near");
     assert(!!grown, "test setup: need a fully grown non-near record to promote");
     const key = grown!.key;
-    const resolutionBefore = findRecord(island, key)!.shape.contourSegments; // contour стабилен
+    const contourBefore = findRecord(island, key)!.shape.contourSegments;
 
-    // Двигаем focus прямо к записи -> tier повышается (Far/Mid -> Near): смена LOD.
-    const target = { x: grown!.localX, y: grown!.localY, z: grown!.localZ };
+    // Двигаем Hero прямо к записи -> tier повышается (Far/Mid -> Near): смена LOD.
     let minFadeDuringLod = 1;
     for (let i = 0; i < 120; i++) {
-        placeCamera(camera, target.x, target.y, target.z);
-        island.update(camera, 1 / 60);
+        island.update(sampleFocus(pf, world, grown!.localX, grown!.localY, grown!.localZ), null, 1 / 60);
         const record = findRecord(island, key);
         if (record) minFadeDuringLod = Math.min(minFadeDuringLod, record.renderFade);
     }
 
     const after = findRecord(island, key);
     assert(!!after, "record must persist across LOD change");
-    // Appear-анимация не перезапускается: presence не падает к нулю при смене LOD.
     assert(minFadeDuringLod > 0.5,
         `LOD change must not restart appearance (renderFade dipped to ${minFadeDuringLod})`);
     assertNear(after!.renderScale, 1, "LOD change keeps full authored scale");
-    // Внешний контур одинаков для всех LOD (меняются только внутренние кольца).
-    assertNear(after!.shape.contourSegments, resolutionBefore, "contour segments constant across LOD");
+    assertNear(after!.shape.contourSegments, contourBefore, "contour segments constant across LOD");
     island.dispose();
 }
 
+// ─── Deterministic identity независим от камеры (теперь тривиально) ──────────
 function testDeterministicIdentityIndependentOfCamera() {
-    const a = new IslandField({ worldField: null, config: makeConfig() });
-    const b = new IslandField({ worldField: null, config: makeConfig() });
+    const world = makeWorld();
+    const a = new IslandField({ worldField: world, config: makeConfig() });
+    const b = new IslandField({ worldField: world, config: makeConfig() });
+    const pfA = new ProductionFocus();
+    const pfB = new ProductionFocus();
+    const focus = sampleFocus(pfA, world, 0, BAND_Y, 0);
+    const focusB = sampleFocus(pfB, world, 0, BAND_Y, 0);
+    // Разные камеры/ракурсы, но один и тот же Hero focus.
     const camA = makeCamera();
     const camB = makeCamera();
-    placeCamera(camA, 0, BAND_Y, 0);
-    placeCamera(camB, 25, BAND_Y + 10, -15, Math.PI); // другая камера/ракурс
-    frame(a, camA, 120);
-    frame(b, camB, 120);
+    lookCamera(camA, new Vector3(0, BAND_Y, 30), new Vector3(0, BAND_Y, 0));
+    lookCamera(camB, new Vector3(25, BAND_Y + 10, -15), new Vector3(0, BAND_Y, 0));
+    frame(a, focus, camA, 120);
+    frame(b, focusB, camB, 120);
 
-    // Для общих ключей форма (seed-детерминированная) обязана совпасть до бита,
-    // независимо от того, какая камера их материализовала.
     const mapB = new Map<string, IslandFieldRecordView>();
     b.forEachRecord(record => mapB.set(record.key, record));
     let compared = 0;
@@ -279,27 +493,24 @@ function testDeterministicIdentityIndependentOfCamera() {
     b.dispose();
 }
 
+// ─── Requirement 3: presence/fade — растворение при полном масштабе ──────────
 function testPresenceReversibleAtFullScale() {
-    // Requirement 3: presence/fade выражается opacity/dither при полном масштабе.
-    const island = new IslandField({ worldField: null, config: makeConfig() });
-    const camera = makeCamera();
-    for (let i = 0; i < 320; i++) {
-        placeCamera(camera, 0, BAND_Y, 0, (i / 80) * Math.PI * 2);
-        island.update(camera, 1 / 60);
-    }
+    const world = makeWorld();
+    const island = new IslandField({ worldField: world, config: makeConfig() });
+    const pf = new ProductionFocus();
+    frame(island, sampleFocus(pf, world, 0, BAND_Y, 0), null, 320);
+
     const grown = collectRecords(island).find(record =>
         record.renderScale >= 1 - EPSILON && record.cellX !== 0);
     assert(!!grown, "test setup: need a fully grown record");
     const key = grown!.key;
 
-    // Уводим focus так, чтобы запись ушла в Preload и начала растворяться.
+    // Уводим Hero так, чтобы запись ушла в Preload и начала растворяться.
     let sawFadeOutAtFullScale = false;
     for (let i = 0; i < 120; i++) {
-        placeCamera(camera, grown!.cellX < 0 ? 40 : -40, BAND_Y, 0);
-        island.update(camera, 1 / 60);
+        island.update(sampleFocus(pf, world, grown!.cellX < 0 ? 40 : -40, BAND_Y, 0), null, 1 / 60);
         const record = findRecord(island, key);
         if (record && record.renderFade < 0.98 && record.renderFade > 0.02) {
-            // Пока presence падает, авторский масштаб остаётся полным.
             if (record.renderScale >= 1 - EPSILON) sawFadeOutAtFullScale = true;
         }
     }
@@ -308,8 +519,11 @@ function testPresenceReversibleAtFullScale() {
     island.dispose();
 }
 
+testCameraMotionDoesNotChangeResidency();
+testHeroMovesWithinOneCellNoRebuild();
+testHeroCrossesOneBoundaryUpdatesOnce();
+testHeroMoveWorldScrollParity();
 testStationaryIsStable();
-testRotationDoesNotRecreateGeometry();
 testRenderScaleIsMonotonePerIdentity();
 testLeaveToPreloadAndReturnKeepsIdentityAndScale();
 testLodChangeDoesNotRestartAppearance();

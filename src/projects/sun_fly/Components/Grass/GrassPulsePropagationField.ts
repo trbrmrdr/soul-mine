@@ -68,6 +68,9 @@ const SOURCE_FRESH_TIME = 0.12;
 const SOURCE_REARM_TIME = 0.16;
 const MAX_RESOLUTION = 256;
 const MAX_SESSION_CIRCLES = 8;
+// Минимальная видимая насыщенность острова при слабом давлении: даже лёгкое
+// касание красит траву, но менее насыщенно, чем сильное (1 = максимум).
+const ISLAND_STRENGTH_FLOOR = 0.35;
 const SQRT_2 = Math.SQRT2;
 const PROPAGATION_NEIGHBORS = [
     { dx: -1, dz: 0, cost: 1 },
@@ -81,12 +84,6 @@ const PROPAGATION_NEIGHBORS = [
 ] as const;
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-
-const smoothstep01 = (edge0: number, edge1: number, value: number) => {
-    if (edge1 <= edge0 + EPS) return value >= edge1 ? 1 : 0;
-    const t = clamp01((value - edge0) / (edge1 - edge0));
-    return t * t * (3 - 2 * t);
-};
 
 const makeEmptyTexture = () => {
     const texture = new DataTexture(
@@ -163,16 +160,19 @@ export class GrassPulsePropagationField {
     private _epochCounter = 0;
     private _sourceMarkTick = 0;
     private _sourceSessionActive = false;
+    // Насыщенность текущей островной волны = давление её ПЕРВОГО касания, единая
+    // для всех клеток сессии (иначе поле стало бы мозаикой per-frame силы).
+    private _sessionStrength = 1;
     private _lastFreshSeedTime = -Infinity;
     private _nextUpdateTime = 0;
     private _lastElapsed = 0;
     private _lastTravelTime = 0.55;
     private _lastFadeInTime = 0.25;
     private _lastReleaseTime = 0.9;
+    private _lastSpeed = 3;
     private _lastEndFalloffWidth = 3.6;
     private _lastReachWorld = 8;
     private _lastFullReachWorld = 4.4;
-    private _lastPulseSoftness = 0.1;
     private _lastRadius = 8;
     private _lastChunkSize = 1;
     private _lastSamplesPerChunk = 1;
@@ -301,8 +301,8 @@ export class GrassPulsePropagationField {
         this._lastTravelTime = Math.max(0.01, Number(input.pulseTravelTime) || 0.01);
         this._lastFadeInTime = Math.max(0, Number(input.config.fade_in_time) || 0);
         this._lastReleaseTime = Math.max(0, Number(input.config.release_time) || 0);
+        this._lastSpeed = Math.max(0.1, Number(input.config.speed) || 0.1);
         this._lastEndFalloffWidth = Math.max(0, Number(input.config.end_falloff_width) || 0);
-        this._lastPulseSoftness = Math.max(0.001, Number(input.pulseSoftness) || 0.001);
         this._lastRadius = Math.max(0.25, Number(input.config.radius) || 0.25);
         this._lastReachWorld = getGrassIslandReachWorld(input.config);
         this._lastFullReachWorld = getGrassIslandFullReachWorld(input.config);
@@ -738,16 +738,11 @@ export class GrassPulsePropagationField {
             if (index < 0 || this._sourceMark[index] === this._sourceMarkTick) continue;
             const peak = clamp01(Number(values[offset + 2]) || 0);
             // pressure_range.min — только порог запуска острова: ниже него seed нет.
-            // Сама волна получает нормализованную strength = 1, поэтому движущийся
-            // seed с меняющимся кадровым давлением больше не превращает поле в
-            // клеточную мозаику per-frame силы. Яркостью острова управляет
-            // island.mix в материале; pressure-зависимым остаётся только локальный
-            // Pressure Pulse (канал B/A атласа), а не эта распространяющаяся волна.
-            if (evaluateGrassPressure(peak, {
+            const pressureK = evaluateGrassPressure(peak, {
                 min: input.pulsePressureMin,
                 max: input.pulsePressureMax,
-            }) <= 0) continue;
-            const strength = 1;
+            });
+            if (pressureK <= 0) continue;
             this._sourceMark[index] = this._sourceMarkTick;
             hasFreshSeed = true;
             seedCells++;
@@ -759,6 +754,11 @@ export class GrassPulsePropagationField {
             if (!this._sourceSessionActive) {
                 this._epochCounter++;
                 this._sourceSessionActive = true;
+                // Насыщенность = давление ПЕРВОГО касания сессии, единая по всей
+                // волне (движущийся seed её больше не меняет → нет per-frame мозаики).
+                // Пол ISLAND_STRENGTH_FLOOR держит слабый импульс видимым.
+                this._sessionStrength = ISLAND_STRENGTH_FLOOR
+                    + (1 - ISLAND_STRENGTH_FLOOR) * pressureK;
                 this._circles.push({
                     x: this._lastSeedFieldX,
                     z: this._lastSeedFieldZ,
@@ -786,7 +786,7 @@ export class GrassPulsePropagationField {
                 this._lastElapsed,
                 0,
                 this._epochCounter,
-                strength,
+                this._sessionStrength,
                 this._lastReachWorld,
             );
             if (this._seedUntil) {
@@ -1149,34 +1149,33 @@ export class GrassPulsePropagationField {
         this._heapStrength.length = 0;
     }
 
+    // Top-down выход клетки (Debug Map + «покрытие»): равномерное тело волны.
+    // Бегущий гребень verticalFill и per-cell fade-in убраны — вертикальный
+    // reveal корень→кончик остаётся только в 3D-шейдере. Сила единая по сессии,
+    // затухание общее (сессионное), а не из центра.
     private _cellOutput(index: number, elapsed: number) {
         const arrival = this._arrival[index];
         const strength = this._strength[index];
         if (arrival < 0 || strength <= EPS || elapsed + EPS < arrival) return 0;
-        const age = Math.max(0, elapsed - arrival);
-        const activation = this._lastFadeInTime <= EPS
-            ? 1
-            : clamp01(age / this._lastFadeInTime);
-        const releaseStart = Math.max(this._lastTravelTime, this._lastFadeInTime);
-        const release = age < releaseStart
-            ? 1
-            : this._lastReleaseTime <= EPS
-                ? 0
-                : 1 - clamp01((age - releaseStart) / this._lastReleaseTime);
-        const edgeStrength = this._edgeStrengthAtDistance(this._distance[index]);
-        if (activation <= EPS || release <= EPS || edgeStrength <= EPS) return 0;
-        const travelK = clamp01(age / this._lastTravelTime);
-        const front = 1 - travelK;
-        let verticalFill = 0;
-        for (let sample = 0; sample <= 4; sample++) {
-            const frc = sample * 0.25;
-            verticalFill += smoothstep01(
-                front - this._lastPulseSoftness,
-                front,
-                frc,
-            );
-        }
-        return strength * edgeStrength * activation * release * verticalFill / 5;
+        const distance = this._distance[index];
+        const globalFade = this._islandGlobalFade(elapsed, arrival, distance);
+        if (globalFade <= EPS) return 0;
+        const edgeStrength = this._edgeStrengthAtDistance(distance);
+        if (edgeStrength <= EPS) return 0;
+        return strength * edgeStrength * globalFade;
+    }
+
+    // Общий фейд сессии: вся волна гаснет вместе, а не из центра. waveBirth
+    // (= arrival - distance/speed) выводится из уже хранимых каналов, потому что
+    // шаг волны stepTime = cellSize/speed даёт arrival = waveBirth + distance/speed.
+    // Стационарное касание → единое время фейда; движущееся → мягкий трейлинг.
+    private _islandGlobalFade(elapsed: number, arrival: number, distance: number) {
+        const sessionAge = Math.max(0, elapsed - arrival) + distance / this._lastSpeed;
+        const fadeStartAge = this._lastReachWorld / this._lastSpeed
+            + Math.max(this._lastTravelTime, this._lastFadeInTime);
+        if (sessionAge <= fadeStartAge) return 1;
+        if (this._lastReleaseTime <= EPS) return 0;
+        return clamp01(1 - (sessionAge - fadeStartAge) / this._lastReleaseTime);
     }
 
     private _edgeStrengthAtDistance(distance: number) {

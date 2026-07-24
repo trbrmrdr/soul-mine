@@ -20,8 +20,9 @@
   `WorldField` и `WorldVolumeGrid`.
 - `IslandField` владеет только sparse records, их seed/shape, render geometry,
   материалами и runtime metrics.
-- Identity record — целая anchor-cell `x:y:z`. Камера выбирает residency, но не
-  пересеивает остров.
+- Identity record — целая anchor-cell `x:y:z`. Production residency выбирает
+  canonical `ProductionFocus` (Hero-адрес внутри карты), а не камера; камера
+  residency не выбирает и остров не пересеивает.
 - Потенциальные anchors лежат на редкой решётке `spacing_cells`; только прошедшие
   deterministic density hash создают record. Пустые кандидаты не создают объекты.
 - Config один: Tweakpane, `Chunks` и Quick Control обязаны вызывать
@@ -35,17 +36,22 @@
   `(0, 0, WorldField.origin.y)`.
 - Mesh records находятся в layout-local координатах. При `WORLD_SCROLL` двигается
   один корень, а не каждый остров отдельно.
-- Focus берётся из `activeCamera.getWorldPosition(...)` и переводится в глобальную
-  cell через `WorldVolumeGrid.worldToCell(...)`.
-- Окна Near/Mid/Far/Preload являются полными нечётными XYZ-окнами. Tier равен самой
-  дальней из осей X/Y/Z.
+- Focus приходит из canonical `ProductionFocus`, а не из камеры: `focus.focusCell`
+  уже вычислен тем же center-index общей решётки, что `WorldVolumeGrid.worldToCell`
+  (`WorldField.worldToLayoutFieldXZ` + `worldVolumeCenteredCellIndex`). Layout
+  снимает `origin` и unwrapped `WORLD_SCROLL`, поэтому HERO_MOVE и WORLD_SCROLL в
+  одной логической точке дают один и тот же focus cell, stable IDs и seed. Камера в
+  выбор focus не входит.
+- Окна Near/Mid/Far/Preload являются полными нечётными XYZ-окнами вокруг focus cell.
+  Tier равен самой дальней из осей X/Y/Z.
 
 ## Residency и render
 
-- Geometry residency следует за residency **tier**, а не за покадровым frustum:
-  Near, Mid и Far держат закрытую geometry соответствующего resolution; Preload и
-  outside её не аллоцируют. Камера остаётся только переданной зависимостью для
-  visibility/culling и не является источником geometry lifecycle.
+- Geometry residency следует за residency **tier** (вычисленным от
+  `ProductionFocus.focusCell`), а не за покадровым frustum: Near, Mid и Far держат
+  закрытую geometry соответствующего resolution; Preload и outside её не аллоцируют.
+  Камера остаётся только переданной зависимостью для visibility/culling и не
+  является источником focus, residency или geometry lifecycle.
 - Preload хранит deterministic record без geometry/material allocation.
 - При переходе focus через cell boundary переиспользуются records пересечения;
   создаётся и освобождается только изменившийся набор.
@@ -198,15 +204,18 @@
 
 ## Lifecycle и стоимость выключения
 
-- До первого `update(camera)` включённая система не создаёт geometry/materials.
+- До первого `update(productionFocus, camera)` включённая система не создаёт
+  geometry/materials.
 - `enabled=false && debug=false` немедленно освобождает все records,
   BufferGeometry, materials и дочерние scene objects. Последующие `update()`
   завершаются до любых allocations.
 - `dispose()` выполняет тот же полный release, снимает config listeners и удаляет
   owner из scene graph.
 - `debug=false` не создаёт debug geometry. `debug=true` может работать при
-  выключенном production и показывает вложенные Near/Mid/Far XYZ lattice одним
-  общим `LineSegments` draw call.
+  выключенном production и показывает вложенные Near/Mid/Far/Preload XYZ bounds —
+  ровно по 12 рёбер на зону, без внутренней per-cell паутины — одним общим
+  `LineSegments` draw call. Trace центрируется на `ProductionFocus.focusCell`
+  (Hero-адрес), поэтому движение камеры его не сдвигает.
 - Runtime metrics различают resident records, meshes, frustum-visible meshes,
   triangles, geometry bytes и rebuild counters.
 
@@ -244,8 +253,13 @@ Authored Map source использует только `forEachIslandFieldPreview
 - display lift разрешён только как Map presentation offset и не меняет authored root
   или production IslandField.
 
-- `update(activeCamera, frameDelta)` — residency, O(1) world-root transform,
-  frustum и детерминированные time transitions.
+- `update(productionFocus, optimizationCamera, frameDelta)` — `productionFocus`
+  (read-only `ProductionFocusSnapshot`) выбирает focus cell, residency, records,
+  stable IDs и seed; `optimizationCamera` (может быть `null`) выполняет только
+  frustum/visibility; O(1) world-root transform и детерминированные time
+  transitions. Движение и поворот камеры при неподвижном Hero меняют лишь
+  `frustumVisible`/submitted, но не focus cell, residency revision, retained
+  records или seed. Камера как residency focus не используется.
 - `applyConfig(config?)` — normalize/apply существующего config object.
 - `applyQuickPatch(patch, commit)` — единый путь компактных действий.
 - `subscribeConfig(listener)` — owner event для сохранения и внешних UI projection.

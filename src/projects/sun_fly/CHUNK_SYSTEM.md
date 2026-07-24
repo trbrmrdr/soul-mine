@@ -50,7 +50,8 @@
   Development Camera и независимые `viewCamera` / `inputOwner`.
 - `src/projects/sun_fly/Components/IslandField/IslandField.ts`
   Первый production sparse XYZ owner: stable records, Near/Mid/Far/Preload, record cap,
-  camera-frustum geometry allocation и закрытые top/side/bottom shell meshes.
+  Production-Focus (Hero) residency + tier-based geometry allocation, camera-frustum
+  visibility и закрытые top/side/bottom shell meshes.
 - `src/projects/sun_fly/Components/ChunkHelper.ts`
   Хелперы, которые подгоняют локальные окна травы/частиц/деревьев под реальное окно чанков.
 - `src/projects/sun_fly/Components/MorphMesh/MorphMesh.ts`
@@ -878,8 +879,9 @@ Scatter-слой Surface Objects публикует отдельный descripto
 - Surface Objects: Rocks/Shrubs/Cover records, реальные Near/Mid/Preload bands и
   camera-height Vertical LOD через production apply path;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
-- Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload, record budget,
-  per-tier shell resolution и camera-frustum mesh allocation.
+- Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload вокруг
+  Production-Focus (Hero), record budget, per-tier shell resolution и
+  camera-frustum mesh visibility.
 - Wind Particles `Legacy Slab · Migration`: active XZ window, Y Cells, Min/Max Height,
   Height Reference и legacy edge fade. Это сравнительный layout общего instanced pool,
   а не production wind chunks; в Quick он не проецируется.

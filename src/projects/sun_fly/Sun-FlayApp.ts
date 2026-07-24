@@ -82,6 +82,7 @@ import {
 import { overlayDefinedProjectSaveConfig } from './RuntimeConfig/SunFlyProjectSaveOverlay';
 import { IslandField, ISLAND_FIELD_CONFIG_KEY } from './Components/IslandField/IslandField';
 import { createIslandFieldConfig } from './Components/IslandField/IslandFieldConfig';
+import { ProductionFocus } from './Components/WorldField/ProductionFocus';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { HeroSpirit } from './Components/HeroSpirit/HeroSpirit';
 import { HeroSpiritPostPass } from './Components/HeroSpirit/HeroSpiritPostPass';
@@ -271,6 +272,13 @@ export default class SunFlyApp extends BaseApp {
 	private _grassWindContext: GrassWindContext | null;
 	private _treesWindContext: TreesWindContext | null;
 	islandField: IslandField | null;
+	/**
+	 * Единый canonical Production Focus кадра: Hero-адрес внутри фиксированной карты.
+	 * Строится один раз за кадр и отдаётся владельцам как read-only residency focus;
+	 * камера остаётся отдельной зависимостью frustum/visibility.
+	 */
+	private readonly _productionFocus = new ProductionFocus();
+	private readonly _productionFocusVelocity = new Vector3();
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
 	fieldDebug: FieldDebugSystem | null;
@@ -2779,7 +2787,16 @@ export default class SunFlyApp extends BaseApp {
 				cloudVerticalBounds?.center,
 				cloudVerticalBounds?.halfHeight,
 			);
-			this.islandField?.update(optimizationCamera, frameDelta);
+			// Production Focus (Hero-адрес) выбирает residency/records/seed IslandField;
+			// optimizationCamera остаётся камерой frustum/visibility и не участвует в
+			// выборе focus cell. Строится один раз за кадр из уже завершённой Hero-симуляции.
+			if (this.worldField) {
+				const productionFocus = this._productionFocus.sample(this.worldField, {
+					worldPosition: this.hero?.posHero ?? this.worldField.origin,
+					velocity: this.hero?.getSkyMotionVelocity(this._productionFocusVelocity) ?? null,
+				});
+				this.islandField?.update(productionFocus, optimizationCamera, frameDelta);
+			}
 		if (this.worldField && this.morph_mesh) {
 			this.debugMapDock.update(
 				frameDelta,

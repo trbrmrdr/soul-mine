@@ -111,6 +111,35 @@ Hero не является world-layer и не получает фиктивны
 - отдельные requested, candidate, accepted, resident и submitted instances;
 - entering/retiring overlap, steady/transition budgets и forced releases.
 
+### 3.1 Production Focus (canonical residency address)
+
+Production residency-адрес владельца — canonical `ProductionFocus`
+(`Components/WorldField/ProductionFocus.ts`), а не камера. Это единый read-only
+World Navigation snapshot: `Sun-FlayApp` строит его один раз за кадр из уже
+завершённой Hero-симуляции и `WorldField`, и отдаёт владельцам как residency focus.
+Он содержит только необходимые данные: Hero scene/render позицию,
+canonical/unwrapped layout позицию, canonical XYZ focus cell, `WorldField` origin,
+layout↔world transform с учётом `WORLD_SCROLL`, Hero velocity и (если она уже
+существует в runtime) teleport/reset/rebase revision. Camera, config и UI owner в
+него не входят.
+
+- focus cell вычисляется одним center-index общей решётки
+  (`WorldField.worldToLayoutFieldXZ` + `worldVolumeCenteredCellIndex`), поэтому
+  HERO_MOVE и WORLD_SCROLL в одной канонической точке выбирают одинаковые cells,
+  stable IDs и seed;
+- owner, читающий focus из `ProductionFocus`, публикует `focusSource: "hero"`;
+- `optimizationCamera` (`debugPreviewCamera ?? frameCamera`) остаётся отдельной
+  зависимостью frustum/visibility. Её движение и поворот при неподвижном Hero
+  меняют только `frustumVisible`/submitted, но не focus cell, residency/topology
+  revision, retained records, seed или created/released counters. Camera как
+  residency focus, canonical cell address или источник stable IDs/seed не
+  используется;
+- второй camera selector, camera lifecycle или CameraCoordinator для focus не
+  создаётся; существующий выбор `optimizationCamera` не меняется.
+
+Первый acceptance-owner контракта — `IslandField`
+(`update(productionFocus, optimizationCamera, delta)`).
+
 `metersPerWorldUnit` в первой интеграции проецируется из канонического Morph
 physical scale. Snapshot не создаёт второй scale config. Все spatial/debug данные
 остаются в world units; перевод в метры выполняет consumer только для подписи.
