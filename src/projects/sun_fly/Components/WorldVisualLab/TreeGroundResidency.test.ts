@@ -236,6 +236,31 @@ function testTraceVerticalDebugGate() {
     assert(on.verticalDebugEnabled, "vertical debug on gate");
 }
 
+function testTraceGridAnchorPresentationOnly() {
+    const focus = { focusCellX: 3, focusCellZ: -2, centerFieldX: 16.4, centerFieldZ: -8.7 };
+    const world = buildTreeSurfaceTraceInput(focus, 5, 0, makeTraceConfig());
+    assertNear(world.centerX, 15, "world anchor snaps to the focus cell center X");
+    assertNear(world.centerZ, -10, "world anchor snaps to the focus cell center Z");
+
+    const hero = buildTreeSurfaceTraceInput(focus, 5, 0, makeTraceConfig({ gridAnchor: "hero" }));
+    assertNear(hero.centerX, 16.4, "hero anchor keeps the unquantized residency center X");
+    assertNear(hero.centerZ, -8.7, "hero anchor keeps the unquantized residency center Z");
+    // Режим — только transform: адресация и rebuild-политика не меняются.
+    assertEqual(hero.focusCellX, world.focusCellX, "grid anchor must not move the focus cell");
+    assertEqual(hero.focusCellZ, world.focusCellZ, "grid anchor must not move the focus cell Z");
+    assertEqual(hero.configRevision, world.configRevision,
+        "grid anchor must not enter the geometry rebuild key");
+
+    // Без continuous-центра hero честно деградирует в world.
+    const fallback = buildTreeSurfaceTraceInput(
+        { focusCellX: 3, focusCellZ: -2 },
+        5,
+        0,
+        makeTraceConfig({ gridAnchor: "hero" }),
+    );
+    assertNear(fallback.centerX, 15, "hero without continuous center behaves as world");
+}
+
 const tests: Array<[string, () => void]> = [
     ["focus from ProductionFocus", testFocusFromProductionFocus],
     ["focus fallback to window", testFocusFallbackToWindow],
@@ -250,6 +275,7 @@ const tests: Array<[string, () => void]> = [
     ["trace configRevision independent of focus", testTraceConfigRevisionIndependentOfFocus],
     ["trace vertical levels", testTraceVerticalLevels],
     ["trace vertical debug gate", testTraceVerticalDebugGate],
+    ["trace grid anchor is presentation-only", testTraceGridAnchorPresentationOnly],
 ];
 
 let failures = 0;

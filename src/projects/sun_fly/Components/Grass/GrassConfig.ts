@@ -1,5 +1,10 @@
 import { normalizeChSize } from "../../config";
 import {
+    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+    normalizeChunkTraceGridAnchor,
+    type ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
+import {
     cloneCurve,
     CURVE_PRESETS,
     curveFromUnknown,
@@ -187,6 +192,8 @@ export type GrassCameraTilesConfig = {
         enabled: boolean;
         vertical_lod_enabled: boolean;
         height_offset: number;
+        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
+        grid_anchor: ChunkTraceGridAnchorMode;
     };
 };
 
@@ -333,6 +340,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         enabled: false,
         vertical_lod_enabled: false,
         height_offset: 0,
+        grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
     },
 };
 
@@ -687,6 +695,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     ? Number(cameraTilesDebugRaw.height_offset)
                     : DEFAULT_CAMERA_TILES.debug.height_offset,
             )),
+            grid_anchor: normalizeChunkTraceGridAnchor(cameraTilesDebugRaw.grid_anchor),
         },
     } as GrassCameraTilesConfig;
     tree.island_surface = {

@@ -6,6 +6,7 @@ import type {
 } from "../WorldField/ChunkLayerTraceView";
 import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type { SurfaceVerticalLodConfig } from "../WorldField/SurfaceVerticalLodPolicy";
+import type { ChunkTraceGridAnchorMode } from "../WorldField/ChunkTraceGridAnchor";
 
 /**
  * Каноническая residency и Surface Chunk Debug Contract v2 для НАЗЕМНЫХ деревьев.
@@ -111,6 +112,8 @@ export type TreeSurfaceTraceConfig = {
     verticalDebugEnabled: boolean;
     /** Сохранённое смещение Y trace-сетки. */
     heightOffset: number;
+    /** Презентационный якорь trace: world | hero (Grid Anchor, XZ); default world. */
+    gridAnchor?: ChunkTraceGridAnchorMode;
 };
 
 /**
@@ -123,7 +126,8 @@ export type TreeSurfaceTraceConfig = {
  * offset), а смена focus cell лишь сдвигает `centerX/centerZ`.
  */
 export function buildTreeSurfaceTraceInput(
-    focus: Pick<TreeResidencyFocus, "focusCellX" | "focusCellZ">,
+    focus: Pick<TreeResidencyFocus, "focusCellX" | "focusCellZ">
+        & Partial<Pick<TreeResidencyFocus, "centerFieldX" | "centerFieldZ">>,
     cellSize: number,
     baseY: number,
     config: TreeSurfaceTraceConfig,
@@ -168,6 +172,16 @@ export function buildTreeSurfaceTraceInput(
         Number(config.heightOffset || 0).toFixed(3),
     ].join("|");
 
+    // Grid Anchor hero: непрерывный residency-центр (Hero, спроецированный в
+    // sampling field, без квантования) вместо центра focus-клетки. Меняется
+    // только transform trace-root; residency/records/seed режим не читают.
+    // Без переданного continuous-центра hero честно ведёт себя как world.
+    const heroAnchored = config.gridAnchor === "hero"
+        && Number.isFinite(Number(focus.centerFieldX))
+        && Number.isFinite(Number(focus.centerFieldZ));
+    const centerX = heroAnchored ? Number(focus.centerFieldX) : focus.focusCellX * safeCell;
+    const centerZ = heroAnchored ? Number(focus.centerFieldZ) : focus.focusCellZ * safeCell;
+
     return {
         enabled: true,
         cellSize: safeCell,
@@ -175,9 +189,10 @@ export function buildTreeSurfaceTraceInput(
         focusCellX: focus.focusCellX,
         focusCellZ: focus.focusCellZ,
         configRevision,
-        // Центр канонической focus-клетки в локальном (sampling field) кадре группы.
-        centerX: focus.focusCellX * safeCell,
-        centerZ: focus.focusCellZ * safeCell,
+        // Центр канонической focus-клетки (или Hero-якорь) в локальном
+        // (sampling field) кадре группы.
+        centerX,
+        centerZ,
         baseY,
         verticalDebugEnabled: config.verticalDebugEnabled === true,
         verticalLevels,

@@ -239,6 +239,7 @@ export class HeroMotion {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
         up: new Vector3(0, 1, 0),
+        heroWorldPosition: new Vector3(),
         heightAboveSurface: 0,
     };
     private readonly _interactionRight = new Vector3();
@@ -1774,6 +1775,9 @@ export class HeroMotion {
             this._interactionRight.normalize();
         }
 
+        // Canonical позиция — до наложения contact-offset (dpos/contactOffset):
+        // презентационный Grid Anchor не должен вращаться вместе с yaw героя.
+        this._interactionState.heroWorldPosition?.copy(heroPos);
         this._interactionState.position.copy(heroPos)
             .addScaledVector(this._interactionRight, dpos.x)
             .addScaledVector(this._interactionState.up, dpos.y)

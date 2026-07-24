@@ -149,19 +149,4 @@ export function initEditor(scene: THREE.Scene, camera: THREE.Camera) {
         }
 
     }
-
-
-    // ServiceWorker
-    /* 
-    if ('serviceWorker' in navigator) {
-    
-        try {
-    
-            navigator.serviceWorker.register('sw.js');
-    
-        } catch (error) {
-    
-        }
-    } */
-    //
 }

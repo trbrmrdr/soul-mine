@@ -782,11 +782,32 @@ mirror-config.
   `ChunkTierColors`: `Near=green`, `Mid/Fit=yellow`, `Far=red`,
   `Preload=purple`. Локальная HEX-палитра этих semantic tiers запрещена;
 - canonical reference grid независима от active residency. Runtime grid нельзя
-  замораживать, останавливать или переводить на debug-координаты ради картинки.
-  Для `surface_shell` continuous `WORLD_SCROLL` применяется transform-ом общего
+  замораживать, останавливать или переводить на debug-координаты ради картинки —
+  этот запрет про runtime-решётку (residency, records, seeds), а не про
+  презентационный слой trace. Для `surface_shell` continuous `WORLD_SCROLL`
+  применяется transform-ом общего
   `ChunkLayerTraceView`; active bands обновляются только при смене focus cell
   либо config/topology revision. При неподвижной cell запрещены per-frame
   geometry recreation и GPU upload, а `D Off` не выполняет sampling/rebuild/update;
+- «Grid Anchor: world | hero» — общее поле секции Debug Display каждого
+  chunk-aware владельца (Grass, Trees, Morph terrain, Surface Objects,
+  IslandField, Wind Region Grid; CloudField и Map поле не получают). Строится
+  единственным helper-ом `createChunkTraceGridAnchorField(...)`; описание в ⓘ
+  добавляет общий `CHUNK_TRACE_GRID_ANCHOR_INFO` — owner не копирует тексты и
+  не создаёт локальный select. Это презентационный режим trace: он меняет
+  только transform trace-корня (`world` — canonical focus cell, `hero` —
+  canonical scene-позиция Hero без квантования) и не читает residency,
+  retained records, seeds, lifecycle или frustum; geometry rebuild policy не
+  меняется. Значение хранится в debug-config владельца в его обычном storage
+  key (`island_field_config → debug.grid_anchor`,
+  `world_wind_config → visualization.chunk_debug_grid_anchor`,
+  `morphMesh_config → lod.debug.grid_anchor` и
+  `environment.scatter.debug_grid_anchor`,
+  `gras_config → tree.camera_tiles.debug.grid_anchor`,
+  `world_visual_lab_config → trees.lod_debug_grid_anchor`), default `world`.
+  Поле входит в scope локального chunk `↺` вместе с остальными полями Debug
+  Display. Оно НЕ является D-флагом: в D-иерархию, каскад и root `D` не
+  входит; видимость/стоимость trace по-прежнему гейтит owner `D`;
 - Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и
   `Policy Bounds`: отдельную 12-рёберную призму каждого tier с его собственным
   XZ footprint. Грани, диагональная паутина и fake XYZ cells запрещены;

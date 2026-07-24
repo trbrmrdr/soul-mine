@@ -29,6 +29,19 @@
   Общая лёгкая planned-layout трассировка Morph/Grass/Objects/Trees/Wind Particles: один
   `LineSegments` draw call, полная сетка зон и optional привязка углов к высоте
   `WorldField`, без создания production instances.
+- `src/projects/sun_fly/Components/WorldField/ChunkTraceGeometry.ts`
+  Общий геометрический слой всех chunk-trace: писатель 12-рёберного бокса,
+  писатели клеточной решётки XZ/XYZ с cap на число делений и пул Float32-буферов.
+  BoxGeometry wireframe и диагональные рёбра запрещены.
+- `src/projects/sun_fly/Components/WorldField/ChunkTraceGridAnchor.ts`
+  Общий презентационный режим «Grid Anchor: world | hero» секции Debug Display:
+  единственная реализация поля, нормализация и resolve якоря trace-корня.
+- `src/projects/sun_fly/Components/WorldField/ChunkVolumeTraceView.ts`
+  Общий volume trace объёмных владельцев: вложенные Near/Mid/Far/Preload
+  XYZ-рамки по 12 рёбер, цвета только `CHUNK_TIER_COLORS`, rebuild только по
+  state key, непрерывное движение — transform корня. Остров использует тонкий
+  подкласс `IslandFieldVolumeTraceView`; Wind Region Grid расширяет этот класс
+  локальными надстройками.
 - `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
   Центральные tabs `Morph / Grass / Objects / Trees / Wind / Islands` и двусторонняя навигация.
 - `src/projects/sun_fly/Components/WorldField/WorldLayerSnapshot.ts`
@@ -260,6 +273,10 @@ buffers не означают `capability unavailable`: canonical planned debug 
 доступен, если owner публикует deterministic config/source. Runtime-grid нельзя
 останавливать, замораживать или переадресовывать ради debug. Canonical reference
 grid независима от active residency и никогда не становится вторым runtime.
+Уточнение: этот запрет — про runtime-решётку (residency, retained records,
+seeds, lifecycle). Презентационный debug-режим «Grid Anchor: world | hero»
+(см. Surface Chunk Debug Contract v2) меняет только transform trace-корня и
+runtime-решётку не читает и не трогает.
 
 ### Реализованный общий adapter-контракт
 
@@ -853,8 +870,36 @@ Scatter-слой Surface Objects публикует отдельный descripto
   перекрестия, внутренняя паутина и fake XYZ cells запрещены. Геометрия и
   атрибуты pooled/reused; `D Off` не выполняет sampling, rebuild или update.
   Legacy `update()/updateCells()` сохраняются только для ещё не мигрировавших
-  owners; эталон v2 — Grass через `updateSurface(...)`. Родная объёмная
-  XYZ-решётка островов остаётся `IslandFieldVolumeTraceView`.
+  owners; эталон v2 — Grass через `updateSurface(...)`.
+- Volume trace объёмных владельцев един: общий `ChunkVolumeTraceView`
+  (вложенные Near/Mid/Far/Preload XYZ-рамки по 12 рёбер, цвета только
+  `CHUNK_TIER_COLORS`, geometry rebuild только по state key, движение —
+  transform корня, общий depth-режим и Trace Height Offset) поверх общего
+  геометрического слоя `ChunkTraceGeometry.ts` (писатель 12-рёберного бокса,
+  решётки XZ/XYZ с cap, пул Float32-буферов). Остров — тонкий подкласс
+  `IslandFieldVolumeTraceView`; Wind Region Grid держит owner-надстройки
+  (sampled inner grids, residency point cloud, fixed region Y, rebase для
+  float precision) локальными расширениями поверх общего класса. Legacy
+  `WorldWindVolumeTraceView` — comparison-only (`Legacy Slab · Migration`) и
+  на общий класс намеренно не мигрирует.
+- Grid Anchor (`world | hero`) — общий презентационный режим привязки trace в
+  секции Debug Display (одна реализация:
+  `Components/WorldField/ChunkTraceGridAnchor.ts`; default `world`).
+  `world` — текущее поведение: trace приклеен к canonical focus cell в
+  layout-пространстве, при WORLD_SCROLL едет transform-ом вместе с контентом и
+  re-snap-ается на одну клетку при смене focus cell; смысл линий — границы
+  канонических клеток контента. `hero` — корень trace держится на канонической
+  scene-позиции Hero из `ProductionFocus`
+  (`origin + heroLayout + layoutScrollOffset`, БЕЗ квантования в клетку):
+  линии неподвижны вокруг героя, контент течёт сквозь них; смысл линий —
+  структура residency-окна (как решётка MorphMesh). Geometry rebuild policy не
+  меняется — режим меняет только transform корня trace. Режим НЕ читают
+  residency, retained records, seeds, lifecycle и frustum. Участвуют Grass,
+  Ground Trees, MorphMesh terrain, Surface Objects, IslandField (hero-follow
+  XYZ) и WorldWind Region Grid (hero влияет только на XZ: fixed region Y и
+  rebase сохраняются). CloudField не участвует (нет production chunks); Map
+  page grid не участвует (Map не production owner). Без валидного
+  Hero/ProductionFocus `hero` временно ведёт себя как `world`.
 - Контрольный размер v2: при base cell `5`, XZ windows `5/9/31` имеют world
   spans `25/45/155`, а vertical thresholds `5/9/31 cells` находятся на
   `25/45/155 world units` над base plane. Canonical cells не скользят по terrain;

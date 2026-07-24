@@ -131,6 +131,7 @@ import {
 	type GrassEnergyTargetRequest,
 } from "./GrassEnergyPorts";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
 	resolveGrassWorldContext,
@@ -599,6 +600,9 @@ export default class Grass extends Group {
 	private readonly _verticalCameraPosition = new Vector3();
 	private readonly _chunkTraceLayoutFieldCenter = new Vector2();
 	private readonly _chunkTraceWorldCenter = new Vector3();
+	// Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
+	private readonly _traceHeroWorld = new Vector3();
+	private _traceHeroWorldValid = false;
 	private readonly _chunkTraceBands = [
 		{ id: "near", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
 		{ id: "mid", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
@@ -1086,6 +1090,11 @@ export default class Grass extends Group {
 					step: 0.05,
 					onChange: () => this.saveConfig(),
 				},
+				gridAnchor: createChunkTraceGridAnchorField({
+					model: tiles.debug as unknown as Record<string, any>,
+					key: "grid_anchor",
+					onChange: () => this.saveConfig(),
+				}),
 			},
 			reset: {
 				target: tree as unknown as Record<string, any>,
@@ -2928,6 +2937,17 @@ export default class Grass extends Group {
 			energyContactUnavailableReason,
 		);
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
+		// Hero-якорь презентационного Grid Anchor trace: canonical scene-позиция
+		// Hero (posHero) этого кадра, БЕЗ contact-offset — иначе якорь вращался
+		// бы вместе с yaw героя. Roots/density/residency её не читают.
+		if (heroInteraction) {
+			this._traceHeroWorld.copy(
+				heroInteraction.heroWorldPosition ?? heroInteraction.position,
+			);
+			this._traceHeroWorldValid = true;
+		} else {
+			this._traceHeroWorldValid = false;
+		}
 		world.getAnchorPosition(this.position);
 		world.worldToFieldPosition(this.position, this._meshFieldCenter);
 		this._densityMapPeriod = world.getWorldPeriod();
@@ -3242,6 +3262,14 @@ export default class Grass extends Group {
 			centerX = this._chunkTraceWorldCenter.x - this.position.x;
 			centerZ = this._chunkTraceWorldCenter.z - this.position.z;
 			baseY += this._chunkTraceWorldCenter.y - this.position.y;
+		}
+
+		// Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
+		// квантования (contact producer этого кадра). Меняется только transform
+		// trace-root; roots, density и residency режим не читают.
+		if (tiles.debug.grid_anchor === "hero" && this._traceHeroWorldValid) {
+			centerX = this._traceHeroWorld.x - this.position.x;
+			centerZ = this._traceHeroWorld.z - this.position.z;
 		}
 
 		const effectiveMidWindow = zoneBudget.midTiles;

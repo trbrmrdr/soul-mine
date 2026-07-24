@@ -125,6 +125,7 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
 import {
     MorphWorldLayerAdapter,
     type MorphWorldLayerAggregateState,
@@ -320,6 +321,10 @@ export class MorphMesh extends THREE.Group {
     private readonly _productionFocusScroll = new Vector3();
     private _productionFocusCellSize = 1;
     private _productionFocusValid = false;
+    // Canonical scene-позиция Hero для презентационного Grid Anchor trace:
+    // из ProductionFocus (если подключён) либо из hero кадра prepareFrameState.
+    private readonly _traceHeroWorld = new Vector3();
+    private _traceHeroWorldValid = false;
 
     config = createMorphMeshConfigDefaults();
 
@@ -1430,16 +1435,22 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         // Центр canonical focus-cell в мировых координатах → в MorphMesh-local.
         // Непрерывное движение уходит только в transform trace-root (updateSurface),
         // геометрия остаётся локальной к focus-cell.
-        const worldCenterX = this._productionFocusValid
+        let worldCenterX = this._productionFocusValid
             ? this._productionFocusOrigin.x
                 + this._productionFocusCell.x * cellSize
                 + this._productionFocusScroll.x
             : this.position.x;
-        const worldCenterZ = this._productionFocusValid
+        let worldCenterZ = this._productionFocusValid
             ? this._productionFocusOrigin.z
                 + this._productionFocusCell.z * cellSize
                 + this._productionFocusScroll.z
             : this.position.z;
+        // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
+        // квантования (только transform trace-root; residency/layout не читают).
+        if (debug.grid_anchor === "hero" && this._traceHeroWorldValid) {
+            worldCenterX = this._traceHeroWorld.x;
+            worldCenterZ = this._traceHeroWorld.z;
+        }
         const baseY = Math.abs(Number(this.config.shaderMat.amplitude) || 0)
             + 0.12 + debug.height_offset - this.position.y;
         this._lodDebug.sync({
@@ -2046,6 +2057,20 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
+        // Fallback hero-якоря Grid Anchor до подключения setProductionFocus:
+        // читаем ту же scene-позицию, что и остальные consumers этого кадра.
+        const heroTracePos = (hero as any)?.posHero ?? null;
+        if (!this._productionFocusValid) {
+            if (heroTracePos) {
+                this._traceHeroWorld.copy(heroTracePos);
+                this._traceHeroWorldValid = true;
+            } else {
+                this._traceHeroWorldValid = false;
+            }
+        }
+        this._environmentScatter.setTraceHeroAnchor(
+            this._traceHeroWorldValid ? this._traceHeroWorld : null,
+        );
         const fixedTime = this.config.shaderMat.dTime >= 0;
         const inputTime = fixedTime ? this.config.shaderMat.dTime : elapsed;
         const time = advanceWorldFieldSamplingTime(this._fieldSamplingClock, inputTime, !fixedTime);
@@ -2145,6 +2170,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._productionFocusScroll.copy(focus.layoutScrollOffset);
             this._productionFocusCellSize = Math.max(0.0001, focus.cellSize);
             this._productionFocusValid = true;
+            this._traceHeroWorld.copy(focus.heroWorldPosition);
+            this._traceHeroWorldValid = true;
         }
         this._environmentScatter.setProductionFocus(focus);
         void camera;
@@ -2553,6 +2580,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     step: 0.05,
                     onChange: () => this.applySurfaceLayoutRuntimeChange(),
                 },
+                gridAnchor: createChunkTraceGridAnchorField({
+                    model: lod.debug,
+                    key: "grid_anchor",
+                    onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                }),
             },
             reset: {
                 target: lod,
@@ -2673,6 +2705,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     step: 0.05,
                     onChange: () => this.saveConfig(),
                 },
+                gridAnchor: createChunkTraceGridAnchorField({
+                    model: scatter as unknown as Record<string, any>,
+                    key: "debug_grid_anchor",
+                    onChange: () => this.saveConfig(),
+                }),
             },
             reset: {
                 target: scatter as unknown as Record<string, any>,
@@ -2690,6 +2727,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         debug_enabled: defaults.debug_enabled,
                         debug_vertical_lod_enabled: defaults.debug_vertical_lod_enabled,
                         debug_height_offset: defaults.debug_height_offset,
+                        debug_grid_anchor: defaults.debug_grid_anchor,
                     };
                 },
                 onReset: apply,

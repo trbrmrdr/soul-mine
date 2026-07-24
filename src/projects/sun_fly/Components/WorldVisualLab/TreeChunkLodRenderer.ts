@@ -693,7 +693,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const lift = Math.max(0.03, chunkSize * 0.0015) + config.lod_debug_height_offset;
         const baseY = world.sampleHeightField(this._frameCenterFieldX, this._frameCenterFieldZ) + lift;
         this._chunkTrace.updateSurface(buildTreeSurfaceTraceInput(
-            { focusCellX: this._frameFocusCellX, focusCellZ: this._frameFocusCellZ },
+            {
+                focusCellX: this._frameFocusCellX,
+                focusCellZ: this._frameFocusCellZ,
+                // Непрерывный residency-центр для Grid Anchor hero (без
+                // квантования); в world-режиме не используется.
+                centerFieldX: this._frameCenterFieldX,
+                centerFieldZ: this._frameCenterFieldZ,
+            },
             chunkSize,
             baseY,
             {
@@ -704,6 +711,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 verticalLod: config.vertical_lod,
                 verticalDebugEnabled: config.vertical_lod_debug === true,
                 heightOffset: config.lod_debug_height_offset,
+                gridAnchor: config.lod_debug_grid_anchor,
             },
         ));
     }

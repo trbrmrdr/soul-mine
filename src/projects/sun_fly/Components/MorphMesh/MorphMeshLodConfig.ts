@@ -4,6 +4,11 @@ import {
     type SurfaceVerticalLod,
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import {
+    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+    normalizeChunkTraceGridAnchor,
+    type ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
 
 export type MorphMeshLodBand = "near" | "mid" | "far";
 export type MorphMeshLodWindowKey = MorphMeshLodBand;
@@ -26,6 +31,8 @@ export type MorphMeshLodConfig = {
         /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
         vertical_lod_enabled: boolean;
         height_offset: number;
+        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
+        grid_anchor: ChunkTraceGridAnchorMode;
     };
 };
 
@@ -100,6 +107,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
             enabled: false,
             vertical_lod_enabled: false,
             height_offset: 0,
+            grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
         },
     };
 }
@@ -147,6 +155,7 @@ export function normalizeMorphMeshLodConfig(
                     ? Number(rawDebug.height_offset)
                     : defaults.debug.height_offset,
             )),
+            grid_anchor: normalizeChunkTraceGridAnchor(rawDebug.grid_anchor),
         },
     };
 }

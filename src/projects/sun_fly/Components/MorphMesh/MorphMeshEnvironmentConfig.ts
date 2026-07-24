@@ -8,6 +8,11 @@ import {
     normalizeSurfaceVerticalLodConfig,
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import {
+    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+    normalizeChunkTraceGridAnchor,
+    type ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
 
 export type MorphMeshEnvironmentBiome = "temperate" | "desert";
 export type MorphMeshEnvironmentPreset = "legacy_off" | "temperate_balanced" | "desert_balanced";
@@ -119,6 +124,8 @@ export type MorphMeshEnvironmentConfig = {
         /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
         debug_vertical_lod_enabled: boolean;
         debug_height_offset: number;
+        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
+        debug_grid_anchor: ChunkTraceGridAnchorMode;
     };
     sun: {
         enabled: boolean;
@@ -250,6 +257,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             debug_enabled: false,
             debug_vertical_lod_enabled: false,
             debug_height_offset: 0,
+            debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
         },
         sun: {
             enabled: false,
@@ -456,6 +464,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
                 -20,
                 20,
             ),
+            debug_grid_anchor: normalizeChunkTraceGridAnchor(scatter.debug_grid_anchor),
         },
         sun: {
             enabled: bool(sun.enabled),

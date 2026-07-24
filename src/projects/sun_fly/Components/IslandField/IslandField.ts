@@ -76,6 +76,11 @@ import {
     ISLAND_FIELD_REPRESENTATION_INFO,
 } from "./IslandFieldGuiMeta";
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
+import {
+    CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
+    createChunkTraceGridAnchorField,
+    resolveChunkTraceGridAnchor,
+} from "../WorldField/ChunkTraceGridAnchor";
 
 export const ISLAND_FIELD_CHUNK_LAYER_ID = "islands" as const;
 export const ISLAND_FIELD_CONFIG_KEY = ISLAND_FIELD_CONFIG_STORAGE_KEY;
@@ -265,6 +270,8 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private readonly _configListeners = new Set<IslandFieldConfigListener>();
     private readonly _focusCell = new Vector3(Number.NaN, Number.NaN, Number.NaN);
     private readonly _nextFocusCell = new Vector3();
+    /** Scratch якоря trace-корня (Grid Anchor), без аллокаций на кадр. */
+    private readonly _traceAnchorLayout = { x: 0, y: 0, z: 0 };
     private readonly _rootWorld = new Vector3();
     private readonly _frustum = new Frustum();
     private readonly _viewProjection = new Matrix4();
@@ -423,7 +430,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         }
 
         this._updateCameraFrustum(camera);
-        this._updateDebugTrace();
+        this._updateDebugTrace(focus);
 
         if (!this.config.enabled) {
             this._chunkLayerControl?.refreshRepresentation();
@@ -766,6 +773,11 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     step: 0.05,
                     onChange: apply("debug.trace_height_offset"),
                 },
+                gridAnchor: createChunkTraceGridAnchorField({
+                    model: config.debug as unknown as Record<string, any>,
+                    key: "grid_anchor",
+                    onChange: apply("debug.grid_anchor"),
+                }),
             },
             reset: {
                 target: config as unknown as Record<string, any>,
@@ -1506,7 +1518,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
         });
     }
 
-    private _updateDebugTrace() {
+    private _updateDebugTrace(focus: ProductionFocusSnapshot | null = null) {
         if (!this.config.debug.enabled) {
             this._releaseDebugTrace();
             return;
@@ -1516,19 +1528,42 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             this.add(this._debugTrace);
         }
         const residency = this.config.residency;
-        this._debugTrace.updateTrace(
-            this._grid.cellSize,
-            this._focusCell.x,
-            this._focusCell.y,
-            this._focusCell.z,
-            this.config.debug.trace_height_offset,
-            [
+        // Grid Anchor — только transform корня trace: world — центр canonical
+        // focus cell, hero — canonical layout-позиция Hero без квантования
+        // (местный space родителя уже layout). Residency режим не читает.
+        const anchor = resolveChunkTraceGridAnchor(
+            this.config.debug.grid_anchor,
+            {
+                focusCellX: this._focusCell.x,
+                focusCellY: this._focusCell.y,
+                focusCellZ: this._focusCell.z,
+                cellSize: this._grid.cellSize,
+                heroLayoutX: focus?.canonicalLayoutPosition.x ?? 0,
+                heroLayoutY: focus?.canonicalLayoutPosition.y ?? 0,
+                heroLayoutZ: focus?.canonicalLayoutPosition.z ?? 0,
+                heroValid: focus?.valid === true,
+            },
+            CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
+            this._traceAnchorLayout,
+        );
+        this._debugTrace.updateVolume({
+            enabled: true,
+            cellSize: this._grid.cellSize,
+            bands: [
                 { id: "preload", window: residency.preload_window, color: ISLAND_FIELD_RESIDENCY_COLORS.preload },
                 { id: "far", window: residency.far_window, color: ISLAND_FIELD_RESIDENCY_COLORS.far },
                 { id: "mid", window: residency.mid_window, color: ISLAND_FIELD_RESIDENCY_COLORS.mid },
                 { id: "near", window: residency.near_window, color: ISLAND_FIELD_RESIDENCY_COLORS.near },
             ],
-        );
+            focusCellX: this._focusCell.x,
+            focusCellY: this._focusCell.y,
+            focusCellZ: this._focusCell.z,
+            configRevision: islandFieldGenerationStateKey(this.config),
+            centerX: anchor.x,
+            centerY: anchor.y,
+            centerZ: anchor.z,
+            heightOffset: this.config.debug.trace_height_offset,
+        });
     }
 
     private _releaseDebugTrace() {

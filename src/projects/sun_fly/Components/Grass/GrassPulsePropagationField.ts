@@ -71,6 +71,11 @@ const MAX_SESSION_CIRCLES = 8;
 // Минимальная видимая насыщенность острова при слабом давлении: даже лёгкое
 // касание красит траву, но менее насыщенно, чем сильное (1 = максимум).
 const ISLAND_STRENGTH_FLOOR = 0.35;
+// Быстрый re-arm (мерцающее касание, пауза < этого окна) наследует силу
+// прежней сессии. Иначе соседние сессии с разной силой делят территорию по
+// дизеренной границе равного arrival и заливка превращается в решётку
+// «= + = +» по клеткам. Новое давление берётся после настоящей паузы.
+const ISLAND_STRENGTH_HOLD_TIME = 0.9;
 const SQRT_2 = Math.SQRT2;
 const PROPAGATION_NEIGHBORS = [
     { dx: -1, dz: 0, cost: 1 },
@@ -344,8 +349,15 @@ export class GrassPulsePropagationField {
         }
         this._nextUpdateTime = this._lastElapsed + 1 / UPDATE_HZ;
 
+        // «Волна держится, пока трогаешь»: при живой сессии контакта уже
+        // видимые клетки удерживаются на пороге глобального фейда. Без этого
+        // каждое поколение мерцающего контакта гасло целиком ПОД продолжающимся
+        // касанием, а перезахват писал будущий arrival (тьма до прихода фронта)
+        // — суперпозиция поколений давала муар из колец. Уход начинается
+        // только после закрытия сессии (пауза свежих seed >= SOURCE_REARM_TIME).
+        const held = this._sourceSessionActive ? this._holdVisibleCellsAtCrest() : false;
         const changed = this._scheduleReachableEvents(input.config);
-        if (changed && this._texture instanceof DataTexture) {
+        if ((held || changed) && this._texture instanceof DataTexture) {
             this._texture.needsUpdate = true;
         }
 
@@ -752,13 +764,18 @@ export class GrassPulsePropagationField {
             this._hasSeed = true;
 
             if (!this._sourceSessionActive) {
+                const sincePreviousSeed = this._lastElapsed - this._lastFreshSeedTime;
                 this._epochCounter++;
                 this._sourceSessionActive = true;
                 // Насыщенность = давление ПЕРВОГО касания сессии, единая по всей
                 // волне (движущийся seed её больше не меняет → нет per-frame мозаики).
                 // Пол ISLAND_STRENGTH_FLOOR держит слабый импульс видимым.
-                this._sessionStrength = ISLAND_STRENGTH_FLOOR
-                    + (1 - ISLAND_STRENGTH_FLOOR) * pressureK;
+                // Быстрый re-arm наследует силу прежней сессии: мерцающее касание
+                // красит одной силой, без решётки на дизеренной границе сессий.
+                if (!(sincePreviousSeed < ISLAND_STRENGTH_HOLD_TIME) || this._sessionStrength <= EPS) {
+                    this._sessionStrength = ISLAND_STRENGTH_FLOOR
+                        + (1 - ISLAND_STRENGTH_FLOOR) * pressureK;
+                }
                 this._circles.push({
                     x: this._lastSeedFieldX,
                     z: this._lastSeedFieldZ,
@@ -1185,6 +1202,52 @@ export class GrassPulsePropagationField {
         if (sessionAge <= fadeStartAge) return 1;
         if (this._lastReleaseTime <= EPS) return 0;
         return clamp01(1 - (sessionAge - fadeStartAge) / this._lastReleaseTime);
+    }
+
+    // Удержание живой заливки: клетка, чей общий фейд подошёл к порогу release,
+    // получает сдвиг arrival вперёд так, чтобы sessionAge остался на пороге.
+    // activation (reveal) при этом не перезапускается: возраст остаётся не
+    // меньше max(travel, fadeIn) - margin. Работает по 30 Гц тику только при
+    // живой сессии; после закрытия сессии фейд идёт штатно от текущих arrival.
+    // Держится ТОЛЬКО зона текущего касания — диск reach вокруг последнего
+    // seed. Хвост позади полёта гаснет штатно: удержание всего окна копило
+    // вечно живое поле при непрерывном автополёте (накопительная мозаика) и
+    // сканировало все клетки окна каждый тик. Bbox диска ограничивает скан
+    // ~ (2·reach/cell)^2 клеток.
+    private _holdVisibleCellsAtCrest() {
+        const speed = this._lastSpeed;
+        const fadeStartAge = this._lastReachWorld / speed
+            + Math.max(this._lastTravelTime, this._lastFadeInTime);
+        const margin = 0.05;
+        const minX = this._windowCenterX - this._windowSize * 0.5;
+        const minZ = this._windowCenterZ - this._windowSize * 0.5;
+        const radiusCells = Math.ceil(this._lastReachWorld / this._cellSize) + 1;
+        const seedX = Math.floor((this._lastSeedFieldX - minX) / this._cellSize);
+        const seedZ = Math.floor((this._lastSeedFieldZ - minZ) / this._cellSize);
+        const x0 = Math.max(0, seedX - radiusCells);
+        const x1 = Math.min(this._resolution - 1, seedX + radiusCells);
+        const z0 = Math.max(0, seedZ - radiusCells);
+        const z1 = Math.min(this._resolution - 1, seedZ + radiusCells);
+        let changed = false;
+        for (let z = z0; z <= z1; z++) {
+            const rowOffset = z * this._resolution;
+            for (let x = x0; x <= x1; x++) {
+                const index = rowOffset + x;
+                if (this._mask[index] === 0) continue;
+                const arrival = this._arrival[index];
+                if (arrival < 0 || this._strength[index] <= EPS) continue;
+                if (this._lastElapsed + EPS < arrival) continue;
+                const distance = this._distance[index];
+                const sessionAge = (this._lastElapsed - arrival) + distance / speed;
+                if (sessionAge <= fadeStartAge - margin) continue;
+                const pinnedArrival = this._lastElapsed - (fadeStartAge - margin - distance / speed);
+                if (pinnedArrival <= arrival + EPS) continue;
+                this._arrival[index] = pinnedArrival;
+                this._textureData[index * 4] = pinnedArrival;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private _edgeStrengthAtDistance(distance: number) {

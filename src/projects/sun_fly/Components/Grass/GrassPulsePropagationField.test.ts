@@ -286,6 +286,149 @@ function testFlutterSessionsProduceContinuousFill() {
     field.dispose();
 }
 
+// 4d. Решётка «шахматки» (живой дамп пользователя: = + = + через клетку):
+//     два касания с РАЗНЫМ давлением подряд (пауза > SOURCE_REARM => разные
+//     сессии) делят территорию по «чей приход раньше», а граница равного
+//     прихода на 8-связной сетке — дизеренная полоса: владение чередуется по
+//     клеткам, и разная сила сессий рисует решётку. Быстрый re-arm обязан
+//     наследовать силу прежней сессии; новая сила — только после паузы.
+function testRapidResessionsKeepUniformStrength() {
+    const config = makeConfig();
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    let elapsed = 0;
+    // Сессия A: слабое касание. Птица летит БЫСТРЕЕ волны (реальный полёт),
+    // поэтому следующая сессия выигрывает переднюю область по arrival.
+    elapsed = drive(field, config, 2, elapsed, step, () => [-1.5, 0, 0.22, 0]);
+    // Пауза 0.25 c (> 0.16) => сессия закрыта.
+    elapsed = drive(field, config, 5, elapsed, step, () => []);
+    // Сессия B впереди по курсу, давление другое.
+    elapsed = drive(field, config, 2, elapsed, step, () => [1.6, 0.2, 0.6, 0]);
+    while (elapsed < 1.6) { field.update(makeInput(elapsed, [], config)); elapsed += step; }
+
+    const data = texData(field);
+    const res = field.resolution;
+    // Метрика решётки по СИЛЕ: достигнутая клетка, чья strength отличается от
+    // >= 3 из 4 достигнутых соседей = дизер владения с разной яркостью.
+    let lattice = 0, reached = 0;
+    const strengthSet = new Set<number>();
+    for (let z = 1; z < res - 1; z++) for (let x = 1; x < res - 1; x++) {
+        const i = z * res + x, o = i * 4;
+        if (data[o] < 0 || data[o + 1] <= 1e-5) continue;
+        reached++;
+        strengthSet.add(Math.round(data[o + 1] * 1e4) / 1e4);
+        let diff = 0, neighbors = 0;
+        for (const d of [-1, 1, -res, res]) {
+            const q = (i + d) * 4;
+            if (data[q] < 0 || data[q + 1] <= 1e-5) continue;
+            neighbors++;
+            if (Math.abs(data[q + 1] - data[o + 1]) > 0.05) diff++;
+        }
+        if (neighbors === 4 && diff >= 3) lattice++;
+    }
+    assert(reached > 200, `lattice: волна не разлилась (${reached})`);
+    assert(
+        strengthSet.size === 1,
+        `lattice: быстрые сессии обязаны наследовать силу, а несут разные ${JSON.stringify(Array.from(strengthSet))}`,
+    );
+    assert(lattice === 0, `lattice: ${lattice} клеток-решётки (соседние сессии с разной силой чередуются)`);
+    field.dispose();
+}
+
+// 4e. «Держится, пока трогаешь»: при НЕПРЕРЫВНОМ (пусть мерцающем) контакте
+//     на месте уже залитые клетки не имеют права гаснуть. Раньше каждое
+//     поколение-сессия гасло целиком по своему глобальному фейду прямо под
+//     продолжающимся касанием, а перезахват писал БУДУЩИЙ arrival (тьма до
+//     прихода фронта) — суперпозиция поколений давала муар из колец
+//     (живой дамп пользователя: дуги «свет/ноль» при hover-касании).
+function testHeldContactKeepsFillLit() {
+    const config = makeConfig();
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    let elapsed = 0;
+    // Мерцающий hover: вспышка каждые 0.25 c (новая сессия каждый раз), точка
+    // почти на месте. fadeStart = reach/speed + max(travel,fadeIn) = 2.55 c —
+    // держим контакт дольше (3.4 c), чтобы старшие поколения дошли до release.
+    let snapshot: Float32Array | null = null;
+    let litAtSnapshot = 0;
+    let frame = 0;
+    while (elapsed < 3.4) {
+        // Вспышка каждый 5-й кадр (ровно 0.25 c при step 0.05): счётчик кадров,
+        // а не остаток по float-времени — иначе накопление 0.05 сбивает окно.
+        const seeds = frame % 5 === 0
+            ? [(((frame / 5) % 2) * 0.3 - 0.15), 0, 0.3, 0]
+            : [];
+        field.update(makeInput(elapsed, seeds, config));
+        elapsed += step; frame++;
+        if (!snapshot && elapsed >= 2.0) {
+            snapshot = texData(field).slice();
+            const res0 = field.resolution;
+            for (let i = 0; i < res0 * res0; i++) {
+                if (cellOutput(snapshot[i * 4], snapshot[i * 4 + 1], snapshot[i * 4 + 2], elapsed) > 0.05) litAtSnapshot++;
+            }
+        }
+    }
+    assert(snapshot !== null && litAtSnapshot >= 100, `held: мало залитых клеток на снимке (${litAtSnapshot})`);
+    // Контакт всё ещё продолжается (последняя вспышка < 0.25 c назад): всё, что
+    // было залито при t=2.0, обязано светиться и сейчас.
+    const data = texData(field);
+    const res = field.resolution;
+    let wentDark = 0;
+    for (let i = 0; i < res * res; i++) {
+        const o = i * 4;
+        const wasLit = cellOutput(snapshot![o], snapshot![o + 1], snapshot![o + 2], 2.0) > 0.05;
+        if (!wasLit) continue;
+        if (cellOutput(data[o], data[o + 1], data[o + 2], elapsed) <= 1e-4) wentDark++;
+    }
+    assert(wentDark === 0, `held: ${wentDark} клеток погасло ПОД продолжающимся контактом (муар поколений)`);
+    field.dispose();
+}
+
+// 4f. Удержание НЕ копит поле: держится только зона текущего касания (диск
+//     reach вокруг последнего seed). Хвост позади непрерывного полёта обязан
+//     гаснуть штатно. Иначе при автополёте (контакт почти всегда жив)
+//     удержание всего окна копило вечно живое поле часами: в микропаузы
+//     контакта вся громада разом гасла/перезахватывалась => накопительная
+//     мозаика, плюс full-window скан 61k клеток на каждом 30 Гц тике.
+function testTrailBehindFadesWhileFlying() {
+    const config = { ...makeConfig(), radius: 3, life: 2 };  // reach = min(3, 8) = 3
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    let elapsed = 0;
+    // Непрерывный контакт (seed каждый кадр — сессия не закрывается), птица
+    // летит по X со скоростью 1 u/s от -3 к +3 за 6 секунд.
+    while (elapsed < 6.0) {
+        field.update(makeInput(elapsed, [-3 + elapsed, 0, 0.3, 0], config));
+        elapsed += step;
+    }
+    // Контакт продолжается у x ~ +3. Хвост у x <= -2.25 давно вне зоны касания
+    // (дальше reach от всех поздних seed) и обязан быть полностью погасшим:
+    // fadeStart = reach/speed + max(travel, fadeIn) = 1.3, full release = 2.2 c.
+    const data = texData(field);
+    const res = field.resolution;
+    const cell = WINDOW / res, minX = CENTER_X - WINDOW * 0.5;
+    let tailLit = 0, tailChecked = 0;
+    for (let i = 0; i < res * res; i++) {
+        const x = minX + ((i % res) + 0.5) * cell;
+        if (x > -2.25) continue;
+        const o = i * 4;
+        if (data[o] < 0 || data[o + 1] <= 1e-5) continue;
+        tailChecked++;
+        // выход по модели рендера с ТЕКУЩИМИ конфиг-таймингами
+        const sa = Math.max(0, elapsed - data[o]) + data[o + 2] / config.speed;
+        const fs = Math.min(config.radius, config.speed * config.life) / config.speed
+            + Math.max(TRAVEL, config.fade_in_time);
+        const gf = sa <= fs ? 1 : Math.max(0, 1 - (sa - fs) / config.release_time);
+        if (gf > 0.05) tailLit++;
+    }
+    assert(tailChecked >= 20, `trail-fade: хвост не был залит (${tailChecked})`);
+    assert(
+        tailLit === 0,
+        `trail-fade: ${tailLit} клеток хвоста всё ещё держатся при контакте далеко впереди (накопление поля)`,
+    );
+    field.dispose();
+}
+
 // 5. pressure_range.min — только порог запуска; локальная pressure-зависимость
 //    (тот же evaluateGrassPressure, что кормит Local Pressure Pulse) сохранена.
 function testPressureRangeIsLaunchThresholdOnly() {
@@ -325,6 +468,9 @@ testUniformBodyDuringFill();
 testGlobalFadeNotCenterFirst();
 testWeakRetouchDoesNotStealLitCells();
 testFlutterSessionsProduceContinuousFill();
+testRapidResessionsKeepUniformStrength();
+testHeldContactKeepsFillLit();
+testTrailBehindFadesWhileFlying();
 testPressureRangeIsLaunchThresholdOnly();
 testNewSessionDoesNotEraseOldWave();
 

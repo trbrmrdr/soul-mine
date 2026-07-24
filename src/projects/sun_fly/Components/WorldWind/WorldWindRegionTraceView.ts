@@ -3,10 +3,6 @@ import {
     BufferGeometry,
     Color,
     DynamicDrawUsage,
-    Float32BufferAttribute,
-    Group,
-    LineBasicMaterial,
-    LineSegments,
     Points,
     PointsMaterial,
     Vector3,
@@ -28,6 +24,7 @@ import type {
     WorldWindResolvedRegionRange,
 } from "./WorldWindRegionLayout";
 import type { WorldVolumeCellBounds } from "./WorldVolumeGrid";
+import { ChunkVolumeTraceView } from "../WorldField/ChunkVolumeTraceView";
 
 type WorldWindRegionTraceDebugConfig = WorldWindRegionGridConfig["debug"];
 
@@ -54,46 +51,25 @@ const DEBUG_WHITE = new Color(WORLD_WIND_REGION_COLORS.origin);
 
 // A debug trace must never turn an accidental 255×255×4096 region into
 // millions of JS numbers. Small regions keep every cell line; large regions
-// are sampled evenly while their exact outer bounds remain visible.
-const MAX_TRACE_DIVISIONS_PER_AXIS = 32;
+// are sampled evenly while their exact outer bounds remain visible. Line
+// writing itself lives in the shared ChunkTraceGeometry layer (same cap).
 const MAX_RESIDENCY_POINTS = 8192;
 const MIN_RESIDENCY_POINTS_PER_SHELL = 12;
 const RESIDENCY_TIER_COUNT = 4;
 const REGION_COUNT = 3;
 const SHELL_COUNT = RESIDENCY_TIER_COUNT * REGION_COUNT;
 
-const forEachTraceBoundary = (
-    minCell: number,
-    maxCell: number,
-    visit: (boundaryCell: number) => void,
-) => {
-    const endBoundary = maxCell + 1;
-    const cellCount = Math.max(1, endBoundary - minCell);
-    const step = Math.max(1, Math.ceil(cellCount / MAX_TRACE_DIVISIONS_PER_AXIS));
-    for (let boundary = minCell; boundary < endBoundary; boundary += step) {
-        visit(boundary);
-    }
-    visit(endBoundary);
-};
-
 /**
- * One cached LineSegments draw for the canonical Ground/Mid/Sky registry.
+ * One cached LineSegments draw for the canonical Ground/Mid/Sky registry —
+ * owner-расширение общего `ChunkVolumeTraceView`: каркас боксов и клеточные
+ * решётки пишутся общим `ChunkTraceGeometryBuilder`, а sampled inner grids,
+ * residency point cloud, fixed region Y и rebase остаются локальными.
  * Geometry is rebased to the current focus cell while the group follows the
  * matching WorldField cell center. Fixed region Y never follows Hero/Camera;
  * rebasing only preserves float precision during long WORLD_SCROLL runs.
+ * Grid Anchor `hero` меняет только XZ transform корня (fixed Y сохраняется).
  */
-export class WorldWindRegionTraceView extends Group {
-    private readonly _geometry = new BufferGeometry();
-    private readonly _material = new LineBasicMaterial({
-        name: "WorldWind:RegionGridTrace",
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.88,
-        depthTest: true,
-        depthWrite: false,
-        toneMapped: false,
-    });
-    private readonly _lines = new LineSegments(this._geometry, this._material);
+export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
     private readonly _residencyGeometry = new BufferGeometry();
     private readonly _residencyPositions = new Float32Array(MAX_RESIDENCY_POINTS * 3);
     private readonly _residencyColors = new Float32Array(MAX_RESIDENCY_POINTS * 3);
@@ -129,16 +105,13 @@ export class WorldWindRegionTraceView extends Group {
     private readonly _shellCellCounts = new Float64Array(SHELL_COUNT);
     private readonly _shellSampleCounts = new Uint32Array(SHELL_COUNT);
     private readonly _shellRemainders = new Float64Array(SHELL_COUNT);
-    private _geometryKey = "";
+    private _regionGeometryKey = "";
     private _residencyPointCount = 0;
 
     constructor() {
-        super();
-        this.name = "WorldWindRegionTrace";
+        super({ name: "WorldWindRegionTrace", opacity: 0.88, renderOrder: 36 });
+        this._material.name = "WorldWind:RegionGridTrace";
         this._lines.name = "WorldWind:RegionGridTrace:Lines";
-        this._lines.frustumCulled = false;
-        this._lines.renderOrder = 36;
-        this._lines.userData.bloom = false;
         this._residencyPositionAttribute.setUsage(DynamicDrawUsage);
         this._residencyColorAttribute.setUsage(DynamicDrawUsage);
         this._residencyGeometry.setAttribute("position", this._residencyPositionAttribute);
@@ -149,7 +122,7 @@ export class WorldWindRegionTraceView extends Group {
         this._residencyPoints.renderOrder = 37;
         this._residencyPoints.userData.bloom = false;
         this._residencyPoints.visible = false;
-        this.add(this._lines, this._residencyPoints);
+        this.add(this._residencyPoints);
         this.visible = false;
     }
 
@@ -159,6 +132,12 @@ export class WorldWindRegionTraceView extends Group {
         debug: WorldWindRegionTraceDebugConfig,
         heightOffset: number,
         fallbackDepthMode: WorldWindRegionDepthMode = "scene",
+        /**
+         * Grid Anchor `hero`: canonical scene-позиция Hero (без квантования).
+         * Меняет только XZ transform корня; geometry остаётся rebased к focus
+         * cell, а fixed region Y не следует за Hero.
+         */
+        heroAnchorWorld: { x: number; z: number } | null = null,
     ) {
         this.visible = enabled;
         if (!enabled) return;
@@ -178,6 +157,10 @@ export class WorldWindRegionTraceView extends Group {
             this._gridReferenceWorld,
         );
         this.position.copy(this._gridReferenceWorld);
+        if (heroAnchorWorld) {
+            this.position.x = Number(heroAnchorWorld.x) || 0;
+            this.position.z = Number(heroAnchorWorld.z) || 0;
+        }
         this.position.y += Number(heightOffset) || 0;
         this._residencyMaterial.size = Math.max(0.05, Math.min(0.6, layout.cellSize * 0.08));
         this._residencyPoints.visible = showResidencyCells && this._residencyPointCount > 0;
@@ -199,20 +182,11 @@ export class WorldWindRegionTraceView extends Group {
             this._resolveRegionProfile(layout.regions[1]),
             this._resolveRegionProfile(layout.regions[2]),
         ].join("|");
-        if (key === this._geometryKey) return;
-        this._geometryKey = key;
+        if (key === this._regionGeometryKey) return;
+        this._regionGeometryKey = key;
 
-        const positions: number[] = [];
-        const colors: number[] = [];
         const cellSize = layout.cellSize;
-        const push = (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => {
-            positions.push(ax, ay, az, bx, by, bz);
-            colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
-        };
+        this._builder.begin(3);
 
         for (const region of layout.regions) {
             if (!region.configured) continue;
@@ -229,12 +203,7 @@ export class WorldWindRegionTraceView extends Group {
             else if (selected) this._mutedColor.lerp(DEBUG_WHITE, 0.16);
 
             if (debug.show_planned) {
-                this._pushRangeGrid(
-                    region.planned,
-                    cellSize,
-                    this._mutedColor,
-                    push,
-                );
+                this._pushRangeGrid(region.planned, cellSize, this._mutedColor);
             }
             if (debug.show_residency && region.enabled) {
                 this._pushResidencyBounds(
@@ -243,13 +212,12 @@ export class WorldWindRegionTraceView extends Group {
                     debug.color_by,
                     selected,
                     debug.show_all_regions,
-                    push,
                 );
             }
         }
 
         if (showFocusCell) {
-            this._pushCellBox(0, 0, 0, cellSize, DEBUG_WHITE, push);
+            this._pushCellBox(0, 0, 0, cellSize, DEBUG_WHITE);
         }
 
         if (debug.show_origin) {
@@ -258,25 +226,19 @@ export class WorldWindRegionTraceView extends Group {
             const originY = -this._referenceCell.y * cellSize;
             const originZ = -this._referenceCell.z * cellSize;
             this._color.set(WORLD_WIND_REGION_COLORS.origin);
-            push(originX - radius, originY, originZ, originX + radius, originY, originZ, this._color);
-            push(originX, originY - radius, originZ, originX, originY + radius, originZ, this._color);
-            push(originX, originY, originZ - radius, originX, originY, originZ + radius, this._color);
+            this._builder.segment(originX - radius, originY, originZ, originX + radius, originY, originZ, this._color);
+            this._builder.segment(originX, originY - radius, originZ, originX, originY + radius, originZ, this._color);
+            this._builder.segment(originX, originY, originZ - radius, originX, originY, originZ + radius, this._color);
         }
 
-        this._writeGeometry(positions, colors);
+        this._commitBuilder();
         this._writeResidencyPoints(layout, debug, showResidencyCells);
     }
 
-    hide() {
-        this.visible = false;
-    }
-
     dispose() {
-        this._geometry.dispose();
-        this._material.dispose();
         this._residencyGeometry.dispose();
         this._residencyMaterial.dispose();
-        this.removeFromParent();
+        super.dispose();
     }
 
     private _applyDepthMode(depthMode: WorldWindRegionDepthMode) {
@@ -321,11 +283,6 @@ export class WorldWindRegionTraceView extends Group {
         colorBy: WorldWindRegionGridConfig["debug"]["color_by"],
         selected: boolean,
         showAllRegions: boolean,
-        push: (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => void,
     ) {
         const regionColor = this._resolveRegionColor(
             region.id,
@@ -339,7 +296,6 @@ export class WorldWindRegionTraceView extends Group {
             cellSize,
             selected,
             showAllRegions,
-            push,
         );
         this._pushResidencyBound(
             region.far,
@@ -348,7 +304,6 @@ export class WorldWindRegionTraceView extends Group {
             cellSize,
             selected,
             showAllRegions,
-            push,
         );
         this._pushResidencyBound(
             region.mid,
@@ -357,7 +312,6 @@ export class WorldWindRegionTraceView extends Group {
             cellSize,
             selected,
             showAllRegions,
-            push,
         );
         this._pushResidencyBound(
             region.near,
@@ -366,7 +320,6 @@ export class WorldWindRegionTraceView extends Group {
             cellSize,
             selected,
             showAllRegions,
-            push,
         );
     }
 
@@ -377,18 +330,13 @@ export class WorldWindRegionTraceView extends Group {
         cellSize: number,
         selected: boolean,
         showAllRegions: boolean,
-        push: (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => void,
     ) {
         if (range.cellCount <= 0) return;
         this._color.copy(baseColor);
         if (tierHighlight > 0) this._color.lerp(DEBUG_WHITE, tierHighlight);
         if (!selected && showAllRegions) this._color.multiplyScalar(0.72);
         else if (selected) this._color.lerp(DEBUG_WHITE, 0.12);
-        this._pushRangeBox(range, cellSize, this._color, push);
+        this._pushRangeBox(range, cellSize, this._color);
     }
 
     private _writeResidencyPoints(
@@ -762,117 +710,48 @@ export class WorldWindRegionTraceView extends Group {
         cellZ: number,
         cellSize: number,
         color: Color,
-        push: (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => void,
     ) {
-        const minX = (cellX - 0.5) * cellSize;
-        const minY = (cellY - 0.5) * cellSize;
-        const minZ = (cellZ - 0.5) * cellSize;
-        const maxX = (cellX + 0.5) * cellSize;
-        const maxY = (cellY + 0.5) * cellSize;
-        const maxZ = (cellZ + 0.5) * cellSize;
-        push(minX, minY, minZ, maxX, minY, minZ, color);
-        push(minX, minY, maxZ, maxX, minY, maxZ, color);
-        push(minX, maxY, minZ, maxX, maxY, minZ, color);
-        push(minX, maxY, maxZ, maxX, maxY, maxZ, color);
-        push(minX, minY, minZ, minX, minY, maxZ, color);
-        push(maxX, minY, minZ, maxX, minY, maxZ, color);
-        push(minX, maxY, minZ, minX, maxY, maxZ, color);
-        push(maxX, maxY, minZ, maxX, maxY, maxZ, color);
-        push(minX, minY, minZ, minX, maxY, minZ, color);
-        push(maxX, minY, minZ, maxX, maxY, minZ, color);
-        push(minX, minY, maxZ, minX, maxY, maxZ, color);
-        push(maxX, minY, maxZ, maxX, maxY, maxZ, color);
+        this._builder.box(
+            (cellX - 0.5) * cellSize,
+            (cellY - 0.5) * cellSize,
+            (cellZ - 0.5) * cellSize,
+            (cellX + 0.5) * cellSize,
+            (cellY + 0.5) * cellSize,
+            (cellZ + 0.5) * cellSize,
+            color,
+        );
     }
 
     private _pushRangeGrid(
         range: WorldWindResolvedRegionRange,
         cellSize: number,
         color: Color,
-        push: (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => void,
     ) {
         if (range.cellCount <= 0) return;
-        const minX = (range.cellBounds.minX - this._referenceCell.x - 0.5) * cellSize;
-        const minY = (range.cellBounds.minY - this._referenceCell.y - 0.5) * cellSize;
-        const minZ = (range.cellBounds.minZ - this._referenceCell.z - 0.5) * cellSize;
-        const maxX = (range.cellBounds.maxX - this._referenceCell.x + 0.5) * cellSize;
-        const maxY = (range.cellBounds.maxY - this._referenceCell.y + 0.5) * cellSize;
-        const maxZ = (range.cellBounds.maxZ - this._referenceCell.z + 0.5) * cellSize;
-
-        forEachTraceBoundary(range.cellBounds.minY, range.cellBounds.maxY, (y) => {
-            const worldY = (y - this._referenceCell.y - 0.5) * cellSize;
-            forEachTraceBoundary(range.cellBounds.minX, range.cellBounds.maxX, (x) => {
-                const worldX = (x - this._referenceCell.x - 0.5) * cellSize;
-                push(worldX, worldY, minZ, worldX, worldY, maxZ, color);
-            });
-            forEachTraceBoundary(range.cellBounds.minZ, range.cellBounds.maxZ, (z) => {
-                const worldZ = (z - this._referenceCell.z - 0.5) * cellSize;
-                push(minX, worldY, worldZ, maxX, worldY, worldZ, color);
-            });
-        });
-        forEachTraceBoundary(range.cellBounds.minX, range.cellBounds.maxX, (x) => {
-            const worldX = (x - this._referenceCell.x - 0.5) * cellSize;
-            forEachTraceBoundary(range.cellBounds.minZ, range.cellBounds.maxZ, (z) => {
-                const worldZ = (z - this._referenceCell.z - 0.5) * cellSize;
-                push(worldX, minY, worldZ, worldX, maxY, worldZ, color);
-            });
-        });
+        this._builder.latticeXYZ(
+            range.cellBounds,
+            this._referenceCell.x,
+            this._referenceCell.y,
+            this._referenceCell.z,
+            cellSize,
+            color,
+        );
     }
 
     private _pushRangeBox(
         range: WorldWindResolvedRegionRange,
         cellSize: number,
         color: Color,
-        push: (
-            ax: number, ay: number, az: number,
-            bx: number, by: number, bz: number,
-            color: Color,
-        ) => void,
     ) {
-        const minX = (range.cellBounds.minX - this._referenceCell.x - 0.5) * cellSize;
-        const minY = (range.cellBounds.minY - this._referenceCell.y - 0.5) * cellSize;
-        const minZ = (range.cellBounds.minZ - this._referenceCell.z - 0.5) * cellSize;
-        const maxX = (range.cellBounds.maxX - this._referenceCell.x + 0.5) * cellSize;
-        const maxY = (range.cellBounds.maxY - this._referenceCell.y + 0.5) * cellSize;
-        const maxZ = (range.cellBounds.maxZ - this._referenceCell.z + 0.5) * cellSize;
-        push(minX, minY, minZ, maxX, minY, minZ, color);
-        push(minX, minY, maxZ, maxX, minY, maxZ, color);
-        push(minX, maxY, minZ, maxX, maxY, minZ, color);
-        push(minX, maxY, maxZ, maxX, maxY, maxZ, color);
-        push(minX, minY, minZ, minX, minY, maxZ, color);
-        push(maxX, minY, minZ, maxX, minY, maxZ, color);
-        push(minX, maxY, minZ, minX, maxY, maxZ, color);
-        push(maxX, maxY, minZ, maxX, maxY, maxZ, color);
-        push(minX, minY, minZ, minX, maxY, minZ, color);
-        push(maxX, minY, minZ, maxX, maxY, minZ, color);
-        push(minX, minY, maxZ, minX, maxY, maxZ, color);
-        push(maxX, minY, maxZ, maxX, maxY, maxZ, color);
-    }
-
-    private _writeGeometry(positions: number[], colors: number[]) {
-        const previousPosition = this._geometry.getAttribute("position");
-        const previousColor = this._geometry.getAttribute("color");
-        if (previousPosition instanceof BufferAttribute
-            && previousColor instanceof BufferAttribute
-            && previousPosition.array.length === positions.length
-            && previousColor.array.length === colors.length) {
-            previousPosition.set(positions);
-            previousColor.set(colors);
-            previousPosition.needsUpdate = true;
-            previousColor.needsUpdate = true;
-        } else {
-            if (previousPosition || previousColor) this._geometry.dispose();
-            this._geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-            this._geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        }
-        this._geometry.computeBoundingSphere();
+        this._builder.box(
+            (range.cellBounds.minX - this._referenceCell.x - 0.5) * cellSize,
+            (range.cellBounds.minY - this._referenceCell.y - 0.5) * cellSize,
+            (range.cellBounds.minZ - this._referenceCell.z - 0.5) * cellSize,
+            (range.cellBounds.maxX - this._referenceCell.x + 0.5) * cellSize,
+            (range.cellBounds.maxY - this._referenceCell.y + 0.5) * cellSize,
+            (range.cellBounds.maxZ - this._referenceCell.z + 0.5) * cellSize,
+            color,
+        );
     }
 }
 

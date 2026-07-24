@@ -19,6 +19,12 @@ export type GrassInteractionState = {
     position: Vector3;
     forward: Vector3;
     up: Vector3;
+    /**
+     * Canonical scene-позиция Hero (`posHero`) БЕЗ contact-offset — только для
+     * презентационных consumers (Grid Anchor trace). Физика контакта травы
+     * продолжает читать `position` (contact point) и это поле не использует.
+     */
+    heroWorldPosition?: Vector3;
     heightAboveSurface: number;
     bottomHeightAboveSurface?: number;
     radius?: number;

@@ -1,3 +1,9 @@
+import {
+    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+    normalizeChunkTraceGridAnchor,
+    type ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
+
 export const WORLD_WIND_SCHEMA_VERSION = 9 as const;
 const WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION = 8;
 
@@ -197,6 +203,8 @@ export type WorldWindConfig = {
         /** Lightweight fixed-region/residency trace; never creates more particles. */
         chunk_debug_enabled: boolean;
         chunk_debug_height_offset: number;
+        /** Презентационный якорь Region Grid trace: world | hero (только XZ). */
+        chunk_debug_grid_anchor: ChunkTraceGridAnchorMode;
         window_chunks: number;
         min_height: number;
         max_height: number;
@@ -606,6 +614,7 @@ function createRawDefaults(): WorldWindConfig {
             anchor: "hero",
             chunk_debug_enabled: false,
             chunk_debug_height_offset: 0.08,
+            chunk_debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
             window_chunks: 5,
             min_height: -0.2,
             // Covers the default terrain, free-air and CloudField slab
@@ -1161,6 +1170,9 @@ export function normalizeWorldWindConfig(
                 defaults.visualization.chunk_debug_height_offset,
                 -20,
                 20,
+            ),
+            chunk_debug_grid_anchor: normalizeChunkTraceGridAnchor(
+                visualization.chunk_debug_grid_anchor,
             ),
             window_chunks: normalizeOddInt(
                 visualization.window_chunks,

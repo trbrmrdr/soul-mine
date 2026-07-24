@@ -51,6 +51,7 @@ import {
     type WorldWindGuiHandle,
     type WorldWindGuiRegisterTarget,
 } from "./WorldWindGui";
+import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
@@ -195,6 +196,9 @@ export class WorldWind extends Group {
     // adapter-ом setProductionFocus и потребляется ровно один раз за кадр в update.
     private readonly _residencyFocusWorld = new Vector3();
     private _hasResidencyFocus = false;
+    // Hero-якорь этого кадра для Grid Anchor региона (только презентация trace).
+    private readonly _frameResidencyFocusWorld = new Vector3();
+    private _frameResidencyFocusValid = false;
     private readonly _particleTraceAnchorWorld = new Vector3();
     private readonly _particleTraceLayout = new WorldWindVolumeLayout();
     private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
@@ -391,6 +395,9 @@ export class WorldWind extends Group {
         const residencyFocusWorld = this._hasResidencyFocus
             ? this._residencyFocusWorld
             : this._anchorWorld;
+        // Копия для презентационного Grid Anchor trace: residency её не читает.
+        this._frameResidencyFocusWorld.copy(residencyFocusWorld);
+        this._frameResidencyFocusValid = this._hasResidencyFocus || anchorWorld != null;
         this.particleRenderer.update(
             this.worldField,
             residencyFocusWorld,
@@ -864,6 +871,14 @@ export class WorldWind extends Group {
                     step: 0.05,
                     onChange: apply,
                 },
+                gridAnchor: createChunkTraceGridAnchorField({
+                    model: visualization as unknown as Record<string, any>,
+                    key: "chunk_debug_grid_anchor",
+                    // Legacy Slab — comparison-only и Grid Anchor не читает.
+                    disabled: () => visualization.layout_mode !== "world_regions_v1",
+                    disabledReason: () => "Grid Anchor действует только в Region Grid; Legacy Slab остаётся comparison-only",
+                    onChange: apply,
+                }),
             },
             reset: {
                 target: this.config as unknown as Record<string, any>,
@@ -884,6 +899,7 @@ export class WorldWind extends Group {
                             count: defaults.visualization.count,
                             chunk_debug_enabled: defaults.visualization.chunk_debug_enabled,
                             chunk_debug_height_offset: defaults.visualization.chunk_debug_height_offset,
+                            chunk_debug_grid_anchor: defaults.visualization.chunk_debug_grid_anchor,
                             presentation: defaults.visualization.presentation,
                             indicator_share: defaults.visualization.indicator_share,
                             indicator_threshold: defaults.visualization.indicator_threshold,
@@ -1261,12 +1277,19 @@ export class WorldWind extends Group {
         }
         if (visualization.layout_mode === "world_regions_v1") {
             this._particleChunkTrace.hide();
+            // Grid Anchor hero: только XZ transform корня по canonical Hero;
+            // fixed region Y и rebase geometry не меняются.
+            const heroAnchor = visualization.chunk_debug_grid_anchor === "hero"
+                && this._frameResidencyFocusValid
+                ? this._frameResidencyFocusWorld
+                : null;
             this._particleRegionTrace.update(
                 true,
                 this.particleRenderer.regionLayout,
                 this.config.region_grid.debug,
                 visualization.chunk_debug_height_offset,
                 this.config.region_grid.debug.depth_mode,
+                heroAnchor,
             );
             return;
         }

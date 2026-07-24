@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Vector2, Vector3 } from "three";
 
 import { IslandField, type IslandFieldRecordView } from "./IslandField";
+import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 import {
     createIslandFieldConfig,
     type IslandFieldConfig,
@@ -571,6 +572,81 @@ function testPerMeshMaterialsIsolateDitherState() {
     island.dispose();
 }
 
+// ─── Acceptance: Grid Anchor (world | hero) — только презентация trace ───────
+function testGridAnchorIsPresentationOnly() {
+    const world = makeWorld();
+    const config = makeConfig();
+    config.debug.enabled = true;
+    const island = new IslandField({ worldField: world, config });
+    const pf = new ProductionFocus();
+    // Hero внутри клетки (0,6,0), намеренно мимо её центра.
+    const heroX = 1.3;
+    const heroY = BAND_Y + 1.7;
+    const heroZ = -2.1;
+    const focus = sampleFocus(pf, world, heroX, heroY, heroZ);
+    frame(island, focus, null, 200);
+
+    const trace = island.children.find(
+        child => child.name === "IslandField:XYZTrace",
+    ) as IslandFieldVolumeTraceView | undefined;
+    assert(!!trace, "debug on must attach the volume trace");
+
+    // world (default): якорь = центр canonical focus cell.
+    assertNear(trace!.position.x, 0, "world anchor X snaps to the focus cell center");
+    assertNear(trace!.position.y, BAND_Y, "world anchor Y snaps to the focus cell center");
+    assertNear(trace!.position.z, 0, "world anchor Z snaps to the focus cell center");
+
+    const uploads = trace!.getMetrics().geometryUploads;
+    const revision = island.metrics.residencyRevision;
+    const created = island.metrics.createdRecords;
+    const released = island.metrics.releasedRecords;
+    const focusCellX = island.metrics.focusCellX;
+    const keys0 = recordKeySet(island);
+
+    // Переключение в hero: линии держатся на canonical scene-позиции Hero
+    // (без квантования), контент течёт сквозь них.
+    config.debug.grid_anchor = "hero";
+    island.update(focus, null, 1 / 60);
+    assertNear(trace!.position.x, heroX, "hero anchor X is the unquantized hero position");
+    assertNear(trace!.position.y, heroY, "hero anchor Y is the unquantized hero position");
+    assertNear(trace!.position.z, heroZ, "hero anchor Z is the unquantized hero position");
+
+    // Суб-клеточное движение Hero в hero-режиме: только transform, без rebuild.
+    for (let step = 0; step < 30; step++) {
+        const wobble = sampleFocus(pf, world, heroX + step * 0.02, heroY, heroZ - step * 0.01);
+        island.update(wobble, null, 1 / 60);
+    }
+    assert(island.metrics.residencyRevision === revision,
+        "grid anchor switch must not bump residency revision");
+    assert(island.metrics.createdRecords === created,
+        "grid anchor switch must not create records");
+    assert(island.metrics.releasedRecords === released,
+        "grid anchor switch must not release records");
+    assert(island.metrics.focusCellX === focusCellX,
+        "grid anchor switch must not move the focus cell");
+    const keys1 = recordKeySet(island);
+    assert(keys0.size === keys1.size && [...keys0].every(k => keys1.has(k)),
+        "grid anchor switch must keep the retained record identity set");
+    assert(trace!.getMetrics().geometryUploads === uploads,
+        "grid anchor switch and sub-cell motion must not rebuild trace geometry");
+
+    // Возврат в world: re-snap к клетке, geometry не пересобирается.
+    config.debug.grid_anchor = "world";
+    island.update(sampleFocus(pf, world, heroX, heroY, heroZ), null, 1 / 60);
+    assertNear(trace!.position.x, 0, "world anchor X re-snaps to the cell");
+    assert(trace!.getMetrics().geometryUploads === uploads,
+        "mode switch is transform-only in both directions");
+
+    // Debug Off — трейс освобождается, нулевая стоимость.
+    config.debug.enabled = false;
+    island.update(sampleFocus(pf, world, heroX, heroY, heroZ), null, 1 / 60);
+    assert(
+        island.children.every(child => child.name !== "IslandField:XYZTrace"),
+        "debug off must release the volume trace",
+    );
+    island.dispose();
+}
+
 testCameraMotionDoesNotChangeResidency();
 testPerMeshMaterialsIsolateDitherState();
 testHeroMovesWithinOneCellNoRebuild();
@@ -582,6 +658,7 @@ testLeaveToPreloadAndReturnKeepsIdentityAndScale();
 testLodChangeDoesNotRestartAppearance();
 testDeterministicIdentityIndependentOfCamera();
 testPresenceReversibleAtFullScale();
+testGridAnchorIsPresentationOnly();
 
 void ISLAND_CONFIG_HAS_NO_FOCUS_SELECTOR;
 console.log("IslandField stability tests passed");

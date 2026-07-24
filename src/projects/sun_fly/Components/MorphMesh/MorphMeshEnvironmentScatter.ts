@@ -164,6 +164,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _productionFocusValid = false;
     private readonly _traceWorldCenter = new THREE.Vector3();
     private readonly _traceFieldCenter = new THREE.Vector2();
+    // Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
+    private readonly _traceHeroWorld = new THREE.Vector3();
+    private _traceHeroWorldValid = false;
     // Пул для v2 trace: bands (near/mid/preload) и 12-рёберные vertical-призмы.
     private readonly _traceBands: ChunkLayerTraceBand[] = [
         { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
@@ -274,6 +277,22 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._productionFocusCell.z = Math.round(focus.focusCell.z);
         this._productionFocusCellSize = Math.max(0.0001, focus.cellSize);
         this._productionFocusValid = true;
+        this._traceHeroWorld.copy(focus.heroWorldPosition);
+        this._traceHeroWorldValid = true;
+    }
+
+    /**
+     * Hero-якорь презентационного Grid Anchor trace (только transform корня).
+     * MorphMesh передаёт ту же scene-позицию Hero, что видят другие consumers;
+     * residency, records и seed её не читают.
+     */
+    setTraceHeroAnchor(position: { x: number; y: number; z: number } | null) {
+        if (position) {
+            this._traceHeroWorld.set(position.x, position.y, position.z);
+            this._traceHeroWorldValid = true;
+        } else if (!this._productionFocusValid) {
+            this._traceHeroWorldValid = false;
+        }
     }
 
     update(
@@ -1021,6 +1040,18 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             focusCellZ = worldField.chunkDebug.centerChunkZ;
             centerX = focusCellX * cellSize;
             centerZ = focusCellZ * cellSize;
+        }
+        // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
+        // квантования; меняется только transform trace-root, geometry и
+        // residency records не затрагиваются.
+        if (scatter.debug_grid_anchor === "hero" && this._traceHeroWorldValid) {
+            worldField.worldToFieldXZ(
+                this._traceHeroWorld.x,
+                this._traceHeroWorld.z,
+                this._traceFieldCenter,
+            );
+            centerX = this._traceFieldCenter.x;
+            centerZ = this._traceFieldCenter.y;
         }
         const yOffset = 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
             + scatter.debug_height_offset;

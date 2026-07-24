@@ -5,6 +5,11 @@ import {
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import {
+    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+    normalizeChunkTraceGridAnchor,
+    type ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
+import {
     DEFAULT_TREE_SPECIES_ID,
     getTreeSpeciesCatalogItem,
     TREE_SPECIES_CATALOG,
@@ -162,6 +167,8 @@ export type WorldVisualLabConfig = {
         /** Owner-owned дочерний Vertical `D`: XY/ZY сечения и tier-призмы v2 trace. */
         vertical_lod_debug: boolean;
         lod_debug_height_offset: number;
+        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
+        lod_debug_grid_anchor: ChunkTraceGridAnchorMode;
         density_debug: boolean;
         ch_size: number;
         fade_ch_size: number;
@@ -338,6 +345,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             lod_debug: false,
             vertical_lod_debug: false,
             lod_debug_height_offset: 0,
+            lod_debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
             density_debug: false,
             ch_size: 3,
             fade_ch_size: 2,
@@ -596,6 +604,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
                 -20,
                 20,
             ),
+            lod_debug_grid_anchor: normalizeChunkTraceGridAnchor(trees.lod_debug_grid_anchor),
             density_debug: trees.density_debug === true,
             ch_size: normalizeChSize(trees.ch_size, defaults.trees.ch_size),
             fade_ch_size: clampFadeChSize(trees.fade_ch_size, defaults.trees.fade_ch_size),

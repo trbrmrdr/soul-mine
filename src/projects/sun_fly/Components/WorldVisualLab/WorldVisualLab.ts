@@ -105,6 +105,7 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
 import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
 import { ProductionFocus, type ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import { TreeWorldLayerAdapter } from "./TreeWorldLayerAdapter";
@@ -591,6 +592,11 @@ export class WorldVisualLab extends Group {
                     step: 0.05,
                     onChange: apply,
                 },
+                gridAnchor: createChunkTraceGridAnchorField({
+                    model: trees as unknown as Record<string, any>,
+                    key: "lod_debug_grid_anchor",
+                    onChange: apply,
+                }),
             },
             reset: {
                 target: trees as unknown as Record<string, any>,
@@ -611,6 +617,7 @@ export class WorldVisualLab extends Group {
                         vertical_lod: { ...defaults.vertical_lod },
                         lod_debug: defaults.lod_debug,
                         lod_debug_height_offset: defaults.lod_debug_height_offset,
+                        lod_debug_grid_anchor: defaults.lod_debug_grid_anchor,
                         count: defaults.count,
                     };
                 },

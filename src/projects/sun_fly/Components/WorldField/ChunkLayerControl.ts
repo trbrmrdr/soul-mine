@@ -20,6 +20,9 @@ import {
     type ChunkWindowDimensions,
 } from "./ChunkWindowGui";
 import { CHUNK_TIER_COLORS, type ChunkTierColorKey } from "./ChunkTierColors";
+// Только value-import в эту сторону: ChunkTraceGridAnchor берёт из этого файла
+// исключительно типы, поэтому runtime-цикла нет.
+import { CHUNK_TRACE_GRID_ANCHOR_INFO } from "./ChunkTraceGridAnchor";
 import type { ChunkRepresentationSnapshot } from "./ChunkRepresentation";
 
 export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
@@ -100,6 +103,12 @@ export type ChunkLayerDebug = {
     legend?: readonly DebugLegendItem[];
     onChange: (enabled: boolean) => void;
     heightOffset?: ChunkLayerField;
+    /**
+     * Общее поле «Grid Anchor: world | hero» секции Debug Display. Создаётся
+     * только через `createChunkTraceGridAnchorField(...)`; описание поля
+     * добавляется в ⓘ автоматически (CHUNK_TRACE_GRID_ANCHOR_INFO).
+     */
+    gridAnchor?: ChunkLayerField;
 };
 
 export type ChunkLayerReset = {
@@ -197,7 +206,9 @@ export class ChunkLayerControl {
         addConfigDescriptionList({
             folder,
             expanded: false,
-            items: definition.info,
+            items: definition.debug.gridAnchor
+                ? [...definition.info, CHUNK_TRACE_GRID_ANCHOR_INFO]
+                : definition.info,
             model: definition.monitors?.model,
             monitors: definition.monitors?.items,
             lazyMonitors: true,
@@ -246,13 +257,18 @@ export class ChunkLayerControl {
         });
         if (connectedData) this._refreshers.add(connectedData.refresh);
 
-        if (definition.debug.heightOffset) {
+        if (definition.debug.heightOffset || definition.debug.gridAnchor) {
             addLabeledSectionBlade({
                 folder,
                 title: "Debug Display",
                 accent: definition.accent,
             });
-            this._addField(folder, definition.debug.heightOffset, folder, []);
+            if (definition.debug.heightOffset) {
+                this._addField(folder, definition.debug.heightOffset, folder, []);
+            }
+            if (definition.debug.gridAnchor) {
+                this._addField(folder, definition.debug.gridAnchor, folder, []);
+            }
         }
 
         if (definition.bands.length > 0) {
