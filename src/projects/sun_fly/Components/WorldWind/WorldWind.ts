@@ -8,6 +8,7 @@ import type {
     DebugMapWorldOverlayProvider,
 } from "../DebugMap/DebugMapDock";
 import type { WorldField } from "../WorldField/WorldField";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
     ChunkLayerControl,
     type ChunkLayerField,
@@ -190,6 +191,10 @@ export class WorldWind extends Group {
 
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
+    // Canonical Production Focus (Hero-адрес) для Region Grid residency. Заполняется
+    // adapter-ом setProductionFocus и потребляется ровно один раз за кадр в update.
+    private readonly _residencyFocusWorld = new Vector3();
+    private _hasResidencyFocus = false;
     private readonly _particleTraceAnchorWorld = new Vector3();
     private readonly _particleTraceLayout = new WorldWindVolumeLayout();
     private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
@@ -350,6 +355,26 @@ export class WorldWind extends Group {
         return this.system.beginFrame(deltaSeconds, elapsedSeconds);
     }
 
+    /**
+     * Canonical Production Focus adapter (Hero residency-адрес). Ровно та же роль,
+     * что у `IslandField.update(productionFocus, camera, delta)`: Hero focus выбирает
+     * XYZ residency, focus cell, stable IDs и seed Region Grid. Камера остаётся
+     * frustum/visibility и никогда не является residency focus.
+     *
+     * Adapter opt-in и не меняет существующий контракт `update(...)`: пока
+     * integration pass в `Sun-FlayApp` не начнёт вызывать его перед `update(...)`,
+     * residency берёт Hero-позицию из позиционного `anchorWorld` (тот же
+     * `hero.posHero`). Один вызов действует ровно на один следующий кадр.
+     */
+    setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+        if (focus && focus.valid) {
+            this._residencyFocusWorld.copy(focus.heroWorldPosition);
+            this._hasResidencyFocus = true;
+        } else {
+            this._hasResidencyFocus = false;
+        }
+    }
+
     update(
         anchorWorld: Vector3 | null | undefined,
         camera: Camera | null | undefined,
@@ -360,9 +385,15 @@ export class WorldWind extends Group {
         if (anchorWorld) this._anchorWorld.copy(anchorWorld);
         if (Number.isFinite(cloudSliceHeight)) this._cloudSliceHeight = Number(cloudSliceHeight);
         if (Number.isFinite(cloudHalfHeight)) this._cloudHalfHeight = Math.max(0, Number(cloudHalfHeight));
+        // Region Grid residency focus всегда Hero: canonical Production Focus, если он
+        // задан этим кадром через setProductionFocus, иначе позиционный Hero anchor.
+        // Камера (optimizationCamera) сюда не подставляется — она только frustum ниже.
+        const residencyFocusWorld = this._hasResidencyFocus
+            ? this._residencyFocusWorld
+            : this._anchorWorld;
         this.particleRenderer.update(
             this.worldField,
-            this._anchorWorld,
+            residencyFocusWorld,
             camera,
             deltaSeconds,
             this._cloudSliceHeight,
@@ -371,7 +402,7 @@ export class WorldWind extends Group {
         this._updateParticleChunkTrace(camera);
         this.debugRenderer.update(
             this.worldField,
-            this._anchorWorld,
+            residencyFocusWorld,
             camera,
             deltaSeconds,
             this._cloudSliceHeight,
@@ -381,6 +412,9 @@ export class WorldWind extends Group {
                 : null,
         );
         this._particleChunkLayerControl?.refreshRepresentation();
+        // Production Focus действует ровно один кадр: следующий кадр обязан задать его
+        // заново либо снова падать на позиционный Hero anchor.
+        this._hasResidencyFocus = false;
     }
 
     sampleWorld(position: Vector3, out: WorldWindSample = this.system.sample) {
@@ -947,17 +981,10 @@ export class WorldWind extends Group {
                         onReset: () => apply({ last: true }),
                         tooltip: "Reset Ground/Mid/Sky Region Grid records",
                     },
+                    // Region Grid residency-фокус — canonical Production Focus (Hero).
+                    // Ручной Hero/Camera anchor больше не управляет production и здесь
+                    // не показывается; он остался только в Legacy Slab · Migration ниже.
                     fields: [
-                        {
-                            id: "anchor",
-                            label: "Focus Anchor (Якорь фокуса)",
-                            model: visualization as unknown as Record<string, any>,
-                            key: "anchor",
-                            kind: "select",
-                            options: { Hero: "hero", Camera: "camera" },
-                            onChange: apply,
-                            quick: true,
-                        },
                         ...regionRecordFields,
                     ],
                 },
@@ -1076,6 +1103,18 @@ export class WorldWind extends Group {
                                 "Region Grid": "world_regions_v1",
                                 "Legacy Slab": "legacy_slab",
                             },
+                            onChange: apply,
+                        },
+                        {
+                            // Legacy-only XZ якорь окна slab; Region Grid его игнорирует
+                            // (residency = canonical Production Focus от Hero).
+                            id: "anchor",
+                            label: "Focus Anchor · Legacy (Якорь фокуса)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "anchor",
+                            kind: "select",
+                            options: { Hero: "hero", Camera: "camera" },
+                            disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                         },
                         {

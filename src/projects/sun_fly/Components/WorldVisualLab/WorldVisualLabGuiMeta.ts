@@ -40,6 +40,12 @@ export const WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "tree-lod-waiting", label: "Waiting asset", description: "Серый candidate уже имеет постоянное место, но его GLTF ещё не готова. Яркость цветных точек показывает текущий fade.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid, shape: "point" },
 ];
 
+export const WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "tree-vertical-near", label: "Near end", description: "Высотный порог полного качества над поверхностью: XY/ZY сечение и 12-рёберная призма с Near XZ footprint.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, shape: "volume" },
+    { id: "tree-vertical-fit", label: "Fit end", description: "Порог среднего качества; призма с Mid XZ footprint.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, shape: "volume" },
+    { id: "tree-vertical-far", label: "Far end", description: "Порог видимости: выше tier переходит в Off; призма с Far XZ footprint.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, shape: "volume" },
+];
+
 export const WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "tree-density-empty", label: "Density 0", description: "Тёмная зона: production-маска не разрешает генерацию деревьев.", color: WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.solid, shape: "area" },
     { id: "tree-density-full", label: "Density 1", description: "Зелёная зона: высокая вероятность принять candidate дерева.", color: WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.full.solid, shape: "area" },

@@ -159,7 +159,7 @@ export const ISLAND_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
         "Representation (Стадии вида)",
         "Read-only декларация реально существующих представлений IslandField для Chunks · Islands и карты мира; runtime она не переключает и planned trace за production не выдаёт.",
         [
-            "production — закрытые shell-меши записей; геометрия существует только в camera-frustum.",
+            "production — закрытые shell-меши записей; геометрия существует для всех resident Near/Mid/Far (residency, не camera-frustum), камера лишь отсекает draw.",
             "simplified — те же records с пониженным Mid/Far shell-разрешением; canonical LOD-политика остаётся в per-tier resolution.",
             "schematic — эллипсоид из getIslandFieldSurfaceBounds без геометрии и PBR; хост отображения подключает карта.",
             "Force/preview LOD не является capability IslandField: maximumSupportedLodCount сам по себе не создаёт control.",

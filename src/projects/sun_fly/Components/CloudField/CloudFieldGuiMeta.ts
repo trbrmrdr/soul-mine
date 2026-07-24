@@ -46,7 +46,7 @@ export const CLOUD_FIELD_REPRESENTATION_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "Production — полноэкранный raymarch интервалов Upper/Island.",
             "Simplified — тот же проход с пониженными screen_scale/steps (качество, не LOD).",
-            "Schematic — объёмы вертикальных границ без GPU state field; хост отображения подключает карта.",
+            "Schematic — недоступен: настоящего bounded authored climate/weather source ещё нет, поэтому карта не рисует fake Cloud geometry.",
             "maximumSupportedLodCount = 1: LOD-ступеней у облаков нет, force/preview не является реальной возможностью.",
         ],
         fieldHelp: false,

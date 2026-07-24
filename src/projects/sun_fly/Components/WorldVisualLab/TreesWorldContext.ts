@@ -1,5 +1,7 @@
 import type { Vector3 } from "three";
 
+import type { ProductionFocusWorldField } from "../WorldField/ProductionFocus";
+
 const STATIC_WORLD_CELL_SIZE = 5;
 
 export type TreesWorldChunkView = Readonly<{
@@ -61,6 +63,14 @@ export interface TreesWorldContext {
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
     getBiome(): "temperate" | "desert" | null;
     getMetersPerWorldUnit(): number;
+    /**
+     * Опциональный canonical-порт для построения `ProductionFocus` (Hero residency
+     * наземных деревьев). Neutral/lab world возвращает `null`, и деревья используют
+     * fallback на центр окна `WorldField`. Concrete adapter отдаёт узкий
+     * WorldVolumeGrid-порт своего `WorldField`; concrete `WorldField` в Trees не
+     * импортируется. Камера в него не входит.
+     */
+    getProductionFocusWorldField?(): ProductionFocusWorldField | null;
 }
 
 export type TreesWorldInput = TreesWorldContext | null | undefined;
@@ -121,6 +131,7 @@ export const TREES_STATIC_WORLD_CONTEXT: TreesWorldContext = {
     sampleGroundHeightMaskAtField: () => 1,
     getBiome: () => null,
     getMetersPerWorldUnit: () => 1,
+    getProductionFocusWorldField: () => null,
 };
 
 export function resolveTreesWorldContext(input: TreesWorldInput): TreesWorldContext {

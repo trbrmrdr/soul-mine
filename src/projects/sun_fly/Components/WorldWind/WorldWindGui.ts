@@ -922,6 +922,11 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         { options: WORLD_WIND_PARTICLE_ANCHOR_OPTIONS },
         "visualization.anchor",
     );
+    // Ручной Hero/Camera anchor больше не управляет production Region Grid residency
+    // (её выбирает canonical Production Focus от Hero). Binding остаётся только для
+    // старых сейвов и стабильного Quick target ID; редактируемый legacy-контрол живёт
+    // в Chunks · Wind → Legacy Slab · Migration и виден только в legacy_slab.
+    visualizationAnchorBinding.hidden = true;
 
     // Kept bound for old saves and stable Quick target IDs, but vectors now live
     // under Debug Views and the legacy selector is not part of the canonical UI.

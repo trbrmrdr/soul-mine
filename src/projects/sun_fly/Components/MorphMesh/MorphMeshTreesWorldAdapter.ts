@@ -5,6 +5,7 @@ import {
     normalizeWorldDataWindowSize,
     WORLD_DATA_WINDOW_LIMITS,
 } from "../../config";
+import type { ProductionFocusWorldField } from "../WorldField/ProductionFocus";
 import {
     TREES_STATIC_WORLD_CONTEXT,
     type TreesAuthoredWorldPort,
@@ -191,6 +192,13 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
             0.001,
             Number(this._source.config.environment.scale.meters_per_unit) || 1,
         );
+    }
+
+    // Узкий WorldVolumeGrid-порт того же WorldField для canonical ProductionFocus.
+    // Concrete WorldField в Trees не течёт: ProductionFocus.sample читает только
+    // chunkConfig.chunkSize / origin / worldToLayoutFieldXZ. Камера не участвует.
+    getProductionFocusWorldField(): ProductionFocusWorldField | null {
+        return this._source.worldField ?? null;
     }
 }
 

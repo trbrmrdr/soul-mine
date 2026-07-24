@@ -56,7 +56,6 @@ import type {
 import type { ChunkLayerId } from "../WorldField/ChunkLayerControl";
 import { formatChunkWindow } from "../WorldField/ChunkWindowGui";
 import type {
-    WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleRenderStyle,
     WorldWindParticleShape,
@@ -1112,13 +1111,9 @@ export class SunFlyQuickControls {
                     (value) => this._registry.setWindConfig({ visualizationOpacity: value }),
                     (value) => this._registry.setWindConfig({ visualizationOpacity: value }, false),
                     (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.windVisualOpacity);
-                this._addSegments<WorldWindParticleAnchor>(
-                    "Focus Anchor (Якорь фокуса)",
-                    state.wind.visualAnchor,
-                    [["hero", "Hero"], ["camera", "Camera"]],
-                    (value) => this._registry.setWindConfig({ visualizationAnchor: value }),
-                    SUNFLY_QUICK_CONTROL_TARGETS.windVisualAnchor,
-                );
+                // Focus Anchor (Hero/Camera) больше не управляет production Region Grid
+                // residency (её выбирает canonical Production Focus от Hero) и убран из
+                // Quick. Legacy-only anchor остаётся в Chunks · Wind → Legacy Slab.
                 this._addColor("Low wind (Слабый ветер)", state.wind.visualColorLow,
                     (value) => this._registry.setWindConfig({ visualizationColorLow: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.windVisualColorLow,
@@ -1821,9 +1816,9 @@ export class SunFlyQuickControls {
             if (fieldId === "vertical_cells") {
                 return SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells;
             }
-            if (fieldId === "anchor") {
-                return SUNFLY_QUICK_CONTROL_TARGETS.windVisualAnchor;
-            }
+            // Legacy Slab anchor больше не проецируется на скрытый root binding: его
+            // canonical дом — Chunks · Wind → Legacy Slab · Migration. Навигация
+            // падает на wind owner root (default ниже), а не в hidden Visualization.
             if (fieldId === "height_reference") {
                 return SUNFLY_QUICK_CONTROL_TARGETS.windVisualHeightReference;
             }

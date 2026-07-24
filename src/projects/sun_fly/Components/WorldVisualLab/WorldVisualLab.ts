@@ -94,6 +94,7 @@ import {
     WORLD_VISUAL_LAB_TREE_FADE_INFO,
     WORLD_VISUAL_LAB_TREE_GROUND_MASK_INFO,
     WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
+    WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_DEBUG_LEGEND,
     WORLD_VISUAL_LAB_TREE_CHUNK_INFO,
     WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
     WORLD_VISUAL_LAB_TREE_GUI,
@@ -104,6 +105,8 @@ import {
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
+import { ProductionFocus, type ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import { TreeWorldLayerAdapter } from "./TreeWorldLayerAdapter";
 import {
     TREES_STATIC_WORLD_CONTEXT,
@@ -197,6 +200,11 @@ export class WorldVisualLab extends Group {
     private _jellyfish: JellyfishInstance[] = [];
     private readonly _treeGroundLayout = new TreeGroundAuthoredLayout();
     private readonly _treeChunkLod = new TreeChunkLodRenderer(this._treeGroundLayout);
+    // Canonical residency-адрес наземных деревьев. Если Sun-FlayApp передаёт свой
+    // единый ProductionFocus (integration hook), он имеет приоритет; иначе строим
+    // идентичный snapshot из heroPos и того же WorldField — тоже без камеры.
+    private readonly _treeProductionFocus = new ProductionFocus();
+    private readonly _treeProductionFocusVelocity = new Vector3();
     private readonly _islandTrees = new IslandTreeRenderer();
     private readonly _treeWorldLayers = new TreeWorldLayerAdapter();
     /** Read-only ground/island providers; registry ownership stays in scene integration. */
@@ -622,24 +630,31 @@ export class WorldVisualLab extends Group {
                 info: WORLD_VISUAL_LAB_TREE_REPRESENTATION_INFO,
             },
             sections: [
-                {
-                    id: "vertical_lod",
-                    title: "Vertical LOD (Вертикаль)",
-                    info: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO,
-                    reset: {
-                        target: trees.vertical_lod as unknown as Record<string, any>,
-                        getDefaults: () => ({ ...createWorldVisualLabConfig().trees.vertical_lod }),
-                        onReset: apply,
-                        tooltip: "Reset Tree vertical LOD",
+                // Каноническая секция Vertical LOD строится общим helper-ом: header
+                // [⏻][legend][D][↺][ⓘ], единый SurfaceVerticalLodConfig, один
+                // apply/save. Owner-owned дочерний Vertical `D` = trees.vertical_lod_debug
+                // (родитель — root Chunks `D`). Smoothing честно disabled: деревья
+                // переключают asset tier дискретно и непрерывный detail-вес не применяют.
+                createSurfaceVerticalLodSection({
+                    config: trees.vertical_lod,
+                    debug: {
+                        model: trees as unknown as Record<string, any>,
+                        key: "vertical_lod_debug",
+                        tooltip: "Surface XY/ZY sections and tier policy bounds (вертикальные пороги)",
+                        legend: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_DEBUG_LEGEND,
+                        onChange: apply,
                     },
-                    fields: [
-                        { id: "vertical_enabled", label: "Enabled", model: trees.vertical_lod as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: apply, quick: true },
-                        { id: "vertical_near_end", label: "near end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "near_end_cells", min: 0, max: 64, step: 1, onChange: apply },
-                        { id: "vertical_fit_end", label: "fit end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "fit_end_cells", min: 0, max: 64, step: 1, onChange: apply },
-                        { id: "vertical_far_end", label: "far end, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "far_end_cells", min: 0, max: 64, step: 1, onChange: apply },
-                        { id: "vertical_hysteresis", label: "hysteresis, cells", model: trees.vertical_lod as unknown as Record<string, any>, key: "hysteresis_cells", min: 0, max: 8, step: 0.05, onChange: apply },
-                    ],
-                },
+                    info: WORLD_VISUAL_LAB_TREE_VERTICAL_LOD_INFO,
+                    getDefaults: () => ({ ...createWorldVisualLabConfig().trees.vertical_lod }),
+                    onChange: apply,
+                    onReset: apply,
+                    resetTooltip: "Reset Tree vertical LOD",
+                    smoothing: {
+                        applied: false,
+                        unavailableReason: "Деревья переключают asset tier дискретно; непрерывный detail-вес (smoothing_s) не применяется",
+                    },
+                    quickEnable: true,
+                }),
                 {
                     id: "population", title: "Quality (Качество)",
                     info: WORLD_VISUAL_LAB_TREE_POPULATION_INFO,
@@ -1239,6 +1254,31 @@ export class WorldVisualLab extends Group {
         return folder;
     }
 
+    /**
+     * Разрешает canonical ProductionFocus наземных деревьев. Единый внешний snapshot
+     * (ProductionFocus Sun-FlayApp) имеет приоритет и объединяет их residency с
+     * IslandField. Без него строим идентичный snapshot из heroPos и того же
+     * WorldField через узкий WorldVolumeGrid-порт adapter-а — тоже детерминированно
+     * и без камеры. Если ни snapshot, ни world-field недоступны (neutral/lab world),
+     * возвращаем null: рендерер использует fallback на центр окна WorldField.
+     */
+    private _resolveTreeProductionFocus(
+        external: ProductionFocusSnapshot | null,
+        heroPos: Vector3 | null,
+        heroVelocity: Vector3 | null,
+    ): ProductionFocusSnapshot | null {
+        if (external?.valid) return external;
+        if (!heroPos) return null;
+        const worldField = this.world.getProductionFocusWorldField?.();
+        if (!worldField) return null;
+        return this._treeProductionFocus.sample(worldField, {
+            worldPosition: heroPos,
+            velocity: heroVelocity
+                ? this._treeProductionFocusVelocity.copy(heroVelocity)
+                : null,
+        });
+    }
+
     update(
         delta: number,
         elapsed: number,
@@ -1247,9 +1287,14 @@ export class WorldVisualLab extends Group {
         camera: Camera | null = null,
         windInput: TreesWindInput = null,
         islandInput: IslandSurfaceInput = null,
+        productionFocus: ProductionFocusSnapshot | null = null,
     ) {
         const wind = resolveTreesWindContext(windInput);
         const islandField = resolveIslandSurfaceContext(islandInput);
+        // Canonical residency-адрес наземных деревьев. Внешний ProductionFocus
+        // (единый snapshot Sun-FlayApp) имеет приоритет; иначе строим идентичный из
+        // heroPos + того же WorldField. Камера сюда не входит ни на одном пути.
+        const treeFocus = this._resolveTreeProductionFocus(productionFocus, heroPos, heroVelocity);
         this.world.getAnchorPosition(this._worldAnchor);
         this._syncTreeAssetProviders();
         this._updateTreeWorldWind(elapsed, camera, heroPos, wind);
@@ -1285,6 +1330,7 @@ export class WorldVisualLab extends Group {
             models,
             speciesIds,
             camera,
+            treeFocus,
         );
         if (this.config.trees.enabled) {
             this._treeChunkLod.getDemandedSpeciesIds().forEach(id => this._requestTreeModel(id));

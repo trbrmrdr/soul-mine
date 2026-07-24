@@ -1,0 +1,270 @@
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
+import { createSurfaceVerticalLodConfig } from "../WorldField/SurfaceVerticalLodPolicy";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
+import {
+    buildTreeSurfaceTraceInput,
+    classifyTreeLodBand,
+    resolveTreeResidencyFocus,
+    type TreeResidencyWindow,
+    type TreeSurfaceTraceConfig,
+} from "./TreeGroundResidency";
+
+const EPSILON = 1e-6;
+
+function assert(condition: boolean, label: string) {
+    if (!condition) throw new Error(label);
+}
+
+function assertEqual<T>(actual: T, expected: T, label: string) {
+    if (actual !== expected) {
+        throw new Error(`${label}: expected ${String(expected)}, got ${String(actual)}`);
+    }
+}
+
+function assertNear(actual: number, expected: number, label: string) {
+    if (Math.abs(actual - expected) > EPSILON) {
+        throw new Error(`${label}: expected ~${expected}, got ${actual}`);
+    }
+}
+
+/** Минимальный fake canonical snapshot: residency читает только valid + heroWorldPosition. */
+function makeFocus(x: number, y: number, z: number): ProductionFocusSnapshot {
+    return {
+        valid: true,
+        heroWorldPosition: { x, y, z },
+    } as unknown as ProductionFocusSnapshot;
+}
+
+function makeWindow(patch: Partial<TreeResidencyWindow> = {}): TreeResidencyWindow {
+    return {
+        chunkSize: 5,
+        centerChunkX: 0,
+        centerChunkZ: 0,
+        centerFieldX: 0,
+        centerFieldZ: 0,
+        ...patch,
+    };
+}
+
+function makeTraceConfig(patch: Partial<TreeSurfaceTraceConfig> = {}): TreeSurfaceTraceConfig {
+    return {
+        nearChunks: 2,
+        midChunks: 4,
+        farChunks: 15,
+        preloadChunks: 1,
+        verticalLod: { ...createSurfaceVerticalLodConfig(), near_end_cells: 4, fit_end_cells: 8, far_end_cells: 16 },
+        verticalDebugEnabled: false,
+        heightOffset: 0,
+        ...patch,
+    };
+}
+
+// --- Residency: Hero-адрес из ProductionFocus, без камеры -------------------
+
+function testFocusFromProductionFocus() {
+    // origin в 0, окно в фазе 0: heroField = hero - origin. round(12/5)=2, round(-7/5)=-1.
+    const focus = resolveTreeResidencyFocus(makeFocus(12, 33, -7), makeWindow(), 0, 0);
+    assert(focus.fromProductionFocus, "focus.fromProductionFocus true");
+    assertEqual(focus.focusCellX, 2, "focusCellX round(12/5)");
+    assertEqual(focus.focusCellZ, -1, "focusCellZ round(-7/5)");
+    assertNear(focus.centerFieldX, 12, "centerFieldX continuous");
+    assertNear(focus.centerFieldZ, -7, "centerFieldZ continuous");
+}
+
+function testFocusFallbackToWindow() {
+    // Без snapshot: fallback на центр окна WorldField (тоже Hero-driven, без камеры).
+    const focus = resolveTreeResidencyFocus(null, makeWindow({
+        centerChunkX: 3,
+        centerChunkZ: -2,
+        centerFieldX: 15.2,
+        centerFieldZ: -9.8,
+    }), 0, 0);
+    assert(!focus.fromProductionFocus, "fallback fromProductionFocus false");
+    assertEqual(focus.focusCellX, 3, "fallback focusCellX = centerChunkX");
+    assertEqual(focus.focusCellZ, -2, "fallback focusCellZ = centerChunkZ");
+    assertNear(focus.centerFieldX, 15.2, "fallback centerFieldX = window");
+}
+
+function testFocusIgnoresInvalidSnapshot() {
+    const invalid = { valid: false, heroWorldPosition: { x: 999, y: 0, z: 999 } } as unknown as ProductionFocusSnapshot;
+    const focus = resolveTreeResidencyFocus(invalid, makeWindow({ centerChunkX: 4, centerFieldX: 21 }), 0, 0);
+    assert(!focus.fromProductionFocus, "invalid snapshot -> fallback");
+    assertEqual(focus.focusCellX, 4, "invalid snapshot uses window center");
+}
+
+function testHeroMoveEqualsWorldScroll() {
+    // Одна логическая точка пути, два режима: HERO_MOVE (двигается Hero, фаза окна
+    // стоит) и WORLD_SCROLL (Hero в origin, фаза окна сдвинута на ту же дельту).
+    // Оба должны дать одинаковый focus cell и стабильные IDs.
+    const chunkSize = 5;
+    const move = 37;
+
+    const heroMove = resolveTreeResidencyFocus(
+        makeFocus(move, 10, -move),
+        makeWindow({ chunkSize, centerFieldX: 0, centerFieldZ: 0 }),
+        0,
+        0,
+    );
+    const worldScroll = resolveTreeResidencyFocus(
+        makeFocus(0, 10, 0),
+        makeWindow({ chunkSize, centerFieldX: move, centerFieldZ: -move }),
+        0,
+        0,
+    );
+    assertEqual(heroMove.focusCellX, worldScroll.focusCellX, "HERO_MOVE==WORLD_SCROLL focusCellX");
+    assertEqual(heroMove.focusCellZ, worldScroll.focusCellZ, "HERO_MOVE==WORLD_SCROLL focusCellZ");
+    assertEqual(heroMove.focusCellX, Math.round(move / chunkSize), "focusCellX matches getChunkIndex");
+    assertNear(heroMove.centerFieldX, worldScroll.centerFieldX, "HERO_MOVE==WORLD_SCROLL continuous center");
+}
+
+function testCameraCannotShiftResidency() {
+    // Камера не входит в сигнатуру resolveTreeResidencyFocus вообще. Пока Hero и
+    // мир не меняются, адрес детерминирован: движение/поворот камеры физически не
+    // может изменить focus cell, centerField или fromProductionFocus.
+    const focus = makeFocus(23.4, 5, -11.1);
+    const window = makeWindow({ chunkSize: 5, centerFieldX: 0, centerFieldZ: 0 });
+    const a = resolveTreeResidencyFocus(focus, window, 0, 0);
+    const b = resolveTreeResidencyFocus(focus, window, 0, 0);
+    assertEqual(a.focusCellX, b.focusCellX, "residency deterministic focusCellX");
+    assertEqual(a.focusCellZ, b.focusCellZ, "residency deterministic focusCellZ");
+    assertNear(a.centerFieldX, b.centerFieldX, "residency deterministic centerFieldX");
+}
+
+// --- Классификация полос -----------------------------------------------------
+
+function testClassifyTreeLodBand() {
+    assertEqual(classifyTreeLodBand(0, 1, 2, 3), "near", "d0 near");
+    assertEqual(classifyTreeLodBand(1, 1, 2, 3), "near", "d1 near");
+    assertEqual(classifyTreeLodBand(2, 1, 2, 3), "mid", "d2 mid");
+    assertEqual(classifyTreeLodBand(3, 1, 2, 3), "far", "d3 far");
+    assertEqual(classifyTreeLodBand(4, 1, 2, 3), "preload", "d4 preload");
+}
+
+// --- Surface Chunk Debug Contract v2 trace input -----------------------------
+
+function testTraceInputBandsUseTierColors() {
+    const input = buildTreeSurfaceTraceInput({ focusCellX: 0, focusCellZ: 0 }, 5, 1, makeTraceConfig());
+    assertEqual(input.bands.length, 4, "four bands near/mid/far/preload");
+    assertEqual(String(input.bands[0].color), CHUNK_TIER_COLORS.near, "near band ChunkTierColors");
+    assertEqual(String(input.bands[1].color), CHUNK_TIER_COLORS.mid, "mid band ChunkTierColors");
+    assertEqual(String(input.bands[2].color), CHUNK_TIER_COLORS.far, "far band ChunkTierColors");
+    assertEqual(String(input.bands[3].color), CHUNK_TIER_COLORS.preload, "preload band ChunkTierColors");
+}
+
+function testTraceControlSizeWindows() {
+    // Контрольный размер v2: base cell 5, near/mid/far chunks 2/4/15 -> окна
+    // 5/9/31 -> world spans 25/45/155.
+    const input = buildTreeSurfaceTraceInput(
+        { focusCellX: 0, focusCellZ: 0 },
+        5,
+        0,
+        makeTraceConfig({ nearChunks: 2, midChunks: 4, farChunks: 15, preloadChunks: 8 }),
+    );
+    assertEqual(input.bands[0].outerWindow, 5, "near window 5");
+    assertEqual(input.bands[1].outerWindow, 9, "mid window 9");
+    assertEqual(input.bands[2].outerWindow, 31, "far window 31");
+    assertEqual(input.bands[3].outerWindow, 47, "preload window (15+8)*2+1=47");
+    assertNear(input.bands[2].outerWindow * input.cellSize, 155, "far world span 155");
+}
+
+function testTraceBandsMonotoneWhenConfigInverted() {
+    // Даже при инвертированном config зоны не пересекаются: near<=mid<=far<=preload.
+    const input = buildTreeSurfaceTraceInput(
+        { focusCellX: 0, focusCellZ: 0 },
+        5,
+        0,
+        makeTraceConfig({ nearChunks: 10, midChunks: 2, farChunks: 1, preloadChunks: 0 }),
+    );
+    assert(input.bands[0].outerWindow <= input.bands[1].outerWindow, "near<=mid");
+    assert(input.bands[1].outerWindow <= input.bands[2].outerWindow, "mid<=far");
+    assert(input.bands[2].outerWindow <= input.bands[3].outerWindow, "far<=preload");
+}
+
+function testTraceCenterFollowsFocusCell() {
+    // centerX/Z = focus cell center в локальном field-кадре: смена focus cell лишь
+    // сдвигает трансформ на целую клетку.
+    const a = buildTreeSurfaceTraceInput({ focusCellX: 3, focusCellZ: -2 }, 5, 0, makeTraceConfig());
+    assertNear(a.centerX, 15, "centerX = focusCellX*cellSize");
+    assertNear(a.centerZ, -10, "centerZ = focusCellZ*cellSize");
+    assertEqual(a.focusCellX, 3, "input carries focusCellX");
+    assertEqual(a.focusCellZ, -2, "input carries focusCellZ");
+}
+
+function testTraceConfigRevisionIndependentOfFocus() {
+    // WORLD_SCROLL/смена focus cell не входят в configRevision: geometry не
+    // пересобирается при движении, только при изменении config/окон/порогов.
+    const config = makeTraceConfig();
+    const a = buildTreeSurfaceTraceInput({ focusCellX: 0, focusCellZ: 0 }, 5, 3.2, config);
+    const b = buildTreeSurfaceTraceInput({ focusCellX: 25, focusCellZ: -40 }, 5, 91.7, config);
+    assertEqual(a.configRevision, b.configRevision, "configRevision stable across focus/baseY");
+
+    const c = buildTreeSurfaceTraceInput({ focusCellX: 0, focusCellZ: 0 }, 5, 0, makeTraceConfig({ farChunks: 16 }));
+    assert(a.configRevision !== c.configRevision, "configRevision changes with window config");
+}
+
+function testTraceVerticalLevels() {
+    const input = buildTreeSurfaceTraceInput(
+        { focusCellX: 0, focusCellZ: 0 },
+        5,
+        0,
+        makeTraceConfig({
+            nearChunks: 2,
+            midChunks: 4,
+            farChunks: 15,
+            verticalDebugEnabled: true,
+            verticalLod: { ...createSurfaceVerticalLodConfig(), near_end_cells: 4, fit_end_cells: 8, far_end_cells: 16 },
+        }),
+    );
+    assert(input.verticalDebugEnabled, "verticalDebugEnabled reflected");
+    assertEqual((input.verticalLevels ?? []).length, 3, "three vertical tiers");
+    const [near, fit, far] = input.verticalLevels!;
+    // Контрольный размер: пороги 4/8/16 cells на base cell 5 -> 20/40/80 world units.
+    assertNear(near.height, 20, "near_end 4 cells -> 20 wu");
+    assertNear(fit.height, 40, "fit_end 8 cells -> 40 wu");
+    assertNear(far.height, 80, "far_end 16 cells -> 80 wu");
+    // Каждый tier несёт собственный XZ footprint (Near/Mid/Far окно).
+    assertEqual(near.outerWindow, 5, "near tier footprint 5");
+    assertEqual(fit.outerWindow, 9, "fit tier footprint 9");
+    assertEqual(far.outerWindow, 31, "far tier footprint 31");
+    assertEqual(String(near.color), CHUNK_TIER_COLORS.near, "near tier ChunkTierColors");
+}
+
+function testTraceVerticalDebugGate() {
+    const off = buildTreeSurfaceTraceInput({ focusCellX: 0, focusCellZ: 0 }, 5, 0, makeTraceConfig({ verticalDebugEnabled: false }));
+    assert(!off.verticalDebugEnabled, "vertical debug off gate");
+    const on = buildTreeSurfaceTraceInput({ focusCellX: 0, focusCellZ: 0 }, 5, 0, makeTraceConfig({ verticalDebugEnabled: true }));
+    assert(on.verticalDebugEnabled, "vertical debug on gate");
+}
+
+const tests: Array<[string, () => void]> = [
+    ["focus from ProductionFocus", testFocusFromProductionFocus],
+    ["focus fallback to window", testFocusFallbackToWindow],
+    ["focus ignores invalid snapshot", testFocusIgnoresInvalidSnapshot],
+    ["HERO_MOVE == WORLD_SCROLL", testHeroMoveEqualsWorldScroll],
+    ["camera cannot shift residency", testCameraCannotShiftResidency],
+    ["classify tree lod band", testClassifyTreeLodBand],
+    ["trace bands use tier colors", testTraceInputBandsUseTierColors],
+    ["trace control-size windows", testTraceControlSizeWindows],
+    ["trace bands monotone", testTraceBandsMonotoneWhenConfigInverted],
+    ["trace center follows focus cell", testTraceCenterFollowsFocusCell],
+    ["trace configRevision independent of focus", testTraceConfigRevisionIndependentOfFocus],
+    ["trace vertical levels", testTraceVerticalLevels],
+    ["trace vertical debug gate", testTraceVerticalDebugGate],
+];
+
+let failures = 0;
+for (const [label, run] of tests) {
+    try {
+        run();
+        console.log(`ok   - ${label}`);
+    } catch (error) {
+        failures += 1;
+        console.error(`FAIL - ${label}: ${(error as Error).message}`);
+    }
+}
+if (failures > 0) {
+    console.error(`\n${failures} test(s) failed`);
+    process.exit(1);
+} else {
+    console.log(`\nAll ${tests.length} TreeGroundResidency tests passed`);
+}

@@ -140,6 +140,13 @@ layout↔world transform с учётом `WORLD_SCROLL`, Hero velocity и (ес�
 Первый acceptance-owner контракта — `IslandField`
 (`update(productionFocus, optimizationCamera, delta)`).
 
+Второй consumer — `WorldWind` Region Grid через opt-in adapter
+`WorldWind.setProductionFocus(focus)`: он копирует `focus.heroWorldPosition` в
+residency-фокус единого packed GPU pool (Hero focus → focus cell → stable IDs → seed).
+Пока integration pass не подключит adapter в `Sun-FlayApp`, WorldWind падает на
+позиционный Hero anchor своего `update(...)`, поэтому Region Grid residency остаётся
+Hero-адресом, а `optimizationCamera` — только frustum/submission.
+
 `metersPerWorldUnit` в первой интеграции проецируется из канонического Morph
 physical scale. Snapshot не создаёт второй scale config. Все spatial/debug данные
 остаются в world units; перевод в метры выполняет consumer только для подписи.

@@ -9,6 +9,17 @@ export const CLOUD_FIELD_MAX_SUPPORTED_LOD_COUNT = 1 as const;
 export const CLOUD_FIELD_MAX_SUPPORTED_LOD_INDEX = 0 as const;
 
 /**
+ * Каноническая причина недоступности Schematic. CloudField — процедурный
+ * fullscreen raymarch: настоящего bounded authored climate/weather source ещё
+ * нет, а вычисляемые вертикальные границы authored source не являются. Поэтому
+ * Schematic честно недоступен, а карта не рисует fake Cloud geometry. Причина
+ * принадлежит самому CloudField (source-side), чтобы оставаться точной и в
+ * изоляционном профиле без подключённой World Map.
+ */
+export const CLOUD_FIELD_SCHEMATIC_SOURCE_UNAVAILABLE_REASON =
+    "CloudField остаётся fullscreen_field: bounded authored climate/weather source для Schematic пока не существует, поэтому карта не создаёт fake Cloud geometry.";
+
+/**
  * Статическая декларация представлений CloudField. LOD-ступеней у облаков нет
  * (качество screen_scale/steps не является LOD), force/preview не capability;
  * режим всегда `auto`.
@@ -30,8 +41,10 @@ export const CLOUD_FIELD_CHUNK_REPRESENTATION_STAGES: readonly ChunkRepresentati
     },
     {
         id: "schematic",
-        title: "Vertical-bounds volumes",
-        evidence: "Объёмы resolveCloudFieldVerticalBounds без GPU state field",
+        title: "Authored climate/weather source",
+        // Декларация будущей возможности: реального bounded authored source пока
+        // нет, поэтому стадия всегда unavailable (см. константу выше).
+        evidence: "Требует настоящего bounded authored climate/weather source; вычисляемые границы им не являются",
         usesProductionCarrier: false,
         pbrPolicy: "never",
     },
@@ -99,7 +112,7 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         productionAvailable: false,
         productionUnavailableReason: "CloudField выключен",
         schematicAvailable: false,
-        schematicUnavailableReason: "Хост Schematic-представления не подключён",
+        schematicUnavailableReason: CLOUD_FIELD_SCHEMATIC_SOURCE_UNAVAILABLE_REASON,
         topologyRevision: "",
         stages: CLOUD_FIELD_CHUNK_REPRESENTATION_STAGES,
         simplifiedActive: false,
@@ -109,14 +122,19 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
         screenScale: 1,
         screenSteps: 1,
         schematicSourceAvailable: false,
-        schematicSourceUnavailableReason: "CloudField выключен",
+        schematicSourceUnavailableReason: CLOUD_FIELD_SCHEMATIC_SOURCE_UNAVAILABLE_REASON,
         schematicHostAvailable: false,
         schematicHostUnavailableReason: "Хост Schematic-представления не подключён",
     };
 
     constructor(private readonly _source: CloudFieldChunkRepresentationSource) {}
 
-    /** Composition-root status only; хост не владеет config CloudField. */
+    /**
+     * Composition-root status only; хост не владеет config CloudField и больше не
+     * управляет доступностью Schematic (она всегда недоступна по source-side
+     * причине отсутствия authored source). Сохраняется для совместимости с общей
+     * World Map wiring и информативных host-полей snapshot.
+     */
     setSchematicHostAvailability(available: boolean, unavailableReason = "") {
         this._schematicHostAvailable = available === true;
         this._schematicHostUnavailableReason = this._schematicHostAvailable
@@ -161,17 +179,17 @@ export class CloudFieldChunkRepresentationAdapter implements ChunkRepresentation
                             ? "Оба интервала выключены (режим/эксперимент)"
                             : "Cloud screen pass ещё не опубликовал кадр";
 
-        snapshot.schematicSourceAvailable = enabled;
-        snapshot.schematicSourceUnavailableReason = enabled ? "" : "CloudField выключен";
+        // Schematic всегда недоступен по owner-authored причине: bounded authored
+        // climate/weather source ещё не существует. Причина source-side, поэтому
+        // остаётся точной без подключения хоста World Map (карта не рисует fake
+        // Cloud geometry). Enable/скрытие Morph на это не влияют. Host-состояние
+        // сохраняется информативно, но availability им не управляется.
+        snapshot.schematicSourceAvailable = false;
+        snapshot.schematicSourceUnavailableReason = CLOUD_FIELD_SCHEMATIC_SOURCE_UNAVAILABLE_REASON;
         snapshot.schematicHostAvailable = this._schematicHostAvailable;
         snapshot.schematicHostUnavailableReason = this._schematicHostUnavailableReason;
-        snapshot.schematicAvailable = snapshot.schematicSourceAvailable
-            && this._schematicHostAvailable;
-        snapshot.schematicUnavailableReason = snapshot.schematicAvailable
-            ? ""
-            : snapshot.schematicSourceAvailable
-                ? this._schematicHostUnavailableReason
-                : snapshot.schematicSourceUnavailableReason;
+        snapshot.schematicAvailable = false;
+        snapshot.schematicUnavailableReason = CLOUD_FIELD_SCHEMATIC_SOURCE_UNAVAILABLE_REASON;
 
         snapshot.effectiveAvailable = snapshot.productionAvailable;
         snapshot.effectiveUnavailableReason = snapshot.productionUnavailableReason;

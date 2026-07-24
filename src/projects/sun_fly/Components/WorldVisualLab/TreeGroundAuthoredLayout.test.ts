@@ -81,6 +81,7 @@ function createTreesConfig(): WorldVisualLabConfig["trees"] {
         density_softness: 0.18,
         lod_map_debug: false,
         lod_debug: false,
+        vertical_lod_debug: false,
         lod_debug_height_offset: 0,
         density_debug: false,
         ch_size: 3,

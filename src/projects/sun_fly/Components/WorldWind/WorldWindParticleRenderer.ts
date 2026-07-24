@@ -1638,7 +1638,12 @@ export class WorldWindParticleRenderer extends Group {
 
     update(
         worldField: WorldField | null,
-        anchorWorld: Vector3,
+        // `heroFocusWorld` — canonical Production Focus (Hero-адрес) для Region Grid
+        // residency. Он всегда приходит от Hero через WorldWind.update; камера сюда
+        // не подставляется и не выбирает focus cell, seed или packed pool identity.
+        // `_selectedAnchorWorld` (Hero или Camera по `visualization.anchor`) остаётся
+        // якорем только у Legacy Slab · Migration.
+        heroFocusWorld: Vector3,
         camera: Camera | null = null,
         _deltaSeconds = 0,
         cloudCenterWorldY = 0,
@@ -1649,15 +1654,19 @@ export class WorldWindParticleRenderer extends Group {
         const consumer = config.consumers.particles;
         const useRegionLayout = visualization.layout_mode === "world_regions_v1"
             && worldField != null;
+        // Legacy Slab anchor (Hero или Camera) — comparison-only якорь окна; он не
+        // выбирает Region Grid residency, focus cell, seed или packed pool identity.
         if (visualization.anchor === "camera" && camera) {
             camera.getWorldPosition(this._selectedAnchorWorld);
         } else {
-            this._selectedAnchorWorld.copy(anchorWorld);
+            this._selectedAnchorWorld.copy(heroFocusWorld);
         }
         if (useRegionLayout && worldField) {
+            // Region residency всегда следует Hero Production Focus, а не Camera:
+            // optimizationCamera остаётся только frustum/visibility ниже.
             this.regionLayout.update(
                 worldField,
-                this._selectedAnchorWorld,
+                heroFocusWorld,
                 config.region_grid.regions,
                 config.region_grid.residency,
             );
@@ -1671,15 +1680,16 @@ export class WorldWindParticleRenderer extends Group {
             if (layoutFocusPosition) {
                 this._continuousFocusCell.copy(layoutFocusPosition);
             } else {
+                // Fallback непрерывного focus — тоже от Hero focus, не от Camera.
                 worldField.worldToLayoutFieldXZ(
-                    this._selectedAnchorWorld.x,
-                    this._selectedAnchorWorld.z,
+                    heroFocusWorld.x,
+                    heroFocusWorld.z,
                     this._focusLayoutXZ,
                 );
                 const cellSize = Math.max(0.01, this.regionLayout.cellSize);
                 this._continuousFocusCell.set(
                     this._focusLayoutXZ.x / cellSize,
-                    (this._selectedAnchorWorld.y - worldField.origin.y) / cellSize,
+                    (heroFocusWorld.y - worldField.origin.y) / cellSize,
                     this._focusLayoutXZ.y / cellSize,
                 );
             }

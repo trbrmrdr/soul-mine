@@ -1373,7 +1373,14 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             const productionResident = record.retained
                 && record.tier !== "preload"
                 && record.tier !== "outside";
-            if (productionResident && record.frustumVisible) {
+            // Появление следует за RESIDENCY (Hero-адрес Production Focus), а не за
+            // frustum камеры: остров — это Hero-центричное пространственное присутствие,
+            // поэтому поворот камеры никогда не заставляет resident-острова появляться
+            // или исчезать. Камера остаётся только draw-cull (mesh.visible), поэтому
+            // острова, мимо которых Hero уже пролетел рядом, стоят готовыми, а не
+            // «регенерируются», когда взгляд наконец на них попадает. Исчезает только
+            // тот край, что реально выходит из residency (см. requirement 1-2 правил).
+            if (productionResident) {
                 record.appearanceStarted = true;
                 record.everAppeared = true;
             }

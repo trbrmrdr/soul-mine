@@ -535,6 +535,7 @@ export class Hero extends BaseHero {
         this._heroModel.load(object);
         this._cameraBonePicker?.refreshBones();
         this._heroCamera.syncBonePickerGui();
+        this._autoMeasureActorBoundsFromModel();
         // Загрузка визуальной модели не является телепортом героя. Камера уже
         // следует за логическим posHero и не должна повторно снапаться, когда
         // поздний GLTF или его текстуры становятся доступны.
@@ -1363,6 +1364,22 @@ export class Hero extends BaseHero {
 
     private _getActorResolvedSoftness() {
         return Math.max(0.0001, this._getActorResolvedRadius() * this._actorProfile.interaction.softnessScale);
+    }
+
+    // Авто-вывод размера актёра из смонтированной модели. Единый источник истины о
+    // размере персонажа для травы/частиц/прочих consumer — hero_actor_profile.bounds.
+    // Если профиль не несёт запечённые (measured) bounds, берём их из фактической
+    // геометрии после mount.scale, чтобы взаимодействие масштабировалось под реальный
+    // размер модели, а не под code-дефолт 0.16. Запечённые в пресете bounds
+    // (measured=true, экспорт HeroLab) имеют приоритет и не перетираются. Результат не
+    // пишется в storage: это вывод из модели, а не пользовательская правка; явное
+    // сохранение в профиль выполняет HeroLab.
+    private _autoMeasureActorBoundsFromModel() {
+        if (this._actorProfile.bounds.measured === true) return;
+        const measured = this._heroModel.measureMountedBounds();
+        if (!measured) return;
+        applyMeasuredBoundsToHeroActorProfile(this._actorProfile, measured);
+        this._syncActorDebugRuntime();
     }
 
     private _applyActorInteractionState(state: GrassInteractionState, worldField: WorldField | null) {

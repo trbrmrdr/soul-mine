@@ -18,10 +18,13 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
 
 import TreeObject from "../Three/Three";
+import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
-    ChunkLayerTraceView,
-    type ChunkLayerTraceCell,
-} from "../WorldField/ChunkLayerTraceView";
+    buildTreeSurfaceTraceInput,
+    classifyTreeLodBand,
+    resolveTreeResidencyFocus,
+} from "./TreeGroundResidency";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
 import { getTreeSpeciesCatalogItem } from "./TreeSpeciesCatalog";
 import { applyTreeFadeCurve as applyFadeCurve } from "./TreeFadeMath";
@@ -273,9 +276,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _debugGeometryKey = "";
     private _cleared = true;
     // Кадровое состояние пространственной каймы: непрерывный центр окна в field
-    // координатах (= -flowOffset) и ширина/край в чанках. Не входит в layout key.
+    // координатах (Hero-адрес из ProductionFocus, иначе центр окна) и ширина/край
+    // в чанках. Не входит в layout key.
     private _frameCenterFieldX = 0;
     private _frameCenterFieldZ = 0;
+    // Дискретная sampling-field focus cell (canonical residency-адрес). Камера в
+    // неё не входит: её выбирает Hero через ProductionFocus, иначе центр окна.
+    private _frameFocusCellX = 0;
+    private _frameFocusCellZ = 0;
     private _frameChunkSize = 1;
     private _frameFadeBandCh = 0;
     private _frameFarEdgeCh = 0.5;
@@ -300,6 +308,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         models: TreeLodModel[],
         speciesIds: readonly string[],
         camera: Camera | null = null,
+        productionFocus: ProductionFocusSnapshot | null = null,
     ) {
         const productionEnabled = config.chunk_lod_enabled && config.enabled && config.count > 0;
         const debugEnabled = config.lod_debug;
@@ -337,18 +346,29 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             this._worldOrigin.z + this._fieldShift.z,
         );
 
-        // worldToFieldXZ(origin) == -getFieldShiftWorld(): непрерывный центр окна
-        // без ожидания дискретного rebuildChunkWindow.
-        this._frameChunkSize = Math.max(0.0001, world.getChunkWindowState(this._windowState).chunkSize);
-        this._frameCenterFieldX = -this._fieldShift.x;
-        this._frameCenterFieldZ = -this._fieldShift.z;
+        // Canonical residency-адрес: Hero из ProductionFocus (без камеры) выбирает
+        // focus cell и непрерывный центр; иначе fallback на центр окна WorldField.
+        // worldToFieldXZ(origin) == -getFieldShiftWorld(), поэтому центр окна и есть
+        // -flowOffset. Проекция Hero аффинна: heroField = centerField + (hero-origin).
+        world.getChunkWindowState(this._windowState);
+        this._frameChunkSize = Math.max(0.0001, this._windowState.chunkSize);
+        const focus = resolveTreeResidencyFocus(
+            productionFocus,
+            this._windowState,
+            this._worldOrigin.x,
+            this._worldOrigin.z,
+        );
+        this._frameFocusCellX = focus.focusCellX;
+        this._frameFocusCellZ = focus.focusCellZ;
+        this._frameCenterFieldX = focus.centerFieldX;
+        this._frameCenterFieldZ = focus.centerFieldZ;
         this._frameFarEdgeCh = config.far_chunks >= 1 ? config.far_chunks : 0.5;
         this._frameFadeBandCh = Math.min(Math.max(0, config.fade_band_ch), this._frameFarEdgeCh);
         this._frameFadeCurve = config.fade_curve;
 
         const desired = this._collectDesiredChunks(world, config);
         this.plannedCellCount = desired.size;
-        this._syncPlannedChunkTrace(desired, world, config);
+        this._syncPlannedChunkTrace(world, config);
         if (!productionEnabled) {
             if (this._records.size > 0
                 || this._densityEmptyRecordIds.size > 0
@@ -640,24 +660,21 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _collectDesiredChunks(world: TreesWorldContext, config: WorldVisualLabConfig["trees"]) {
         const desired = new Map<string, { chunk: TreesWorldChunkView; band: TreeLodBand }>();
         const maxRadius = config.far_chunks + config.preload_chunks;
-        const window = world.getChunkWindowState(this._windowState);
-        const cx = window.centerChunkX;
-        const cz = window.centerChunkZ;
+        // Канонический residency-центр — focus cell (Hero через ProductionFocus),
+        // а не центр окна и не камера. Реальные чанки WorldField перечисляются
+        // как раньше, но классифицируются по этому Hero-адресу.
+        const cx = this._frameFocusCellX;
+        const cz = this._frameFocusCellZ;
         world.forEachChunk(chunk => {
             const distance = Math.max(Math.abs(chunk.chunkX - cx), Math.abs(chunk.chunkZ - cz));
             if (distance > maxRadius) return;
-            const band: TreeLodBand = distance <= config.near_chunks
-                ? "near"
-                : distance <= config.mid_chunks
-                    ? "mid"
-                    : distance <= config.far_chunks ? "far" : "preload";
+            const band = classifyTreeLodBand(distance, config.near_chunks, config.mid_chunks, config.far_chunks);
             desired.set(`${chunk.key}@${chunk.revision}`, { chunk, band });
         });
         return desired;
     }
 
     private _syncPlannedChunkTrace(
-        desired: Map<string, { chunk: TreesWorldChunkView; band: TreeLodBand }>,
         world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
@@ -665,55 +682,30 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             this._chunkTrace.hide();
             return;
         }
-        const cells: ChunkLayerTraceCell[] = Array.from(desired.entries()).map(([key, { chunk, band }]) => ({
-            key,
-            centerX: chunk.centerX,
-            centerZ: chunk.centerZ,
-            size: chunk.size,
-            color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS[band].solid,
-        }));
-        const stateKey = Array.from(desired.entries())
-            .map(([key, { band }]) => `${key}:${band}`)
-            .sort()
-            .join("|");
-        const chunkSize = world.getChunkWindowState(this._windowState).chunkSize;
-        const yOffset = Math.max(0.03, chunkSize * 0.0015)
-            + config.lod_debug_height_offset;
-        this._chunkTrace.updateCells(true, cells, {
-            stateKey,
-            yOffset,
-            sampleHeight: (x, z) => world.sampleHeightField(x, z),
-        });
-        // Объём vertical LOD теми же tier-токенами: рамки+перекрестия уровней
-        // над центром окна (канон «Единообразие owner-групп»).
-        const verticalLod = config.vertical_lod;
-        if (verticalLod.enabled && cells.length > 0) {
-            let minX = Infinity;
-            let maxX = -Infinity;
-            let minZ = Infinity;
-            let maxZ = -Infinity;
-            cells.forEach((cell) => {
-                minX = Math.min(minX, cell.centerX);
-                maxX = Math.max(maxX, cell.centerX);
-                minZ = Math.min(minZ, cell.centerZ);
-                maxZ = Math.max(maxZ, cell.centerZ);
-            });
-            const centerX = (minX + maxX) * 0.5;
-            const centerZ = (minZ + maxZ) * 0.5;
-            this._chunkTrace.updateVerticalLevels(
-                [
-                    { id: "near_end", height: verticalLod.near_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, alpha: 0.85 },
-                    { id: "fit_end", height: verticalLod.fit_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, alpha: 0.6 },
-                    { id: "far_end", height: verticalLod.far_end_cells * chunkSize, color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, alpha: 0.4 },
-                ],
-                (config.far_chunks + 0.5) * chunkSize,
-                world.sampleHeightField(centerX, centerZ) + yOffset,
-                centerX,
-                centerZ,
-            );
-        } else {
-            this._chunkTrace.updateVerticalLevels([], 0, 0, 0, 0);
-        }
+        // Surface Chunk Debug Contract v2: одна pooled сетка `ChunkLayerTraceView`
+        // вокруг canonical focus cell. Непрерывный WORLD_SCROLL/полёт применяется
+        // transform-ом родительской группы (записи деревьев живут в том же
+        // локальном sampling field), а geometry пересобирается только при смене
+        // configRevision — не покадрово и не при движении окна. Планируемая сетка
+        // рисуется даже при выключенном production (Trees Off): вход зависит от
+        // config и focus cell, а не от принятых records.
+        const chunkSize = this._frameChunkSize;
+        const lift = Math.max(0.03, chunkSize * 0.0015) + config.lod_debug_height_offset;
+        const baseY = world.sampleHeightField(this._frameCenterFieldX, this._frameCenterFieldZ) + lift;
+        this._chunkTrace.updateSurface(buildTreeSurfaceTraceInput(
+            { focusCellX: this._frameFocusCellX, focusCellZ: this._frameFocusCellZ },
+            chunkSize,
+            baseY,
+            {
+                nearChunks: config.near_chunks,
+                midChunks: config.mid_chunks,
+                farChunks: config.far_chunks,
+                preloadChunks: config.preload_chunks,
+                verticalLod: config.vertical_lod,
+                verticalDebugEnabled: config.vertical_lod_debug === true,
+                heightOffset: config.lod_debug_height_offset,
+            },
+        ));
     }
 
     private _syncRecords(
@@ -880,10 +872,12 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const dataRadius = Math.max(0, Math.floor((window.windowSize - 1) * 0.5));
         const effectiveRadius = Math.max(0, Math.min(config.far_chunks, dataRadius));
         const populationCellCount = Math.max(1, (effectiveRadius * 2 + 1) ** 2);
+        // Center Exclusion центрируется на том же canonical focus (Hero), что и
+        // residency, а не на центре окна: камера её не двигает.
         const exclusion = config.clear_radius_ch > 0
             ? {
-                centerX: window.centerFieldX,
-                centerZ: window.centerFieldZ,
+                centerX: this._frameCenterFieldX,
+                centerZ: this._frameCenterFieldZ,
                 radius: config.clear_radius_ch * chunk.size,
             }
             : null;
