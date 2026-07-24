@@ -33,7 +33,6 @@ import { serializeTweakpaneJson, writeTweakpaneClipboardText } from "./Tweakpane
 type ProjectRuntimeOptions = {
     gui: any;
     mainKey: string | null;
-    projectSettingsFilePath?: string | null;
     getProjectSaveCatalog?: () => ProjectSaveCatalog;
     getProjectSaveDirectoryPath?: () => string;
     getAppliedProjectSaveId?: () => string;
@@ -861,11 +860,7 @@ export class ProjectRuntimeTools {
     }
 
     private getSettingsDirectoryPath() {
-        const fromCatalog = String(this._options.getProjectSaveDirectoryPath?.() || "").trim();
-        if (fromCatalog) return fromCatalog;
-        const legacyPath = String(this._options.projectSettingsFilePath || "").trim();
-        if (!legacyPath) return null;
-        return legacyPath.replace(/[\\/][^\\/]+$/, "") || null;
+        return String(this._options.getProjectSaveDirectoryPath?.() || "").trim() || null;
     }
 
     private getSuggestedNewSaveFileName() {

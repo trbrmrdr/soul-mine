@@ -146,8 +146,84 @@ function testDebugOffZeroCost() {
     view.dispose();
 }
 
+// ─── C: подсветка focus-клетки — transform-only ступенька по клеткам ─────────
+function testFocusCellHighlightTransformOnly() {
+    const view = new ChunkVolumeTraceView({ name: "VolumeTraceFocus" });
+    view.updateVolume(makeInput({ focusCellHighlightEnabled: true }));
+    const focusBox = view.children.find(child => child.name.endsWith(":FocusCell")) as LineSegments;
+    assert(focusBox instanceof LineSegments, "focus cell box child exists");
+    assertEqual(focusBox.geometry.getAttribute("position").count, 24, "12-edge single-cell box");
+    // world: якорь == центру focus-клетки → локальный ноль.
+    assertNear(focusBox.position.x, 0, "world: box sits at the grid center");
+    assertNear(focusBox.position.y, 0, "world: box Y at the anchored cell");
+    assertNear(focusBox.scale.x, 5, "box scaled by cellSize");
+
+    const uploads = view.getMetrics().geometryUploads;
+    // hero: якорь уезжает на героя (unquantized), бокс — ступенька по клеткам.
+    view.updateVolume(makeInput({
+        focusCellHighlightEnabled: true,
+        centerX: 1.3,
+        centerY: 31.7,
+        centerZ: -2.1,
+    }));
+    assertNear(focusBox.position.x, 0 * 5 - 1.3, "hero: box steps to the true cell (X)");
+    assertNear(focusBox.position.y, 6 * 5 - 31.7, "hero: box keeps the true cell (Y)");
+    assertNear(focusBox.position.z, 0 * 5 - -2.1, "hero: box keeps the true cell (Z)");
+    assertEqual(view.getMetrics().geometryUploads, uploads,
+        "focus highlight is transform-only (no rebuild)");
+
+    view.updateVolume(makeInput({ focusCellHighlightEnabled: false }));
+    assertEqual(focusBox.visible, false, "focus highlight can be disabled");
+    view.dispose();
+}
+
+// ─── D: inner lattice — только по флагу band, в geometry key ─────────────────
+function testInnerLattice() {
+    const view = new ChunkVolumeTraceView({ name: "VolumeTraceLattice" });
+    const lines = getLines(view);
+    // off: 4 рамки = 96 вершин (default-вид не меняется).
+    view.updateVolume(makeInput());
+    assertEqual(lines.geometry.drawRange.count, 96, "lattice off keeps 4 frames (96 vertices)");
+
+    // near: решётка 3×3×3 Near-окна: 4×(4+4)=32 гориз. + 16 верт. = 48 сегментов.
+    const uploads = view.getMetrics().geometryUploads;
+    view.updateVolume(makeInput({
+        bands: [
+            { id: "preload", window: 17, color: CHUNK_TIER_COLORS.preload },
+            { id: "far", window: 15, color: CHUNK_TIER_COLORS.far },
+            { id: "mid", window: 7, color: CHUNK_TIER_COLORS.mid },
+            { id: "near", window: 3, color: CHUNK_TIER_COLORS.near, lattice: true },
+        ],
+    }));
+    assertEqual(view.getMetrics().geometryUploads, uploads + 1, "lattice change rebuilds once");
+    assertEqual(lines.geometry.drawRange.count, 96 + 48 * 2,
+        "near lattice adds capped cell lines");
+    view.dispose();
+}
+
+// ─── B: inert-зона несёт пониженную альфу в RGBA-буфере ──────────────────────
+function testInertBandAlpha() {
+    const view = new ChunkVolumeTraceView({ name: "VolumeTraceInert" });
+    view.updateVolume(makeInput({
+        bands: [
+            { id: "far", window: 7, color: CHUNK_TIER_COLORS.far },
+            { id: "preload", window: 9, color: CHUNK_TIER_COLORS.preload, alpha: 0.35 },
+        ],
+    }));
+    const lines = getLines(view);
+    const colors = lines.geometry.getAttribute("color");
+    assertEqual(colors.itemSize, 4, "volume colors carry alpha (RGBA)");
+    // Внешняя зона (preload, inert) пишется первой: её вершины с альфой 0.35.
+    assertNear(colors.getW(0), 0.35, "inert band uses the reduced alpha");
+    assertNear(colors.getW(25), 1, "real band keeps full alpha");
+    view.dispose();
+}
+
 testNestedFramesAndTransformOnlyMotion();
 testWindowNormalization();
 testDebugOffZeroCost();
+testFocusCellHighlightTransformOnly();
+testInnerLattice();
+testInertBandAlpha();
 
 console.log("ChunkVolumeTraceView tests passed");

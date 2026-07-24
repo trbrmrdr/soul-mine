@@ -280,7 +280,7 @@ UI показывает оба полюса и текущий уровень `1/
 
 Fold-state, выбранные Tweakpane tabs, пользовательские числовые range/step и ширина правой панели хранятся общим `TweakpaneStateManager` отдельно от переносимого project JSON. Общая иерархия сохраняется: `Base → Dev Reload` и `Base → Project tools`. `Dev Reload` использует общий Soulmine gate: `AUTO` применяет только успешную сборку, `LOCKED` оставляет `NEW BUILD`, а `Reload now` перезагружает только текущую вкладку. Режим reload хранится в `sessionStorage` и не является настройкой проекта.
 
-У standalone workspace есть собственные `defaults/*.json` и schema migrations. Он не использует `BaseOptions.projectDefaultsLoader`, `projectSettingsFilePath` или `release:reset-settings`, потому что это контракты runtime Soulmine. Центральные Reset-controls читают defaults workspace и меняют только соответствующий раздел активного project in-place.
+У standalone workspace есть собственные `defaults/*.json` и schema migrations. Он не использует `BaseOptions.projectSaveCatalogLoader` или `release:reset-settings`, потому что это контракты runtime Soulmine. Центральные Reset-controls читают defaults workspace и меняют только соответствующий раздел активного project in-place.
 
 ## Сборка промпта
 

@@ -124,7 +124,12 @@ export class GrassPulsePropagationField {
     private _distance = new Float32Array(0);
     private _strength = new Float32Array(0);
     private _queuedEpoch = new Uint32Array(0);
-    private _queuedArrival = new Float32Array(0);
+    // Абсолютные секунды прихода в ОЧЕРЕДИ ОБХОДА — только Float64: у f32
+    // точность на ~300+ секундах игры (~2e-5) хуже EPS, запись округлялась
+    // вниз и валидные события выбрасывались как протухшие — вечные
+    // «надгробия» (queuedEpoch записан, клетка навсегда не заявлена).
+    private _queuedArrival = new Float64Array(0);
+    private _scratchQueuedArrival = new Float64Array(0);
     private _sourceMark = new Uint32Array(0);
     private _seedUntil: Float32Array | null = null;
     private _debugReachable: Uint8Array | null = null;
@@ -384,7 +389,8 @@ export class GrassPulsePropagationField {
         this._distance = new Float32Array(0);
         this._strength = new Float32Array(0);
         this._queuedEpoch = new Uint32Array(0);
-        this._queuedArrival = new Float32Array(0);
+        this._queuedArrival = new Float64Array(0);
+        this._scratchQueuedArrival = new Float64Array(0);
         this._sourceMark = new Uint32Array(0);
         this._seedUntil = null;
         this._debugReachable = null;
@@ -522,7 +528,8 @@ export class GrassPulsePropagationField {
         this._distance = new Float32Array(count);
         this._strength = new Float32Array(count);
         this._queuedEpoch = new Uint32Array(count);
-        this._queuedArrival = new Float32Array(count);
+        this._queuedArrival = new Float64Array(count);
+        this._scratchQueuedArrival = new Float64Array(count);
         this._sourceMark = new Uint32Array(count);
         this._scratchMask = new Uint8Array(count);
         this._scratchEpoch = new Uint32Array(count);
@@ -633,7 +640,7 @@ export class GrassPulsePropagationField {
         // Visible state has already swapped with these scratch buffers, so the
         // same allocations can carry traversal ownership without a second set.
         this._scratchEpoch.fill(0);
-        this._scratchArrival.fill(Infinity);
+        this._scratchQueuedArrival.fill(Infinity);
         for (let z = 0; z < this._resolution; z++) {
             const oldZ = z + shiftZ;
             if (oldZ < 0 || oldZ >= this._resolution) continue;
@@ -643,11 +650,11 @@ export class GrassPulsePropagationField {
                 const nextIndex = z * this._resolution + x;
                 const oldIndex = oldZ * this._resolution + oldX;
                 this._scratchEpoch[nextIndex] = this._queuedEpoch[oldIndex];
-                this._scratchArrival[nextIndex] = this._queuedArrival[oldIndex];
+                this._scratchQueuedArrival[nextIndex] = this._queuedArrival[oldIndex];
             }
         }
         [this._queuedEpoch, this._scratchEpoch] = [this._scratchEpoch, this._queuedEpoch];
-        [this._queuedArrival, this._scratchArrival] = [this._scratchArrival, this._queuedArrival];
+        [this._queuedArrival, this._scratchQueuedArrival] = [this._scratchQueuedArrival, this._queuedArrival];
     }
 
     private _remapHeapForGridShift(shiftX: number, shiftZ: number) {
@@ -1240,6 +1247,11 @@ export class GrassPulsePropagationField {
                 const distance = this._distance[index];
                 const sessionAge = (this._lastElapsed - arrival) + distance / speed;
                 if (sessionAge <= fadeStartAge - margin) continue;
+                // Catch-up окно: держим только клетки У ПОРОГА (дрейф между
+                // тиками/паузами сессии <= ~0.25 c). Клетка глубже окна уже
+                // гаснет или погасла — pin НЕ воскрешает её мгновенной полной
+                // яркостью; перезажечь может только настоящий новый фронт.
+                if (sessionAge > fadeStartAge + 0.35) continue;
                 const pinnedArrival = this._lastElapsed - (fadeStartAge - margin - distance / speed);
                 if (pinnedArrival <= arrival + EPS) continue;
                 this._arrival[index] = pinnedArrival;

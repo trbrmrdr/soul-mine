@@ -61,8 +61,40 @@ export const CHUNK_TRACE_GRID_ANCHOR_INFO: ConfigDescriptionItem = {
     bullets: [
         "world — линии показывают границы канонических клеток контента.",
         "hero — линии показывают структуру residency-окна вокруг героя (как решётка MorphMesh).",
+        "Оси hero: volume-владелец (IslandField) следует за героем по XYZ; surface-владельцы (Morph terrain, Grass, Trees, Surface Objects) и Wind Region Grid — только по XZ.",
+        "Y trace всегда отсчитывается от поверхности: вертикальные призмы — пороги высоты КАМЕРЫ над поверхностью, поднимать сетку за героем нельзя — пороги стали бы ложными.",
         "Режим меняет только transform корня trace: residency, records, seeds, lifecycle и frustum его не читают; geometry rebuild policy не меняется.",
         "Без валидного Hero/Production Focus режим hero временно ведёт себя как world.",
+    ],
+    showInInfo: false,
+};
+
+/**
+ * Единственная реализация поля «Focus Cell» (подсветка клетки героя) секции
+ * Debug Display. Прецедент — Wind `show_focus_cell`; Wind сохраняет своё поле,
+ * остальные владельцы используют эту фабрику. Default on (внутри D).
+ */
+export const createChunkTraceFocusCellField = (args: {
+    model: Record<string, any>;
+    key: string;
+    onChange: (event?: { last?: boolean }) => void;
+}): ChunkLayerField => ({
+    id: "debug_show_focus_cell",
+    label: "Focus Cell (Клетка героя)",
+    model: args.model,
+    key: args.key,
+    kind: "boolean",
+    onChange: args.onChange,
+});
+
+/** Общее описание поля Focus Cell для ⓘ/Field Help (добавляет ChunkLayerControl). */
+export const CHUNK_TRACE_FOCUS_CELL_INFO: ConfigDescriptionItem = {
+    name: "Focus Cell",
+    label: "Клетка героя",
+    desc: "Одноклеточный 12-рёберный бокс на canonical focus-клетке героя (цвет — общий токен CHUNK_TRACE_FOCUS_COLOR). Работает внутри D: в world стоит в центре сетки, в hero идёт ступенькой по клеткам при неподвижных линиях.",
+    bullets: [
+        "Позиция меняется transform-ом; геометрия бокса не пересобирается.",
+        "Помечает канонический residency-адрес (ProductionFocus), а не камеру.",
     ],
     showInInfo: false,
 };

@@ -1,6 +1,5 @@
 import { Camera, Euler, Light, OrthographicCamera, PointLight, Vector2, Vector3 } from 'three';
 import Cookies from 'js-cookie'
-import { text } from 'stream/consumers';
 import { Pane, TpPluginBundle } from 'tweakpane';
 
 import BaseOptions from '../../base/BaseOptions';
@@ -19,7 +18,7 @@ import { migrateSunFlyLocalStorageNamespace } from './RuntimeConfig/SunFlyStorag
 
 export default class options extends BaseOptions {
 	static name_versiones = 'sl 3.4'
-	static display_name_versiones = 'SL 3.3'
+	static display_name_versiones = 'SL 3.4'
 	static mainKey = "Sun-Flay";
 	static projectSaveCatalogLoader = loadSunFlyProjectSaveCatalog;
 	static projectSaveDirectoryPath = SUN_FLY_SAVE_DIRECTORY;

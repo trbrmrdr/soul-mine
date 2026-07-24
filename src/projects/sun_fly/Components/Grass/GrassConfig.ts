@@ -194,6 +194,8 @@ export type GrassCameraTilesConfig = {
         height_offset: number;
         /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
         grid_anchor: ChunkTraceGridAnchorMode;
+        /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
+        show_focus_cell: boolean;
     };
 };
 
@@ -341,6 +343,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         vertical_lod_enabled: false,
         height_offset: 0,
         grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+        show_focus_cell: true,
     },
 };
 
@@ -696,6 +699,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     : DEFAULT_CAMERA_TILES.debug.height_offset,
             )),
             grid_anchor: normalizeChunkTraceGridAnchor(cameraTilesDebugRaw.grid_anchor),
+            show_focus_cell: cameraTilesDebugRaw.show_focus_cell !== false,
         },
     } as GrassCameraTilesConfig;
     tree.island_surface = {

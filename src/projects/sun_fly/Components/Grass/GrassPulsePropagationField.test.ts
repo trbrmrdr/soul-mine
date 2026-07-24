@@ -429,6 +429,93 @@ function testTrailBehindFadesWhileFlying() {
     field.dispose();
 }
 
+// 4g. Удержание НЕ воскрешает погасшие клетки: pin действует только в узком
+//     catch-up окне у порога фейда. Возврат птицы в давно погасшую зону не
+//     имеет права мгновенно вздёрнуть древние клетки на полную яркость (без
+//     reveal) — их перезажигает только настоящий новый фронт волны. Иначе
+//     внутри зоны касания чередуются «воскрешённые полные» и тёмные клетки —
+//     жёсткая шахматка полный/ноль (живой дамп: @ через клетку).
+function testHoldDoesNotResurrectReleasedCells() {
+    const config = makeConfig();
+    const field = new GrassPulsePropagationField();
+    const step = 0.05;
+    // Сессия A: заливка у центра, затем полное затухание.
+    let elapsed = drive(field, config, 4, 0, step, () => [0, 0, 0.6, 0]);
+    while (elapsed < FADE_START_AGE + RELEASE + 0.8) {
+        field.update(makeInput(elapsed, [], config));
+        elapsed += step;
+    }
+    {
+        const data = texData(field);
+        const res = field.resolution;
+        let lit = 0;
+        for (let i = 0; i < res * res; i++) {
+            if (cellOutput(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], elapsed) > 1e-4) lit++;
+        }
+        assert(lit === 0, `resurrect: перед повторным касанием всё должно погаснуть (lit=${lit})`);
+    }
+    // Повторное касание рядом: 0.15 c контакта. Новый фронт успевает пройти
+    // только speed*0.15 = 0.6 world (~2-3 клетки радиуса).
+    const retouchStart = elapsed;
+    let frame = 0;
+    while (elapsed < retouchStart + 0.15) {
+        field.update(makeInput(elapsed, frame % 2 === 0 ? [0.3, 0, 0.6, 0] : [], config));
+        elapsed += step; frame++;
+    }
+    const data = texData(field);
+    const res = field.resolution;
+    let lit = 0;
+    for (let i = 0; i < res * res; i++) {
+        if (cellOutput(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], elapsed) > 0.05) lit++;
+    }
+    // Радиус нового фронта ~0.6+2 клетки запаса => площадь << 80 клеток.
+    // На resurrect-баге pin мгновенно поднимал СОТНИ древних клеток.
+    assert(lit <= 80, `resurrect: ${lit} клеток вспыхнули мгновенно при повторном касании (воскрешение погасших pin-ом)`);
+    field.dispose();
+}
+
+// 4h. Точность обхода на ПОЗДНЕМ игровом времени: arrival — абсолютные секунды,
+//     и очередь обхода обязана хранить их в Float64. С Float32 после ~3 минут
+//     (точность f32 ~2e-5 на 300 c > EPS 1e-5) запись округлялась вниз и
+//     валидные события выбрасывались как «протухшие»: клетка получала
+//     queuedEpoch, но НИКОГДА не заявлялась — вечные «надгробия»-решётка
+//     (живой дамп пользователя: неДостигнута=79, qe=7, qaRel<0, heap=0;
+//     повторялось стабильно через 5-10 минут игры).
+function testLateGameTraversalPrecision() {
+    const config = makeConfig();
+    for (const base of [300, 600, 1800]) {
+        const field = new GrassPulsePropagationField();
+        const step = 0.05;
+        let elapsed = base;
+        // Одна свежая волна по нетронутым клеткам на позднем времени.
+        while (elapsed < base + 0.3) {
+            field.update(makeInput(elapsed, [0, 0, 0.5, 0], config));
+            elapsed += step;
+        }
+        while (elapsed < base + 4) {
+            field.update(makeInput(elapsed, [], config));
+            elapsed += step;
+        }
+        const data = texData(field);
+        const res = field.resolution;
+        const qe = (field as unknown as { _queuedEpoch: Uint32Array })._queuedEpoch;
+        const qa = (field as unknown as { _queuedArrival: Float64Array })._queuedArrival;
+        const mask = (field as unknown as { _mask: Uint8Array })._mask;
+        let tombstones = 0, reached = 0;
+        for (let i = 0; i < res * res; i++) {
+            if (mask[i] === 0) continue;
+            if (data[i * 4] >= 0) { reached++; continue; }
+            if (qe[i] > 0 && qa[i] < elapsed - 1) tombstones++;
+        }
+        field.dispose();
+        assert(reached >= 200, `late-game(base=${base}): волна не разлилась (${reached})`);
+        assert(
+            tombstones === 0,
+            `late-game(base=${base}): ${tombstones} надгробий обхода (события потеряны из-за точности времени)`,
+        );
+    }
+}
+
 // 5. pressure_range.min — только порог запуска; локальная pressure-зависимость
 //    (тот же evaluateGrassPressure, что кормит Local Pressure Pulse) сохранена.
 function testPressureRangeIsLaunchThresholdOnly() {
@@ -471,6 +558,8 @@ testFlutterSessionsProduceContinuousFill();
 testRapidResessionsKeepUniformStrength();
 testHeldContactKeepsFillLit();
 testTrailBehindFadesWhileFlying();
+testHoldDoesNotResurrectReleasedCells();
+testLateGameTraversalPrecision();
 testPressureRangeIsLaunchThresholdOnly();
 testNewSessionDoesNotEraseOldWave();
 

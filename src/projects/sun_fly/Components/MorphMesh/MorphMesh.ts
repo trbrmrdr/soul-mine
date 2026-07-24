@@ -19,6 +19,7 @@ import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { WorldField } from "../WorldField/WorldField";
 import {
     resolveSurfaceVerticalLod,
+    surfaceVerticalLodTraceLevelId,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
@@ -39,6 +40,7 @@ import {
     createMorphMeshLodLayout,
     getMorphMeshLodBand,
     getMorphMeshLodTransition,
+    applyMorphMeshLodConfigInPlace,
     normalizeMorphMeshLodConfig,
     type MorphMeshLodBand,
     type MorphMeshLodLayout,
@@ -121,11 +123,15 @@ import {
     type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 import {
+    CHUNK_WINDOW_INERT_BAND_REASON,
     chunkOuterWindowToRadius,
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
-import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
+import {
+    createChunkTraceFocusCellField,
+    createChunkTraceGridAnchorField,
+} from "../WorldField/ChunkTraceGridAnchor";
 import {
     MorphWorldLayerAdapter,
     type MorphWorldLayerAggregateState,
@@ -441,11 +447,10 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _normalizeLodConfigInPlace(lod = this.config.lod) {
-        const next = normalizeMorphMeshLodConfig(lod);
-        const debug = this.config.lod.debug;
-        Object.assign(this.config.lod, next);
-        Object.assign(debug, next.debug);
-        this.config.lod.debug = debug;
+        // Identity вложенных debug И vertical_lod сохраняется: иначе GUI-секция
+        // вертикали остаётся привязанной к осиротевшему объекту, а production
+        // читает вечный enabled=false (identity-orphan баг).
+        applyMorphMeshLodConfigInPlace(this.config.lod, normalizeMorphMeshLodConfig(lod));
     }
 
     private _normalizeRepresentationConfigInPlace(
@@ -1445,6 +1450,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 + this._productionFocusCell.z * cellSize
                 + this._productionFocusScroll.z
             : this.position.z;
+        // Центр focus-клетки (world-anchor) в MorphMesh-local: нужен подсветке
+        // клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+        const focusCellCenterX = worldCenterX - this.position.x;
+        const focusCellCenterZ = worldCenterZ - this.position.z;
         // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
         // квантования (только transform trace-root; residency/layout не читают).
         if (debug.grid_anchor === "hero" && this._traceHeroWorldValid) {
@@ -1481,6 +1490,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 nearEndCells: verticalLod.near_end_cells,
                 fitEndCells: verticalLod.fit_end_cells,
                 farEndCells: verticalLod.far_end_cells,
+            },
+            // Фактическое production-состояние вертикали (не пересчёт в debug).
+            activeVerticalLevelId: surfaceVerticalLodTraceLevelId(this._verticalLodTier),
+            focusCell: {
+                enabled: debug.show_focus_cell === true,
+                centerX: focusCellCenterX,
+                centerZ: focusCellCenterZ,
             },
         });
     }
@@ -2381,11 +2397,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     resetSurfaceLayoutConfig() {
-        const lodDefaults = createMorphMeshLodConfig();
-        const debug = this.config.lod.debug;
-        Object.assign(this.config.lod, lodDefaults);
-        Object.assign(debug, lodDefaults.debug);
-        this.config.lod.debug = debug;
+        // Тот же identity-контракт, что _normalizeLodConfigInPlace: debug и
+        // vertical_lod остаются теми же объектами для GUI/production.
+        applyMorphMeshLodConfigInPlace(this.config.lod, createMorphMeshLodConfig());
         Object.assign(this.config.representation, createMorphMeshRepresentationConfig());
         this.applySurfaceLayoutModeChange();
     }
@@ -2585,6 +2599,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     key: "grid_anchor",
                     onChange: () => this.applySurfaceLayoutRuntimeChange(),
                 }),
+                focusCell: createChunkTraceFocusCellField({
+                    model: lod.debug,
+                    key: "show_focus_cell",
+                    onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                }),
             },
             reset: {
                 target: lod,
@@ -2596,6 +2615,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 { band: "near", title: "Near (Ближняя)", min: 1, max: 31, getOuterWindow: () => lod.near_window, setOuterWindow: value => { lod.near_window = value; }, onChange: windowChanged("near") },
                 { band: "mid", title: "Mid (Средняя)", min: 1, max: 31, getOuterWindow: () => lod.mid_window, setOuterWindow: value => { lod.mid_window = value; }, onChange: windowChanged("mid") },
                 { band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => lod.far_window, setOuterWindow: value => { lod.far_window = value; }, onChange: windowChanged("far") },
+                // Inert-зона debug-контракта единых 4 зон: runtime-тира нет.
+                { band: "preload", title: "Preload · inert", min: 1, max: 33, getOuterWindow: () => lod.far_window + 2, setOuterWindow: () => undefined, disabled: () => true, disabledReason: () => CHUNK_WINDOW_INERT_BAND_REASON, onChange: () => undefined },
             ],
             sections: [
                 // Вертикаль по общему SurfaceVerticalLodPolicy через canonical
@@ -2710,6 +2731,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     key: "debug_grid_anchor",
                     onChange: () => this.saveConfig(),
                 }),
+                focusCell: createChunkTraceFocusCellField({
+                    model: scatter as unknown as Record<string, any>,
+                    key: "debug_show_focus_cell",
+                    onChange: () => this.saveConfig(),
+                }),
             },
             reset: {
                 target: scatter as unknown as Record<string, any>,
@@ -2728,6 +2754,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         debug_vertical_lod_enabled: defaults.debug_vertical_lod_enabled,
                         debug_height_offset: defaults.debug_height_offset,
                         debug_grid_anchor: defaults.debug_grid_anchor,
+                        debug_show_focus_cell: defaults.debug_show_focus_cell,
                     };
                 },
                 onReset: apply,
@@ -2736,6 +2763,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             bands: [
                 { band: "near", title: "Near (Ближняя)", min: 1, max: 63, getOuterWindow: () => chunkRadiusToOuterWindow(scatter.near_chunks), setOuterWindow: value => { scatter.near_chunks = chunkOuterWindowToRadius(value); }, onChange: apply },
                 { band: "mid", title: "Mid (Средняя)", min: 1, max: 63, getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks), setOuterWindow: value => { scatter.mid_chunks = chunkOuterWindowToRadius(value); }, onChange: apply },
+                // Inert-зона debug-контракта единых 4 зон: у scatter нет Far —
+                // внешняя зона всегда Preload; синтетика = внешнее окно + 2.
+                { band: "far", title: "Far · inert", min: 1, max: 73, getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks) + 2, setOuterWindow: () => undefined, disabled: () => true, disabledReason: () => CHUNK_WINDOW_INERT_BAND_REASON, onChange: () => undefined },
             ],
             advancedBands: [
                 { band: "preload", title: "Preload (Предзагрузка)", min: 1, max: 71, getInnerWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks), getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks), setOuterWindow: value => { scatter.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - scatter.mid_chunks); }, onChange: apply },

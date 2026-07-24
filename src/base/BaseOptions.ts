@@ -44,8 +44,6 @@ export default class BaseOptions {
     static name_versiones = null
     static display_name_versiones = null
     static mainKey = null;
-    static projectDefaultsLoader: (() => Record<string, any>) | null = null;
-    static projectSettingsFilePath: string | null = null;
     static projectSaveCatalogLoader: (() => ProjectSaveCatalog) | null = null;
     static projectSaveDirectoryPath: string | null = null;
     static projectSaveSnapshotPrepare: ProjectSaveSnapshotPrepare | null = null;
@@ -184,38 +182,13 @@ export default class BaseOptions {
         this.projectSaveCatalogLoader = catalogLoader;
         this.projectSaveDirectoryPath = directoryPath;
         this.projectSaveSnapshotPrepare = prepareSnapshot;
-        // Каталог становится единственным источником исходного варианта настроек.
-        // Это важно для лабораторий SunFly: они настраивают общий производственный
-        // класс Options до вызова init().
-        this.projectDefaultsLoader = null;
-        this.projectSettingsFilePath = null;
     }
 
     static getProjectSaveCatalog(): ProjectSaveCatalog {
         if (this.projectSaveCatalogLoader) return this.projectSaveCatalogLoader();
 
-        const directoryPath = this.getProjectSaveDirectoryPath();
-        if (this.projectDefaultsLoader) {
-            const fileName = String(this.projectSettingsFilePath || "default.json")
-                .split(/[\\/]/)
-                .pop() || "default.json";
-            const id = fileName.replace(/\.json$/i, "") || "default";
-            return {
-                directoryPath,
-                defaultId: id,
-                entries: [{
-                    id,
-                    fileName,
-                    label: `00 · ${id} · Default`,
-                    isDefault: true,
-                    isVirtual: false,
-                    load: () => this.projectDefaultsLoader?.() ?? null,
-                }],
-            };
-        }
-
         return {
-            directoryPath,
+            directoryPath: this.getProjectSaveDirectoryPath(),
             defaultId: "00-code-defaults",
             entries: [{
                 id: "00-code-defaults",
@@ -229,13 +202,7 @@ export default class BaseOptions {
     }
 
     static getProjectSaveDirectoryPath() {
-        const explicit = String(this.projectSaveDirectoryPath || "").trim();
-        if (explicit) return explicit;
-        const legacyFile = String(this.projectSettingsFilePath || "").trim();
-        if (legacyFile.includes("/") || legacyFile.includes("\\")) {
-            return legacyFile.replace(/[\\/][^\\/]+$/, "");
-        }
-        return legacyFile || "src/projects/<project>/saves";
+        return String(this.projectSaveDirectoryPath || "").trim() || "src/projects/<project>/saves";
     }
 
     static getBundledProjectDefaults(

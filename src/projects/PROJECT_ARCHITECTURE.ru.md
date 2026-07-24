@@ -80,7 +80,7 @@ Dev Control отдельно рассчитывает свежесть release o
 6. Использовать `BaseApp`; обоснованное исключение подключает общий `PageRenderLifecycleController`.
 7. До лабораторного bundle подключить в standalone HTML `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`. Для parse/GPU/собственных очередей, не представленных `fetch`/XHR, использовать публичный `SoulmineLoader.backgroundStart/backgroundDone`.
 8. Выполнить `npm run dev:validate`, проверить видимую и доступную сцену под начальным loader, переход бесконечности наверх после первого отображения, число фоновых загрузок, остановку рендера при blur/hidden и запуск через Dev Control.
-9. Создать локальную `saves/ProjectSaveCatalog.ts`: существующий JSON становится физическим default, а пустая папка получает виртуальный code default. Compatibility-поля `projectDefaultsLoader/projectSettingsFilePath` не являются новым источником каталога.
+9. Создать локальную `saves/ProjectSaveCatalog.ts`: существующий JSON становится физическим default, а пустая папка получает виртуальный code default. Это единственный источник каталога: legacy-поля `projectDefaultsLoader/projectSettingsFilePath` удалены (2026-07-24).
 10. Если лаборатория публикуется, добавить её release output/inputs и безопасную aggregate/per-lab build action в Dev Control; лабораторный bundle не считается автоматически покрытым `build:projects`.
 11. Для сложной лаборатории создать собственный rules/readme или явно сослаться на `LAB_RUNTIME.md` проекта и перечислить только её отличия.
 

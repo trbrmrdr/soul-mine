@@ -3,9 +3,13 @@ import { Group } from "three";
 import {
     ChunkLayerTraceView,
     type ChunkLayerTraceBand,
+    type ChunkLayerTraceFocusCellInput,
     type ChunkLayerTraceVerticalLevel,
 } from "../WorldField/ChunkLayerTraceView";
-import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
+import {
+    CHUNK_TIER_COLORS,
+    CHUNK_TRACE_INERT_BAND_ALPHA,
+} from "../WorldField/ChunkTierColors";
 
 export type MorphMeshLodDebugInput = {
     /** Базовый размер куба (ProductionFocus.cellSize / WorldField.chunkSize). */
@@ -30,6 +34,10 @@ export type MorphMeshLodDebugInput = {
         fitEndCells: number;
         farEndCells: number;
     } | null;
+    /** Фактический активный vertical tier (production `_verticalLodTier`). */
+    activeVerticalLevelId?: string | null;
+    /** Подсветка focus-клетки героя (общий debug-контракт). */
+    focusCell?: ChunkLayerTraceFocusCellInput;
 };
 
 /**
@@ -44,6 +52,14 @@ export class MorphMeshLodDebug extends Group {
         { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
         { id: "mid", outerWindow: 1, color: CHUNK_TIER_COLORS.mid },
         { id: "far", outerWindow: 1, color: CHUNK_TIER_COLORS.far },
+        // Preload отсутствует в runtime Morph terrain: inert-полоса контракта
+        // единых 4 зон (внешнее реальное окно + 2, пониженная альфа).
+        {
+            id: "preload",
+            outerWindow: 1,
+            color: CHUNK_TIER_COLORS.preload,
+            alpha: CHUNK_TRACE_INERT_BAND_ALPHA,
+        },
     ];
     // Пер-tier 12-рёберные призмы: своя высота (near/fit/far end) и свой XZ
     // footprint (near/mid/far окно). Буферы переиспользуются — ноль аллокаций.
@@ -64,6 +80,8 @@ export class MorphMeshLodDebug extends Group {
         this._bands[0].outerWindow = input.nearWindow;
         this._bands[1].outerWindow = input.midWindow;
         this._bands[2].outerWindow = input.farWindow;
+        // Inert preload: синтетическое окно = внешнее реальное + 2 клетки.
+        this._bands[3].outerWindow = input.farWindow + 2;
         const vertical = input.verticalLod;
         if (vertical) {
             this._verticalLevels[0].height = vertical.nearEndCells * input.cellSize;
@@ -85,6 +103,8 @@ export class MorphMeshLodDebug extends Group {
             baseY: input.baseY,
             verticalDebugEnabled: input.verticalDebugEnabled && vertical != null,
             verticalLevels: vertical ? this._verticalLevels : [],
+            activeVerticalLevelId: input.activeVerticalLevelId ?? null,
+            focusCell: input.focusCell,
         });
     }
 

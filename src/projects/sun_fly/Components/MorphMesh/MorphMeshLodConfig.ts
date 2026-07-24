@@ -33,6 +33,8 @@ export type MorphMeshLodConfig = {
         height_offset: number;
         /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
         grid_anchor: ChunkTraceGridAnchorMode;
+        /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
+        show_focus_cell: boolean;
     };
 };
 
@@ -108,8 +110,29 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
             vertical_lod_enabled: false,
             height_offset: 0,
             grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            show_focus_cell: true,
         },
     };
+}
+
+/**
+ * Пишет lod-конфиг в существующий объект, сохраняя identity вложенных
+ * `debug` И `vertical_lod`: Tweakpane bindings (SurfaceVerticalLodGui) и
+ * production (`_syncVerticalLodTier`) обязаны читать один и тот же объект.
+ * Паттерн — `applyMorphMeshEnvironmentConfigInPlace`.
+ */
+export function applyMorphMeshLodConfigInPlace(
+    target: MorphMeshLodConfig,
+    source: MorphMeshLodConfig,
+): MorphMeshLodConfig {
+    const debug = target.debug;
+    const verticalLod = target.vertical_lod;
+    Object.assign(target, source);
+    Object.assign(debug, source.debug);
+    Object.assign(verticalLod, source.vertical_lod);
+    target.debug = debug;
+    target.vertical_lod = verticalLod;
+    return target;
 }
 
 export function normalizeMorphMeshLodConfig(
@@ -156,6 +179,7 @@ export function normalizeMorphMeshLodConfig(
                     : defaults.debug.height_offset,
             )),
             grid_anchor: normalizeChunkTraceGridAnchor(rawDebug.grid_anchor),
+            show_focus_cell: rawDebug.show_focus_cell !== false,
         },
     };
 }

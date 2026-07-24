@@ -521,7 +521,7 @@ static projectSaveCatalogLoader = () => createProjectSaveCatalog({
 Правила источника defaults:
 - пустой каталог использует виртуальный code default;
 - один catalog/default используется при первом seed, глобальном reset и Load;
-- `projectDefaultsLoader/projectSettingsFilePath` остаются только compatibility bridge и не дублируются с новым каталогом;
+- каталог является единственным источником defaults; legacy-мост `projectDefaultsLoader/projectSettingsFilePath` удалён (2026-07-24);
 - JSON сначала загружается и проверяется, и только затем разрешается очищать текущий storage;
 - отсутствующий или некорректный JSON является ошибкой: текущие сохранённые настройки должны остаться нетронутыми;
 - динамический `require(jsonPath)` запрещён; локальный `require.context` должен содержать буквальную папку, видимую webpack;
@@ -807,7 +807,27 @@ mirror-config.
   `world_visual_lab_config → trees.lod_debug_grid_anchor`), default `world`.
   Поле входит в scope локального chunk `↺` вместе с остальными полями Debug
   Display. Оно НЕ является D-флагом: в D-иерархию, каскад и root `D` не
-  входит; видимость/стоимость trace по-прежнему гейтит owner `D`;
+  входит; видимость/стоимость trace по-прежнему гейтит owner `D`. Оси hero
+  фиксированы: volume-владелец (IslandField) — XYZ; surface-владельцы и Wind
+  Region Grid — только XZ (Y trace всегда от поверхности: вертикальные призмы
+  — пороги высоты камеры над поверхностью, поднимать сетку за героем нельзя);
+- «Focus Cell» — общее поле Debug Display (подсветка клетки героя,
+  `createChunkTraceFocusCellField(...)` + общий `CHUNK_TRACE_FOCUS_CELL_INFO`),
+  default on, работает внутри owner `D` и не является D-флагом. Хранится в
+  debug-config владельца (`show_focus_cell` / `debug_show_focus_cell` /
+  `lod_debug_show_focus_cell`), входит в scope chunk `↺`. Цвет — только общий
+  токен `CHUNK_TRACE_FOCUS_COLOR`; Wind сохраняет своё существующее поле
+  `region_grid.debug.show_focus_cell` (оно помечает латченную residency-клетку);
+- единые 4 зоны: D-trace каждого владельца показывает Near/Mid/Far/Preload.
+  Отсутствующая в runtime зона рисуется inert (внешнее реальное окно + 2,
+  альфа `CHUNK_TRACE_INERT_BAND_ALPHA`), а её строка в Window Bands —
+  disabled с причиной `CHUNK_WINDOW_INERT_BAND_REASON`. Runtime-тиры и
+  production-конфиги при этом не создаются; полоса и строка — только
+  debug-презентация;
+- уникальные owner-поля Debug Display (например, Island
+  `inner_lattice: off | near | all`) объявляются через `debug.extraFields`
+  того же `ChunkLayerControl` и рендерятся после общих полей; локальные копии
+  секции запрещены;
 - Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и
   `Policy Bounds`: отдельную 12-рёберную призму каждого tier с его собственным
   XZ footprint. Грани, диагональная паутина и fake XYZ cells запрещены;

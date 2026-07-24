@@ -8,10 +8,42 @@ import {
     LineSegments,
 } from "three";
 
+import { CHUNK_TRACE_FOCUS_COLOR } from "./ChunkTierColors";
+
+/** 12 рёбер unit-бокса `x/z ∈ [-0.5, 0.5]`, `y ∈ [0, 1]` (стоит на плоскости). */
+const UNIT_PRISM_EDGE_POSITIONS = new Float32Array([
+    -0.5, 0, -0.5, 0.5, 0, -0.5,
+    0.5, 0, -0.5, 0.5, 0, 0.5,
+    0.5, 0, 0.5, -0.5, 0, 0.5,
+    -0.5, 0, 0.5, -0.5, 0, -0.5,
+    -0.5, 1, -0.5, 0.5, 1, -0.5,
+    0.5, 1, -0.5, 0.5, 1, 0.5,
+    0.5, 1, 0.5, -0.5, 1, 0.5,
+    -0.5, 1, 0.5, -0.5, 1, -0.5,
+    -0.5, 0, -0.5, -0.5, 1, -0.5,
+    0.5, 0, -0.5, 0.5, 1, -0.5,
+    0.5, 0, 0.5, 0.5, 1, 0.5,
+    -0.5, 0, 0.5, -0.5, 1, 0.5,
+]);
+
+const createUnitPrismEdgeGeometry = () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+        "position",
+        new Float32BufferAttribute(UNIT_PRISM_EDGE_POSITIONS.slice(), 3),
+    );
+    return geometry;
+};
+
 export type ChunkLayerTraceBand = {
     id: string;
     outerWindow: number;
     color: string | number;
+    /**
+     * Пониженная альфа inert-полосы (зона отсутствует в runtime владельца и
+     * зарезервирована debug-контрактом 4 зон); default 1 — обычная зона.
+     */
+    alpha?: number;
 };
 
 export type ChunkLayerTraceCell = {
@@ -39,6 +71,18 @@ export type ChunkLayerTraceVerticalLevel = {
     outerWindow?: number;
 };
 
+export type ChunkLayerTraceFocusCellInput = {
+    /** Owner-канал подсветки focus-клетки (внутри D). */
+    enabled: boolean;
+    /**
+     * Центр focus-клетки героя в local-space родителя view — тот же world-anchor,
+     * что centerX/centerZ в режиме world. В hero они расходятся, и бокс идёт
+     * ступенькой по клеткам при неподвижной сетке.
+     */
+    centerX: number;
+    centerZ: number;
+};
+
 /**
  * Surface-shell trace input. Geometry is local to the canonical focus cell;
  * callers derive centerX/centerZ from WorldField.origin + layout offset.
@@ -59,6 +103,14 @@ export type SurfaceChunkTraceInput = {
     /** Child Vertical D. Root Chunks D remains the parent gate via enabled. */
     verticalDebugEnabled: boolean;
     verticalLevels?: readonly ChunkLayerTraceVerticalLevel[];
+    /**
+     * Фактический активный vertical tier владельца (id уровня из
+     * verticalLevels; production-состояние, не пересчёт в debug). Активная
+     * призма выделяется отдельным overlay: transform + uniform, без rebuild.
+     */
+    activeVerticalLevelId?: string | null;
+    /** Подсветка focus-клетки героя (Часть C debug-контракта). */
+    focusCell?: ChunkLayerTraceFocusCellInput;
 };
 
 export type ChunkLayerTraceMetrics = {
@@ -119,6 +171,33 @@ export class ChunkLayerTraceView extends Group {
         this._verticalGeometry,
         this._verticalMaterial,
     );
+    // Подсветка focus-клетки: unit-бокс, per-frame меняется ТОЛЬКО transform
+    // (position — ступенька по клеткам в hero; scale = cellSize).
+    private readonly _focusMaterial = new LineBasicMaterial({
+        color: CHUNK_TRACE_FOCUS_COLOR,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+    });
+    private readonly _focusLines = new LineSegments(
+        createUnitPrismEdgeGeometry(),
+        this._focusMaterial,
+    );
+    // Overlay активной vertical-призмы: unit-геометрия один раз, смена tier —
+    // только scale/цвет/видимость (transform + uniform, без geometry rebuild).
+    private readonly _activePrismMaterial = new LineBasicMaterial({
+        transparent: true,
+        opacity: 1,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+    });
+    private readonly _activePrism = new LineSegments(
+        createUnitPrismEdgeGeometry(),
+        this._activePrismMaterial,
+    );
     private readonly _scratchColor = new Color();
     private _stateKey = "";
     private _verticalStateKey = "";
@@ -142,6 +221,16 @@ export class ChunkLayerTraceView extends Group {
         this._verticalLines.renderOrder = 1000;
         this._verticalLines.visible = false;
         this.add(this._verticalLines);
+        this._focusLines.name = `${name}:FocusCell`;
+        this._focusLines.frustumCulled = false;
+        this._focusLines.renderOrder = 1001;
+        this._focusLines.visible = false;
+        this.add(this._focusLines);
+        this._activePrism.name = `${name}:ActivePolicy`;
+        this._activePrism.frustumCulled = false;
+        this._activePrism.renderOrder = 1001;
+        this._activePrism.visible = false;
+        this.add(this._activePrism);
         this.visible = false;
     }
 
@@ -174,9 +263,12 @@ export class ChunkLayerTraceView extends Group {
             this._writeSurfaceGrid(cellSize, input.bands);
         }
 
+        this._syncFocusCell(input, cellSize, centerX, centerZ);
+
         const verticalLevels = input.verticalLevels ?? [];
         if (!input.verticalDebugEnabled || verticalLevels.length === 0) {
             this._verticalLines.visible = false;
+            this._activePrism.visible = false;
             return;
         }
 
@@ -186,6 +278,56 @@ export class ChunkLayerTraceView extends Group {
             this._verticalStateKey = policyKey;
             this._writeSurfacePolicy(cellSize, verticalLevels);
         }
+        this._syncActivePrism(cellSize, verticalLevels, input.activeVerticalLevelId ?? null);
+    }
+
+    /**
+     * Подсветка focus-клетки героя: transform-only. Бокс — unit-призма,
+     * scale = cellSize; позиция = (центр клетки героя − якорь): в world это
+     * локальный ноль, в hero — ступенька по клеткам под неподвижной сеткой.
+     */
+    private _syncFocusCell(
+        input: SurfaceChunkTraceInput,
+        cellSize: number,
+        anchorX: number,
+        anchorZ: number,
+    ) {
+        const focus = input.focusCell;
+        if (!focus || focus.enabled !== true) {
+            this._focusLines.visible = false;
+            return;
+        }
+        this._focusLines.visible = true;
+        this._focusLines.scale.set(cellSize, cellSize, cellSize);
+        this._focusLines.position.set(
+            (Number(focus.centerX) || 0) - anchorX,
+            0,
+            (Number(focus.centerZ) || 0) - anchorZ,
+        );
+    }
+
+    /**
+     * Выделение фактического активного vertical tier (production-состояние
+     * владельца): unit-призма масштабируется под footprint/height уровня —
+     * только transform + material.color, geometry rebuild не выполняется.
+     */
+    private _syncActivePrism(
+        cellSize: number,
+        levels: readonly ChunkLayerTraceVerticalLevel[],
+        activeId: string | null,
+    ) {
+        const level = activeId
+            ? levels.find((candidate) => candidate.id === activeId) ?? null
+            : null;
+        if (!level) {
+            this._activePrism.visible = false;
+            return;
+        }
+        const half = normalizeWindow(level.outerWindow ?? 1) * cellSize * 0.5;
+        const height = Math.max(0.01, Number(level.height) || 0.01);
+        this._activePrism.visible = true;
+        this._activePrism.scale.set(half * 2, height, half * 2);
+        this._activePrismMaterial.color.set(level.color as string);
     }
 
     /**
@@ -378,6 +520,10 @@ export class ChunkLayerTraceView extends Group {
         this._material.dispose();
         this._verticalGeometry.dispose();
         this._verticalMaterial.dispose();
+        this._focusLines.geometry.dispose();
+        this._focusMaterial.dispose();
+        this._activePrism.geometry.dispose();
+        this._activePrismMaterial.dispose();
         this.removeFromParent();
     }
 
@@ -388,7 +534,7 @@ export class ChunkLayerTraceView extends Group {
         let key = `surface:${cellSize.toFixed(6)}`;
         for (let index = 0; index < bands.length; index++) {
             const band = bands[index];
-            key += `|${band.id}:${normalizeWindow(band.outerWindow)}:${band.color}`;
+            key += `|${band.id}:${normalizeWindow(band.outerWindow)}:${band.color}:${band.alpha ?? 1}`;
         }
         return key;
     }
@@ -412,7 +558,9 @@ export class ChunkLayerTraceView extends Group {
         const farWindow = normalizeWindow(bands[bands.length - 1]?.outerWindow ?? 1);
         const radius = Math.floor(farWindow * 0.5);
         const vertexCount = farWindow * farWindow * 8;
-        const buffers = this._ensureGeometryBuffers(this._geometry, vertexCount, 3);
+        // RGBA: inert-полосы (зоны, отсутствующие в runtime владельца)
+        // рисуются той же сеткой с единой пониженной альфой.
+        const buffers = this._ensureGeometryBuffers(this._geometry, vertexCount, 4);
         const positions = buffers.position.array as Float32Array;
         const colors = buffers.color.array as Float32Array;
         let vertex = 0;
@@ -429,6 +577,7 @@ export class ChunkLayerTraceView extends Group {
                 }
                 if (!band) continue;
                 this._scratchColor.set(band.color as string);
+                const alpha = Math.max(0, Math.min(1, Number(band.alpha ?? 1)));
                 const centerX = x * cellSize;
                 const centerZ = z * cellSize;
                 const half = cellSize * 0.5;
@@ -436,10 +585,10 @@ export class ChunkLayerTraceView extends Group {
                 const x1 = centerX + half;
                 const z0 = centerZ - half;
                 const z1 = centerZ + half;
-                vertex = this._writeSegment(positions, colors, 3, vertex, x0, 0, z0, x1, 0, z0, this._scratchColor, 1);
-                vertex = this._writeSegment(positions, colors, 3, vertex, x1, 0, z0, x1, 0, z1, this._scratchColor, 1);
-                vertex = this._writeSegment(positions, colors, 3, vertex, x1, 0, z1, x0, 0, z1, this._scratchColor, 1);
-                vertex = this._writeSegment(positions, colors, 3, vertex, x0, 0, z1, x0, 0, z0, this._scratchColor, 1);
+                vertex = this._writeSegment(positions, colors, 4, vertex, x0, 0, z0, x1, 0, z0, this._scratchColor, alpha);
+                vertex = this._writeSegment(positions, colors, 4, vertex, x1, 0, z0, x1, 0, z1, this._scratchColor, alpha);
+                vertex = this._writeSegment(positions, colors, 4, vertex, x1, 0, z1, x0, 0, z1, this._scratchColor, alpha);
+                vertex = this._writeSegment(positions, colors, 4, vertex, x0, 0, z1, x0, 0, z0, this._scratchColor, alpha);
             }
         }
 

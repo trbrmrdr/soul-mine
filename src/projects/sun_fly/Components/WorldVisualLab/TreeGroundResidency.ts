@@ -114,6 +114,10 @@ export type TreeSurfaceTraceConfig = {
     heightOffset: number;
     /** Презентационный якорь trace: world | hero (Grid Anchor, XZ); default world. */
     gridAnchor?: ChunkTraceGridAnchorMode;
+    /** Подсветка focus-клетки героя (общий debug-контракт); default off. */
+    showFocusCell?: boolean;
+    /** Фактический активный vertical tier (id уровня v2-trace); null — нет. */
+    activeVerticalLevelId?: string | null;
 };
 
 /**
@@ -196,5 +200,14 @@ export function buildTreeSurfaceTraceInput(
         baseY,
         verticalDebugEnabled: config.verticalDebugEnabled === true,
         verticalLevels,
+        // Фактическое production-состояние вертикали владельца.
+        activeVerticalLevelId: config.activeVerticalLevelId ?? null,
+        // Подсветка клетки героя: центр всегда world-anchor (снап к клетке),
+        // поэтому в hero-режиме бокс идёт ступенькой при неподвижной сетке.
+        focusCell: {
+            enabled: config.showFocusCell === true,
+            centerX: focus.focusCellX * safeCell,
+            centerZ: focus.focusCellZ * safeCell,
+        },
     };
 }

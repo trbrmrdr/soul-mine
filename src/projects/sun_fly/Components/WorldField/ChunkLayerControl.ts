@@ -22,7 +22,10 @@ import {
 import { CHUNK_TIER_COLORS, type ChunkTierColorKey } from "./ChunkTierColors";
 // Только value-import в эту сторону: ChunkTraceGridAnchor берёт из этого файла
 // исключительно типы, поэтому runtime-цикла нет.
-import { CHUNK_TRACE_GRID_ANCHOR_INFO } from "./ChunkTraceGridAnchor";
+import {
+    CHUNK_TRACE_FOCUS_CELL_INFO,
+    CHUNK_TRACE_GRID_ANCHOR_INFO,
+} from "./ChunkTraceGridAnchor";
 import type { ChunkRepresentationSnapshot } from "./ChunkRepresentation";
 
 export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
@@ -109,6 +112,16 @@ export type ChunkLayerDebug = {
      * добавляется в ⓘ автоматически (CHUNK_TRACE_GRID_ANCHOR_INFO).
      */
     gridAnchor?: ChunkLayerField;
+    /**
+     * Общее поле «Focus Cell» (подсветка клетки героя) — только через
+     * `createChunkTraceFocusCellField(...)`; описание добавляется автоматически.
+     */
+    focusCell?: ChunkLayerField;
+    /**
+     * Уникальные owner-поля Debug Display (например, Island inner_lattice);
+     * рендерятся после общих полей тем же builder-ом.
+     */
+    extraFields?: readonly ChunkLayerField[];
 };
 
 export type ChunkLayerReset = {
@@ -203,11 +216,14 @@ export class ChunkLayerControl {
         // owner-owned D/legend/Reset/Info. Production Enable живёт только в
         // корневой runtime Folder владельца.
         suppressConfigEnableAggregation(folder);
+        const debugDisplayInfo: ConfigDescriptionItem[] = [];
+        if (definition.debug.gridAnchor) debugDisplayInfo.push(CHUNK_TRACE_GRID_ANCHOR_INFO);
+        if (definition.debug.focusCell) debugDisplayInfo.push(CHUNK_TRACE_FOCUS_CELL_INFO);
         addConfigDescriptionList({
             folder,
             expanded: false,
-            items: definition.debug.gridAnchor
-                ? [...definition.info, CHUNK_TRACE_GRID_ANCHOR_INFO]
+            items: debugDisplayInfo.length > 0
+                ? [...definition.info, ...debugDisplayInfo]
                 : definition.info,
             model: definition.monitors?.model,
             monitors: definition.monitors?.items,
@@ -257,7 +273,10 @@ export class ChunkLayerControl {
         });
         if (connectedData) this._refreshers.add(connectedData.refresh);
 
-        if (definition.debug.heightOffset || definition.debug.gridAnchor) {
+        if (definition.debug.heightOffset
+            || definition.debug.gridAnchor
+            || definition.debug.focusCell
+            || (definition.debug.extraFields?.length ?? 0) > 0) {
             addLabeledSectionBlade({
                 folder,
                 title: "Debug Display",
@@ -269,6 +288,12 @@ export class ChunkLayerControl {
             if (definition.debug.gridAnchor) {
                 this._addField(folder, definition.debug.gridAnchor, folder, []);
             }
+            if (definition.debug.focusCell) {
+                this._addField(folder, definition.debug.focusCell, folder, []);
+            }
+            definition.debug.extraFields?.forEach((field) => {
+                this._addField(folder, field, folder, []);
+            });
         }
 
         if (definition.bands.length > 0) {

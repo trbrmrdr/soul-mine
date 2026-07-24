@@ -261,6 +261,48 @@ function testTraceGridAnchorPresentationOnly() {
     assertNear(fallback.centerX, 15, "hero without continuous center behaves as world");
 }
 
+// A2: continuous-центр окна (адаптер) делает hero-режим scene-стационарным под
+// flow. Инвариант мира: centerField = worldToFieldXZ(origin) = -flowOffset
+// (комментарий TreeChunkLodRenderer), корень группы = origin + flowOffset.
+// До фикса centerField обновлялся только при rebuild (ступенькой раз в клетку),
+// и hero-scene дрейфовал с flow ровно как world.
+function testHeroAnchorSceneStationaryUnderFlow() {
+    const chunkSize = 5;
+    const hero = makeFocus(7.3, 0, -4.1);
+    const originX = 0;
+    const heroSceneXs: number[] = [];
+    const worldSceneXs: number[] = [];
+    for (const p of [0, 1.7, 3.9, 6.2]) {
+        const centerFieldX = p;
+        const flowOffsetX = -centerFieldX;
+        const window = makeWindow({
+            chunkSize,
+            centerFieldX,
+            centerFieldZ: 0,
+            centerChunkX: Math.round(centerFieldX / chunkSize),
+        });
+        const focus = resolveTreeResidencyFocus(hero, window, originX, 0);
+        const heroInput = buildTreeSurfaceTraceInput(
+            focus, chunkSize, 0, makeTraceConfig({ gridAnchor: "hero" }),
+        );
+        const worldInput = buildTreeSurfaceTraceInput(focus, chunkSize, 0, makeTraceConfig());
+        // Scene-позиция якоря = корень группы (origin + flowOffset) + local center.
+        heroSceneXs.push(originX + flowOffsetX + heroInput.centerX);
+        worldSceneXs.push(originX + flowOffsetX + worldInput.centerX);
+    }
+    heroSceneXs.forEach((x, index) => {
+        assertNear(x, 7.3, `hero anchor is scene-stationary under flow (frame ${index})`);
+    });
+    // world без изменений: локальный центр — снап клетки, сцена едет с миром
+    // между ре-снапами (кадры 0 и 1 дают разные scene-позиции).
+    assertNear(worldSceneXs[0], 5, "world frame 0: snapped cell rides the world");
+    assertNear(worldSceneXs[1], 8.3, "world frame 1: same cell, scene moved with flow");
+    assert(
+        Math.abs(worldSceneXs[0] - worldSceneXs[1]) > 1,
+        "world anchor must NOT be scene-stationary under flow",
+    );
+}
+
 const tests: Array<[string, () => void]> = [
     ["focus from ProductionFocus", testFocusFromProductionFocus],
     ["focus fallback to window", testFocusFallbackToWindow],
@@ -276,6 +318,7 @@ const tests: Array<[string, () => void]> = [
     ["trace vertical levels", testTraceVerticalLevels],
     ["trace vertical debug gate", testTraceVerticalDebugGate],
     ["trace grid anchor is presentation-only", testTraceGridAnchorPresentationOnly],
+    ["hero anchor scene-stationary under flow (A2)", testHeroAnchorSceneStationaryUnderFlow],
 ];
 
 let failures = 0;

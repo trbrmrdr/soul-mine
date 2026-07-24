@@ -70,11 +70,17 @@ export interface IslandFieldPhysicsConfig {
     query_margin_cells: number;
 }
 
+export type IslandFieldInnerLatticeMode = "off" | "near" | "all";
+
 export interface IslandFieldDebugConfig {
     enabled: boolean;
     trace_height_offset: number;
     /** Презентационный якорь trace: world | hero (Grid Anchor, CHUNK_SYSTEM.md). */
     grid_anchor: ChunkTraceGridAnchorMode;
+    /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
+    show_focus_cell: boolean;
+    /** Внутренняя клеточная решётка окон: off — только 4 рамки. */
+    inner_lattice: IslandFieldInnerLatticeMode;
 }
 
 export interface IslandFieldConfig {
@@ -191,6 +197,8 @@ export function createIslandFieldConfig(): IslandFieldConfig {
             enabled: false,
             trace_height_offset: 0,
             grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            show_focus_cell: true,
+            inner_lattice: "off",
         },
     };
 }
@@ -423,6 +431,10 @@ export function normalizeIslandFieldConfig(
         20,
     );
     debug.grid_anchor = normalizeChunkTraceGridAnchor(sourceDebug.grid_anchor);
+    debug.show_focus_cell = boolOr(sourceDebug.show_focus_cell, defaults.debug.show_focus_cell);
+    debug.inner_lattice = sourceDebug.inner_lattice === "near" || sourceDebug.inner_lattice === "all"
+        ? sourceDebug.inner_lattice
+        : defaults.debug.inner_lattice;
 
     return target;
 }

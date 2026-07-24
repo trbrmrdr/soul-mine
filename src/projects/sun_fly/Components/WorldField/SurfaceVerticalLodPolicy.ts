@@ -13,6 +13,15 @@
 
 export type SurfaceVerticalLod = "near" | "fit" | "far" | "off";
 
+/**
+ * Id уровня v2-trace (`near_end/fit_end/far_end`) для фактического активного
+ * vertical tier владельца; `off` — активной призмы нет. Единый маппинг всех
+ * surface-owners для подсветки активной призмы (transform/uniform, без rebuild).
+ */
+export const surfaceVerticalLodTraceLevelId = (
+    tier: SurfaceVerticalLod,
+): string | null => (tier === "off" ? null : `${tier}_end`);
+
 export type SurfaceVerticalLodConfig = {
     enabled: boolean;
     /** Конец полной детализации, в клетках базового куба над поверхностью. */

@@ -647,6 +647,54 @@ function testGridAnchorIsPresentationOnly() {
     island.dispose();
 }
 
+// ─── Часть D: inner_lattice off|near|all — только trace, не пересборка островов ─
+function testInnerLatticeIsTraceOnly() {
+    const world = makeWorld();
+    const config = makeConfig();
+    config.debug.enabled = true;
+    const island = new IslandField({ worldField: world, config });
+    const pf = new ProductionFocus();
+    const focus = sampleFocus(pf, world, 0, BAND_Y, 0);
+    frame(island, focus, null, 200);
+
+    const trace = island.children.find(
+        child => child.name === "IslandField:XYZTrace",
+    ) as IslandFieldVolumeTraceView;
+    assert(!!trace, "trace attached");
+    const lines = trace.children.find(
+        child => child.name === "IslandField:XYZTrace:Lines",
+    ) as unknown as { geometry: { drawRange: { count: number } } } | undefined;
+    assert(!!lines, "trace line child present");
+
+    // Default off: только 4 рамки × 12 рёбер = 96 вершин (вид не меняется).
+    assert(lines!.geometry.drawRange.count === 96, "default off keeps the 4-frame view");
+
+    const rebuilds = island.metrics.geometryRebuilds;
+    const created = island.metrics.createdRecords;
+    const revision = island.metrics.residencyRevision;
+
+    config.debug.inner_lattice = "near";
+    island.update(focus, null, 1 / 60);
+    assert(lines!.geometry.drawRange.count > 96, "near adds the Near-window lattice");
+    const nearCount = lines!.geometry.drawRange.count;
+
+    config.debug.inner_lattice = "all";
+    island.update(focus, null, 1 / 60);
+    assert(lines!.geometry.drawRange.count > nearCount, "all adds lattices of every window");
+
+    config.debug.inner_lattice = "off";
+    island.update(focus, null, 1 / 60);
+    assert(lines!.geometry.drawRange.count === 96, "off returns to the default 4-frame view");
+
+    assert(island.metrics.geometryRebuilds === rebuilds,
+        "lattice switching must not rebuild island geometry");
+    assert(island.metrics.createdRecords === created,
+        "lattice switching must not create records");
+    assert(island.metrics.residencyRevision === revision,
+        "lattice switching must not bump residency revision");
+    island.dispose();
+}
+
 testCameraMotionDoesNotChangeResidency();
 testPerMeshMaterialsIsolateDitherState();
 testHeroMovesWithinOneCellNoRebuild();
@@ -659,6 +707,7 @@ testLodChangeDoesNotRestartAppearance();
 testDeterministicIdentityIndependentOfCamera();
 testPresenceReversibleAtFullScale();
 testGridAnchorIsPresentationOnly();
+testInnerLatticeIsTraceOnly();
 
 void ISLAND_CONFIG_HAS_NO_FOCUS_SELECTOR;
 console.log("IslandField stability tests passed");

@@ -1,4 +1,5 @@
 import {
+    applyMorphMeshLodConfigInPlace,
     createMorphMeshLodConfig,
     normalizeMorphMeshLodConfig,
 } from "./MorphMeshLodConfig";
@@ -94,8 +95,38 @@ function testSmoothingHonesty() {
     );
 }
 
+// ── A1: in-place normalize сохраняет identity debug И vertical_lod ────────────
+// Регресс identity-orphan бага: normalize каждый кадр подменял объект
+// vertical_lod свежим литералом, GUI-секция оставалась привязанной к сироте, а
+// production (_syncVerticalLodTier) вечно читал enabled=false.
+function testLodInPlaceIdentity() {
+    const config = createMorphMeshLodConfig();
+    const debugRef = config.debug;
+    const verticalRef = config.vertical_lod;
+
+    // Кадровый normalize (путь applyChunkGuiConfig → _normalizeLodConfigInPlace).
+    applyMorphMeshLodConfigInPlace(config, normalizeMorphMeshLodConfig(config));
+    assertTrue(config.debug === debugRef, "debug identity survives normalize");
+    assertTrue(config.vertical_lod === verticalRef, "vertical_lod identity survives normalize");
+
+    // GUI-binding пишет enabled=true через ЗАХВАЧЕННУЮ ссылку; последующие
+    // normalize-кадры не отрывают её, production видит true.
+    verticalRef.enabled = true;
+    applyMorphMeshLodConfigInPlace(config, normalizeMorphMeshLodConfig(config));
+    assertTrue(config.vertical_lod === verticalRef, "identity stable across repeated frames");
+    assertEqual(config.vertical_lod.enabled, true, "production reads enabled=true from the live object");
+    assertEqual(verticalRef.enabled, true, "captured GUI reference stays live");
+
+    // Reset-путь (resetSurfaceLayoutConfig) — тот же identity-контракт.
+    applyMorphMeshLodConfigInPlace(config, createMorphMeshLodConfig());
+    assertTrue(config.debug === debugRef, "debug identity survives reset");
+    assertTrue(config.vertical_lod === verticalRef, "vertical_lod identity survives reset");
+    assertEqual(config.vertical_lod.enabled, false, "reset restores defaults in place");
+}
+
 testMorphLodConfig();
 testScatterConfig();
 testSmoothingHonesty();
+testLodInPlaceIdentity();
 
 console.log("MorphMesh vertical LOD config + section tests passed");

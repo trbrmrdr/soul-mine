@@ -1,3 +1,4 @@
+import { Vector2 } from "three";
 import type { Vector3 } from "three";
 
 import { getChunkWindowWidth } from "../ChunkHelper";
@@ -92,10 +93,25 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
         out.windowSize = Math.max(1, Math.floor(Number(worldField.chunkDebug.windowSize) || 1));
         out.centerChunkX = Number(worldField.chunkDebug.centerChunkX) || 0;
         out.centerChunkZ = Number(worldField.chunkDebug.centerChunkZ) || 0;
-        out.centerFieldX = Number(worldField.chunkDebug.centerFieldX) || 0;
-        out.centerFieldZ = Number(worldField.chunkDebug.centerFieldZ) || 0;
+        // Continuous-центр sampling-окна на КАЖДЫЙ вызов — та же формула, что
+        // _getFieldCenterPosition в rebuildChunkWindow (worldToFieldXZ от
+        // origin), поэтому в момент rebuild значения совпадают без скачка.
+        // chunkDebug.centerFieldX/Z обновляется только при rebuild (ступенькой
+        // раз в клетку) и делал Grid Anchor hero ≡ world; кусочно-постоянный
+        // центр также смещал до целого чанка Center Exclusion, edge fade и
+        // baseY-сэмплинг. centerChunkX/Z намеренно остаются из chunkDebug: они
+        // обязаны совпадать с реально собранным окном.
+        worldField.worldToFieldXZ(
+            worldField.origin.x,
+            worldField.origin.z,
+            this._continuousCenterField,
+        );
+        out.centerFieldX = Number(this._continuousCenterField.x) || 0;
+        out.centerFieldZ = Number(this._continuousCenterField.y) || 0;
         return out;
     }
+
+    private readonly _continuousCenterField = new Vector2();
 
     forEachChunk(visitor: (chunk: TreesWorldChunkView) => void) {
         const worldField = this._source.worldField;

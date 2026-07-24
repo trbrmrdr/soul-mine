@@ -51,14 +51,16 @@ function makeRegion(id: "ground" | "mid" | "sky", configured: boolean) {
 }
 
 /**
- * Duck-typed layout: trace-view читает только focusCell, grid.cellXYZToWorld,
- * cellSize, topologyRevision и regions — этого достаточно для smoke-теста
- * миграции каркаса на общий ChunkTraceGeometry слой.
+ * Duck-typed layout: trace-view читает residencyFocusCell (латченная клетка —
+ * rebase-референс), focusCell (сырой, в rebase больше не участвует),
+ * grid.cellXYZToWorld, cellSize, topologyRevision и regions.
  */
 function makeLayout(topologyRevision = 1) {
     const focusCell = new Vector3(0, 0, 0);
+    const residencyFocusCell = new Vector3(0, 0, 0);
     return {
         focusCell,
+        residencyFocusCell,
         cellSize: CELL,
         topologyRevision,
         grid: {
@@ -112,10 +114,11 @@ function testPlannedLatticeAndStableRebuild() {
         "same state key must not rebuild geometry",
     );
 
-    // Смена focus cell — rebase: geometry key другой, буфер переиспользуется.
+    // Смена ЛАТЧЕННОЙ клетки — rebase: geometry key другой, буфер переиспользуется.
     layout.focusCell.set(1, 0, 0);
+    layout.residencyFocusCell.set(1, 0, 0);
     view.update(true, layout, debug, 0.08, "scene");
-    assertNear(view.position.x, CELL, "rebased root follows the new focus cell");
+    assertNear(view.position.x, CELL, "rebased root follows the latched residency cell");
     assertEqual(
         lines.geometry.getAttribute("position"),
         positionAttribute,
@@ -124,11 +127,50 @@ function testPlannedLatticeAndStableRebuild() {
     view.dispose();
 }
 
+// ─── A3: rebase на латченной клетке — сырой focusCell не даёт ±cell прыжков ──
+function testRawFocusFlipDoesNotJumpOrRebuild() {
+    const view = new WorldWindRegionTraceView();
+    const layout = makeLayout();
+    const debug = makeDebug();
+    view.update(true, layout, debug, 0, "scene");
+    const lines = getLines(view);
+    const positionAttribute = lines.geometry.getAttribute("position");
+    const versionBefore = (positionAttribute as any).version;
+
+    // Hero колеблется у границы: СЫРАЯ клетка мигает 0↔1, латченная (Schmitt,
+    // hysteresis) стоит. До фикса трейс прыгал на ±cell и пересобирался.
+    const rootPositions: number[] = [];
+    for (let step = 0; step < 6; step++) {
+        layout.focusCell.set(step % 2 === 0 ? 1 : 0, 0, 0);
+        view.update(true, layout, debug, 0, "scene");
+        rootPositions.push(view.position.x);
+    }
+    rootPositions.forEach((x, index) => {
+        assertNear(x, 0, `world root stays on the latched cell (step ${index}, no ±cell jump)`);
+    });
+    assertEqual(
+        (lines.geometry.getAttribute("position") as any).version,
+        versionBefore,
+        "raw focus flips must not rebuild geometry",
+    );
+
+    // В hero тот же флип сырой клетки не двигает корень (он на позиции Hero).
+    const heroXZ = { x: 3.7, z: -1.2 };
+    for (let step = 0; step < 4; step++) {
+        layout.focusCell.set(step % 2 === 0 ? 1 : 0, 0, 0);
+        view.update(true, layout, debug, 0, "scene", heroXZ);
+        assertNear(view.position.x, 3.7, `hero root is flip-free (step ${step})`);
+        assertNear(view.position.z, -1.2, `hero root Z is flip-free (step ${step})`);
+    }
+    view.dispose();
+}
+
 // ─── Grid Anchor hero: только XZ transform, fixed Y и rebase сохраняются ─────
 function testHeroAnchorOverridesOnlyXZ() {
     const view = new WorldWindRegionTraceView();
     const layout = makeLayout();
     layout.focusCell.set(0, 3, 0);
+    layout.residencyFocusCell.set(0, 3, 0);
     const debug = makeDebug();
 
     view.update(true, layout, debug, 0.08, "scene");
@@ -153,16 +195,16 @@ function testOffHidesWithoutWork() {
     const view = new WorldWindRegionTraceView();
     view.update(false, makeLayout(), makeDebug(), 0);
     assertEqual(view.visible, false, "disabled trace stays hidden");
-    assertEqual(
-        view.children.some(child => child instanceof LineSegments
-            && (child.geometry.getAttribute("position")?.count ?? 0) > 0),
-        false,
-        "disabled trace must not build geometry",
-    );
+    // Главный line-буфер не записан (unit-бокс focus-клетки — константная
+    // геометрия конструктора и скрыт вместе с корнем).
+    const lines = getLines(view);
+    assertEqual(lines.geometry.getAttribute("position") == null, true,
+        "disabled trace must not build region geometry");
     view.dispose();
 }
 
 testPlannedLatticeAndStableRebuild();
+testRawFocusFlipDoesNotJumpOrRebuild();
 testHeroAnchorOverridesOnlyXZ();
 testOffHidesWithoutWork();
 

@@ -12,3 +12,16 @@ export const CHUNK_TIER_COLORS = {
 } as const;
 
 export type ChunkTierColorKey = keyof typeof CHUNK_TIER_COLORS;
+
+/**
+ * Общий токен подсветки focus-клетки (клетки героя) во всех chunk-trace.
+ * Совпадает с историческим цветом Wind `origin`, поэтому Wind при переводе
+ * на токен визуально не меняется. Локальные HEX запрещены.
+ */
+export const CHUNK_TRACE_FOCUS_COLOR = "#ffffff";
+
+/**
+ * Единая пониженная альфа inert-полосы: зона, отсутствующая в runtime
+ * владельца, рисуется в D-trace всегда (единые 4 зоны), но приглушённой.
+ */
+export const CHUNK_TRACE_INERT_BAND_ALPHA = 0.35;

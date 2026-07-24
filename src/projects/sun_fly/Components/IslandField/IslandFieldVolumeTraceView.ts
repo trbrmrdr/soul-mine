@@ -8,9 +8,11 @@ export type IslandFieldTraceBand = ChunkVolumeTraceBand;
 
 /**
  * Вложенные Near/Mid/Far/Preload XYZ bounds островов — тонкий подкласс общего
- * `ChunkVolumeTraceView`: ровно 12 рёбер на зону одним draw call, без
- * внутренней per-cell паутины. Geometry локальна к якорю (Grid Anchor владельца),
- * rebuild только по state key, движение — transform корня.
+ * `ChunkVolumeTraceView`: 12 рёбер на зону одним draw call; opt-in
+ * `inner_lattice (off | near | all)` добавляет внутреннюю клеточную решётку
+ * выбранных окон (общий latticeXYZ writer с cap делений). Geometry локальна к
+ * якорю (Grid Anchor владельца), rebuild только по state key, движение —
+ * transform корня.
  */
 export class IslandFieldVolumeTraceView extends ChunkVolumeTraceView {
     constructor() {

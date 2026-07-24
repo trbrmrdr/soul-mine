@@ -131,7 +131,11 @@ import {
 	type GrassEnergyTargetRequest,
 } from "./GrassEnergyPorts";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
-import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
+import {
+	createChunkTraceFocusCellField,
+	createChunkTraceGridAnchorField,
+} from "../WorldField/ChunkTraceGridAnchor";
+import { CHUNK_WINDOW_INERT_BAND_REASON } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
 	resolveGrassWorldContext,
@@ -156,9 +160,14 @@ import { GrassAuthoredSchematicSource } from "./GrassAuthoredSchematicSource";
 import {
 	computeSurfaceRepresentationWeight,
 	resolveSurfaceVerticalLod,
+	surfaceVerticalLodTraceLevelId,
 	type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
+import {
+	CHUNK_TIER_COLORS,
+	CHUNK_TRACE_INERT_BAND_ALPHA,
+} from "../WorldField/ChunkTierColors";
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const GRASS_LOD_CURVE_SAMPLES = 64;
@@ -607,6 +616,14 @@ export default class Grass extends Group {
 		{ id: "near", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
 		{ id: "mid", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
 		{ id: "far", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
+		// Preload отсутствует в runtime Grass: inert-полоса debug-контракта
+		// единых 4 зон (внешнее реальное окно + 2, пониженная альфа).
+		{
+			id: "preload",
+			outerWindow: 1,
+			color: CHUNK_TIER_COLORS.preload,
+			alpha: CHUNK_TRACE_INERT_BAND_ALPHA,
+		},
 	];
 	/** Reused surface-policy levels; each tier owns its true XZ footprint. */
 	private readonly _verticalTraceLevels = [
@@ -1095,6 +1112,11 @@ export default class Grass extends Group {
 					key: "grid_anchor",
 					onChange: () => this.saveConfig(),
 				}),
+				focusCell: createChunkTraceFocusCellField({
+					model: tiles.debug as unknown as Record<string, any>,
+					key: "show_focus_cell",
+					onChange: () => this.saveConfig(),
+				}),
 			},
 			reset: {
 				target: tree as unknown as Record<string, any>,
@@ -1129,6 +1151,8 @@ export default class Grass extends Group {
 				{ band: "near", title: "Near", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, onChange: applyWindow("near") },
 				{ band: "mid", title: "Mid", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, onChange: applyWindow("mid") },
 				{ band: "far", title: "Far", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, onChange: applyWindow("far") },
+				// Inert-зона debug-контракта единых 4 зон: runtime-тира нет.
+				{ band: "preload", title: "Preload · inert", min: 1, max: 33, getOuterWindow: () => tree.ch_size + 2, setOuterWindow: () => undefined, disabled: () => true, disabledReason: () => CHUNK_WINDOW_INERT_BAND_REASON, onChange: () => undefined },
 			],
 			sections: [
 				createSurfaceVerticalLodSection({
@@ -3264,6 +3288,10 @@ export default class Grass extends Group {
 			baseY += this._chunkTraceWorldCenter.y - this.position.y;
 		}
 
+		// Центр focus-клетки в local-space (world-anchor): нужен подсветке
+		// клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+		const focusCellCenterX = centerX;
+		const focusCellCenterZ = centerZ;
 		// Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
 		// квантования (contact producer этого кадра). Меняется только transform
 		// trace-root; roots, density и residency режим не читают.
@@ -3276,6 +3304,8 @@ export default class Grass extends Group {
 		this._chunkTraceBands[0].outerWindow = zoneBudget.nearTiles;
 		this._chunkTraceBands[1].outerWindow = effectiveMidWindow;
 		this._chunkTraceBands[2].outerWindow = zoneBudget.windowTiles;
+		// Inert preload: синтетическое окно = внешнее реальное + 2 клетки.
+		this._chunkTraceBands[3].outerWindow = zoneBudget.windowTiles + 2;
 		this._verticalTraceLevels[0].height = vertical.near_end_cells * chunkWorld;
 		this._verticalTraceLevels[0].outerWindow = zoneBudget.nearTiles;
 		this._verticalTraceLevels[1].height = vertical.fit_end_cells * chunkWorld;
@@ -3288,6 +3318,7 @@ export default class Grass extends Group {
 			zoneBudget.nearTiles,
 			effectiveMidWindow,
 			zoneBudget.windowTiles,
+			zoneBudget.windowTiles + 2,
 			vertical.near_end_cells,
 			vertical.fit_end_cells,
 			vertical.far_end_cells,
@@ -3305,6 +3336,14 @@ export default class Grass extends Group {
 			baseY,
 			verticalDebugEnabled: tiles.debug.vertical_lod_enabled === true,
 			verticalLevels: this._verticalTraceLevels,
+			// Фактический production-tier вертикали: подсветка активной призмы
+			// (transform/uniform в view, без geometry rebuild).
+			activeVerticalLevelId: surfaceVerticalLodTraceLevelId(this._verticalLodTier),
+			focusCell: {
+				enabled: tiles.debug.show_focus_cell === true,
+				centerX: focusCellCenterX,
+				centerZ: focusCellCenterZ,
+			},
 		});
 	}
 

@@ -900,6 +900,43 @@ Scatter-слой Surface Objects публикует отдельный descripto
   rebase сохраняются). CloudField не участвует (нет production chunks); Map
   page grid не участвует (Map не production owner). Без валидного
   Hero/ProductionFocus `hero` временно ведёт себя как `world`.
+- Оси hero-режима фиксированы семантикой владельца: volume-владелец
+  (IslandField) следует за героем по **XYZ**; surface-владельцы (Morph
+  terrain, Grass, Trees, Surface Objects) и Wind Region Grid — только по
+  **XZ**. Y trace всегда отсчитывается от поверхности: вертикальные призмы —
+  пороги высоты КАМЕРЫ над поверхностью, поэтому поднимать сетку за героем
+  нельзя — пороги стали бы ложными.
+- Rebase-референс Wind Region trace — ЛАТЧЕННАЯ residency-клетка
+  (`layout.residencyFocusCell`, Schmitt-латч с hysteresis), а не сырой
+  `focusCell`: residency-рамки центрированы на ней же, и в hero-режиме
+  transform корня не сокращает референс — на сырой клетке весь трейс прыгал
+  бы ±клетка при колебании героя у границы. `show_focus_cell` Wind помечает
+  латченную клетку; сырая отдельно не рисуется.
+- Единые 4 зоны: D-trace каждого владельца всегда показывает
+  Near/Mid/Far/Preload. Зона, отсутствующая в runtime владельца (preload у
+  Grass и Morph terrain, far у Surface Objects), рисуется **inert**:
+  синтетическое окно = внешнее реальное окно + 2 клетки, единая пониженная
+  альфа `CHUNK_TRACE_INERT_BAND_ALPHA`, а в Window Bands — disabled-поле с
+  причиной `CHUNK_WINDOW_INERT_BAND_REASON`. Это debug-контракт: runtime-тиры
+  и производственные конфиги владельцев НЕ создаются.
+- Подсветка focus-клетки: общее поле «Focus Cell» секции Debug Display
+  (`createChunkTraceFocusCellField(...)`, default on внутри D; прецедент —
+  Wind `show_focus_cell`, которое остаётся его полем). Оба общих view рисуют
+  отдельный одноклеточный 12-рёберный бокс цветом токена
+  `CHUNK_TRACE_FOCUS_COLOR` (`ChunkTierColors.ts`); per-frame меняется ТОЛЬКО
+  position = (центр focus-клетки − якорь): в world это локальный ноль, в hero
+  бокс идёт ступенькой по клеткам при неподвижной сетке. Локальные HEX
+  запрещены.
+- Внутренняя решётка островов: поле `inner_lattice: off | near | all`
+  (default off) в debug IslandField. `near` добавляет latticeXYZ только
+  Near-окна, `all` — решётки всех четырёх окон; writer использует общий cap
+  делений. Переключение пересобирает только trace-буфер и не трогает
+  residency/records/geometry островов.
+- Активный vertical tier подсвечивается отдельной overlay-призмой поверх
+  planned-призм: владелец передаёт фактическое production-состояние
+  (`surfaceVerticalLodTraceLevelId(_verticalLodTier)`), view меняет только
+  transform/scale/цвет unit-призмы — geometry rebuild при смене tier не
+  выполняется. Источник — реальный tier владельца, не пересчёт в debug.
 - Контрольный размер v2: при base cell `5`, XZ windows `5/9/31` имеют world
   spans `25/45/155`, а vertical thresholds `5/9/31 cells` находятся на
   `25/45/155 world units` над base plane. Canonical cells не скользят по terrain;

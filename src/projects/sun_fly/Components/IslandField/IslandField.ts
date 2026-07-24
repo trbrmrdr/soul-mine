@@ -78,6 +78,7 @@ import {
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 import {
     CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
+    createChunkTraceFocusCellField,
     createChunkTraceGridAnchorField,
     resolveChunkTraceGridAnchor,
 } from "../WorldField/ChunkTraceGridAnchor";
@@ -778,6 +779,20 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     key: "grid_anchor",
                     onChange: apply("debug.grid_anchor"),
                 }),
+                focusCell: createChunkTraceFocusCellField({
+                    model: config.debug as unknown as Record<string, any>,
+                    key: "show_focus_cell",
+                    onChange: apply("debug.show_focus_cell"),
+                }),
+                extraFields: [{
+                    id: "debug_inner_lattice",
+                    label: "Inner Lattice (Внутренняя решётка)",
+                    model: config.debug as unknown as Record<string, any>,
+                    key: "inner_lattice",
+                    kind: "select",
+                    options: { off: "off", near: "near", all: "all" },
+                    onChange: apply("debug.inner_lattice"),
+                }],
             },
             reset: {
                 target: config as unknown as Record<string, any>,
@@ -1546,14 +1561,17 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
             this._traceAnchorLayout,
         );
+        // inner_lattice — читаемость кубов: off = 4 рамки, near = решётка только
+        // Near-окна, all = решётки всех окон (общий cap делений в writer-е).
+        const lattice = this.config.debug.inner_lattice;
         this._debugTrace.updateVolume({
             enabled: true,
             cellSize: this._grid.cellSize,
             bands: [
-                { id: "preload", window: residency.preload_window, color: ISLAND_FIELD_RESIDENCY_COLORS.preload },
-                { id: "far", window: residency.far_window, color: ISLAND_FIELD_RESIDENCY_COLORS.far },
-                { id: "mid", window: residency.mid_window, color: ISLAND_FIELD_RESIDENCY_COLORS.mid },
-                { id: "near", window: residency.near_window, color: ISLAND_FIELD_RESIDENCY_COLORS.near },
+                { id: "preload", window: residency.preload_window, color: ISLAND_FIELD_RESIDENCY_COLORS.preload, lattice: lattice === "all" },
+                { id: "far", window: residency.far_window, color: ISLAND_FIELD_RESIDENCY_COLORS.far, lattice: lattice === "all" },
+                { id: "mid", window: residency.mid_window, color: ISLAND_FIELD_RESIDENCY_COLORS.mid, lattice: lattice === "all" },
+                { id: "near", window: residency.near_window, color: ISLAND_FIELD_RESIDENCY_COLORS.near, lattice: lattice !== "off" },
             ],
             focusCellX: this._focusCell.x,
             focusCellY: this._focusCell.y,
@@ -1563,6 +1581,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             centerY: anchor.y,
             centerZ: anchor.z,
             heightOffset: this.config.debug.trace_height_offset,
+            focusCellHighlightEnabled: this.config.debug.show_focus_cell,
         });
     }
 

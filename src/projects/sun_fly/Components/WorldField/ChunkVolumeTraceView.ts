@@ -1,12 +1,14 @@
 import {
     BufferGeometry,
     Color,
+    Float32BufferAttribute,
     Group,
     LineBasicMaterial,
     LineSegments,
 } from "three";
 
 import { ChunkTraceGeometryBuilder } from "./ChunkTraceGeometry";
+import { CHUNK_TRACE_FOCUS_COLOR } from "./ChunkTierColors";
 
 export type ChunkVolumeTraceBand = {
     id: string;
@@ -14,7 +16,30 @@ export type ChunkVolumeTraceBand = {
     window: number;
     /** Только токены `CHUNK_TIER_COLORS` (правило «Единообразие owner-групп»). */
     color: string | number;
+    /**
+     * Пониженная альфа inert-зоны (отсутствует в runtime владельца, показана
+     * debug-контрактом единых 4 зон); default 1.
+     */
+    alpha?: number;
+    /** Внутренняя клеточная решётка окна (Island inner_lattice), default off. */
+    lattice?: boolean;
 };
+
+/** 12 рёбер unit-куба `[-0.5, 0.5]³` для transform-only подсветки клетки. */
+const UNIT_CELL_EDGE_POSITIONS = new Float32Array([
+    -0.5, -0.5, -0.5, 0.5, -0.5, -0.5,
+    -0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
+    -0.5, 0.5, -0.5, 0.5, 0.5, -0.5,
+    -0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+    -0.5, -0.5, -0.5, -0.5, 0.5, -0.5,
+    0.5, -0.5, -0.5, 0.5, 0.5, -0.5,
+    -0.5, -0.5, 0.5, -0.5, 0.5, 0.5,
+    0.5, -0.5, 0.5, 0.5, 0.5, 0.5,
+    -0.5, -0.5, -0.5, -0.5, -0.5, 0.5,
+    0.5, -0.5, -0.5, 0.5, -0.5, 0.5,
+    -0.5, 0.5, -0.5, -0.5, 0.5, 0.5,
+    0.5, 0.5, -0.5, 0.5, 0.5, 0.5,
+]);
 
 export type ChunkVolumeTraceInput = {
     enabled: boolean;
@@ -35,6 +60,11 @@ export type ChunkVolumeTraceInput = {
     centerZ: number;
     /** Trace Height Offset, world — additive Y поверх якоря. */
     heightOffset: number;
+    /**
+     * Подсветка focus-клетки героя (Часть C): unit-бокс, per-frame меняется
+     * только transform — позиция = (центр focus-клетки − якорь).
+     */
+    focusCellHighlightEnabled?: boolean;
 };
 
 export type ChunkVolumeTraceMetrics = {
@@ -62,6 +92,15 @@ export class ChunkVolumeTraceView extends Group {
     protected readonly _lines: LineSegments;
     protected readonly _builder = new ChunkTraceGeometryBuilder();
     private readonly _bandColor = new Color();
+    private readonly _focusMaterial = new LineBasicMaterial({
+        color: CHUNK_TRACE_FOCUS_COLOR,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+    });
+    private readonly _focusLines: LineSegments;
     private _geometryKey = "";
     private _activeKey = "";
     private readonly _metrics: ChunkVolumeTraceMetrics = {
@@ -87,6 +126,18 @@ export class ChunkVolumeTraceView extends Group {
         this._lines.renderOrder = options.renderOrder ?? 1000;
         this._lines.userData.bloom = false;
         this.add(this._lines);
+        const focusGeometry = new BufferGeometry();
+        focusGeometry.setAttribute(
+            "position",
+            new Float32BufferAttribute(UNIT_CELL_EDGE_POSITIONS.slice(), 3),
+        );
+        this._focusLines = new LineSegments(focusGeometry, this._focusMaterial);
+        this._focusLines.name = `${options.name}:FocusCell`;
+        this._focusLines.frustumCulled = false;
+        this._focusLines.renderOrder = (options.renderOrder ?? 1000) + 1;
+        this._focusLines.userData.bloom = false;
+        this._focusLines.visible = false;
+        this.add(this._focusLines);
         this.visible = false;
     }
 
@@ -116,6 +167,21 @@ export class ChunkVolumeTraceView extends Group {
         }
 
         const cellSize = Math.max(0.01, Number(input.cellSize) || 1);
+        // Подсветка focus-клетки — transform-only: unit-бокс масштабируется
+        // клеткой; позиция = (центр клетки героя − якорь). В world это ноль,
+        // в hero — ступенька по клеткам при неподвижных рамках.
+        if (input.focusCellHighlightEnabled === true) {
+            this._focusLines.visible = true;
+            this._focusLines.scale.set(cellSize, cellSize, cellSize);
+            this._focusLines.position.set(
+                Math.round(Number(input.focusCellX) || 0) * cellSize - centerX,
+                Math.round(Number(input.focusCellY) || 0) * cellSize - centerY,
+                Math.round(Number(input.focusCellZ) || 0) * cellSize - centerZ,
+            );
+        } else {
+            this._focusLines.visible = false;
+        }
+
         const geometryKey = this._getGeometryKey(cellSize, input.bands);
         if (geometryKey === this._geometryKey) return;
         this._geometryKey = geometryKey;
@@ -133,6 +199,8 @@ export class ChunkVolumeTraceView extends Group {
     dispose() {
         this._geometry.dispose();
         this._material.dispose();
+        this._focusLines.geometry.dispose();
+        this._focusMaterial.dispose();
         this.removeFromParent();
     }
 
@@ -151,20 +219,40 @@ export class ChunkVolumeTraceView extends Group {
         let key = `volume:${cellSize.toFixed(6)}`;
         for (let index = 0; index < bands.length; index++) {
             const band = bands[index];
-            key += `|${band.id}:${this._normalizeWindow(band.window)}:${band.color}`;
+            key += `|${band.id}:${this._normalizeWindow(band.window)}:${band.color}`
+                + `:${band.alpha ?? 1}:${band.lattice === true ? 1 : 0}`;
         }
         return key;
     }
 
     private _writeBands(cellSize: number, bands: readonly ChunkVolumeTraceBand[]) {
-        this._builder.begin(3);
+        // RGBA: inert-зоны рисуются той же рамкой с пониженной альфой.
+        this._builder.begin(4);
         // Внешние окна первыми: порядок стабилен независимо от порядка bands.
         [...bands]
             .sort((a, b) => this._normalizeWindow(b.window) - this._normalizeWindow(a.window))
             .forEach((band) => {
                 this._bandColor.set(band.color as string);
-                const half = this._normalizeWindow(band.window) * cellSize * 0.5;
-                this._builder.box(-half, -half, -half, half, half, half, this._bandColor);
+                const alpha = Math.max(0, Math.min(1, Number(band.alpha ?? 1)));
+                const window = this._normalizeWindow(band.window);
+                const half = window * cellSize * 0.5;
+                this._builder.box(-half, -half, -half, half, half, half, this._bandColor, alpha);
+                if (band.lattice === true) {
+                    // Внутренняя клеточная решётка окна (Island inner_lattice):
+                    // те же границы клеток, общий cap делений на ось.
+                    const radius = Math.floor(window * 0.5);
+                    this._builder.latticeXYZ(
+                        {
+                            minX: -radius, maxX: radius,
+                            minY: -radius, maxY: radius,
+                            minZ: -radius, maxZ: radius,
+                        },
+                        0, 0, 0,
+                        cellSize,
+                        this._bandColor,
+                        alpha,
+                    );
+                }
             });
         this._commitBuilder();
     }

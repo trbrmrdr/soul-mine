@@ -63,7 +63,13 @@ function testControlGeometryAndTransform() {
     const debug = new MorphMeshLodDebug();
     debug.sync(makeInput());
     const surface = getLines(debug, ":SurfaceXZ");
-    assertEqual(drawCount(surface), 31 * 31 * 8, "Surface vertex count (far window 31)");
+    // Единые 4 зоны: inert preload = far + 2 → сетка 33×33 (внешнее кольцо —
+    // приглушённая полоса preload; runtime-тира у Morph terrain нет).
+    assertEqual(drawCount(surface), 33 * 33 * 8, "Surface vertex count (far 31 + inert preload 33)");
+    const surfaceColors = (surface.geometry as BufferGeometry).getAttribute("color");
+    assertEqual(surfaceColors.itemSize, 4, "Surface colors carry alpha (RGBA)");
+    // Первая клетка обхода (угол z=-16) лежит в inert preload-кольце.
+    assertNear(surfaceColors.getW(0), 0.35, "Inert preload ring uses the shared reduced alpha");
     const policy = getLines(debug, ":SurfacePolicy");
     assertEqual(drawCount(policy), 3 * 28, "Policy vertex count (3 tiers × 28)");
     const trace = getTrace(debug);

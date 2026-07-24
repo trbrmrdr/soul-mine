@@ -5,7 +5,10 @@ import {
     type ChunkLayerTraceBand,
     type ChunkLayerTraceVerticalLevel,
 } from "../WorldField/ChunkLayerTraceView";
-import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
+import {
+    CHUNK_TIER_COLORS,
+    CHUNK_TRACE_INERT_BAND_ALPHA,
+} from "../WorldField/ChunkTierColors";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { chunkRadiusToOuterWindow } from "../WorldField/ChunkWindowGui";
@@ -13,6 +16,7 @@ import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
     computeSurfaceRepresentationWeight,
     resolveSurfaceVerticalLod,
+    surfaceVerticalLodTraceLevelId,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import { smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
@@ -167,11 +171,19 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     // Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
     private readonly _traceHeroWorld = new THREE.Vector3();
     private _traceHeroWorldValid = false;
-    // Пул для v2 trace: bands (near/mid/preload) и 12-рёберные vertical-призмы.
+    // Пул для v2 trace: bands (near/mid/preload + inert far) и vertical-призмы.
     private readonly _traceBands: ChunkLayerTraceBand[] = [
         { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
         { id: "mid", outerWindow: 1, color: CHUNK_TIER_COLORS.mid },
         { id: "preload", outerWindow: 1, color: CHUNK_TIER_COLORS.preload },
+        // Far отсутствует в runtime scatter (внешняя зона всегда Preload):
+        // inert-полоса контракта единых 4 зон — внешнее реальное окно + 2.
+        {
+            id: "far",
+            outerWindow: 1,
+            color: CHUNK_TIER_COLORS.far,
+            alpha: CHUNK_TRACE_INERT_BAND_ALPHA,
+        },
     ];
     private readonly _traceVerticalLevels: ChunkLayerTraceVerticalLevel[] = [
         { id: "near_end", height: 0, outerWindow: 1, color: CHUNK_TIER_COLORS.near, alpha: 0.85 },
@@ -1007,9 +1019,12 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const nearWindow = chunkRadiusToOuterWindow(scatter.near_chunks);
         const midWindow = chunkRadiusToOuterWindow(scatter.mid_chunks);
         const preloadWindow = chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks);
+        // Inert far: синтетическое окно = внешнее реальное окно + 2 клетки.
+        const inertFarWindow = preloadWindow + 2;
         this._traceBands[0].outerWindow = nearWindow;
         this._traceBands[1].outerWindow = midWindow;
         this._traceBands[2].outerWindow = preloadWindow;
+        this._traceBands[3].outerWindow = inertFarWindow;
         // Canonical focus cell → field-space центр (локальный кадр scatter Group,
         // где живут records; Group уже сдвинут getFieldShiftWorld). Геометрия trace
         // локальна к focus-cell, WORLD_SCROLL уходит только в transform.
@@ -1019,6 +1034,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         let focusCellZ: number;
         let centerX: number;
         let centerZ: number;
+        let focusCellCenterX: number;
+        let focusCellCenterZ: number;
         if (this._productionFocusValid) {
             focusCellX = this._productionFocusCell.x;
             focusCellZ = this._productionFocusCell.z;
@@ -1041,6 +1058,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             centerX = focusCellX * cellSize;
             centerZ = focusCellZ * cellSize;
         }
+        // Центр focus-клетки (world-anchor) в field-space: нужен подсветке
+        // клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+        focusCellCenterX = centerX;
+        focusCellCenterZ = centerZ;
         // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
         // квантования; меняется только transform trace-root, geometry и
         // residency records не затрагиваются.
@@ -1076,6 +1097,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 nearWindow,
                 midWindow,
                 preloadWindow,
+                inertFarWindow,
                 verticalLod.near_end_cells,
                 verticalLod.fit_end_cells,
                 verticalLod.far_end_cells,
@@ -1088,6 +1110,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             // гейтит дочерний Vertical D.
             verticalDebugEnabled: scatter.debug_vertical_lod_enabled,
             verticalLevels: this._traceVerticalLevels,
+            // Фактическое production-состояние вертикали (не пересчёт в debug).
+            activeVerticalLevelId: surfaceVerticalLodTraceLevelId(this._verticalLodTier),
+            focusCell: {
+                enabled: scatter.debug_show_focus_cell === true,
+                centerX: focusCellCenterX,
+                centerZ: focusCellCenterZ,
+            },
         });
     }
 

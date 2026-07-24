@@ -230,8 +230,89 @@ function testDebugHierarchyGates() {
     view.dispose();
 }
 
+// ── C: подсветка focus-клетки — transform-only ступенька по клеткам ───────────
+function testFocusCellHighlightTransformOnly() {
+    const view = new ChunkLayerTraceView("SurfaceFocusCellTest");
+    // world: якорь совпадает с центром клетки героя → локальный ноль.
+    view.updateSurface(makeInput({
+        focusCell: { enabled: true, centerX: 22.5, centerZ: -17.5 },
+    }));
+    const focus = getLines(view, ":FocusCell");
+    assertEqual(focus.visible, true, "focus box visible inside D");
+    assertEqual(focus.geometry.getAttribute("position").count, 24, "12-edge single-cell box");
+    assertNear(focus.position.x, 0, "world: box at the grid center X");
+    assertNear(focus.position.z, 0, "world: box at the grid center Z");
+    assertNear(focus.scale.x, 5, "box scaled by cellSize");
+
+    const metricsBefore = { ...view.getMetrics() };
+    // hero: якорь уехал на героя (unquantized), бокс — ступенька к своей клетке.
+    view.updateSurface(makeInput({
+        centerX: 23.8,
+        centerZ: -16.1,
+        focusCell: { enabled: true, centerX: 22.5, centerZ: -17.5 },
+    }));
+    assertNear(focus.position.x, 22.5 - 23.8, "hero: box steps to the true cell X");
+    assertNear(focus.position.z, -17.5 + 16.1, "hero: box steps to the true cell Z");
+    assertEqual(view.getMetrics().surfaceGeometryUploads, metricsBefore.surfaceGeometryUploads,
+        "focus highlight is transform-only (no surface rebuild)");
+
+    view.updateSurface(makeInput({ focusCell: { enabled: false, centerX: 0, centerZ: 0 } }));
+    assertEqual(focus.visible, false, "focus highlight can be disabled");
+    view.dispose();
+}
+
+// ── E: активная vertical-призма — transform/uniform, без geometry rebuild ─────
+function testActivePrismTransformOnly() {
+    const view = new ChunkLayerTraceView("SurfaceActivePrismTest");
+    view.updateSurface(makeInput({ activeVerticalLevelId: "near" }));
+    const active = getLines(view, ":ActivePolicy");
+    assertEqual(active.visible, true, "active prism visible for the production tier");
+    // near: окно 5 (half 12.5 → scale 25), высота порога 25.
+    assertNear(active.scale.x, 25, "active prism footprint = tier window");
+    assertNear(active.scale.y, 25, "active prism height = tier threshold");
+
+    const metricsBefore = { ...view.getMetrics() };
+    // Смена production-tier: только transform/uniform, никаких upload.
+    view.updateSurface(makeInput({ activeVerticalLevelId: "fit" }));
+    assertNear(active.scale.x, 45, "tier switch rescales the prism (fit footprint)");
+    assertEqual(view.getMetrics().policyGeometryUploads, metricsBefore.policyGeometryUploads,
+        "tier switch must not rebuild policy geometry");
+    assertEqual(view.getMetrics().surfaceGeometryUploads, metricsBefore.surfaceGeometryUploads,
+        "tier switch must not rebuild surface geometry");
+
+    // off / нет уровня → призма гаснет; выключенный Vertical D тоже гасит.
+    view.updateSurface(makeInput({ activeVerticalLevelId: null }));
+    assertEqual(active.visible, false, "no active tier hides the prism");
+    view.updateSurface(makeInput({
+        activeVerticalLevelId: "near",
+        verticalDebugEnabled: false,
+    }));
+    assertEqual(active.visible, false, "vertical D off hides the active prism");
+    view.dispose();
+}
+
+// ── B: RGBA-полосы — inert-зона с пониженной альфой в общем буфере ────────────
+function testInertBandAlphaInSurfaceGrid() {
+    const view = new ChunkLayerTraceView("SurfaceInertBandTest");
+    view.updateSurface(makeInput({
+        bands: [
+            { id: "near", outerWindow: 3, color: CHUNK_TIER_COLORS.near },
+            { id: "preload", outerWindow: 5, color: CHUNK_TIER_COLORS.preload, alpha: 0.35 },
+        ],
+    }));
+    const surface = getLines(view, ":SurfaceXZ");
+    const colors = surface.geometry.getAttribute("color");
+    assertEqual(colors.itemSize, 4, "surface colors carry alpha (RGBA)");
+    // Обход клеток идёт с угла (-2,-2) — это inert preload-кольцо.
+    assertNear(colors.getW(0), 0.35, "inert ring uses the reduced alpha");
+    view.dispose();
+}
+
 testWorldUnitGeometryAndPolicyBounds();
 testTransformOnlyScrollAndCellUpdates();
 testDebugHierarchyGates();
+testFocusCellHighlightTransformOnly();
+testActivePrismTransformOnly();
+testInertBandAlphaInSurfaceGrid();
 
 console.log("Surface Chunk Trace v2 tests passed");

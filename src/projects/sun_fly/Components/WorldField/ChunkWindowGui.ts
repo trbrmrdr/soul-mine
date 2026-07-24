@@ -17,8 +17,17 @@ export type ChunkWindowBandDefinition = {
     step?: number;
     getInnerWindow?: () => number;
     disabled?: () => boolean;
+    /** Точная причина disabled-состояния (tooltip строки). */
+    disabledReason?: () => string;
     onChange: (event?: { last?: boolean }) => void;
 };
+
+/**
+ * Единая причина disabled-поля inert-зоны в Window Bands: зона показывается в
+ * D-trace контрактом единых 4 зон, но runtime-тира у владельца нет.
+ */
+export const CHUNK_WINDOW_INERT_BAND_REASON =
+    "Зона отсутствует в runtime владельца; зарезервирована контрактом появления объектов";
 
 export type ChunkWindowBandGui = {
     refresh: () => void;
@@ -124,7 +133,14 @@ export function addChunkWindowBandGui(
             if (!binding) return;
             const dimensions = definition.dimensions ?? 2;
             binding.label = `${definition.title} · ${innerWindow === 0 ? "0" : formatChunkWindow(innerWindow, dimensions)}→${formatChunkWindow(outerWindow, dimensions)}`;
-            binding.disabled = definition.disabled?.() === true;
+            const disabled = definition.disabled?.() === true;
+            binding.disabled = disabled;
+            const element = binding.element;
+            if (element instanceof HTMLElement) {
+                const reason = disabled ? (definition.disabledReason?.() ?? "").trim() : "";
+                if (reason) element.title = reason;
+                else if (definition.disabledReason) element.removeAttribute("title");
+            }
             binding.refresh?.();
         });
     };

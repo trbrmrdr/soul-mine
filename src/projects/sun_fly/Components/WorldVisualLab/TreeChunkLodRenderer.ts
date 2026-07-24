@@ -40,6 +40,7 @@ import {
     resolveTreeEffectiveAssetTier,
     type SurfaceVerticalLod,
 } from "./TreeSurfaceLodPolicy";
+import { surfaceVerticalLodTraceLevelId } from "../WorldField/SurfaceVerticalLodPolicy";
 import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
 import type {
     TreesChunkWindowState,
@@ -712,6 +713,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 verticalDebugEnabled: config.vertical_lod_debug === true,
                 heightOffset: config.lod_debug_height_offset,
                 gridAnchor: config.lod_debug_grid_anchor,
+                showFocusCell: config.lod_debug_show_focus_cell === true,
+                // Фактический production-tier вертикали (не пересчёт в debug).
+                activeVerticalLevelId: surfaceVerticalLodTraceLevelId(this._verticalLod),
             },
         ));
     }

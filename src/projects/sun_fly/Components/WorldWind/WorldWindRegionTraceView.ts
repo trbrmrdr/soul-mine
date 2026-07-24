@@ -25,6 +25,7 @@ import type {
 } from "./WorldWindRegionLayout";
 import type { WorldVolumeCellBounds } from "./WorldVolumeGrid";
 import { ChunkVolumeTraceView } from "../WorldField/ChunkVolumeTraceView";
+import { CHUNK_TRACE_FOCUS_COLOR } from "../WorldField/ChunkTierColors";
 
 type WorldWindRegionTraceDebugConfig = WorldWindRegionGridConfig["debug"];
 
@@ -48,6 +49,9 @@ const RESIDENCY_COLORS = {
 };
 const PLANNED_COLOR = new Color(WORLD_WIND_REGION_COLORS.planned);
 const DEBUG_WHITE = new Color(WORLD_WIND_REGION_COLORS.origin);
+// Подсветка focus-клетки — общий токен всех chunk-trace (совпадает с
+// историческим origin-белым Wind, визуально 1:1).
+const FOCUS_CELL_COLOR = new Color(CHUNK_TRACE_FOCUS_COLOR);
 
 // A debug trace must never turn an accidental 255×255×4096 region into
 // millions of JS numbers. Small regions keep every cell line; large regions
@@ -149,7 +153,11 @@ export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
         // не записал новый канал явно, старый ключ остаётся migration-fallback.
         const showResidencyCells = debug.show_residency_cells ?? debug.show_residency;
 
-        this._referenceCell.copy(layout.focusCell);
+        // Rebase-референс — ЛАТЧЕННАЯ residency-клетка (Schmitt, hysteresis),
+        // а не сырой focusCell: residency-рамки центрированы на ней же, и в
+        // hero-режиме transform корня не сокращает референс — на сырой клетке
+        // весь трейс прыгал бы ±клетка при пересечении границы туда-обратно.
+        this._referenceCell.copy(layout.residencyFocusCell);
         layout.grid.cellXYZToWorld(
             this._referenceCell.x,
             this._referenceCell.y,
@@ -167,9 +175,9 @@ export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
 
         const key = [
             layout.topologyRevision,
-            layout.focusCell.x,
-            layout.focusCell.y,
-            layout.focusCell.z,
+            layout.residencyFocusCell.x,
+            layout.residencyFocusCell.y,
+            layout.residencyFocusCell.z,
             debug.selected_region,
             debug.show_all_regions ? 1 : 0,
             debug.show_planned ? 1 : 0,
@@ -217,7 +225,7 @@ export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
         }
 
         if (showFocusCell) {
-            this._pushCellBox(0, 0, 0, cellSize, DEBUG_WHITE);
+            this._pushCellBox(0, 0, 0, cellSize, FOCUS_CELL_COLOR);
         }
 
         if (debug.show_origin) {
