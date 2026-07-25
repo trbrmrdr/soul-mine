@@ -106,13 +106,13 @@ export const MORPH_ENV_SCATTER_POPULATION_INFO: ConfigDescriptionItem[] = [
 
 export const MORPH_ENV_SCATTER_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
     groupInfo(
-        "Реальная vertical visibility/detail policy Surface Objects: высота камеры над фактической Morph-поверхностью меняет geometry tier и draw visibility без пересева XZ records.",
+        "Реальная vertical visibility/detail policy Surface Objects: |Y-дистанция| героя до фактической Morph-поверхности (амендмент §3.1; камера — только frustum) меняет geometry tier и draw visibility без пересева XZ records.",
         [
             "Near оставляет owner bands, Fit понижает Near до simplified geometry, Far/Off используют самую дешёвую геометрию.",
             "Между Fit и Far production scale плавно уменьшается; в Off records остаются retained, но draw не submit-ится.",
         ],
     ),
-    fieldInfo("vertical_enabled", "Vertical LOD", "Включает camera-height apply path Surface Objects."),
+    fieldInfo("vertical_enabled", "Vertical LOD", "Включает hero-height apply path Surface Objects (амендмент §3.1)."),
     fieldInfo("vertical_near_end", "Near end", "Верхняя граница полной детализации в базовых клетках."),
     fieldInfo("vertical_fit_end", "Fit end", "Граница simplified-качества перед плавным уменьшением detail weight."),
     fieldInfo("vertical_far_end", "Far end", "Верхняя граница видимости; выше начинается Off."),

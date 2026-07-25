@@ -377,12 +377,13 @@ Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/e
 - Morph, Grass, Objects и Trees мигрируют и измеряются по одному. Общий switch, который
   одновременно меняет все production owners, запрещён.
 - Каноническая реализация policy — `Components/WorldField/SurfaceVerticalLodPolicy.ts`
-  (tier `near/fit/far/off` по высоте камеры над поверхностью в клетках, гистерезис
+  (tier `near/fit/far/off` по |Y-дистанции| canonical Hero до поверхности в клетках —
+  амендмент §3.1, этап 1.3; камера осталась только frustum/visibility — гистерезис
   Шмитта, плавный вес детализации). Подключены: Trees (asset tier + detail weight),
   Grass (weight → alpha coverage добавочных roots поверх стабильного префикса,
   `off` гасит draw без освобождения буферов), MorphMesh (tier понижает пер-band
   разрешение секторов штатной пересборкой по stateKey; `off` остаётся Far —
-  поверхность не исчезает), Surface Objects (camera-height tier меняет реальную
+  поверхность не исчезает), Surface Objects (hero-height tier меняет реальную
   geometry/detail и draw visibility без reseed XZ records).
 
 Frustum остаётся дополнительным camera-test внутри активной residency и не заменяет
@@ -927,11 +928,14 @@ Scatter-слой Surface Objects публикует отдельный descripto
     границах — отдельные задачи Appearance Contract / SpeedLod; здесь только
     контракт и дебаг-презентация;
   - источник вертикали — canonical Hero
-    (`ProductionFocus.heroWorldPosition` / `_traceHeroWorld`), НЕ камера:
-    production detail LOD остаётся камерным (§3.1), поэтому в observer-режиме
-    дебаг-зоны и фактическое упрощение могут расходиться — это норма;
-  - дебаг-зоны от героя и production detail LOD от `optimizationCamera` — две
-    разные классификации, смешивать запрещено;
+    (`ProductionFocus.heroWorldPosition` / `_traceHeroWorld`), НЕ камера. С
+    этапа 1.3 production vertical LOD тоже hero-driven (амендмент §3.1),
+    поэтому дебаг-зоны и фактическое упрощение согласованы; камера влияет
+    только на frustum/visible/submitted;
+  - Y-клетка героя в Effective квантуется общим Schmitt-латчем
+    (`resolveChunkTraceLatchedCell`, 0.15 клетки): зона входит в geometry
+    state key, и без латча герой, зависший на границе Y-клетки у
+    вертикального порога, дёргал бы повторные re-upload сетки;
   - Effective и Grid Anchor — независимые оси Debug Display: якорь — где
     стоит сетка, Effective — как её красить;
   - перекраска — через geometry state key (смена клетки героя — редкое
@@ -1020,7 +1024,7 @@ Scatter-слой Surface Objects публикует отдельный descripto
   сохранялся в UI и clipboard. Fake Representation selector и второй renderer/D
   запрещены;
 - Surface Objects: Rocks/Shrubs/Cover records, реальные Near/Mid/Preload bands и
-  camera-height Vertical LOD через production apply path;
+  hero-height Vertical LOD (амендмент §3.1) через production apply path;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
 - Islands: sparse spacing/density, полный XYZ Near/Mid/Far/Preload вокруг
   Production-Focus (Hero), record budget, per-tier shell resolution и

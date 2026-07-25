@@ -144,6 +144,27 @@ function testEffectiveZoning() {
         "hero above far_end → Out");
     assert(resolveEffectiveVerticalZoneFromWorld(Number.NaN, 0, 0, cell, thresholds) === "near",
         "invalid hero → near (no vertical contribution)");
+
+    // Латч Y-клетки героя (зона входит в geometry state key): дрожание на
+    // границе клетки 5|6 у порога near_end=6 без латча мигало бы near↔mid.
+    const latch = { heroCellY: Number.NaN };
+    assert(resolveEffectiveVerticalZoneFromWorld(5.49 * cell, 0, 0, cell, thresholds, latch) === "near",
+        "first frame latches the nearest cell (5 → near)");
+    assert(latch.heroCellY === 5, "latch stores the quantized hero Y-cell");
+    assert(resolveEffectiveVerticalZoneFromWorld(5.55 * cell, 0, 0, cell, thresholds, latch) === "near",
+        "wobble past .5 stays latched (no re-upload flicker)");
+    assert(resolveEffectiveVerticalZoneFromWorld(5.49 * cell, 0, 0, cell, thresholds, latch) === "near",
+        "wobble back stays latched too");
+    assert(resolveEffectiveVerticalZoneFromWorld(5.71 * cell, 0, 0, cell, thresholds, latch) === "mid",
+        "real crossing (beyond 0.5+0.15) switches the zone");
+    assert(latch.heroCellY === 6, "latch advanced to cell 6");
+    assert(resolveEffectiveVerticalZoneFromWorld(5.55 * cell, 0, 0, cell, thresholds, latch) === "mid",
+        "hysteresis holds on the way down");
+    assert(resolveEffectiveVerticalZoneFromWorld(5.3 * cell, 0, 0, cell, thresholds, latch) === "near",
+        "descending past the guard returns to near");
+    // Без латча поведение прежнее (обратная совместимость по 5 аргументам).
+    assert(resolveEffectiveVerticalZoneFromWorld(5.55 * cell, 0, 0, cell, thresholds) === "mid",
+        "latch-less call keeps plain rounding");
 }
 
 // ─── C: единое поле Effective (disabled-опция для volume owners) ─────────────

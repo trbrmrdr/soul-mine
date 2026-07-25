@@ -66,7 +66,7 @@ export const CHUNK_TRACE_GRID_ANCHOR_INFO: ConfigDescriptionItem = {
         "world — линии показывают границы канонических клеток контента.",
         "hero — линии показывают структуру residency-окна вокруг героя (как решётка MorphMesh).",
         "Оси hero: volume-владелец (IslandField) следует за героем по XYZ; surface-владельцы (Morph terrain, Grass, Trees, Surface Objects) и Wind Region Grid — только по XZ.",
-        "Y trace всегда отсчитывается от поверхности: вертикальные призмы — пороги высоты КАМЕРЫ над поверхностью, поднимать сетку за героем нельзя — пороги стали бы ложными.",
+        "Y trace всегда отсчитывается от поверхности: вертикальные призмы — пороги |Y-дистанции| ГЕРОЯ до поверхности (амендмент §3.1), поднимать сетку за героем нельзя — пороги стали бы ложными.",
         "Режим меняет только transform корня trace: residency, records, seeds, lifecycle и frustum его не читают; geometry rebuild policy не меняется.",
         "Без валидного Hero/Production Focus режим hero временно ведёт себя как world.",
     ],
@@ -146,7 +146,11 @@ export const resolveEffectiveVerticalZone = (
  * Та же вертикальная стадия из мировых координат: дистанция — разность
  * canonical cell-индексов Y (`round((y − originY) / cellSize)`) героя и
  * поверхности. Невалидный вход (нет героя/поверхности) → `near` (без
- * вертикального вклада).
+ * вертикального вклада). Опциональный `latch` (in-out, `heroCellY` = NaN до
+ * первого кадра) квантует Y-клетку героя общим Schmitt-латчем
+ * `resolveChunkTraceLatchedCell`: зона входит в geometry state key, и без
+ * латча герой, зависший на границе Y-клетки у вертикального порога, дёргал бы
+ * повторные re-upload сетки.
  */
 export const resolveEffectiveVerticalZoneFromWorld = (
     heroWorldY: number,
@@ -158,13 +162,19 @@ export const resolveEffectiveVerticalZoneFromWorld = (
         readonly fit_end_cells: number;
         readonly far_end_cells: number;
     },
+    latch?: { heroCellY: number },
 ): ChunkTraceEffectiveVerticalZone => {
     const size = Math.max(0.0001, Number(cellSize) || 1);
     const heroY = Number(heroWorldY);
     const surfaceY = Number(surfaceWorldY);
     if (!Number.isFinite(heroY) || !Number.isFinite(surfaceY)) return "near";
     const origin = Number(originY) || 0;
-    const heroCellY = Math.round((heroY - origin) / size);
+    const heroContinuousCellY = (heroY - origin) / size;
+    let heroCellY = Math.round(heroContinuousCellY);
+    if (latch) {
+        heroCellY = resolveChunkTraceLatchedCell(heroContinuousCellY, latch.heroCellY);
+        latch.heroCellY = heroCellY;
+    }
     const surfaceCellY = Math.round((surfaceY - origin) / size);
     return resolveEffectiveVerticalZone(Math.abs(heroCellY - surfaceCellY), thresholds);
 };
@@ -226,7 +236,7 @@ export const CHUNK_TRACE_EFFECTIVE_INFO: ConfigDescriptionItem = {
     bullets: [
         "Считается от героя (ProductionFocus), не от камеры — с этапа 1.3 и production vertical LOD hero-driven (амендмент §3.1), поэтому дебаг-зоны и фактическое упрощение согласованы.",
         "Независим от Grid Anchor: якорь — где стоит сетка, Effective — как красить.",
-        "Перекраска — по state key (смена клетки героя), не per-frame; residency/IDs/seed режим не читают.",
+        "Перекраска — по state key (смена клетки героя), не per-frame; Y-клетка героя латчится общим Schmitt-латчем 0.15 против дёргания на границе; residency/IDs/seed режим не читают.",
         "Если всё окно владельца в Out — весь трейс уходит в призрачную альфу.",
     ],
     showInInfo: false,

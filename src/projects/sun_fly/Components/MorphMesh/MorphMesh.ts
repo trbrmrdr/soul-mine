@@ -333,6 +333,8 @@ export class MorphMesh extends THREE.Group {
     // из ProductionFocus (если подключён) либо из hero кадра prepareFrameState.
     private readonly _traceHeroWorld = new Vector3();
     private _traceHeroWorldValid = false;
+    /** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
+    private readonly _effectiveVerticalLatch = { heroCellY: Number.NaN };
 
     config = createMorphMeshConfigDefaults();
 
@@ -1521,6 +1523,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         this.worldField.origin.y,
                         cellSize,
                         verticalLod,
+                        this._effectiveVerticalLatch,
                     )
                     : "near",
             },

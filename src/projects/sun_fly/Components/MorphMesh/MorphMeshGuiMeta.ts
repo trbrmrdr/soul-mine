@@ -152,7 +152,7 @@ export const MORPH_MESH_VERTICAL_LOD_INFO: ConfigDescriptionItem[] = [
     {
         name: "Vertical LOD",
         label: "Вертикаль",
-        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над поверхностью в клетках выбирает tier near/fit/far/off с гистерезисом. Tier понижает пер-band разрешение секторов (fit: Near→Mid, far: все→Far) обычной пересборкой по stateKey; окна и identity секторов не меняются. При off поверхность остаётся на Far-разрешении и не исчезает — дыра в мире хуже низкополигональной земли.",
+        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): |Y-дистанция| героя до поверхности в клетках (амендмент §3.1; камера — только frustum) выбирает tier near/fit/far/off с гистерезисом. Tier понижает пер-band разрешение секторов (fit: Near→Mid, far: все→Far) обычной пересборкой по stateKey; окна и identity секторов не меняются. При off поверхность остаётся на Far-разрешении и не исчезает — дыра в мире хуже низкополигональной земли.",
         fieldHelp: false,
     },
     { name: "near end, cells", label: "Конец полного качества", desc: "До этой высоты сектора строятся штатными разрешениями зон.", showInInfo: false },

@@ -172,6 +172,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     // Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
     private readonly _traceHeroWorld = new THREE.Vector3();
     private _traceHeroWorldValid = false;
+    /** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
+    private readonly _effectiveVerticalLatch = { heroCellY: Number.NaN };
     private readonly _traceHeroFieldXZ = new THREE.Vector2();
     // Пул для v2 trace: bands (near/mid/preload + inert far) и vertical-призмы.
     private readonly _traceBands: ChunkLayerTraceBand[] = [
@@ -1156,6 +1158,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             0,
             cellSize,
             scatter.vertical_lod,
+            this._effectiveVerticalLatch,
         );
     }
 

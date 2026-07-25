@@ -112,7 +112,8 @@ GUI намеренно разделён по ответственности, н�
   `MorphMesh.setProductionFocus(focus)` и прокидывается в scatter; он задаёт canonical
   окно planned trace и публикуемый snapshot (`focusSource:"hero"`, canonical `focusCell`),
   а реальный field-домен стриминг carrier/records НЕ пересеивается (эталон Grass).
-  Camera (`optimizationCamera`) остаётся frustum + camera-height Vertical LOD. Пока
+  Camera (`optimizationCamera`) остаётся frustum-only; Vertical LOD hero-driven
+  (амендмент §3.1, этап 1.3 — |Y-дистанция| canonical Hero до поверхности). Пока
   adapter не подключён строкой в `Sun-FlayApp` — активен field-domain fallback центра.
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается

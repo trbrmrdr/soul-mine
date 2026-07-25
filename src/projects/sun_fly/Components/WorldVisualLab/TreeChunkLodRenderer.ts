@@ -285,6 +285,8 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _frameCenterFieldX = 0;
     private readonly _frameHeroWorld = new Vector3();
     private _frameHeroValid = false;
+    /** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
+    private readonly _effectiveVerticalLatch = { heroCellY: Number.NaN };
     private _frameCenterFieldZ = 0;
     // Дискретная sampling-field focus cell (canonical residency-адрес). Камера в
     // неё не входит: её выбирает Hero через ProductionFocus, иначе центр окна.
@@ -749,6 +751,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                             0,
                             chunkSize,
                             config.vertical_lod,
+                            this._effectiveVerticalLatch,
                         )
                         : "near",
                 },

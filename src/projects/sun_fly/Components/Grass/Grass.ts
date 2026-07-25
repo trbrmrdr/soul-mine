@@ -614,6 +614,8 @@ export default class Grass extends Group {
 	// Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
 	private readonly _traceHeroWorld = new Vector3();
 	private _traceHeroWorldValid = false;
+	/** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
+	private readonly _effectiveVerticalLatch = { heroCellY: Number.NaN };
 	private _traceHeroSurfaceY = Number.NaN;
 	private readonly _chunkTraceBands = [
 		{ id: "near", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
@@ -3352,6 +3354,7 @@ export default class Grass extends Group {
 				worldField?.origin.y ?? 0,
 				chunkWorld,
 				vertical,
+				this._effectiveVerticalLatch,
 			)
 			: "near";
 		this._chunkTrace.updateSurface({
@@ -3386,10 +3389,11 @@ export default class Grass extends Group {
 	}
 
 	/**
-	 * Вертикальная политика по общему SurfaceVerticalLodPolicy: высота камеры
-	 * над фактической поверхностью в клетках → стабильный tier near/fit/far/off
-	 * с гистерезисом + плавный вес детализации. Полёт по Y меняет только
-	 * качество представления; XZ identity и retained records не пересеиваются.
+	 * Вертикальная политика по общему SurfaceVerticalLodPolicy: |Y-дистанция|
+	 * canonical Hero до фактической поверхности в клетках (амендмент §3.1) →
+	 * стабильный tier near/fit/far/off с гистерезисом + плавный вес
+	 * детализации. Полёт по Y меняет только качество представления; XZ
+	 * identity и retained records не пересеиваются.
 	 */
 	private _syncVerticalLod(
 		world: GrassWorldContext,

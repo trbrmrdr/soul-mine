@@ -644,7 +644,7 @@ export const GRASS_CHUNK_VERTICAL_INFO: ConfigDescriptionItem[] = [
     {
         name: "Enabled",
         label: "Вертикаль",
-        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): высота камеры над фактической поверхностью в клетках чанка выбирает стабильный tier near/fit/far/off с гистерезисом. Подлёт растворяет только добавочные roots поверх стабильного префикса (identity не пересеивается, rebuild нет); выше far-границы слой перестаёт рисоваться, но буферы и streaming сохраняются для мгновенного возврата. Островная трава живёт своей политикой записей.",
+        desc: "Общая вертикальная политика surface-слоёв (SurfaceVerticalLodPolicy): |Y-дистанция| героя до фактической поверхности в клетках чанка (амендмент §3.1; камера — только frustum) выбирает стабильный tier near/fit/far/off с гистерезисом. Подлёт растворяет только добавочные roots поверх стабильного префикса (identity не пересеивается, rebuild нет); выше far-границы слой перестаёт рисоваться, но буферы и streaming сохраняются для мгновенного возврата. Островная трава живёт своей политикой записей.",
         fieldHelp: false,
     },
     { name: "D", desc: "Локальный дочерний канал: показывает Surface XY/ZY thresholds и 12-рёберные policy bounds. Корневой Chunks D остаётся parent master; production Grass и Vertical Enable не определяют доступность этого planned debug." },
