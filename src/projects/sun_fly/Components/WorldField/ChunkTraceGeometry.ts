@@ -198,6 +198,46 @@ export class ChunkTraceGeometryBuilder {
     }
 
     /**
+     * Клеточная разлиновка только на ГРАНЯХ бокса окна (без внутренних
+     * сечений): полные XZ-решётки на верхней и нижней гранях + вертикальные
+     * линии на 4 боковых гранях (на X-гранях — по Z-границам, на Z-гранях —
+     * по X-границам). Все оси прорежены общим cap; внешний контур точен.
+     */
+    boxFaceLattice(
+        cells: ChunkTraceCellBounds,
+        referenceCellX: number,
+        referenceCellY: number,
+        referenceCellZ: number,
+        cellSize: number,
+        color: Color,
+        alpha = 1,
+        cap = CHUNK_TRACE_MAX_GRID_DIVISIONS_PER_AXIS,
+    ) {
+        const minX = (cells.minX - referenceCellX - 0.5) * cellSize;
+        const maxX = (cells.maxX - referenceCellX + 0.5) * cellSize;
+        const minY = (cells.minY - referenceCellY - 0.5) * cellSize;
+        const maxY = (cells.maxY - referenceCellY + 0.5) * cellSize;
+        const minZ = (cells.minZ - referenceCellZ - 0.5) * cellSize;
+        const maxZ = (cells.maxZ - referenceCellZ + 0.5) * cellSize;
+
+        // Верхняя и нижняя XZ-грани — полные клеточные решётки.
+        this.latticeXZ(cells, referenceCellX, referenceCellZ, cellSize, minY, color, alpha, cap);
+        this.latticeXZ(cells, referenceCellX, referenceCellZ, cellSize, maxY, color, alpha, cap);
+
+        // Боковые грани — только вертикальные линии на границах клеток.
+        forEachChunkTraceBoundary(cells.minX, cells.maxX, (x) => {
+            const worldX = (x - referenceCellX - 0.5) * cellSize;
+            this.segment(worldX, minY, minZ, worldX, maxY, minZ, color, alpha);
+            this.segment(worldX, minY, maxZ, worldX, maxY, maxZ, color, alpha);
+        }, cap);
+        forEachChunkTraceBoundary(cells.minZ, cells.maxZ, (z) => {
+            const worldZ = (z - referenceCellZ - 0.5) * cellSize;
+            this.segment(minX, minY, worldZ, minX, maxY, worldZ, color, alpha);
+            this.segment(maxX, minY, worldZ, maxX, maxY, worldZ, color, alpha);
+        }, cap);
+    }
+
+    /**
      * Переносит накопленные сегменты в geometry. GPU-атрибуты переиспользуются,
      * пока их capacity достаточна и colorItemSize совпадает; фактическая длина
      * задаётся draw range. Пустая запись даёт нулевой draw range без release.

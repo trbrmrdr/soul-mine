@@ -906,6 +906,39 @@ Scatter-слой Surface Objects публикует отдельный descripto
   **XZ**. Y trace всегда отсчитывается от поверхности: вертикальные призмы —
   пороги высоты КАМЕРЫ над поверхностью, поэтому поднимать сетку за героем
   нельзя — пороги стали бы ложными.
+- Зонирование от героя — обязательный общий контракт дебаг-раскраски для
+  текущих И БУДУЩИХ владельцев (реализация:
+  `ChunkTraceGridAnchor.ts` — `resolveEffectiveVerticalZone` /
+  `combineEffectiveZones` / `resolveEffectiveZonePresentation`; поле
+  «Effective» через `createChunkTraceEffectiveField(...)`, default off):
+  - палитра стадий: Near зелёный / Mid жёлтый / Far красный / Preload
+    фиолетовый / **Out** = Far-цвет с `CHUNK_TRACE_OUT_ALPHA` (~0.25,
+    «призрак»). Только общие токены, локальные HEX запрещены;
+  - зона клетки/полосы = Chebyshev-расстояние в КЛЕТКАХ от canonical Hero
+    focus cell по всем осям: горизонталь — окна полос владельца, вертикаль —
+    пороги vertical-LOD-конфига владельца
+    (`near_end/fit_end/far_end`, интерпретируемые как
+    `|heroCellY − surfaceCellY|` для surface owners); итоговая зона =
+    max(горизонтальная, вертикальная), preload остаётся preload;
+  - Out — всё, что за последней границей (за preload; для surface —
+    вертикаль за `far_end`): в релизе объект там НЕ рисуется, в дебаге виден
+    полупрозрачным «призраком». Если всё окно владельца в Out — весь трейс
+    уходит в призрачную альфу. Production cull за Out и появление на
+    границах — отдельные задачи Appearance Contract / SpeedLod; здесь только
+    контракт и дебаг-презентация;
+  - источник вертикали — canonical Hero
+    (`ProductionFocus.heroWorldPosition` / `_traceHeroWorld`), НЕ камера:
+    production detail LOD остаётся камерным (§3.1), поэтому в observer-режиме
+    дебаг-зоны и фактическое упрощение могут расходиться — это норма;
+  - дебаг-зоны от героя и production detail LOD от `optimizationCamera` — две
+    разные классификации, смешивать запрещено;
+  - Effective и Grid Anchor — независимые оси Debug Display: якорь — где
+    стоит сетка, Effective — как её красить;
+  - перекраска — через geometry state key (смена клетки героя — редкое
+    событие), не per-frame; residency, records, IDs и seed режим не читают;
+  - у volume-владельцев (IslandField, Wind Region Grid) поле disabled с
+    причиной «окна уже объёмные — зонирование выполняется в residency»: их
+    полосы уже красятся своими объёмными окнами.
 - Rebase-референс Wind Region trace — ЛАТЧЕННАЯ residency-клетка
   (`layout.residencyFocusCell`, Schmitt-латч с hysteresis), а не сырой
   `focusCell`: residency-рамки центрированы на ней же, и в hero-режиме
@@ -927,10 +960,38 @@ Scatter-слой Surface Objects публикует отдельный descripto
   position = (центр focus-клетки − якорь): в world это локальный ноль, в hero
   бокс идёт ступенькой по клеткам при неподвижной сетке. Локальные HEX
   запрещены.
+- Focus-бокс проходит через общий презентационный Schmitt-латч
+  (`resolveChunkTraceLatchedCell`, гистерезис 0.15 клетки, оба общих view):
+  бокс «приклеен» к клетке и делает ровно один шаг при пересечении с
+  запасом — без по-кадрового дребезга на границе. Латч ТОЛЬКО
+  презентационный (residency не читает); Wind остаётся на своём родном
+  латче residencyFocusCell. Policy/active-призмы под hero-якорем получают
+  тот же латченный локальный офсет — зоны строятся от КЛЕТКИ героя, а не
+  едут с его непрерывной позицией.
+- Связка Focus Cell с высотой героя (surface owners): дубль бокса — это
+  Y-КЛЕТКА героя (center-index, та же cellSize, тот же латч): шагает по
+  клеткам, не скользит; колонна соединяет поверхностную клетку с центром
+  Y-клетки героя. Герой в приповерхностной клетке (офсет ≈0) — дубль и
+  колонна скрыты. Оба — unit-примитивы, per-frame только position/scale
+  (transform-only). Island/Wind эту связку не рисуют (их бокс уже объёмный).
+- Методика проверки vertical LOD (амендмент §3.1, этап 1.3): production tier
+  считается от canonical ГЕРОЯ, как и residency — hero-driven geometry
+  policy. Вертикальная метрика — |дистанция по Y между героем и
+  поверхностью| (общий `surfaceVerticalDistanceCells`, РАССТОЯНИЕ, а не
+  «высота над поверхностью»): взгляд из-под мира с дистанции D даёт тот же
+  tier, что сверху с D; кламп нулём запрещён. Камеры (observer, hero
+  preview) на tier/state keys НЕ влияют — `optimizationCamera` остаётся
+  только frustum/visible/submitted. Мониторы
+  `Vertical LOD` / `Altitude, cells` — read-only строки Layer Status каждого
+  surface-владельца. При tier far/off полосы Near/Mid схлопываются в
+  равномерный меш пониженного разрешения — это by design, а не пропажа полос.
 - Внутренняя решётка островов: поле `inner_lattice: off | near | all`
-  (default off) в debug IslandField. `near` добавляет latticeXYZ только
-  Near-окна, `all` — решётки всех четырёх окон; writer использует общий cap
-  делений. Переключение пересобирает только trace-буфер и не трогает
+  (default off) в debug IslandField. Рисуется клеточная разлиновка только на
+  ГРАНЯХ окон (общий `boxFaceLattice` writer: полные XZ-решётки на верхней и
+  нижней гранях + вертикальные линии на 4 боковых, без внутренних сечений;
+  cap 32 деления на ось). `near` — грани Near-окна, `all` — грани всех
+  четырёх окон. Вершины при окне W: `16×(W+1)`; дефолты 5/9/15/17 →
+  96/160/256/288. Переключение пересобирает только trace-буфер и не трогает
   residency/records/geometry островов.
 - Активный vertical tier подсвечивается отдельной overlay-призмой поверх
   planned-призм: владелец передаёт фактическое production-состояние

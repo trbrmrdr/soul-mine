@@ -23,6 +23,7 @@ import { CHUNK_TIER_COLORS, type ChunkTierColorKey } from "./ChunkTierColors";
 // Только value-import в эту сторону: ChunkTraceGridAnchor берёт из этого файла
 // исключительно типы, поэтому runtime-цикла нет.
 import {
+    CHUNK_TRACE_EFFECTIVE_INFO,
     CHUNK_TRACE_FOCUS_CELL_INFO,
     CHUNK_TRACE_GRID_ANCHOR_INFO,
 } from "./ChunkTraceGridAnchor";
@@ -118,6 +119,12 @@ export type ChunkLayerDebug = {
      */
     focusCell?: ChunkLayerField;
     /**
+     * Общее поле «Effective» (зоны от героя) — только через
+     * `createChunkTraceEffectiveField(...)`; у volume-владельцев disabled с
+     * причиной. Независим от Grid Anchor.
+     */
+    effective?: ChunkLayerField;
+    /**
      * Уникальные owner-поля Debug Display (например, Island inner_lattice);
      * рендерятся после общих полей тем же builder-ом.
      */
@@ -129,6 +136,12 @@ export type ChunkLayerReset = {
     getDefaults: () => Record<string, any>;
     onReset: () => void;
     tooltip: string;
+};
+
+/** Read-only строка Layer Status (например, vertical tier / altitude, cells). */
+export type ChunkLayerStatusRow = {
+    label: string;
+    getValue: () => string;
 };
 
 export type ChunkLayerRepresentation = {
@@ -158,6 +171,8 @@ export type ChunkLayerDefinition = {
     };
     debug: ChunkLayerDebug;
     reset: ChunkLayerReset;
+    /** Дополнительные read-only строки Layer Status после Connected Data. */
+    statusRows?: readonly ChunkLayerStatusRow[];
     bands: readonly ChunkWindowBandDefinition[];
     advancedBands?: readonly ChunkWindowBandDefinition[];
     sections?: readonly ChunkLayerSection[];
@@ -202,6 +217,7 @@ export type ChunkLayerSnapshot = {
 export class ChunkLayerControl {
     readonly definition: ChunkLayerDefinition;
     private readonly _refreshers = new Set<() => void>();
+    private readonly _statusRefreshers = new Set<() => void>();
     private readonly _representationRefreshers = new Map<FolderApi, () => void>();
     private readonly _mountedFieldBindings = new Map<string, any>();
     private readonly _mountedTargets = new Map<string, ChunkLayerMountedTarget[]>();
@@ -219,6 +235,7 @@ export class ChunkLayerControl {
         const debugDisplayInfo: ConfigDescriptionItem[] = [];
         if (definition.debug.gridAnchor) debugDisplayInfo.push(CHUNK_TRACE_GRID_ANCHOR_INFO);
         if (definition.debug.focusCell) debugDisplayInfo.push(CHUNK_TRACE_FOCUS_CELL_INFO);
+        if (definition.debug.effective) debugDisplayInfo.push(CHUNK_TRACE_EFFECTIVE_INFO);
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -272,16 +289,40 @@ export class ChunkLayerControl {
             getValue: () => definition.distributionSource,
         });
         if (connectedData) this._refreshers.add(connectedData.refresh);
+        definition.statusRows?.forEach((statusRow) => {
+            const row = addTweakpaneTextRow({
+                folder,
+                label: statusRow.label,
+                preserveRackOrder: true,
+                getValue: statusRow.getValue,
+            });
+            if (!row) return;
+            // Живой статус (vertical tier / altitude) без DOM-шторма: строка
+            // перерисовывается через per-frame refreshRepresentation, но только
+            // когда владелец реально изменил текст значения.
+            let lastValue = "";
+            const refreshWhenChanged = () => {
+                const value = statusRow.getValue();
+                if (value === lastValue) return;
+                lastValue = value;
+                row.refresh();
+            };
+            this._refreshers.add(refreshWhenChanged);
+            this._statusRefreshers.add(refreshWhenChanged);
+        });
 
         if (definition.debug.heightOffset
             || definition.debug.gridAnchor
             || definition.debug.focusCell
+            || definition.debug.effective
             || (definition.debug.extraFields?.length ?? 0) > 0) {
             addLabeledSectionBlade({
                 folder,
                 title: "Debug Display",
                 accent: definition.accent,
             });
+            // Канонический порядок полей Debug Display (§6.4):
+            // heightOffset → Grid Anchor → Focus Cell → Effective → owner extra.
             if (definition.debug.heightOffset) {
                 this._addField(folder, definition.debug.heightOffset, folder, []);
             }
@@ -290,6 +331,9 @@ export class ChunkLayerControl {
             }
             if (definition.debug.focusCell) {
                 this._addField(folder, definition.debug.focusCell, folder, []);
+            }
+            if (definition.debug.effective) {
+                this._addField(folder, definition.debug.effective, folder, []);
             }
             definition.debug.extraFields?.forEach((field) => {
                 this._addField(folder, field, folder, []);
@@ -485,6 +529,7 @@ export class ChunkLayerControl {
      * control are neither rebuilt nor pane-refreshed.
      */
     refreshRepresentation() {
+        this._statusRefreshers.forEach((refresh) => refresh());
         this._representationRefreshers.forEach((refresh, host) => {
             const element = (host as any).element;
             if (typeof HTMLElement !== "undefined" && element instanceof HTMLElement && !element.isConnected) {

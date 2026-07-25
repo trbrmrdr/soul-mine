@@ -259,6 +259,18 @@ function testTraceGridAnchorPresentationOnly() {
         makeTraceConfig({ gridAnchor: "hero" }),
     );
     assertNear(fallback.centerX, 15, "hero without continuous center behaves as world");
+
+    // 1.2 C: Effective — только презентация. Адресация и rebuild-ключ не меняются.
+    const effectiveOn = buildTreeSurfaceTraceInput(
+        focus,
+        5,
+        0,
+        makeTraceConfig({ effective: { enabled: true, verticalZone: "far" } }),
+    );
+    assertEqual(effectiveOn.focusCellX, world.focusCellX, "Effective must not move the focus cell");
+    assertEqual(effectiveOn.configRevision, world.configRevision,
+        "Effective must not enter the owner config revision");
+    assertEqual(effectiveOn.effective?.verticalZone, "far", "vertical zone passes to the view");
 }
 
 // A2: continuous-центр окна (адаптер) делает hero-режим scene-стационарным под

@@ -16,9 +16,11 @@ import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import {
     computeSurfaceRepresentationWeight,
     resolveSurfaceVerticalLod,
+    surfaceVerticalDistanceCells,
     surfaceVerticalLodTraceLevelId,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceGridAnchor";
 import { smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import {
@@ -159,7 +161,6 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _windPhaseInitialized = false;
     private _verticalLodTier: SurfaceVerticalLod = "near";
     private _verticalDetail = 1;
-    private readonly _verticalCameraPosition = new THREE.Vector3();
     // Canonical Production Focus (Hero-адрес): задаёт canonical окно planned trace
     // и публикуемый focus. Field-домен стриминг records не пересеивается — focus
     // задаёт только адрес/окно (эталон Grass).
@@ -171,6 +172,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     // Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
     private readonly _traceHeroWorld = new THREE.Vector3();
     private _traceHeroWorldValid = false;
+    private readonly _traceHeroFieldXZ = new THREE.Vector2();
     // Пул для v2 trace: bands (near/mid/preload + inert far) и vertical-призмы.
     private readonly _traceBands: ChunkLayerTraceBand[] = [
         { id: "near", outerWindow: 1, color: CHUNK_TIER_COLORS.near },
@@ -326,7 +328,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const traceDataEnabled = traceEnabled || config.map_debug_enabled === true;
         const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
         this._lastElapsed = elapsed;
-        if (this._syncVerticalLod(worldField, environment, camera, dt)) {
+        if (this._syncVerticalLod(worldField, environment, dt)) {
             this._syncRecordGeometryForVerticalTier();
         }
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
@@ -495,25 +497,29 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _syncVerticalLod(
         worldField: WorldField,
         environment: MorphMeshEnvironmentConfig,
-        camera: THREE.Camera | null,
         delta: number,
     ) {
         const config = environment.scatter.vertical_lod;
         const previousTier = this._verticalLodTier;
-        if (!config.enabled || !camera) {
+        // Амендмент §3.1: метрика вертикали — canonical ГЕРОЙ, не камера.
+        if (!config.enabled || !this._traceHeroWorldValid) {
             this._verticalLodTier = "near";
             this._verticalDetail = 1;
-            this.runtime.vertical_lod = config.enabled ? "No camera" : "Off";
+            this.runtime.vertical_lod = config.enabled ? "No hero" : "Off";
             this.runtime.altitude_cells = 0;
             this.runtime.vertical_detail = 1;
             return previousTier !== this._verticalLodTier;
         }
 
-        camera.getWorldPosition(this._verticalCameraPosition);
-        const surfaceY = worldField.sampleHeightWorld(this._verticalCameraPosition);
-        const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
+        const surfaceY = worldField.sampleHeightWorld(this._traceHeroWorld);
+        // B.4: метрика — |дистанция по Y| (общий helper), не «высота над
+        // поверхностью»: из-под мира тот же tier, что сверху.
         const chunkSize = Math.max(0.0001, Number(worldField.chunkDebug.chunkSize) || 1);
-        const altitudeCells = altitudeWorld / chunkSize;
+        const altitudeCells = surfaceVerticalDistanceCells(
+            this._traceHeroWorld.y,
+            surfaceY,
+            chunkSize,
+        );
         this._verticalLodTier = resolveSurfaceVerticalLod(
             altitudeCells,
             this._verticalLodTier,
@@ -1116,8 +1122,41 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 enabled: scatter.debug_show_focus_cell === true,
                 centerX: focusCellCenterX,
                 centerZ: focusCellCenterZ,
+                heroOffsetY: this._traceHeroWorldValid
+                    ? (this._traceHeroWorld.y - this.position.y) - baseY
+                    : 0,
             },
+            effective: {
+                enabled: scatter.debug_effective_zones === true,
+                verticalZone: this._resolveEffectiveVerticalZone(worldField, scatter, cellSize),
+            },
+            gridAnchorMode: scatter.debug_grid_anchor,
         });
+    }
+
+    /**
+     * Вертикальная стадия «Зонирования от героя»: canonical Hero против
+     * порогов vertical-LOD scatter-а. Один семпл поверхности под героем,
+     * только при включённом Effective; камера не участвует (§3.1).
+     */
+    private _resolveEffectiveVerticalZone(
+        worldField: WorldField,
+        scatter: MorphMeshEnvironmentConfig["scatter"],
+        cellSize: number,
+    ) {
+        if (scatter.debug_effective_zones !== true || !this._traceHeroWorldValid) return "near";
+        worldField.worldToFieldXZ(
+            this._traceHeroWorld.x,
+            this._traceHeroWorld.z,
+            this._traceHeroFieldXZ,
+        );
+        return resolveEffectiveVerticalZoneFromWorld(
+            this._traceHeroWorld.y - worldField.origin.y,
+            worldField.sampleHeightField(this._traceHeroFieldXZ.x, this._traceHeroFieldXZ.y),
+            0,
+            cellSize,
+            scatter.vertical_lod,
+        );
     }
 
     private _replaceDebugPointGeometry(points: number[], pointColors: number[]) {

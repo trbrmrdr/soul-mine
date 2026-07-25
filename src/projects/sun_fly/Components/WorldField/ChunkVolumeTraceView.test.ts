@@ -177,7 +177,7 @@ function testFocusCellHighlightTransformOnly() {
     view.dispose();
 }
 
-// ─── D: inner lattice — только по флагу band, в geometry key ─────────────────
+// ─── D/1.2 E: faces-lattice — только по флагу band, в geometry key ───────────
 function testInnerLattice() {
     const view = new ChunkVolumeTraceView({ name: "VolumeTraceLattice" });
     const lines = getLines(view);
@@ -185,7 +185,8 @@ function testInnerLattice() {
     view.updateVolume(makeInput());
     assertEqual(lines.geometry.drawRange.count, 96, "lattice off keeps 4 frames (96 vertices)");
 
-    // near: решётка 3×3×3 Near-окна: 4×(4+4)=32 гориз. + 16 верт. = 48 сегментов.
+    // near (faces): окно W → B=W+1 границ, 8B линий = 16B вершин на гранях
+    // (верх/низ XZ + вертикали 4 боков, без внутренних сечений). W=3 → 64.
     const uploads = view.getMetrics().geometryUploads;
     view.updateVolume(makeInput({
         bands: [
@@ -196,8 +197,8 @@ function testInnerLattice() {
         ],
     }));
     assertEqual(view.getMetrics().geometryUploads, uploads + 1, "lattice change rebuilds once");
-    assertEqual(lines.geometry.drawRange.count, 96 + 48 * 2,
-        "near lattice adds capped cell lines");
+    assertEqual(lines.geometry.drawRange.count, 96 + 16 * 4,
+        "near face-lattice adds 16×(W+1) vertices");
     view.dispose();
 }
 

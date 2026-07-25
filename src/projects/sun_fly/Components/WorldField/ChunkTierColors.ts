@@ -25,3 +25,9 @@ export const CHUNK_TRACE_FOCUS_COLOR = "#ffffff";
  * владельца, рисуется в D-trace всегда (единые 4 зоны), но приглушённой.
  */
 export const CHUNK_TRACE_INERT_BAND_ALPHA = 0.35;
+
+/**
+ * Альфа стадии Out контракта «Зонирование от героя»: за последней границей
+ * объект в релизе не рисуется — в дебаге «призрак» Far-цветом с этой альфой.
+ */
+export const CHUNK_TRACE_OUT_ALPHA = 0.25;

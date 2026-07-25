@@ -2,7 +2,7 @@ import { LineSegments, Vector3 } from "three";
 
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
 import type { WorldWindRegionSetLayout } from "./WorldWindRegionLayout";
-import type { WorldWindRegionGridConfig } from "./WorldWindConfig";
+import { createWorldWindConfig, type WorldWindRegionGridConfig } from "./WorldWindConfig";
 
 const EPSILON = 1e-6;
 const CELL = 5;
@@ -203,9 +203,21 @@ function testOffHidesWithoutWork() {
     view.dispose();
 }
 
+// ─── 1.2 A: чанковый D из коробки в residency-цветах ─────────────────────────
+function testDefaultColorByIsResidency() {
+    const config = createWorldWindConfig(null as any);
+    assertEqual(config.region_grid.debug.color_by, "residency",
+        "factory default color_by is residency (CHUNK_TIER_COLORS)");
+    // Region/Profile остаются доступными режимами: normalize сохраняет
+    // сохранённое значение (сейвы не мигрируются).
+    assertEqual(config.region_grid.debug.sample_color_by, "region",
+        "sample palette default is untouched");
+}
+
 testPlannedLatticeAndStableRebuild();
 testRawFocusFlipDoesNotJumpOrRebuild();
 testHeroAnchorOverridesOnlyXZ();
 testOffHidesWithoutWork();
+testDefaultColorByIsResidency();
 
 console.log("WorldWindRegionTraceView tests passed");

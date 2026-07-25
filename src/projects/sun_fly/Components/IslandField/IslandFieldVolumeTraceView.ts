@@ -9,8 +9,9 @@ export type IslandFieldTraceBand = ChunkVolumeTraceBand;
 /**
  * Вложенные Near/Mid/Far/Preload XYZ bounds островов — тонкий подкласс общего
  * `ChunkVolumeTraceView`: 12 рёбер на зону одним draw call; opt-in
- * `inner_lattice (off | near | all)` добавляет внутреннюю клеточную решётку
- * выбранных окон (общий latticeXYZ writer с cap делений). Geometry локальна к
+ * `inner_lattice (off | near | all)` добавляет клеточную разлиновку ГРАНЕЙ
+ * выбранных окон (верх/низ XZ-решётки + вертикали боков, без внутренних
+ * сечений; общий boxFaceLattice writer с cap делений). Geometry локальна к
  * якорю (Grid Anchor владельца), rebuild только по state key, движение —
  * transform корня.
  */

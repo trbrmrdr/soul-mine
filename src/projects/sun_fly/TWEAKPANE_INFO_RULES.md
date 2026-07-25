@@ -824,8 +824,31 @@ mirror-config.
   disabled с причиной `CHUNK_WINDOW_INERT_BAND_REASON`. Runtime-тиры и
   production-конфиги при этом не создаются; полоса и строка — только
   debug-презентация;
+- «Effective» — общее поле Debug Display контракта «Зонирование от героя»
+  (`createChunkTraceEffectiveField(...)` + общий `CHUNK_TRACE_EFFECTIVE_INFO`),
+  default off, НЕ D-флаг. Красит полосы итоговой зоной от canonical Hero
+  (max горизонтали по окнам и вертикали по порогам vertical-LOD; Out =
+  Far-цвет с `CHUNK_TRACE_OUT_ALPHA`); перекраска — по state key. Хранится в
+  debug-config владельца (`effective_zones` / `debug_effective_zones` /
+  `lod_debug_effective_zones` / `chunk_debug_effective_zones`), входит в
+  chunk `↺`. Независим от Grid Anchor. У volume-владельцев (Island/Wind)
+  поле disabled с причиной «окна уже объёмные — зонирование в residency»;
+- канонический порядок полей Debug Display:
+  `Trace Height Offset → Grid Anchor → Focus Cell → Effective`, затем
+  уникальные owner-поля;
+- Focus Cell у surface-владельцев дополнительно рисует вертикальную колонну
+  до canonical-высоты героя и полупрозрачный дубль бокса на этой высоте
+  (transform-only, включается вместе с полем);
+- read-only строки `Vertical LOD` / `Altitude, cells` живут в Layer Status
+  каждого surface-владельца (`definition.statusRows`); DOM обновляется только
+  при смене текста значения;
+- локальный `↺` секции `Vertical LOD` возвращает пороги/hysteresis/smoothing
+  к дефолтам, но СОХРАНЯЕТ текущий `enabled`: сброс master-гейта выглядел бы
+  как «LOD не работает» и не является ожиданием локального Reset (общая
+  реализация в `createSurfaceVerticalLodSection`);
 - уникальные owner-поля Debug Display (например, Island
-  `inner_lattice: off | near | all`) объявляются через `debug.extraFields`
+  `inner_lattice: off | near | all` — клеточная разлиновка ГРАНЕЙ окон)
+  объявляются через `debug.extraFields`
   того же `ChunkLayerControl` и рендерятся после общих полей; локальные копии
   секции запрещены;
 - Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и

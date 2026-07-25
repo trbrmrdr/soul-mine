@@ -124,9 +124,31 @@ function testLodInPlaceIdentity() {
     assertEqual(config.vertical_lod.enabled, false, "reset restores defaults in place");
 }
 
+// ── 1.3 B2: локальный ↺ секции Vertical LOD сохраняет текущий enabled ────────
+function testSectionResetPreservesEnabled() {
+    const model = { ...createSurfaceVerticalLodConfig(), enabled: true, near_end_cells: 3 };
+    const section = createSurfaceVerticalLodSection({
+        config: model as any,
+        debug: { model: { d: false }, key: "d", tooltip: "t", legend: [], onChange: () => undefined },
+        info: [],
+        getDefaults: () => createSurfaceVerticalLodConfig(),
+        onChange: () => undefined,
+        onReset: () => undefined,
+        resetTooltip: "reset",
+        smoothing: { applied: false, hidden: true },
+    } as any);
+    const defaults = section.reset!.getDefaults() as Record<string, any>;
+    assertEqual(defaults.enabled, true, "reset preserves the live enabled=true");
+    assertEqual(defaults.near_end_cells, 6, "thresholds return to factory defaults");
+    model.enabled = false;
+    assertEqual((section.reset!.getDefaults() as Record<string, any>).enabled, false,
+        "reset preserves the live enabled=false too");
+}
+
 testMorphLodConfig();
 testScatterConfig();
 testSmoothingHonesty();
 testLodInPlaceIdentity();
+testSectionResetPreservesEnabled();
 
 console.log("MorphMesh vertical LOD config + section tests passed");

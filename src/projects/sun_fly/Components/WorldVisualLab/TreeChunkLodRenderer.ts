@@ -40,7 +40,11 @@ import {
     resolveTreeEffectiveAssetTier,
     type SurfaceVerticalLod,
 } from "./TreeSurfaceLodPolicy";
-import { surfaceVerticalLodTraceLevelId } from "../WorldField/SurfaceVerticalLodPolicy";
+import {
+    surfaceVerticalDistanceCells,
+    surfaceVerticalLodTraceLevelId,
+} from "../WorldField/SurfaceVerticalLodPolicy";
+import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceGridAnchor";
 import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
 import type {
     TreesChunkWindowState,
@@ -233,7 +237,6 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private readonly _matrix = new Matrix4();
     private readonly _fieldShift = new Vector3();
     private readonly _worldOrigin = new Vector3();
-    private readonly _cameraPosition = new Vector3();
     private _layoutSamplingWorld: TreesWorldContext | null = null;
     private readonly _layoutSampling: {
         groundMaskContextAvailable: boolean;
@@ -280,6 +283,8 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     // координатах (Hero-адрес из ProductionFocus, иначе центр окна) и ширина/край
     // в чанках. Не входит в layout key.
     private _frameCenterFieldX = 0;
+    private readonly _frameHeroWorld = new Vector3();
+    private _frameHeroValid = false;
     private _frameCenterFieldZ = 0;
     // Дискретная sampling-field focus cell (canonical residency-адрес). Камера в
     // неё не входит: её выбирает Hero через ProductionFocus, иначе центр окна.
@@ -314,6 +319,13 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         const productionEnabled = config.chunk_lod_enabled && config.enabled && config.count > 0;
         const debugEnabled = config.lod_debug;
         const enabled = productionEnabled || debugEnabled;
+        // Canonical Hero этого кадра: метрика вертикального LOD (амендмент
+        // §3.1), Effective-зоны и колонна Focus Cell. Камера остаётся только
+        // frustum/submitted; residency героя не пересеивает.
+        this._frameHeroValid = productionFocus?.valid === true;
+        if (this._frameHeroValid) {
+            this._frameHeroWorld.copy(productionFocus!.heroWorldPosition as Vector3);
+        }
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : !world.available
@@ -329,7 +341,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             return;
         }
 
-        this._syncVerticalLod(world, config, camera);
+        this._syncVerticalLod(world, config);
 
         const layoutKey = this._getLayoutKey(world, config);
         if (layoutKey !== this._layoutKey) {
@@ -585,21 +597,26 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     private _syncVerticalLod(
         world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
-        camera: Camera | null,
     ) {
-        if (!config.vertical_lod.enabled || !camera) {
+        // Амендмент §3.1: метрика вертикали — canonical ГЕРОЙ, не камера.
+        if (!config.vertical_lod.enabled || !this._frameHeroValid) {
             this._verticalLod = "near";
-            this.runtime.vertical_lod = config.vertical_lod.enabled ? "No camera" : "Off";
+            this.runtime.vertical_lod = config.vertical_lod.enabled ? "No hero" : "Off";
             this.runtime.altitude_world = 0;
             this.runtime.altitude_cells = 0;
             this.runtime.vertical_detail = 1;
             return;
         }
-        camera.getWorldPosition(this._cameraPosition);
-        const surfaceY = world.sampleHeightWorld(this._cameraPosition);
-        const altitudeWorld = Math.max(0, this._cameraPosition.y - surfaceY);
+        const surfaceY = world.sampleHeightWorld(this._frameHeroWorld);
+        // B.4: метрика — |дистанция по Y| (общий helper), не «высота над
+        // поверхностью»: из-под мира тот же tier, что сверху.
         const chunkSize = world.getChunkWindowState(this._windowState).chunkSize;
-        const altitudeCells = altitudeWorld / Math.max(0.0001, chunkSize);
+        const altitudeWorld = Math.abs(this._frameHeroWorld.y - surfaceY);
+        const altitudeCells = surfaceVerticalDistanceCells(
+            this._frameHeroWorld.y,
+            surfaceY,
+            chunkSize,
+        );
         this._verticalLod = resolveSurfaceVerticalLod(
             altitudeCells,
             this._verticalLod,
@@ -692,7 +709,13 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         // config и focus cell, а не от принятых records.
         const chunkSize = this._frameChunkSize;
         const lift = Math.max(0.03, chunkSize * 0.0015) + config.lod_debug_height_offset;
-        const baseY = world.sampleHeightField(this._frameCenterFieldX, this._frameCenterFieldZ) + lift;
+        const surfaceFieldY = world.sampleHeightField(this._frameCenterFieldX, this._frameCenterFieldZ);
+        const baseY = surfaceFieldY + lift;
+        // Y героя в локальном (field) кадре группы: worldY − origin.y.
+        const heroLocalY = this._frameHeroValid
+            ? this._frameHeroWorld.y - this._worldOrigin.y
+            : 0;
+        const effectiveEnabled = config.lod_debug_effective_zones === true;
         this._chunkTrace.updateSurface(buildTreeSurfaceTraceInput(
             {
                 focusCellX: this._frameFocusCellX,
@@ -714,8 +737,21 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 heightOffset: config.lod_debug_height_offset,
                 gridAnchor: config.lod_debug_grid_anchor,
                 showFocusCell: config.lod_debug_show_focus_cell === true,
+                heroOffsetY: this._frameHeroValid ? heroLocalY - baseY : 0,
                 // Фактический production-tier вертикали (не пересчёт в debug).
                 activeVerticalLevelId: surfaceVerticalLodTraceLevelId(this._verticalLod),
+                effective: {
+                    enabled: effectiveEnabled,
+                    verticalZone: effectiveEnabled && this._frameHeroValid
+                        ? resolveEffectiveVerticalZoneFromWorld(
+                            heroLocalY,
+                            surfaceFieldY,
+                            0,
+                            chunkSize,
+                            config.vertical_lod,
+                        )
+                        : "near",
+                },
             },
         ));
     }

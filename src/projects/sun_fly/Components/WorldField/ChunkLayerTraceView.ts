@@ -9,6 +9,13 @@ import {
 } from "three";
 
 import { CHUNK_TRACE_FOCUS_COLOR } from "./ChunkTierColors";
+import {
+    combineEffectiveZones,
+    resolveChunkTraceLatchedCell,
+    resolveEffectiveZonePresentation,
+    type ChunkTraceEffectiveVerticalZone,
+    type ChunkTraceEffectiveZone,
+} from "./ChunkTraceGridAnchor";
 
 /** 12 рёбер unit-бокса `x/z ∈ [-0.5, 0.5]`, `y ∈ [0, 1]` (стоит на плоскости). */
 const UNIT_PRISM_EDGE_POSITIONS = new Float32Array([
@@ -81,6 +88,23 @@ export type ChunkLayerTraceFocusCellInput = {
      */
     centerX: number;
     centerZ: number;
+    /**
+     * Вертикальное смещение canonical Hero над плоскостью сетки (local Y,
+     * world units): колонна от XZ-бокса к герою + полупрозрачный дубль бокса
+     * на высоте героя. `0`/отсутствие — герой на плоскости (дубль совпадает).
+     */
+    heroOffsetY?: number;
+};
+
+export type ChunkLayerTraceEffectiveInput = {
+    /** Owner-поле «Effective»: красить полосы зонами от героя (внутри D). */
+    enabled: boolean;
+    /**
+     * Вертикальная стадия от canonical Hero, вычисленная владельцем по СВОИМ
+     * порогам vertical-LOD (`resolveEffectiveVerticalZone`). Меняется при
+     * смене клетки героя — редкое событие; входит в geometry state key.
+     */
+    verticalZone: ChunkTraceEffectiveVerticalZone;
 };
 
 /**
@@ -111,6 +135,13 @@ export type SurfaceChunkTraceInput = {
     activeVerticalLevelId?: string | null;
     /** Подсветка focus-клетки героя (Часть C debug-контракта). */
     focusCell?: ChunkLayerTraceFocusCellInput;
+    /** Раскраска полос зонами от героя (контракт «Зонирование от героя»). */
+    effective?: ChunkLayerTraceEffectiveInput;
+    /**
+     * Режим Grid Anchor владельца: входит в geometry state key, чтобы
+     * переключение якоря немедленно инвалидировало пересветку (1.3 D).
+     */
+    gridAnchorMode?: "world" | "hero";
 };
 
 export type ChunkLayerTraceMetrics = {
@@ -185,6 +216,39 @@ export class ChunkLayerTraceView extends Group {
         createUnitPrismEdgeGeometry(),
         this._focusMaterial,
     );
+    // Связка с высотой героя: unit-колонна (0..1 по Y) и полупрозрачный дубль
+    // бокса на canonical-высоте героя. Тоже transform-only.
+    private readonly _focusColumnMaterial = new LineBasicMaterial({
+        color: CHUNK_TRACE_FOCUS_COLOR,
+        transparent: true,
+        opacity: 0.55,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+    });
+    private readonly _focusColumn = new LineSegments(
+        (() => {
+            const geometry = new BufferGeometry();
+            geometry.setAttribute(
+                "position",
+                new Float32BufferAttribute(new Float32Array([0, 0, 0, 0, 1, 0]), 3),
+            );
+            return geometry;
+        })(),
+        this._focusColumnMaterial,
+    );
+    private readonly _focusDupeMaterial = new LineBasicMaterial({
+        color: CHUNK_TRACE_FOCUS_COLOR,
+        transparent: true,
+        opacity: 0.4,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+    });
+    private readonly _focusDupe = new LineSegments(
+        createUnitPrismEdgeGeometry(),
+        this._focusDupeMaterial,
+    );
     // Overlay активной vertical-призмы: unit-геометрия один раз, смена tier —
     // только scale/цвет/видимость (transform + uniform, без geometry rebuild).
     private readonly _activePrismMaterial = new LineBasicMaterial({
@@ -202,6 +266,13 @@ export class ChunkLayerTraceView extends Group {
     private _stateKey = "";
     private _verticalStateKey = "";
     private _surfaceActiveKey = "";
+    // Schmitt-латч focus-клетки (презентация): бокс/призмы шагают ровно на
+    // клетку с запасом, без по-кадрового дребезга на границе.
+    private _focusLatchCellX = Number.NaN;
+    private _focusLatchCellZ = Number.NaN;
+    private _focusLatchCellY = Number.NaN;
+    private _focusLatchLocalX = 0;
+    private _focusLatchLocalZ = 0;
     private readonly _metrics: ChunkLayerTraceMetrics = {
         activeBandUpdates: 0,
         surfaceGeometryUploads: 0,
@@ -226,6 +297,16 @@ export class ChunkLayerTraceView extends Group {
         this._focusLines.renderOrder = 1001;
         this._focusLines.visible = false;
         this.add(this._focusLines);
+        this._focusColumn.name = `${name}:FocusColumn`;
+        this._focusColumn.frustumCulled = false;
+        this._focusColumn.renderOrder = 1001;
+        this._focusColumn.visible = false;
+        this.add(this._focusColumn);
+        this._focusDupe.name = `${name}:FocusHeroDupe`;
+        this._focusDupe.frustumCulled = false;
+        this._focusDupe.renderOrder = 1001;
+        this._focusDupe.visible = false;
+        this.add(this._focusDupe);
         this._activePrism.name = `${name}:ActivePolicy`;
         this._activePrism.frustumCulled = false;
         this._activePrism.renderOrder = 1001;
@@ -257,13 +338,41 @@ export class ChunkLayerTraceView extends Group {
         }
 
         const cellSize = Math.max(0.01, Number(input.cellSize) || 1);
-        const surfaceKey = this._getSurfaceGeometryKey(cellSize, input.bands);
+        // Effective и режим якоря входят в state key: перекраска — редкое
+        // событие (смена клетки героя / переключение режима), не per-frame.
+        const effective = input.effective?.enabled === true ? input.effective : null;
+        const surfaceKey = this._getSurfaceGeometryKey(cellSize, input.bands)
+            + `|eff:${effective ? effective.verticalZone : "off"}`
+            + `|anchor:${input.gridAnchorMode ?? "world"}`;
         if (surfaceKey !== this._stateKey) {
             this._stateKey = surfaceKey;
-            this._writeSurfaceGrid(cellSize, input.bands);
+            this._writeSurfaceGrid(cellSize, input.bands, effective);
         }
 
-        this._syncFocusCell(input, cellSize, centerX, centerZ);
+        // Латч focus-клетки: непрерывная клеточная координата героя
+        // восстанавливается из (якорь − центр raw-клетки); в world она целая и
+        // латч вырожден в raw. Позиция бокса/призм — transform-only.
+        const rawFx = Math.round(Number(input.focusCellX) || 0);
+        const rawFz = Math.round(Number(input.focusCellZ) || 0);
+        const focusCenterX = Number(input.focusCell?.centerX);
+        const focusCenterZ = Number(input.focusCell?.centerZ);
+        const hasFocusCenters = Number.isFinite(focusCenterX) && Number.isFinite(focusCenterZ);
+        const continuousCellX = hasFocusCenters
+            ? rawFx + (centerX - focusCenterX) / cellSize
+            : rawFx;
+        const continuousCellZ = hasFocusCenters
+            ? rawFz + (centerZ - focusCenterZ) / cellSize
+            : rawFz;
+        this._focusLatchCellX = resolveChunkTraceLatchedCell(continuousCellX, this._focusLatchCellX);
+        this._focusLatchCellZ = resolveChunkTraceLatchedCell(continuousCellZ, this._focusLatchCellZ);
+        this._focusLatchLocalX = hasFocusCenters
+            ? focusCenterX + (this._focusLatchCellX - rawFx) * cellSize - centerX
+            : (this._focusLatchCellX - continuousCellX) * cellSize;
+        this._focusLatchLocalZ = hasFocusCenters
+            ? focusCenterZ + (this._focusLatchCellZ - rawFz) * cellSize - centerZ
+            : (this._focusLatchCellZ - continuousCellZ) * cellSize;
+
+        this._syncFocusCell(input, cellSize);
 
         const verticalLevels = input.verticalLevels ?? [];
         if (!input.verticalDebugEnabled || verticalLevels.length === 0) {
@@ -278,6 +387,9 @@ export class ChunkLayerTraceView extends Group {
             this._verticalStateKey = policyKey;
             this._writeSurfacePolicy(cellSize, verticalLevels);
         }
+        // Зоны строятся от КЛЕТКИ героя: под hero-якорем призмы получают тот
+        // же латченный локальный офсет, что focus-бокс (transform-only).
+        this._verticalLines.position.set(this._focusLatchLocalX, 0, this._focusLatchLocalZ);
         this._syncActivePrism(cellSize, verticalLevels, input.activeVerticalLevelId ?? null);
     }
 
@@ -289,21 +401,42 @@ export class ChunkLayerTraceView extends Group {
     private _syncFocusCell(
         input: SurfaceChunkTraceInput,
         cellSize: number,
-        anchorX: number,
-        anchorZ: number,
     ) {
         const focus = input.focusCell;
         if (!focus || focus.enabled !== true) {
             this._focusLines.visible = false;
+            this._focusColumn.visible = false;
+            this._focusDupe.visible = false;
             return;
         }
+        // Латченная клетка героя (Schmitt): бокс приклеен к клетке и делает
+        // ровно один шаг при пересечении с запасом — без дребезга на границе.
+        const localX = this._focusLatchLocalX;
+        const localZ = this._focusLatchLocalZ;
         this._focusLines.visible = true;
         this._focusLines.scale.set(cellSize, cellSize, cellSize);
-        this._focusLines.position.set(
-            (Number(focus.centerX) || 0) - anchorX,
-            0,
-            (Number(focus.centerZ) || 0) - anchorZ,
+        this._focusLines.position.set(localX, 0, localZ);
+
+        // Дубль = Y-КЛЕТКА героя (center-index, тот же латч): шагает по
+        // клеткам, не скользит; скрыт, когда герой в приповерхностной клетке.
+        // Колонна соединяет поверхностную клетку с центром Y-клетки героя.
+        const heroOffsetY = Number(focus.heroOffsetY) || 0;
+        this._focusLatchCellY = resolveChunkTraceLatchedCell(
+            heroOffsetY / cellSize,
+            this._focusLatchCellY,
         );
+        const heroCellY = this._focusLatchCellY;
+        if (heroCellY === 0) {
+            this._focusColumn.visible = false;
+            this._focusDupe.visible = false;
+            return;
+        }
+        this._focusColumn.visible = true;
+        this._focusColumn.position.set(localX, 0, localZ);
+        this._focusColumn.scale.set(1, heroCellY * cellSize, 1);
+        this._focusDupe.visible = true;
+        this._focusDupe.scale.set(cellSize, cellSize, cellSize);
+        this._focusDupe.position.set(localX, (heroCellY - 0.5) * cellSize, localZ);
     }
 
     /**
@@ -326,6 +459,8 @@ export class ChunkLayerTraceView extends Group {
         const half = normalizeWindow(level.outerWindow ?? 1) * cellSize * 0.5;
         const height = Math.max(0.01, Number(level.height) || 0.01);
         this._activePrism.visible = true;
+        // Клеточно-стабильный офсет клетки героя (как у focus-бокса).
+        this._activePrism.position.set(this._focusLatchLocalX, 0, this._focusLatchLocalZ);
         this._activePrism.scale.set(half * 2, height, half * 2);
         this._activePrismMaterial.color.set(level.color as string);
     }
@@ -513,6 +648,10 @@ export class ChunkLayerTraceView extends Group {
     hide() {
         if (!this.visible) return;
         this.visible = false;
+        // Debug Off — нулевая стоимость и чистый повторный старт латча.
+        this._focusLatchCellX = Number.NaN;
+        this._focusLatchCellZ = Number.NaN;
+        this._focusLatchCellY = Number.NaN;
     }
 
     dispose() {
@@ -522,6 +661,10 @@ export class ChunkLayerTraceView extends Group {
         this._verticalMaterial.dispose();
         this._focusLines.geometry.dispose();
         this._focusMaterial.dispose();
+        this._focusColumn.geometry.dispose();
+        this._focusColumnMaterial.dispose();
+        this._focusDupe.geometry.dispose();
+        this._focusDupeMaterial.dispose();
         this._activePrism.geometry.dispose();
         this._activePrismMaterial.dispose();
         this.removeFromParent();
@@ -554,6 +697,7 @@ export class ChunkLayerTraceView extends Group {
     private _writeSurfaceGrid(
         cellSize: number,
         bands: readonly ChunkLayerTraceBand[],
+        effective: ChunkLayerTraceEffectiveInput | null = null,
     ) {
         const farWindow = normalizeWindow(bands[bands.length - 1]?.outerWindow ?? 1);
         const radius = Math.floor(farWindow * 0.5);
@@ -565,19 +709,36 @@ export class ChunkLayerTraceView extends Group {
         const colors = buffers.color.array as Float32Array;
         let vertex = 0;
 
+        // «Зонирование от героя»: полоса красится итоговой зоной
+        // max(горизонтальная зона полосы, вертикальная стадия от героя);
+        // Out — Far-цвет с призрачной альфой. Вычисляется на полосу, не клетку.
+        const bandPresentation = bands.map((band) => {
+            const baseAlpha = Math.max(0, Math.min(1, Number(band.alpha ?? 1)));
+            if (!effective) return { color: band.color as string, alpha: baseAlpha };
+            const horizontal = band.id === "near" || band.id === "mid"
+                || band.id === "far" || band.id === "preload"
+                ? band.id as ChunkTraceEffectiveZone
+                : null;
+            if (!horizontal) return { color: band.color as string, alpha: baseAlpha };
+            const zone = combineEffectiveZones(horizontal, effective.verticalZone);
+            return resolveEffectiveZonePresentation(zone, baseAlpha);
+        });
+
         for (let z = -radius; z <= radius; z++) {
             for (let x = -radius; x <= radius; x++) {
                 const distance = Math.max(Math.abs(x), Math.abs(z));
                 let band = bands[bands.length - 1];
+                let presentation = bandPresentation[bands.length - 1];
                 for (let index = 0; index < bands.length; index++) {
                     if (distance <= Math.floor(normalizeWindow(bands[index].outerWindow) * 0.5)) {
                         band = bands[index];
+                        presentation = bandPresentation[index];
                         break;
                     }
                 }
-                if (!band) continue;
-                this._scratchColor.set(band.color as string);
-                const alpha = Math.max(0, Math.min(1, Number(band.alpha ?? 1)));
+                if (!band || !presentation) continue;
+                this._scratchColor.set(presentation.color as string);
+                const alpha = presentation.alpha;
                 const centerX = x * cellSize;
                 const centerZ = z * cellSize;
                 const half = cellSize * 0.5;

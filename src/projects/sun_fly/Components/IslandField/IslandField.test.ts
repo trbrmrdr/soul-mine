@@ -627,15 +627,17 @@ function testGridAnchorIsPresentationOnly() {
     const keys1 = recordKeySet(island);
     assert(keys0.size === keys1.size && [...keys0].every(k => keys1.has(k)),
         "grid anchor switch must keep the retained record identity set");
-    assert(trace!.getMetrics().geometryUploads === uploads,
-        "grid anchor switch and sub-cell motion must not rebuild trace geometry");
+    // 1.3 D: режим якоря входит в state key — переключение даёт РОВНО один
+    // rebuild (мгновенная пересветка), суб-клеточное движение — ноль.
+    assert(trace!.getMetrics().geometryUploads === uploads + 1,
+        "anchor switch repaints exactly once; sub-cell motion adds nothing");
 
-    // Возврат в world: re-snap к клетке, geometry не пересобирается.
+    // Возврат в world: re-snap к клетке + ровно один repaint state key.
     config.debug.grid_anchor = "world";
     island.update(sampleFocus(pf, world, heroX, heroY, heroZ), null, 1 / 60);
     assertNear(trace!.position.x, 0, "world anchor X re-snaps to the cell");
-    assert(trace!.getMetrics().geometryUploads === uploads,
-        "mode switch is transform-only in both directions");
+    assert(trace!.getMetrics().geometryUploads === uploads + 2,
+        "mode switch back repaints exactly once more");
 
     // Debug Off — трейс освобождается, нулевая стоимость.
     config.debug.enabled = false;
@@ -673,14 +675,20 @@ function testInnerLatticeIsTraceOnly() {
     const created = island.metrics.createdRecords;
     const revision = island.metrics.residencyRevision;
 
+    // Faces-lattice (1.2 E): окно W → B=W+1 границ, 16B вершин на окно
+    // (верх/низ XZ-решётки + вертикали 4 боковых граней, без внутренних
+    // сечений). Дефолты 5/9/15/17 → 96/160/256/288 вершин.
     config.debug.inner_lattice = "near";
     island.update(focus, null, 1 / 60);
-    assert(lines!.geometry.drawRange.count > 96, "near adds the Near-window lattice");
+    assert(lines!.geometry.drawRange.count === 96 + 96,
+        `near face-lattice = frames 96 + faces 96, got ${lines!.geometry.drawRange.count}`);
     const nearCount = lines!.geometry.drawRange.count;
 
     config.debug.inner_lattice = "all";
     island.update(focus, null, 1 / 60);
-    assert(lines!.geometry.drawRange.count > nearCount, "all adds lattices of every window");
+    assert(lines!.geometry.drawRange.count === 96 + 96 + 160 + 256 + 288,
+        `all face-lattices = frames + 96+160+256+288, got ${lines!.geometry.drawRange.count}`);
+    assert(lines!.geometry.drawRange.count > nearCount, "all adds faces of every window");
 
     config.debug.inner_lattice = "off";
     island.update(focus, null, 1 / 60);

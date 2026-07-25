@@ -136,7 +136,10 @@ export function createSurfaceVerticalLodSection({
         info,
         reset: {
             target: model,
-            getDefaults: () => ({ ...getDefaults() }),
+            // Reset секции возвращает пороги/hysteresis/smoothing к дефолтам,
+            // но СОХРАНЯЕТ текущий enabled: сброс master-гейта в false выглядел
+            // как «LOD не работает» и не является ожиданием локального ↺.
+            getDefaults: () => ({ ...getDefaults(), enabled: model.enabled }),
             onReset,
             tooltip: resetTooltip,
         },

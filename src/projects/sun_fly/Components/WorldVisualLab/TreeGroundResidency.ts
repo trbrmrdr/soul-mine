@@ -6,7 +6,10 @@ import type {
 } from "../WorldField/ChunkLayerTraceView";
 import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type { SurfaceVerticalLodConfig } from "../WorldField/SurfaceVerticalLodPolicy";
-import type { ChunkTraceGridAnchorMode } from "../WorldField/ChunkTraceGridAnchor";
+import type {
+    ChunkTraceEffectiveVerticalZone,
+    ChunkTraceGridAnchorMode,
+} from "../WorldField/ChunkTraceGridAnchor";
 
 /**
  * Каноническая residency и Surface Chunk Debug Contract v2 для НАЗЕМНЫХ деревьев.
@@ -116,8 +119,15 @@ export type TreeSurfaceTraceConfig = {
     gridAnchor?: ChunkTraceGridAnchorMode;
     /** Подсветка focus-клетки героя (общий debug-контракт); default off. */
     showFocusCell?: boolean;
+    /** Вертикальное смещение canonical Hero над плоскостью сетки (local Y). */
+    heroOffsetY?: number;
     /** Фактический активный vertical tier (id уровня v2-trace); null — нет. */
     activeVerticalLevelId?: string | null;
+    /** «Зонирование от героя» (контракт CHUNK_SYSTEM): вертикальная стадия. */
+    effective?: {
+        enabled: boolean;
+        verticalZone: ChunkTraceEffectiveVerticalZone;
+    };
 };
 
 /**
@@ -208,6 +218,9 @@ export function buildTreeSurfaceTraceInput(
             enabled: config.showFocusCell === true,
             centerX: focus.focusCellX * safeCell,
             centerZ: focus.focusCellZ * safeCell,
+            heroOffsetY: Number(config.heroOffsetY) || 0,
         },
+        effective: config.effective,
+        gridAnchorMode: config.gridAnchor ?? "world",
     };
 }

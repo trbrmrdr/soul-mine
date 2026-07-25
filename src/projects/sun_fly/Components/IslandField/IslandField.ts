@@ -78,6 +78,7 @@ import {
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 import {
     CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
+    createChunkTraceEffectiveField,
     createChunkTraceFocusCellField,
     createChunkTraceGridAnchorField,
     resolveChunkTraceGridAnchor,
@@ -783,6 +784,13 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     model: config.debug as unknown as Record<string, any>,
                     key: "show_focus_cell",
                     onChange: apply("debug.show_focus_cell"),
+                }),
+                effective: createChunkTraceEffectiveField({
+                    model: config.debug as unknown as Record<string, any>,
+                    key: "effective_zones",
+                    disabled: () => true,
+                    disabledReason: () => "Окна владельца уже объёмные — зонирование выполняется в residency",
+                    onChange: apply("debug.effective_zones"),
                 }),
                 extraFields: [{
                     id: "debug_inner_lattice",
@@ -1561,8 +1569,9 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
             this._traceAnchorLayout,
         );
-        // inner_lattice — читаемость кубов: off = 4 рамки, near = решётка только
-        // Near-окна, all = решётки всех окон (общий cap делений в writer-е).
+        // inner_lattice — читаемость кубов: off = 4 рамки; near/all — клеточная
+        // разлиновка ГРАНЕЙ окон (верх/низ XZ + вертикали боков, без внутренних
+        // сечений; общий cap делений в writer-е).
         const lattice = this.config.debug.inner_lattice;
         this._debugTrace.updateVolume({
             enabled: true,
@@ -1582,6 +1591,7 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             centerZ: anchor.z,
             heightOffset: this.config.debug.trace_height_offset,
             focusCellHighlightEnabled: this.config.debug.show_focus_cell,
+            gridAnchorMode: this.config.debug.grid_anchor,
         });
     }
 

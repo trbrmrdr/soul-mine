@@ -19,6 +19,7 @@ import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { WorldField } from "../WorldField/WorldField";
 import {
     resolveSurfaceVerticalLod,
+    surfaceVerticalDistanceCells,
     surfaceVerticalLodTraceLevelId,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
@@ -129,8 +130,10 @@ import {
 } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
+    createChunkTraceEffectiveField,
     createChunkTraceFocusCellField,
     createChunkTraceGridAnchorField,
+    resolveEffectiveVerticalZoneFromWorld,
 } from "../WorldField/ChunkTraceGridAnchor";
 import {
     MorphWorldLayerAdapter,
@@ -318,7 +321,6 @@ export class MorphMesh extends THREE.Group {
     }
     /** Вертикальная политика по общему SurfaceVerticalLodPolicy. */
     private _verticalLodTier: SurfaceVerticalLod = "near";
-    private readonly _verticalCameraPosition = new Vector3();
     // Canonical Production Focus (Hero-адрес): задаёт canonical окно planned
     // trace и публикуемый focus снапшота. Копируется целиком из snapshot, чтобы
     // читать согласованно (snapshot переиспользуется владельцем кадра).
@@ -729,25 +731,31 @@ export class MorphMesh extends THREE.Group {
     }
 
     /**
-     * Вертикальная политика: высота камеры над фактической поверхностью в
-     * клетках выбирает tier near/fit/far/off с гистерезисом. Tier понижает
-     * пер-band разрешение секторов через обычный stateKey-rebuild; при off
-     * поверхность остаётся на Far-разрешении и не исчезает (дыра в мире хуже
-     * низкополигональной земли).
+     * Вертикальная политика (амендмент §3.1): |дистанция по Y| canonical
+     * ГЕРОЯ от фактической поверхности в клетках выбирает tier
+     * near/fit/far/off с гистерезисом — hero-driven geometry policy, как и
+     * residency. Камера больше НЕ входит в метрику: она остаётся только
+     * frustum/visible/submitted. Tier понижает пер-band разрешение секторов
+     * через обычный stateKey-rebuild; при off поверхность остаётся на
+     * Far-разрешении и не исчезает (дыра в мире хуже низкополигональной земли).
      */
-    private _syncVerticalLodTier(camera: Camera | null) {
+    private _syncVerticalLodTier() {
         const config = this.config.lod.vertical_lod;
-        if (!config.enabled || !camera) {
+        if (!config.enabled || !this._traceHeroWorldValid) {
             this._verticalLodTier = "near";
-            this._surfaceLayoutRuntime.vertical_lod = config.enabled ? "No camera" : "Off";
+            this._surfaceLayoutRuntime.vertical_lod = config.enabled ? "No hero" : "Off";
             this._surfaceLayoutRuntime.altitude_cells = 0;
             return;
         }
-        camera.getWorldPosition(this._verticalCameraPosition);
-        const surfaceY = this.worldField.sampleHeightWorld(this._verticalCameraPosition);
-        const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
+        const surfaceY = this.worldField.sampleHeightWorld(this._traceHeroWorld);
+        // B.4: метрика — |дистанция по Y| (общий helper), не «высота над
+        // поверхностью»: из-под мира тот же tier, что сверху с той же дистанции.
         const chunkSize = Math.max(0.0001, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const altitudeCells = altitudeWorld / chunkSize;
+        const altitudeCells = surfaceVerticalDistanceCells(
+            this._traceHeroWorld.y,
+            surfaceY,
+            chunkSize,
+        );
         this._verticalLodTier = resolveSurfaceVerticalLod(
             altitudeCells,
             this._verticalLodTier,
@@ -1497,6 +1505,24 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 enabled: debug.show_focus_cell === true,
                 centerX: focusCellCenterX,
                 centerZ: focusCellCenterZ,
+                heroOffsetY: this._traceHeroWorldValid
+                    ? (this._traceHeroWorld.y - this.position.y) - baseY
+                    : 0,
+            },
+            gridAnchorMode: debug.grid_anchor,
+            effective: {
+                enabled: debug.effective_zones === true,
+                // Вертикальная стадия от canonical Hero (не камеры): один семпл
+                // поверхности под героем, только при включённом Effective.
+                verticalZone: debug.effective_zones === true && this._traceHeroWorldValid
+                    ? resolveEffectiveVerticalZoneFromWorld(
+                        this._traceHeroWorld.y,
+                        this.worldField.sampleHeightWorld(this._traceHeroWorld),
+                        this.worldField.origin.y,
+                        cellSize,
+                        verticalLod,
+                    )
+                    : "near",
             },
         });
     }
@@ -2092,7 +2118,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const time = advanceWorldFieldSamplingTime(this._fieldSamplingClock, inputTime, !fixedTime);
         this._syncWorldFieldState(time);
         this._syncEnvironmentSun(renderer, camera);
-        this._syncVerticalLodTier(camera);
+        this._syncVerticalLodTier();
         if (!this.config.enable) {
             this._setMeshesVisible(false);
             this._syncLodDebug();
@@ -2579,6 +2605,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             },
             info: MORPH_MESH_SURFACE_LAYOUT_INFO,
             monitors: { model: this._surfaceLayoutRuntime, items: MORPH_MESH_SURFACE_LAYOUT_MONITORS },
+            statusRows: [
+                { label: "Vertical LOD · read-only", getValue: () => String(this._surfaceLayoutRuntime.vertical_lod) },
+                { label: "Altitude, cells · read-only", getValue: () => Number(this._surfaceLayoutRuntime.altitude_cells || 0).toFixed(1) },
+            ],
             debug: {
                 model: lod.debug, key: "enabled",
                 tooltip: "MorphMesh chunk traces; the surface may remain disabled",
@@ -2602,6 +2632,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 focusCell: createChunkTraceFocusCellField({
                     model: lod.debug,
                     key: "show_focus_cell",
+                    onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                }),
+                effective: createChunkTraceEffectiveField({
+                    model: lod.debug,
+                    key: "effective_zones",
                     onChange: () => this.applySurfaceLayoutRuntimeChange(),
                 }),
             },
@@ -2707,6 +2742,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 onChange: apply, quick: true,
             },
             info: MORPH_ENV_SCATTER_INFO,
+            statusRows: [
+                { label: "Vertical LOD · read-only", getValue: () => String(this._environmentScatter.runtime.vertical_lod) },
+                { label: "Altitude, cells · read-only", getValue: () => Number(this._environmentScatter.runtime.altitude_cells || 0).toFixed(1) },
+            ],
             debug: {
                 model: scatter as unknown as Record<string, any>, key: "debug_enabled",
                 tooltip: "Surface object chunk traces; models may remain disabled",
@@ -2736,6 +2775,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     key: "debug_show_focus_cell",
                     onChange: () => this.saveConfig(),
                 }),
+                effective: createChunkTraceEffectiveField({
+                    model: scatter as unknown as Record<string, any>,
+                    key: "debug_effective_zones",
+                    onChange: () => this.saveConfig(),
+                }),
             },
             reset: {
                 target: scatter as unknown as Record<string, any>,
@@ -2755,6 +2799,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         debug_height_offset: defaults.debug_height_offset,
                         debug_grid_anchor: defaults.debug_grid_anchor,
                         debug_show_focus_cell: defaults.debug_show_focus_cell,
+                        debug_effective_zones: defaults.debug_effective_zones,
                     };
                 },
                 onReset: apply,

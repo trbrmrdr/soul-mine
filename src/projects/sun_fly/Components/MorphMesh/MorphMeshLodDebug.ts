@@ -3,6 +3,7 @@ import { Group } from "three";
 import {
     ChunkLayerTraceView,
     type ChunkLayerTraceBand,
+    type ChunkLayerTraceEffectiveInput,
     type ChunkLayerTraceFocusCellInput,
     type ChunkLayerTraceVerticalLevel,
 } from "../WorldField/ChunkLayerTraceView";
@@ -38,6 +39,10 @@ export type MorphMeshLodDebugInput = {
     activeVerticalLevelId?: string | null;
     /** Подсветка focus-клетки героя (общий debug-контракт). */
     focusCell?: ChunkLayerTraceFocusCellInput;
+    /** «Зонирование от героя» (контракт CHUNK_SYSTEM). */
+    effective?: ChunkLayerTraceEffectiveInput;
+    /** Режим Grid Anchor владельца (входит в state key пересветки). */
+    gridAnchorMode?: "world" | "hero";
 };
 
 /**
@@ -105,6 +110,8 @@ export class MorphMeshLodDebug extends Group {
             verticalLevels: vertical ? this._verticalLevels : [],
             activeVerticalLevelId: input.activeVerticalLevelId ?? null,
             focusCell: input.focusCell,
+            effective: input.effective,
+            gridAnchorMode: input.gridAnchorMode,
         });
     }
 

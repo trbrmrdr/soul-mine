@@ -9,6 +9,7 @@ import {
 
 import { ChunkTraceGeometryBuilder } from "./ChunkTraceGeometry";
 import { CHUNK_TRACE_FOCUS_COLOR } from "./ChunkTierColors";
+import { resolveChunkTraceLatchedCell } from "./ChunkTraceGridAnchor";
 
 export type ChunkVolumeTraceBand = {
     id: string;
@@ -65,6 +66,8 @@ export type ChunkVolumeTraceInput = {
      * только transform — позиция = (центр focus-клетки − якорь).
      */
     focusCellHighlightEnabled?: boolean;
+    /** Режим Grid Anchor владельца — входит в geometry state key (1.3 D). */
+    gridAnchorMode?: "world" | "hero";
 };
 
 export type ChunkVolumeTraceMetrics = {
@@ -103,6 +106,10 @@ export class ChunkVolumeTraceView extends Group {
     private readonly _focusLines: LineSegments;
     private _geometryKey = "";
     private _activeKey = "";
+    // Schmitt-латч focus-бокса (презентация): один шаг на клетку с запасом.
+    private _focusLatchCellX = Number.NaN;
+    private _focusLatchCellY = Number.NaN;
+    private _focusLatchCellZ = Number.NaN;
     private readonly _metrics: ChunkVolumeTraceMetrics = {
         activeStateUpdates: 0,
         geometryUploads: 0,
@@ -167,22 +174,26 @@ export class ChunkVolumeTraceView extends Group {
         }
 
         const cellSize = Math.max(0.01, Number(input.cellSize) || 1);
-        // Подсветка focus-клетки — transform-only: unit-бокс масштабируется
-        // клеткой; позиция = (центр клетки героя − якорь). В world это ноль,
-        // в hero — ступенька по клеткам при неподвижных рамках.
+        // Подсветка focus-клетки — transform-only и через Schmitt-латч:
+        // непрерывная клеточная координата героя = якорь/cellSize (в world она
+        // целая и латч вырожден). Бокс шагает ровно на клетку с запасом.
         if (input.focusCellHighlightEnabled === true) {
+            this._focusLatchCellX = resolveChunkTraceLatchedCell(centerX / cellSize, this._focusLatchCellX);
+            this._focusLatchCellY = resolveChunkTraceLatchedCell(centerY / cellSize, this._focusLatchCellY);
+            this._focusLatchCellZ = resolveChunkTraceLatchedCell(centerZ / cellSize, this._focusLatchCellZ);
             this._focusLines.visible = true;
             this._focusLines.scale.set(cellSize, cellSize, cellSize);
             this._focusLines.position.set(
-                Math.round(Number(input.focusCellX) || 0) * cellSize - centerX,
-                Math.round(Number(input.focusCellY) || 0) * cellSize - centerY,
-                Math.round(Number(input.focusCellZ) || 0) * cellSize - centerZ,
+                this._focusLatchCellX * cellSize - centerX,
+                this._focusLatchCellY * cellSize - centerY,
+                this._focusLatchCellZ * cellSize - centerZ,
             );
         } else {
             this._focusLines.visible = false;
         }
 
-        const geometryKey = this._getGeometryKey(cellSize, input.bands);
+        const geometryKey = this._getGeometryKey(cellSize, input.bands)
+            + `|anchor:${input.gridAnchorMode ?? "world"}`;
         if (geometryKey === this._geometryKey) return;
         this._geometryKey = geometryKey;
         this._writeBands(cellSize, input.bands);
@@ -194,6 +205,9 @@ export class ChunkVolumeTraceView extends Group {
 
     hide() {
         this.visible = false;
+        this._focusLatchCellX = Number.NaN;
+        this._focusLatchCellY = Number.NaN;
+        this._focusLatchCellZ = Number.NaN;
     }
 
     dispose() {
@@ -238,10 +252,11 @@ export class ChunkVolumeTraceView extends Group {
                 const half = window * cellSize * 0.5;
                 this._builder.box(-half, -half, -half, half, half, half, this._bandColor, alpha);
                 if (band.lattice === true) {
-                    // Внутренняя клеточная решётка окна (Island inner_lattice):
-                    // те же границы клеток, общий cap делений на ось.
+                    // Разлиновка только на гранях окна (Island inner_lattice):
+                    // верх/низ — XZ-решётки, бока — вертикальные линии; без
+                    // внутренних сечений, общий cap делений на ось.
                     const radius = Math.floor(window * 0.5);
-                    this._builder.latticeXYZ(
+                    this._builder.boxFaceLattice(
                         {
                             minX: -radius, maxX: radius,
                             minY: -radius, maxY: radius,

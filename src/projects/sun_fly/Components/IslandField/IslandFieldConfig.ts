@@ -79,6 +79,8 @@ export interface IslandFieldDebugConfig {
     grid_anchor: ChunkTraceGridAnchorMode;
     /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
     show_focus_cell: boolean;
+    /** «Зонирование от героя»: у volume-владельца поле disabled (residency). */
+    effective_zones: boolean;
     /** Внутренняя клеточная решётка окон: off — только 4 рамки. */
     inner_lattice: IslandFieldInnerLatticeMode;
 }
@@ -198,6 +200,7 @@ export function createIslandFieldConfig(): IslandFieldConfig {
             trace_height_offset: 0,
             grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
             show_focus_cell: true,
+            effective_zones: false,
             inner_lattice: "off",
         },
     };
@@ -432,6 +435,7 @@ export function normalizeIslandFieldConfig(
     );
     debug.grid_anchor = normalizeChunkTraceGridAnchor(sourceDebug.grid_anchor);
     debug.show_focus_cell = boolOr(sourceDebug.show_focus_cell, defaults.debug.show_focus_cell);
+    debug.effective_zones = sourceDebug.effective_zones === true;
     debug.inner_lattice = sourceDebug.inner_lattice === "near" || sourceDebug.inner_lattice === "all"
         ? sourceDebug.inner_lattice
         : defaults.debug.inner_lattice;

@@ -237,7 +237,10 @@ Quick и из корневого Wind UI, а старые save продолжа�
   Trace показывает фактические resident/prepared Preload ranges, а не planned-only shell.
   Trace `Color by Region / Profile / Residency` и Sample
   `Appearance / Region / Physical Domain / Residency / Strength / Density` имеют
-  независимые легенды и палитры.
+  независимые легенды и палитры. Factory-default trace-режима — `Residency`
+  (общие тиры `CHUNK_TIER_COLORS`, единый вид чанкового D из коробки);
+  `Region`/`Profile` остаются документированными режимами слоёв ветра и
+  выбираются селектором. Сохранённый `color_by` не мигрируется.
   `Ground/Hero/Cloud/Custom slice` остаётся настройкой 2D map/Scene Vectors и не
   перемещает или скрывает 3D region volumes.
 

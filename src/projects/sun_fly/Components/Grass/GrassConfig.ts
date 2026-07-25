@@ -196,6 +196,8 @@ export type GrassCameraTilesConfig = {
         grid_anchor: ChunkTraceGridAnchorMode;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         show_focus_cell: boolean;
+        /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
+        effective_zones: boolean;
     };
 };
 
@@ -329,12 +331,14 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     ground_mask: {
         mode: "multiply",
     },
-    // Пороги вертикали — целые клетки (Единообразие owner-групп).
+    // Пороги вертикали — целые клетки (Единообразие owner-групп); значения
+    // выровнены с общей фабрикой SurfaceVerticalLodPolicy (6/15/40, этап 1.3).
+    // Сейвы не мигрируются.
     vertical_lod: {
         enabled: true,
-        near_end_cells: 2,
-        fit_end_cells: 2,
-        far_end_cells: 41,
+        near_end_cells: 6,
+        fit_end_cells: 15,
+        far_end_cells: 40,
         hysteresis_cells: 0.35,
         smoothing_s: 0.9,
     },
@@ -344,6 +348,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         height_offset: 0,
         grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
         show_focus_cell: true,
+        effective_zones: false,
     },
 };
 
@@ -700,6 +705,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             )),
             grid_anchor: normalizeChunkTraceGridAnchor(cameraTilesDebugRaw.grid_anchor),
             show_focus_cell: cameraTilesDebugRaw.show_focus_cell !== false,
+            effective_zones: cameraTilesDebugRaw.effective_zones === true,
         },
     } as GrassCameraTilesConfig;
     tree.island_surface = {

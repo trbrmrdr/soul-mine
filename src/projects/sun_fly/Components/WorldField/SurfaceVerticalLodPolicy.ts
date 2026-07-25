@@ -22,6 +22,22 @@ export const surfaceVerticalLodTraceLevelId = (
     tier: SurfaceVerticalLod,
 ): string | null => (tier === "off" ? null : `${tier}_end`);
 
+/**
+ * Единая вертикальная метрика политики: |дистанция по Y| между камерой и
+ * поверхностью, в клетках. РАССТОЯНИЕ, а не «высота над поверхностью»:
+ * прежний кламп `max(0, …)` давал вечный near из-под мира — взгляд из-под
+ * поверхности с дистанции D обязан давать тот же tier, что взгляд сверху с D.
+ * Все четыре surface-владельца обязаны считать дистанцию этим helper-ом.
+ */
+export const surfaceVerticalDistanceCells = (
+    cameraY: number,
+    surfaceY: number,
+    cellSize: number,
+): number => (
+    Math.abs((Number(cameraY) || 0) - (Number(surfaceY) || 0))
+        / Math.max(0.0001, Number(cellSize) || 1)
+);
+
 export type SurfaceVerticalLodConfig = {
     enabled: boolean;
     /** Конец полной детализации, в клетках базового куба над поверхностью. */
@@ -86,11 +102,15 @@ export function computeSurfaceRepresentationWeight(
 }
 
 export function createSurfaceVerticalLodConfig(): SurfaceVerticalLodConfig {
+    // Калибровка к масштабу сцены (этап 1.2): при base cell 5 пороги дают
+    // 30 / 75 / 200 wu над поверхностью — прежние 2/4/12 (10/20/60 wu)
+    // схлопывали detail уже на обычной крейсерской высоте. Сейвы не
+    // мигрируются: сохранённые значения владельцев остаются как есть.
     return {
         enabled: false,
-        near_end_cells: 2,
-        fit_end_cells: 4,
-        far_end_cells: 12,
+        near_end_cells: 6,
+        fit_end_cells: 15,
+        far_end_cells: 40,
         hysteresis_cells: 0.35,
         smoothing_s: 0.9,
     };

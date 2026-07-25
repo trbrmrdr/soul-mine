@@ -205,6 +205,8 @@ export type WorldWindConfig = {
         chunk_debug_height_offset: number;
         /** Презентационный якорь Region Grid trace: world | hero (только XZ). */
         chunk_debug_grid_anchor: ChunkTraceGridAnchorMode;
+        /** «Зонирование от героя»: у volume-владельца поле disabled (residency). */
+        chunk_debug_effective_zones: boolean;
         window_chunks: number;
         min_height: number;
         max_height: number;
@@ -615,6 +617,7 @@ function createRawDefaults(): WorldWindConfig {
             chunk_debug_enabled: false,
             chunk_debug_height_offset: 0.08,
             chunk_debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            chunk_debug_effective_zones: false,
             window_chunks: 5,
             min_height: -0.2,
             // Covers the default terrain, free-air and CloudField slab
@@ -664,7 +667,11 @@ function createRawDefaults(): WorldWindConfig {
                 show_residency_cells: true,
                 show_residency: true,
                 show_origin: true,
-                color_by: "region",
+                // Default residency: чанковый D из коробки в общих тир-цветах
+                // CHUNK_TIER_COLORS; Region/Profile остаются документированными
+                // режимами слоёв ветра и выбираются селектором. Сейвы не
+                // мигрируются — сохранённый color_by остаётся как есть.
+                color_by: "residency",
                 sample_color_by: "region",
                 depth_mode: "scene",
             },
@@ -1174,6 +1181,7 @@ export function normalizeWorldWindConfig(
             chunk_debug_grid_anchor: normalizeChunkTraceGridAnchor(
                 visualization.chunk_debug_grid_anchor,
             ),
+            chunk_debug_effective_zones: visualization.chunk_debug_effective_zones === true,
             window_chunks: normalizeOddInt(
                 visualization.window_chunks,
                 defaults.visualization.window_chunks,

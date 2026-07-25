@@ -51,7 +51,10 @@ import {
     type WorldWindGuiHandle,
     type WorldWindGuiRegisterTarget,
 } from "./WorldWindGui";
-import { createChunkTraceGridAnchorField } from "../WorldField/ChunkTraceGridAnchor";
+import {
+    createChunkTraceEffectiveField,
+    createChunkTraceGridAnchorField,
+} from "../WorldField/ChunkTraceGridAnchor";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
@@ -879,6 +882,13 @@ export class WorldWind extends Group {
                     disabledReason: () => "Grid Anchor действует только в Region Grid; Legacy Slab остаётся comparison-only",
                     onChange: apply,
                 }),
+                effective: createChunkTraceEffectiveField({
+                    model: visualization as unknown as Record<string, any>,
+                    key: "chunk_debug_effective_zones",
+                    disabled: () => true,
+                    disabledReason: () => "Окна владельца уже объёмные — зонирование выполняется в residency",
+                    onChange: apply,
+                }),
             },
             reset: {
                 target: this.config as unknown as Record<string, any>,
@@ -900,6 +910,7 @@ export class WorldWind extends Group {
                             chunk_debug_enabled: defaults.visualization.chunk_debug_enabled,
                             chunk_debug_height_offset: defaults.visualization.chunk_debug_height_offset,
                             chunk_debug_grid_anchor: defaults.visualization.chunk_debug_grid_anchor,
+                            chunk_debug_effective_zones: defaults.visualization.chunk_debug_effective_zones,
                             presentation: defaults.visualization.presentation,
                             indicator_share: defaults.visualization.indicator_share,
                             indicator_threshold: defaults.visualization.indicator_threshold,

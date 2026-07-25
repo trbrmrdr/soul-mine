@@ -35,6 +35,8 @@ export type MorphMeshLodConfig = {
         grid_anchor: ChunkTraceGridAnchorMode;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         show_focus_cell: boolean;
+        /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
+        effective_zones: boolean;
     };
 };
 
@@ -111,6 +113,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
             height_offset: 0,
             grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
             show_focus_cell: true,
+            effective_zones: false,
         },
     };
 }
@@ -180,6 +183,7 @@ export function normalizeMorphMeshLodConfig(
             )),
             grid_anchor: normalizeChunkTraceGridAnchor(rawDebug.grid_anchor),
             show_focus_cell: rawDebug.show_focus_cell !== false,
+            effective_zones: rawDebug.effective_zones === true,
         },
     };
 }

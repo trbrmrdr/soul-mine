@@ -135,7 +135,14 @@ layout↔world transform с учётом `WORLD_SCROLL`, Hero velocity и (ес�
   residency focus, canonical cell address или источник stable IDs/seed не
   используется;
 - второй camera selector, camera lifecycle или CameraCoordinator для focus не
-  создаётся; существующий выбор `optimizationCamera` не меняется.
+  создаётся; существующий выбор `optimizationCamera` не меняется;
+- **амендмент (этап 1.3): вертикальный LOD surface-владельцев — hero-driven
+  geometry policy.** Метрика tier-а — |дистанция по Y| между canonical Hero и
+  фактической поверхностью (общий `surfaceVerticalDistanceCells`), НЕ камера:
+  движение и поворот любой камеры (observer, preview on/off) не меняют
+  vertical tier, state keys и пер-band разрешения ни одного владельца.
+  `optimizationCamera` сохраняет только frustum/visible/submitted и экранные
+  эффекты. Гистерезис и temporal smoothing политики не меняются.
 
 Первый acceptance-owner контракта — `IslandField`
 (`update(productionFocus, optimizationCamera, delta)`).

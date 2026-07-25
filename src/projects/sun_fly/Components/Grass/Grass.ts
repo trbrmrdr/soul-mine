@@ -132,8 +132,10 @@ import {
 } from "./GrassEnergyPorts";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
+	createChunkTraceEffectiveField,
 	createChunkTraceFocusCellField,
 	createChunkTraceGridAnchorField,
+	resolveEffectiveVerticalZoneFromWorld,
 } from "../WorldField/ChunkTraceGridAnchor";
 import { CHUNK_WINDOW_INERT_BAND_REASON } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
@@ -160,6 +162,7 @@ import { GrassAuthoredSchematicSource } from "./GrassAuthoredSchematicSource";
 import {
 	computeSurfaceRepresentationWeight,
 	resolveSurfaceVerticalLod,
+	surfaceVerticalDistanceCells,
 	surfaceVerticalLodTraceLevelId,
 	type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
@@ -606,12 +609,12 @@ export default class Grass extends Group {
 	/** Вертикальная политика: стабильный tier + плавный вес детализации. */
 	private _verticalLodTier: SurfaceVerticalLod = "near";
 	private _verticalDetail = 1;
-	private readonly _verticalCameraPosition = new Vector3();
 	private readonly _chunkTraceLayoutFieldCenter = new Vector2();
 	private readonly _chunkTraceWorldCenter = new Vector3();
 	// Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
 	private readonly _traceHeroWorld = new Vector3();
 	private _traceHeroWorldValid = false;
+	private _traceHeroSurfaceY = Number.NaN;
 	private readonly _chunkTraceBands = [
 		{ id: "near", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
 		{ id: "mid", outerWindow: 1, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
@@ -1092,6 +1095,10 @@ export default class Grass extends Group {
 				model: this._cameraTileMonitor,
 				items: [...GRASS_CAMERA_TILES_MONITORS],
 			},
+			statusRows: [
+				{ label: "Vertical LOD · read-only", getValue: () => String(this._cameraTileMonitor.vertical_lod) },
+				{ label: "Altitude, cells · read-only", getValue: () => Number(this._cameraTileMonitor.altitude_cells || 0).toFixed(1) },
+			],
 			debug: {
 				model: tiles.debug as unknown as Record<string, any>, key: "enabled",
 				tooltip: "Grass chunk traces; production grass may remain disabled",
@@ -1115,6 +1122,11 @@ export default class Grass extends Group {
 				focusCell: createChunkTraceFocusCellField({
 					model: tiles.debug as unknown as Record<string, any>,
 					key: "show_focus_cell",
+					onChange: () => this.saveConfig(),
+				}),
+				effective: createChunkTraceEffectiveField({
+					model: tiles.debug as unknown as Record<string, any>,
+					key: "effective_zones",
 					onChange: () => this.saveConfig(),
 				}),
 			},
@@ -2969,8 +2981,14 @@ export default class Grass extends Group {
 				heroInteraction.heroWorldPosition ?? heroInteraction.position,
 			);
 			this._traceHeroWorldValid = true;
+			// Поверхность под героем для Effective-зон: реконструкция из
+			// contact height (валидна при конечном значении).
+			this._traceHeroSurfaceY = Number.isFinite(heroInteraction.heightAboveSurface)
+				? heroInteraction.position.y - heroInteraction.heightAboveSurface
+				: Number.NaN;
 		} else {
 			this._traceHeroWorldValid = false;
+			this._traceHeroSurfaceY = Number.NaN;
 		}
 		world.getAnchorPosition(this.position);
 		world.worldToFieldPosition(this.position, this._meshFieldCenter);
@@ -2994,7 +3012,7 @@ export default class Grass extends Group {
 			};
 		}
 		const tileRendererActive = world.worldField != null;
-		this._syncVerticalLod(world, camera, zoneBudget.chunkWorld, delta);
+		this._syncVerticalLod(world, zoneBudget.chunkWorld, delta);
 		// Слой гаснет только когда сглаженный вес дошёл до нуля — off не режет
 		// последние травинки посреди их alpha-рампы.
 		const verticalOff = this._verticalLodTier === "off" && this._verticalDetail <= 0.012;
@@ -3324,6 +3342,18 @@ export default class Grass extends Group {
 			vertical.far_end_cells,
 			tiles.debug.height_offset.toFixed(3),
 		].join("|");
+		// «Зонирование от героя»: вертикальная стадия от canonical Hero по
+		// СВОИМ порогам vertical-LOD; горизонталь применяет общий view.
+		const effectiveEnabled = tiles.debug.effective_zones === true;
+		const effectiveVerticalZone = effectiveEnabled && this._traceHeroWorldValid
+			? resolveEffectiveVerticalZoneFromWorld(
+				this._traceHeroWorld.y,
+				this._traceHeroSurfaceY,
+				worldField?.origin.y ?? 0,
+				chunkWorld,
+				vertical,
+			)
+			: "near";
 		this._chunkTrace.updateSurface({
 			enabled: true,
 			cellSize: chunkWorld,
@@ -3343,7 +3373,15 @@ export default class Grass extends Group {
 				enabled: tiles.debug.show_focus_cell === true,
 				centerX: focusCellCenterX,
 				centerZ: focusCellCenterZ,
+				heroOffsetY: this._traceHeroWorldValid
+					? (this._traceHeroWorld.y - this.position.y) - baseY
+					: 0,
 			},
+			effective: {
+				enabled: effectiveEnabled,
+				verticalZone: effectiveVerticalZone,
+			},
+			gridAnchorMode: tiles.debug.grid_anchor,
 		});
 	}
 
@@ -3355,26 +3393,31 @@ export default class Grass extends Group {
 	 */
 	private _syncVerticalLod(
 		world: GrassWorldContext,
-		camera: Camera | null,
 		chunkWorld: number,
 		delta: number,
 	) {
 		const config = this.config.tree.camera_tiles.vertical_lod;
 		const worldField = world.worldField;
-		if (!config.enabled || !camera || !worldField) {
+		// Амендмент §3.1: метрика вертикали — canonical ГЕРОЙ, не камера
+		// (камера остаётся только frustum/submitted).
+		if (!config.enabled || !this._traceHeroWorldValid || !worldField) {
 			this._verticalLodTier = "near";
 			this._verticalDetail = 1;
 			this._cameraTileMonitor.vertical_lod = !config.enabled
 				? "Off"
-				: !camera ? "No camera" : "No world port";
+				: !worldField ? "No world port" : "No hero";
 			this._cameraTileMonitor.altitude_cells = 0;
 			this._cameraTileMonitor.vertical_detail = 1;
 			return;
 		}
-		camera.getWorldPosition(this._verticalCameraPosition);
-		const surfaceY = worldField.sampleHeightWorld(this._verticalCameraPosition);
-		const altitudeWorld = Math.max(0, this._verticalCameraPosition.y - surfaceY);
-		const altitudeCells = altitudeWorld / Math.max(0.0001, chunkWorld);
+		const surfaceY = worldField.sampleHeightWorld(this._traceHeroWorld);
+		// B.4: метрика — |дистанция по Y| (общий helper), не «высота над
+		// поверхностью»: из-под мира тот же tier, что сверху.
+		const altitudeCells = surfaceVerticalDistanceCells(
+			this._traceHeroWorld.y,
+			surfaceY,
+			chunkWorld,
+		);
 		this._verticalLodTier = resolveSurfaceVerticalLod(
 			altitudeCells,
 			this._verticalLodTier,
