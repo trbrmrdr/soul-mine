@@ -22,6 +22,15 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
   отдельный `GrassWindContext`. Без world-port production ground renderer
   недоступен; authored planned debug остаётся независимым. Без ветра трава
   неподвижна.
+- Canonical Production Focus (этап 2, 2026-07-25): `Grass.setProductionFocus(focus)`
+  вызывается `Sun-FlayApp` каждый кадр до `update(...)` и действует ровно один кадр.
+  Валидный снапшот — приоритетный источник hero-якоря vertical tier, Grid Anchor
+  trace и Effective-зон; fallback — contact producer (та же scene-позиция `posHero`).
+  Residency тайлов остаётся field-domain окном общего мира (эталон MorphMesh
+  carrier/scatter) и focus её НЕ пересеивает; камера в tile renderer выполняет
+  только ручной frustum-test (`visible/submitted`) и residency не выбирает.
+  Historical имя config-ключа `camera_tiles` сохраняется ради save-совместимости
+  и не означает camera-driven residency.
 - Island roots/presence приходят через read-only `IslandFieldSurfaceContext`;
   no-record stub отключает только островной adapter и не затрагивает ground Grass.
 - Distribution публикует единый effective Density × Ground Mask sampler для roots и

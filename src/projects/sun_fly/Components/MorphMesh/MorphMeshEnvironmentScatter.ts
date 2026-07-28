@@ -286,8 +286,15 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
      * публикуемого focus. Field-домен residency records не пересеивается: focus
      * задаёт только canonical адрес/окно. Camera приходит через `update(...)`.
      */
-    setProductionFocus(focus: ProductionFocusSnapshot) {
-        if (!focus || !focus.valid) return;
+    setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+        if (!focus || !focus.valid) {
+            // Ревью 1.3: невалидный снапшот не липнет — vertical tier и hero-якорь
+            // не должны зависать на последнем валидном герое. Fallback-якорь снова
+            // приходит через setTraceHeroAnchor (posHero) из Morph.
+            this._productionFocusValid = false;
+            this._traceHeroWorldValid = false;
+            return;
+        }
         this._productionFocusCell.x = Math.round(focus.focusCell.x);
         this._productionFocusCell.y = Math.round(focus.focusCell.y);
         this._productionFocusCell.z = Math.round(focus.focusCell.z);

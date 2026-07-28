@@ -171,6 +171,7 @@ import {
 	CHUNK_TIER_COLORS,
 	CHUNK_TRACE_INERT_BAND_ALPHA,
 } from "../WorldField/ChunkTierColors";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 const GRASS_LOD_CURVE_SAMPLES = 64;
@@ -614,6 +615,11 @@ export default class Grass extends Group {
 	// Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
 	private readonly _traceHeroWorld = new Vector3();
 	private _traceHeroWorldValid = false;
+	// Canonical Production Focus (Hero-адрес): приоритетный источник hero-якоря
+	// vertical tier/trace/effective. Один кадр (эталон WorldWind). Field-домен
+	// residency тайлов focus НЕ пересеивает (эталон MorphMesh carrier/scatter).
+	private readonly _productionFocusHeroWorld = new Vector3();
+	private _productionFocusValid = false;
 	/** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
 	private readonly _effectiveVerticalLatch = { heroCellY: Number.NaN };
 	private _traceHeroSurfaceY = Number.NaN;
@@ -2943,6 +2949,23 @@ export default class Grass extends Group {
 		);
 	}
 
+	/**
+	 * Canonical Production Focus (Hero-адрес) — приоритетный источник hero-якоря
+	 * vertical tier, Grid Anchor trace и Effective-зон. Вызывается каждый кадр до
+	 * `update(...)` и действует ровно один кадр (эталон WorldWind); невалидный
+	 * снапшот не липнет — fallback остаётся у contact producer (та же scene-позиция
+	 * `posHero`). Residency тайлов остаётся field-domain окном общего мира и focus
+	 * НЕ пересеивается (эталон MorphMesh); камера — только frustum/visible.
+	 */
+	setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+		if (focus && focus.valid) {
+			this._productionFocusHeroWorld.copy(focus.heroWorldPosition);
+			this._productionFocusValid = true;
+		} else {
+			this._productionFocusValid = false;
+		}
+	}
+
 	update(
 		renderer: WebGLRenderer,
 		delta: number,
@@ -2975,23 +2998,29 @@ export default class Grass extends Group {
 			energyContactUnavailableReason,
 		);
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
-		// Hero-якорь презентационного Grid Anchor trace: canonical scene-позиция
-		// Hero (posHero) этого кадра, БЕЗ contact-offset — иначе якорь вращался
-		// бы вместе с yaw героя. Roots/density/residency её не читают.
-		if (heroInteraction) {
+		// Hero-якорь vertical tier/trace/effective: canonical Production Focus
+		// (приоритет, один кадр), иначе contact producer этого кадра. Оба несут
+		// одну scene-позицию Hero (posHero) БЕЗ contact-offset — иначе якорь
+		// вращался бы вместе с yaw героя. Roots/density/residency её не читают.
+		if (this._productionFocusValid) {
+			this._traceHeroWorld.copy(this._productionFocusHeroWorld);
+			this._traceHeroWorldValid = true;
+		} else if (heroInteraction) {
 			this._traceHeroWorld.copy(
 				heroInteraction.heroWorldPosition ?? heroInteraction.position,
 			);
 			this._traceHeroWorldValid = true;
-			// Поверхность под героем для Effective-зон: реконструкция из
-			// contact height (валидна при конечном значении).
-			this._traceHeroSurfaceY = Number.isFinite(heroInteraction.heightAboveSurface)
-				? heroInteraction.position.y - heroInteraction.heightAboveSurface
-				: Number.NaN;
 		} else {
 			this._traceHeroWorldValid = false;
-			this._traceHeroSurfaceY = Number.NaN;
 		}
+		// Латч consume-once: следующий кадр обязан задать снапшот заново.
+		this._productionFocusValid = false;
+		// Поверхность под героем для Effective-зон: реконструкция из
+		// contact height (валидна при конечном значении).
+		this._traceHeroSurfaceY = heroInteraction
+			&& Number.isFinite(heroInteraction.heightAboveSurface)
+			? heroInteraction.position.y - heroInteraction.heightAboveSurface
+			: Number.NaN;
 		world.getAnchorPosition(this.position);
 		world.worldToFieldPosition(this.position, this._meshFieldCenter);
 		this._densityMapPeriod = world.getWorldPeriod();

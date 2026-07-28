@@ -69,6 +69,15 @@
 - Близость к герою и быстрая ионизация должны быть разными сигналами. Proximity только светлит/слегка увеличивает, speed-ionization разбрасывает/поднимает/нагревает цвет.
 - Размеры particle-layer должны иметь отдельные множители для base size, proximity size и ionized size.
 - Production surface trees используют `TreeChunkLodRenderer` и реальные `WorldField.activeChunks`; отдельная tree chunk-сетка запрещена.
+- Submitted наземных деревьев гейтится минимальным record-frustum тестом по
+  `optimizationCamera` (этап 2, 2026-07-25): консервативная сфера записи
+  (полудиагональ + 2 клетки запаса), переключается только `record.group.visible`
+  и счётчики `frustum_visible/culled_records`. Residency, retained records, fade,
+  identity и planned/debug trace камеру не читают; `camera = null` показывает все
+  records (лаборатории). Методика проверки «камера-глазами игрока»: Hero Preview
+  ON — culling считается по debug-preview камере героя, наблюдать observer-ом со
+  стороны; без preview `optimizationCamera` совпадает с вью-камерой, поэтому всё
+  видимое на экране закономерно submitted.
 - Сам Trees-owner не импортирует concrete `WorldField`/`MorphMesh`/`WorldWind`:
   поверхность приходит через `TreesWorldContext` с neutral plane, ветер — через
   отдельный `TreesWindContext` со static-заглушкой. Concrete owners знает только

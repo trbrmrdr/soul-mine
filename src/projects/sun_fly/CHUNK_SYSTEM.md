@@ -291,6 +291,15 @@ world-layer и подключается к карте отдельным actor s
 классификация Grass/Trees/Islands/Wind/Cloud и правила Map находятся в
 `Components/WorldField/WORLD_LAYER_RUNTIME_RULES.ru.md`.
 
+Canonical Production Focus подключён единым integration pass (этап 2, 2026-07-25):
+`Sun-FlayApp` сэмплирует один snapshot за кадр и раздаёт его IslandField, WorldWind,
+Trees (`worldVisualLab.update(..., productionFocus)`), Morph/Scatter
+(`setProductionFocus`, не липкий) и Grass (hero-якорь vertical tier/trace). Полный
+coverage ledger «кто на ProductionFocus, роль камеры, намеренные исключения
+(CloudField, Map, island-слои через records IslandField)» — в
+`WORLD_LAYER_RUNTIME_RULES.ru.md` §3.1; documented camera-exception не потребовался
+ни одному owner.
+
 **Вывод паспорта Surface Objects:** это не отдельный runtime-owner, а chunk-aware
 слой `MorphMesh.environment.scatter`. Его config/apply/save, production records и
 snapshot остаются у MorphMesh под существующей парой

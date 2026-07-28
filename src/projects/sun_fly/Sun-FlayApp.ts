@@ -2756,6 +2756,23 @@ export default class SunFlyApp extends BaseApp {
 		// debug-preview camera, она является источником правды; иначе используем
 		// фактическую frame camera (обычный gameplay/XR режим).
 		const optimizationCamera = debugPreviewCamera ?? frameCamera;
+		// Production Focus (Hero-адрес) — единый canonical residency-снапшот кадра
+		// для всех production owners. Строится один раз из уже завершённой
+		// Hero-симуляции (layout transform кадра финален после finishFrame);
+		// optimizationCamera остаётся только frustum/visible/submitted и residency
+		// не выбирает (§3.1 WORLD_LAYER_RUNTIME_RULES).
+		const productionFocus = this.worldField
+			? this._productionFocus.sample(this.worldField, {
+				worldPosition: this.hero?.posHero ?? this.worldField.origin,
+				velocity: this.hero?.getSkyMotionVelocity(this._productionFocusVelocity) ?? null,
+			})
+			: null;
+		// Каждый кадр до draw/update владельцев: невалидный снапшот обязан
+		// сбрасывать hero-якорь (fallback posHero), поэтому вызовы не разовые.
+		// Scatter получает focus через Morph; WorldWind держит одно-кадровый латч.
+		this.morph_mesh?.setProductionFocus(productionFocus);
+		this.worldWind?.setProductionFocus(productionFocus);
+		this.grass?.setProductionFocus(productionFocus);
 		this.cloudField?.applyMorphEnvironment(
 			this.morph_mesh?.config.environment ?? null,
 			false,
@@ -2787,14 +2804,10 @@ export default class SunFlyApp extends BaseApp {
 				cloudVerticalBounds?.center,
 				cloudVerticalBounds?.halfHeight,
 			);
-			// Production Focus (Hero-адрес) выбирает residency/records/seed IslandField;
-			// optimizationCamera остаётся камерой frustum/visibility и не участвует в
-			// выборе focus cell. Строится один раз за кадр из уже завершённой Hero-симуляции.
-			if (this.worldField) {
-				const productionFocus = this._productionFocus.sample(this.worldField, {
-					worldPosition: this.hero?.posHero ?? this.worldField.origin,
-					velocity: this.hero?.getSkyMotionVelocity(this._productionFocusVelocity) ?? null,
-				});
+			// Тот же canonical Production Focus кадра выбирает residency/records/seed
+			// IslandField; optimizationCamera остаётся камерой frustum/visibility и не
+			// участвует в выборе focus cell.
+			if (productionFocus) {
 				this.islandField?.update(productionFocus, optimizationCamera, frameDelta);
 			}
 		if (this.worldField && this.morph_mesh) {
@@ -2825,6 +2838,9 @@ export default class SunFlyApp extends BaseApp {
 			optimizationCamera,
 			this._treesWindContext,
 			this.islandField,
+			// Единый canonical Production Focus кадра: residency наземных деревьев
+			// (внутренний fallback остаётся для лабораторий без snapshot).
+			productionFocus,
 		);
 
 			this.heroSpirit?.update(

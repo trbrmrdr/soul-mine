@@ -197,7 +197,9 @@ export class GrassIslandWorldLayerAdapter implements WorldLayerSnapshotProvider 
         presenceAuthorityOwnerId: "island_field",
         metersPerWorldUnit: null,
         cellSize: { x: 1, y: 1, z: 1 },
-        focusSource: "camera",
+        // Residency-адрес принадлежит IslandField и является canonical
+        // ProductionFocus (Hero); камера у острова — только frustum/visibility.
+        focusSource: "hero",
         focusWorld: { x: 0, y: 0, z: 0 },
         focusCell: { x: 0, y: 0, z: 0 },
         windows: {

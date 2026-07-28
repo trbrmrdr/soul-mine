@@ -2206,7 +2206,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
      * frustum/vertical-LOD зависимостью и приходит через `draw(...)`; параметр
      * принят ради симметрии с owner-контрактом IslandField.
      */
-    setProductionFocus(focus: ProductionFocusSnapshot, camera: Camera | null = null) {
+    setProductionFocus(focus: ProductionFocusSnapshot | null | undefined, camera: Camera | null = null) {
         if (focus && focus.valid) {
             this._productionFocusCell.x = Math.round(focus.focusCell.x);
             this._productionFocusCell.y = Math.round(focus.focusCell.y);
@@ -2217,6 +2217,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._productionFocusValid = true;
             this._traceHeroWorld.copy(focus.heroWorldPosition);
             this._traceHeroWorldValid = true;
+        } else {
+            // Ревью 1.3: невалидный снапшот не липнет — иначе vertical tier и
+            // hero-якорь зависают на последнем валидном герое. Сброс возвращает
+            // fallback posHero в prepareFrameState; «No hero» — только без него.
+            this._productionFocusValid = false;
+            this._traceHeroWorldValid = false;
         }
         this._environmentScatter.setProductionFocus(focus);
         void camera;

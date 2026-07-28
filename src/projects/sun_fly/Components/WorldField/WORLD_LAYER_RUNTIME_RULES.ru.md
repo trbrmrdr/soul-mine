@@ -147,12 +147,34 @@ layout↔world transform с учётом `WORLD_SCROLL`, Hero velocity и (ес�
 Первый acceptance-owner контракта — `IslandField`
 (`update(productionFocus, optimizationCamera, delta)`).
 
-Второй consumer — `WorldWind` Region Grid через opt-in adapter
-`WorldWind.setProductionFocus(focus)`: он копирует `focus.heroWorldPosition` в
-residency-фокус единого packed GPU pool (Hero focus → focus cell → stable IDs → seed).
-Пока integration pass не подключит adapter в `Sun-FlayApp`, WorldWind падает на
-позиционный Hero anchor своего `update(...)`, поэтому Region Grid residency остаётся
-Hero-адресом, а `optimizationCamera` — только frustum/submission.
+**Integration pass (этап 2, 2026-07-25) выполнен:** `Sun-FlayApp` сэмплирует один
+canonical snapshot сразу после разрешения `optimizationCamera` (layout transform
+кадра финален после `hero.finishFrame`) и каждый кадр раздаёт его владельцам до их
+draw/update. Вызовы не разовые: у Morph/Scatter снапшот не липкий (невалидный
+сбрасывает hero-якорь до fallback `posHero`), у WorldWind и Grass латч действует
+ровно один кадр.
+
+Production Focus coverage (кто на ProductionFocus, роль камеры):
+
+| Владелец / слой | Residency-адрес | ProductionFocus consumer | Камера (`optimizationCamera`) |
+|---|---|---|---|
+| IslandField | canonical focus cell (XYZ) | ✅ `update(focus, camera, delta)` | только frustum/visible |
+| WorldWind Region Grid | Hero-адрес packed pool | ✅ `setProductionFocus(focus)` каждый кадр (одно-кадровый латч; fallback — Hero anchor `update`) | только frustum/submission |
+| Trees ground | hero, аффинная проекция в sampling-space (`TreeGroundResidency`) | ✅ `worldVisualLab.update(..., productionFocus)`; без снапшота — идентичный внутренний fallback | только frustum/visible |
+| Morph surface | field-domain окно общего мира (carrier не пересеивается) | ✅ `setProductionFocus(focus)`: canonical адрес trace/snapshot + hero vertical tier | только frustum/visible |
+| Morph scatter (Surface Objects) | field-domain records `WorldField.activeChunks` | ✅ через Morph (`focusSource:"hero"`, hero vertical tier) | только frustum/visible |
+| Grass ground tiles | field-domain окно общего мира (тайлы не пересеиваются — эталон Morph) | ✅ `setProductionFocus(focus)`: hero-якорь vertical tier/trace/effective; fallback — contact producer (`posHero`) | только ручной frustum-test tiles |
+| Grass island / Trees island | records IslandField (`presenceAuthorityOwnerId`) | второй focus НЕ передаётся — читают Island records | только frustum IslandField |
+| CloudField | `fullscreen_field` / interval demand | ❌ намеренно (hero.posHero + camera demand как есть) | conservative demand-test raymarch |
+| Map | authored document (не production owner) | ❌ намеренно | Map camera не пишет production |
+
+Documented exception «residency от камеры» не нужен ни одному owner: у Grass
+посылка «camera_tiles требует камеру» опровергнута аудитом этапа 2 — камера в tile
+renderer выполняет только ручной frustum-test (`visible/submitted`), а центр окна
+тайлов приходит из world-anchor поля, не из камеры. Hero-follow пересеивание
+field-domain окон (Morph carrier/scatter, Grass tiles) в `HERO_MOVE` за пределами
+data window — отдельная задача уровня `WorldField` (данные/height texture живут в
+окне вокруг origin), а не per-owner адаптер; см. follow-up в отчёте этапа 2.
 
 `metersPerWorldUnit` в первой интеграции проецируется из канонического Morph
 physical scale. Snapshot не создаёт второй scale config. Все spatial/debug данные

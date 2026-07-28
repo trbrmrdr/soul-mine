@@ -5,6 +5,7 @@ import {
     ConeGeometry,
     CylinderGeometry,
     Float32BufferAttribute,
+    Frustum,
     Group,
     InstancedMesh,
     Matrix4,
@@ -12,6 +13,7 @@ import {
     Points,
     PointsMaterial,
     Quaternion,
+    Sphere,
     Vector3,
 } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
@@ -111,7 +113,16 @@ type TreeChunkRecord = {
     detailFade: number;
     targetDetailFade: number;
     retained: boolean;
+    /** Record-frustum гейт submitted (`optimizationCamera`); только draw-visibility. */
+    frustumVisible: boolean;
 };
+
+/**
+ * Консервативный запас record-сферы frustum-гейта в клетках записи: покрывает
+ * рельеф и кроны над базовой плоскостью, чтобы гейт не мигал на краю экрана.
+ * Гейт минимальный: сфера центрируется на базовой плоскости записи.
+ */
+const TREE_RECORD_FRUSTUM_SLACK_CELLS = 2;
 
 const UP = new Vector3(0, 1, 0);
 
@@ -198,6 +209,8 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         mid_chunks: 0,
         far_chunks: 0,
         preload_chunks: 0,
+        frustum_visible_records: 0,
+        frustum_culled_records: 0,
         instances: 0,
         full_models: 0,
         pooled_models: 0,
@@ -220,6 +233,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     };
 
     private readonly _records = new Map<string, TreeChunkRecord>();
+    // Минимальный record-frustum гейт submitted (optimizationCamera): меняет
+    // только record.group.visible и счётчики visible/submitted. Residency,
+    // retained records, fade, seed и география записей не читают камеру
+    // (инвариант «шесть состояний» CHUNK_SYSTEM). `camera = null` — все видимы.
+    private readonly _recordFrustum = new Frustum();
+    private readonly _recordFrustumViewProjection = new Matrix4();
+    private readonly _recordFrustumSphere = new Sphere();
+    private _hasRecordFrustum = false;
     private readonly _densityEmptyRecordIds = new Set<string>();
     private readonly _budgetDeferredRecordIds = new Set<string>();
     private readonly _budgetDeferredEntries = new Map<string, TreeEntry[]>();
@@ -402,8 +423,52 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this._records.forEach(record => this._syncRecordRepresentation(record, config));
         this._updateRecords(Math.min(0.1, Math.max(0, delta)), config);
         this._prunePool(Math.max(0, Math.floor(config.count)));
+        this._updateRecordFrustumGate(camera);
         this._syncRuntime(world, config);
         this._syncDebugGeometry(config);
+    }
+
+    /**
+     * Record-frustum гейт submitted по `optimizationCamera` (та же камера, что у
+     * MorphMesh/IslandField). Тест — консервативная сфера записи: центр на базовой
+     * плоскости, радиус = полудиагональ клетки + `TREE_RECORD_FRUSTUM_SLACK_CELLS`
+     * клеток запаса под рельеф/кроны. Переключается только `group.visible`;
+     * residency, retained records, fade и identity не меняются, planned/debug
+     * trace гейт не читает.
+     */
+    private _updateRecordFrustumGate(camera: Camera | null) {
+        if (!camera || !(camera as any).projectionMatrix || !(camera as any).matrixWorldInverse) {
+            this._hasRecordFrustum = false;
+        } else {
+            camera.updateMatrixWorld();
+            this._recordFrustumViewProjection.multiplyMatrices(
+                (camera as any).projectionMatrix,
+                (camera as any).matrixWorldInverse,
+            );
+            this._recordFrustum.setFromProjectionMatrix(this._recordFrustumViewProjection);
+            this._hasRecordFrustum = true;
+        }
+        let visibleRecords = 0;
+        let culledRecords = 0;
+        this._records.forEach(record => {
+            let visible = true;
+            if (this._hasRecordFrustum) {
+                this._recordFrustumSphere.center.set(
+                    this.position.x + record.centerX,
+                    this.position.y,
+                    this.position.z + record.centerZ,
+                );
+                this._recordFrustumSphere.radius = record.size
+                    * (Math.SQRT1_2 + TREE_RECORD_FRUSTUM_SLACK_CELLS);
+                visible = this._recordFrustum.intersectsSphere(this._recordFrustumSphere);
+            }
+            record.frustumVisible = visible;
+            record.group.visible = visible;
+            if (visible) visibleRecords++;
+            else culledRecords++;
+        });
+        this.runtime.frustum_visible_records = visibleRecords;
+        this.runtime.frustum_culled_records = culledRecords;
     }
 
     getDemandedSpeciesIds() {
@@ -907,6 +972,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             detailFade: fullVisible ? 1 : 0,
             targetDetailFade: fullVisible ? 1 : 0,
             retained: true,
+            frustumVisible: true,
         };
         return record;
     }

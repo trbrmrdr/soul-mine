@@ -72,6 +72,8 @@ export type TreeGroundRecordSource = {
     /** Независимый LOD crossfade 0..1. */
     readonly detailFade: number;
     readonly retained: boolean;
+    /** Record-frustum гейт submitted (optimizationCamera); отсутствие поля = видим. */
+    readonly frustumVisible?: boolean;
     readonly entries: ReadonlyArray<TreeGroundEntrySource>;
     readonly proxy: { readonly visible: boolean } | null;
 };
@@ -330,6 +332,9 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             counts.acceptedInstances += population;
             let prepared = population > 0;
             let submittedClones = 0;
+            // Record-frustum гейт submitted (optimizationCamera, этап 2):
+            // culled record не отправляет клоны в draw независимо от их fade.
+            const frustumVisible = record.frustumVisible !== false;
             for (let i = 0; i < record.entries.length; i++) {
                 const entry = record.entries[i];
                 if (entry.model == null) prepared = false;
@@ -337,6 +342,7 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
                 if (entry.retiringFull?.visible) submittedClones++;
             }
             if (record.proxy?.visible) submittedClones += population;
+            if (!frustumVisible) submittedClones = 0;
             if (prepared) counts.preparedRecords++;
             // Retained identity, включая невидимый Preload, логически resident.
             // fade/target описывают только release grace уже вышедшей записи.
@@ -346,13 +352,8 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             if (phase === "entering") counts.enteringRecords++;
             if (phase === "retiring") counts.retiringRecords++;
             if (phase === "resident") counts.residentInstances += population;
-            if (submittedClones > 0) {
-                counts.submittedRecords++;
-                // У наземных деревьев нет собственного record-frustum этапа:
-                // per-clone submission выполняет камера renderer-а, поэтому
-                // frustum-канал честно совпадает с фактическим submission.
-                counts.frustumVisibleRecords++;
-            }
+            if (frustumVisible) counts.frustumVisibleRecords++;
+            if (submittedClones > 0) counts.submittedRecords++;
             counts.submittedInstances += submittedClones;
         });
         // Кандидаты после density-отбора не хранятся отдельно от принятых
@@ -398,14 +399,17 @@ export class TreeGroundWorldLayerProvider implements WorldLayerSnapshotProvider 
             out.lodProgress = record.detailFade;
             let prepared = record.entries.length > 0;
             let submitted = record.proxy?.visible === true;
+            const frustumVisible = record.frustumVisible !== false;
             for (let i = 0; i < record.entries.length; i++) {
                 const entry = record.entries[i];
                 if (entry.model == null) prepared = false;
                 if (entry.full?.visible || entry.retiringFull?.visible) submitted = true;
             }
             out.prepared = prepared;
-            out.frustumVisible = submitted;
-            out.submitted = submitted;
+            // Record-frustum гейт (optimizationCamera): submitted требует и гейт,
+            // и фактически видимые клоны/прокси.
+            out.frustumVisible = frustumVisible;
+            out.submitted = submitted && frustumVisible;
             out.population = record.entries.length;
             out.releaseReason = null;
             visit(out);

@@ -192,13 +192,15 @@ Bounded swept Preload покрывает быстрые переходы, Schmit
 XYZ-подрешётку и поэтому не перенумеровывает retained cells при сдвиге окна.
 
 Residency-фокус Region Grid — canonical `ProductionFocus` (Hero-адрес), а не камера.
-`WorldWind.setProductionFocus(focus)` — opt-in adapter той же формы, что
+`WorldWind.setProductionFocus(focus)` — adapter той же формы, что
 `IslandField.update(productionFocus, camera, delta)`: Hero focus выбирает XYZ residency,
 focus cell, stable IDs и seed. `WorldWindRegionSetLayout.update(worldField, focusWorld, …)`
 выводит focus cell тем же center-index общей решётки, что `ProductionFocus.focusCell`,
-поэтому HERO_MOVE и WORLD_SCROLL в одной канонической точке дают одинаковые cells. Пока
-integration pass не подключит adapter в `Sun-FlayApp`, residency берёт Hero-позицию из
-позиционного anchor `update(...)` (тот же `hero.posHero`). `optimizationCamera`
+поэтому HERO_MOVE и WORLD_SCROLL в одной канонической точке дают одинаковые cells.
+С integration pass этапа 2 (2026-07-25) `Sun-FlayApp` вызывает adapter каждый кадр до
+`update(...)`; латч действует ровно один кадр, поэтому пропущенный кадр честно падает
+на позиционный Hero anchor `update(...)` (тот же `hero.posHero`), а не тянет старый
+снапшот. `optimizationCamera`
 (`debugPreviewCamera ?? frameCamera`) остаётся conservative frustum/submission: её движение
 и поворот при неподвижном Hero меняют только `frustumVisible`/submitted, но не focus cell,
 residency, retained cells, packed pool identity или seed. Ручной `visualization.anchor`
