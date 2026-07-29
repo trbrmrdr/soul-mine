@@ -1020,6 +1020,51 @@ Scatter-слой Surface Objects публикует отдельный descripto
   naming, цвета токенов), но без chunk-осей: Window Bands, Representation и
   chunk-группы у них не создаются вовсе.
 
+### Единая презентация чанков: Hero Lattice + highlight-слои (этап 2.5)
+
+- **Hero Lattice — общая бледная решётка героя.** ОДИН инстанс на приложение
+  (`HeroLatticeTrace`, хост — WorldField debug-слой `WorldFieldDebugView`,
+  НЕ `Sun-FlayApp`; вью монтируется соседом в тот же parent). Состав — из
+  готовых кирпичей `ChunkTraceGeometry`/`ChunkVolumeTraceView`: 4 вложенных
+  XYZ-куба N/M/F/Preload с собственными презентационными окнами
+  (config `hero_lattice_config`, default 5/9/15/17 — окна «среднего
+  владельца» IslandField), near — полная XYZ-разлиновка (Y-уровни = её
+  XZ-срезы), mid — грани (`boxFaceLattice`), far/preload — рамки; латченный
+  белый focus-бокс — общий механизм view (`resolveChunkTraceLatchedCell`).
+  Вершинный бюджет default-окон: 96 (рамки) + 216 (near XYZ) + 160
+  (mid faces) = 472 + 24 focus-бокса.
+- **Стиль подложки.** Вся решётка рисуется НИЗКОЙ альфой — единый токен
+  `CHUNK_TRACE_LATTICE_ALPHA` (0.18); цвета зон — те же `CHUNK_TIER_COLORS`.
+  Grid Anchor world|hero применим к решётке как к volume-владельцу (XYZ);
+  Effective показан disabled с причиной — окна решётки уже строятся от героя
+  по всем осям, зонирование тождественно её полосам. Debug Off — нулевая
+  стоимость; движение героя, смена клетки и WORLD_SCROLL — transform-only,
+  rebuild только по state key (окна/якорь).
+- **Canonical focus без правки `Sun-FlayApp`.** Решётка читает
+  презентационный канал кадра `ChunkTraceFrameFocus`: уже существующие
+  `setProductionFocus(...)` владельцев (Morph, Grass, WorldWind) публикуют
+  ссылку на единый снапшот кадра (ноль аллокаций; `Sun-FlayApp` мутирует один
+  экземпляр `ProductionFocus` in-place). Канал читают ТОЛЬКО
+  presentation-слои; residency, records, seeds, lifecycle и frustum к нему не
+  подключаются. Без снапшота (лаборатории) решётка стоит на layout-нуле в
+  режиме world. Root решётки — canonical layout
+  (`layoutFieldToWorldPosition`), НЕ sampling-field shift legacy-вью.
+- **Владельцы — слои подсветки.** Все шесть владельцев сохраняют свои
+  окна/зоны/residency, но визуальная структура едина (эталон — Wind Region):
+  зонные 12-рёберные рамки + клеточная разлиновка (volume — грани) +
+  латченный focus-бокс + Y-уровни/призмы (surface) — только из общих view.
+  Различия — по осям (surface XZ + вертикальные пороги, volume XYZ) и
+  документированным исключениям (fixed Y и point cloud Wind — owner-локальны,
+  legacy `WorldWindVolumeTraceView` — comparison-only).
+- **Семантика насыщенности (задел под домены).** Слой владельца рисуется
+  насыщенно там, где владелец реально имеет контент — сейчас его
+  residency-окна целиком (band alpha 1; inert-полосы —
+  `CHUNK_TRACE_INERT_BAND_ALPHA`, Out — `CHUNK_TRACE_OUT_ALPHA`), бледная
+  подложка — Hero Lattice. Вход насыщенности — `alpha` полосы обоих общих
+  view (RGBA-буфер), НЕ хардкод: будущий Domain-слой сузит «насыщенно» до
+  пересечения окно∩домен, передавая пониженную альфу вне домена тем же
+  входом; residency при этом не меняется.
+
 Дополнительные возможности объявляются самим владельцем:
 
 - MorphMesh: Near/Mid/Far windows, per-band surface resolution, постоянный

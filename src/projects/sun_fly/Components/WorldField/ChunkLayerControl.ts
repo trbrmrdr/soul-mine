@@ -210,6 +210,66 @@ export type ChunkLayerSnapshot = {
 };
 
 /**
+ * ЕДИНСТВЕННАЯ реализация рендера одного поля Debug Display/секции (§6.4):
+ * её использует и `ChunkLayerControl`, и standalone-хосты (Hero Lattice в
+ * `WorldField.initGUI`). Локальные копии рендера полей запрещены.
+ * `registerRefresher` — куда подписать live-обновление disabled/monitor
+ * (у контролов — `_refreshers`); disabled-состояние применяется сразу.
+ */
+export function addChunkLayerFieldInput(
+    folder: FolderApi,
+    field: ChunkLayerField,
+    registerRefresher?: (refresh: () => void) => void,
+): any {
+    if (field.kind === "monitor") {
+        const binding = folder.addMonitor(field.model, field.key, {
+            label: field.label,
+            readonly: true,
+        });
+        registerRefresher?.(() => binding.refresh?.());
+        return binding;
+    }
+    const params: Record<string, any> = { label: field.label };
+    if (field.kind === "select" && field.options) params.options = field.options;
+    if (field.min != null) params.min = field.min;
+    if (field.max != null) params.max = field.max;
+    if (field.step != null) params.step = field.step;
+    const binding = folder.addInput(field.model, field.key, params).on("change", (event: any) => {
+        field.onChange(event);
+    });
+    if (field.tierColor) {
+        binding.element?.classList.add(
+            "sunfly-chunk-window-band",
+            `sunfly-chunk-window-band--${field.tierColor}`,
+        );
+        binding.element?.style.setProperty(
+            "--sunfly-chunk-band-color",
+            CHUNK_TIER_COLORS[field.tierColor],
+        );
+    }
+    let appliedDisabledReason = "";
+    const refresh = () => {
+        const disabled = field.disabled?.() === true;
+        const reason = disabled ? (field.disabledReason?.() ?? "").trim() : "";
+        binding.disabled = disabled;
+        const element = binding.element;
+        if (element instanceof HTMLElement) {
+            if (reason) {
+                element.title = reason;
+                appliedDisabledReason = reason;
+            } else if (appliedDisabledReason && element.title === appliedDisabledReason) {
+                element.removeAttribute("title");
+                appliedDisabledReason = "";
+            }
+        }
+        binding.refresh?.();
+    };
+    refresh();
+    registerRefresher?.(refresh);
+    return binding;
+}
+
+/**
  * Общий UI/runtime-контракт chunk-aware слоя. Владелец сохраняет настоящий
  * config и callbacks, а этот объект только строит одинаковые проекции и
  * предоставляет компактные actions для Quick Panel.
@@ -921,55 +981,16 @@ export class ChunkLayerControl {
         mount: FolderApi,
         ancestors: FolderApi[],
     ) {
-        const params: Record<string, any> = { label: field.label };
-        if (field.kind === "monitor") {
-            const binding = folder.addMonitor(field.model, field.key, {
-                label: field.label,
-                readonly: true,
-            });
-            this._mountedFieldBindings.set(field.id, binding);
-            this._storeMountedTarget(field.id, binding, mount, ancestors);
-            this._refreshers.add(() => binding.refresh?.());
-            return binding;
-        }
-        if (field.kind === "select" && field.options) params.options = field.options;
-        if (field.min != null) params.min = field.min;
-        if (field.max != null) params.max = field.max;
-        if (field.step != null) params.step = field.step;
-        const binding = folder.addInput(field.model, field.key, params).on("change", (event) => {
-            field.onChange(event);
-            this.refresh();
-        });
-        if (field.tierColor) {
-            binding.element?.classList.add(
-                "sunfly-chunk-window-band",
-                `sunfly-chunk-window-band--${field.tierColor}`,
-            );
-            binding.element?.style.setProperty(
-                "--sunfly-chunk-band-color",
-                CHUNK_TIER_COLORS[field.tierColor],
-            );
+        const binding = addChunkLayerFieldInput(
+            folder,
+            field,
+            (refresh) => this._refreshers.add(refresh),
+        );
+        if (field.kind !== "monitor") {
+            binding.on?.("change", () => this.refresh());
         }
         this._mountedFieldBindings.set(field.id, binding);
         this._storeMountedTarget(field.id, binding, mount, ancestors);
-        let appliedDisabledReason = "";
-        const refresh = () => {
-            const disabled = field.disabled?.() === true;
-            const reason = disabled ? (field.disabledReason?.() ?? "").trim() : "";
-            binding.disabled = disabled;
-            const element = binding.element;
-            if (element instanceof HTMLElement) {
-                if (reason) {
-                    element.title = reason;
-                    appliedDisabledReason = reason;
-                } else if (appliedDisabledReason && element.title === appliedDisabledReason) {
-                    element.removeAttribute("title");
-                    appliedDisabledReason = "";
-                }
-            }
-            binding.refresh?.();
-        };
-        this._refreshers.add(refresh);
         return binding;
     }
 

@@ -427,10 +427,12 @@ export class BaseApp {
             priority: 1000000,
             allowWhenGameplayBlocked: true,
             onKeyDown: (event) => {
-                if (event.code !== "Escape" || event.repeat || !this.editableTransformHost.activeId) {
+                // Контракт DEBUG_GIZMO_RULES: Escape завершает только активный
+                // drag; видимость/attach гизмо меняются только через Tweakpane.
+                if (event.code !== "Escape" || event.repeat || !this.editableTransformHost.dragging) {
                     return false;
                 }
-                this.editableTransformHost.deactivate(null, true);
+                this.editableTransformHost.finishActiveDrag(true);
                 return true;
             },
         });

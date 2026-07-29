@@ -122,7 +122,13 @@ type TreeChunkRecord = {
  * рельеф и кроны над базовой плоскостью, чтобы гейт не мигал на краю экрана.
  * Гейт минимальный: сфера центрируется на базовой плоскости записи.
  */
-const TREE_RECORD_FRUSTUM_SLACK_CELLS = 2;
+// Ревью Этапа 2 (вертикальный охват): сфера гейта центрирована на базовой
+// плоскости слоя, поэтому slack обязан покрывать и рельеф под чанком, и высоту
+// кроны над ним. 2 клетки (10wu при cell 5) не хватало высоким кронам при
+// боковом/верхнем взгляде у края frustum; 3 клетки (15wu) покрывают крону до
+// ~12wu поверх рельефа ±3wu. Гейт — только draw-visibility (не residency),
+// цена — чуть консервативнее cull (см. runtime.frustum_culled_records).
+const TREE_RECORD_FRUSTUM_SLACK_CELLS = 3;
 
 const UP = new Vector3(0, 1, 0);
 
@@ -1490,6 +1496,18 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             : "idle";
     }
 
+    /**
+     * Фактический hero-driven residency-адрес кадра для внешних snapshot
+     * provider-ов (WorldLayer). Read-only копия: residency сам её не читает.
+     * `heroDriven=false` — кадр шёл на window-center fallback (нет snapshot).
+     */
+    getResidencyFocusView(out: { focusCellX: number; focusCellZ: number; heroDriven: boolean }) {
+        out.focusCellX = this._frameFocusCellX;
+        out.focusCellZ = this._frameFocusCellZ;
+        out.heroDriven = this._frameHeroValid;
+        return out;
+    }
+
     private _syncRuntimeEmpty() {
         this.runtime.active_chunks = 0;
         this.runtime.near_chunks = 0;
@@ -1506,5 +1524,10 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this.runtime.data_window_limited = false;
         this.runtime.animated_models = 0;
         this.runtime.shadow_casters = 0;
+        // Ревью Этапа 2: frustum-counters прошлого кадра не должны переживать
+        // выключение/очистку слоя; заодно гасим hero-флаг для snapshot view.
+        this.runtime.frustum_visible_records = 0;
+        this.runtime.frustum_culled_records = 0;
+        this._frameHeroValid = false;
     }
 }

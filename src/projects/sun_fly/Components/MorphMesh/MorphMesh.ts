@@ -135,6 +135,7 @@ import {
     createChunkTraceGridAnchorField,
     resolveEffectiveVerticalZoneFromWorld,
 } from "../WorldField/ChunkTraceGridAnchor";
+import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
 import {
     MorphWorldLayerAdapter,
     type MorphWorldLayerAggregateState,
@@ -2207,6 +2208,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
      * принят ради симметрии с owner-контрактом IslandField.
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined, camera: Camera | null = null) {
+        // Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
+        publishChunkTraceFrameFocus(focus ?? null);
         if (focus && focus.valid) {
             this._productionFocusCell.x = Math.round(focus.focusCell.x);
             this._productionFocusCell.y = Math.round(focus.focusCell.y);

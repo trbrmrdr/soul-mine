@@ -162,7 +162,6 @@ export class EditableTransformHost {
             controls.removeEventListener("change", this._onControlsChange);
             controls.removeEventListener("dragging-changed", this._onDraggingChanged);
             controls.removeEventListener("objectChange", this._onObjectChange);
-            this._options.domElement.removeEventListener("pointerdown", this._onSurfacePointerDown);
             this._options.domElement.removeEventListener("pointerleave", this._onSurfacePointerLeave);
             this._options.domElement.removeEventListener("lostpointercapture", this._onPointerCaptureLost);
             window.removeEventListener("pointerup", this._onWindowPointerEnd, true);
@@ -190,7 +189,6 @@ export class EditableTransformHost {
         // TransformControls может не получить собственный pointerup, если
         // capture потерян за пределами canvas. Общий host завершает drag
         // идемпотентно и не оставляет camera/gameplay gate навсегда активным.
-        this._options.domElement.addEventListener("pointerdown", this._onSurfacePointerDown);
         this._options.domElement.addEventListener("pointerleave", this._onSurfacePointerLeave);
         this._options.domElement.addEventListener("lostpointercapture", this._onPointerCaptureLost);
         window.addEventListener("pointerup", this._onWindowPointerEnd, true);
@@ -230,31 +228,33 @@ export class EditableTransformHost {
         this._clearHoverAxis();
     };
 
+    // Видимость гизмо управляется только Tweakpane (⌖ / D Off / dispose):
+    // cancel/blur/lost-capture завершают только активный drag, не снимая attach.
     private readonly _onWindowPointerCancel = () => {
         this._finishControlsPointer(true);
-        this.deactivate(null, true);
+        this._clearHoverAxis();
     };
 
     private readonly _onPointerCaptureLost = () => {
         if (!this._dragging) return;
         this._finishControlsPointer(true);
-        this.deactivate(null, true);
     };
 
     private readonly _onWindowBlur = () => {
         if (!this._active) return;
-        this.deactivate(null, true);
+        this._finishControlsPointer(true);
+        this._clearHoverAxis();
     };
 
     private readonly _onSurfacePointerLeave = () => {
         if (!this._dragging) this._clearHoverAxis();
     };
 
-    /** Один click по свободному canvas завершает выбранный editor. */
-    private readonly _onSurfacePointerDown = () => {
-        if (!this._active || this._dragging || this.axis != null) return;
-        this.deactivate(null, true);
-    };
+    /** Завершает только активный drag (один commit); attach и видимость не меняются. */
+    finishActiveDrag(commit = true) {
+        this._finishControlsPointer(commit);
+        this._clearHoverAxis();
+    }
 
     private _beginDrag() {
         if (!this._active || !this._activeCamera) return;

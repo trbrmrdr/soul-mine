@@ -55,6 +55,7 @@ import {
     createChunkTraceEffectiveField,
     createChunkTraceGridAnchorField,
 } from "../WorldField/ChunkTraceGridAnchor";
+import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
@@ -374,6 +375,8 @@ export class WorldWind extends Group {
      * `hero.posHero`). Один вызов действует ровно на один следующий кадр.
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+        // Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
+        publishChunkTraceFrameFocus(focus ?? null);
         if (focus && focus.valid) {
             this._residencyFocusWorld.copy(focus.heroWorldPosition);
             this._hasResidencyFocus = true;

@@ -13,6 +13,8 @@ import {
     Vector3,
 } from "three";
 import { options } from "../../options";
+import { readChunkTraceFrameFocus } from "./ChunkTraceFrameFocus";
+import { HeroLatticeTrace } from "./HeroLatticeTrace";
 import { WorldField } from "./WorldField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 
@@ -33,15 +35,25 @@ export class WorldFieldDebugView extends Group {
     private readonly _tmpRootShift = new Vector3();
     private readonly _tmpTextureCenterField = new Vector2();
     private _rebuildStateKey = "";
+    /**
+     * Общий Hero Lattice («Единая презентация чанков»): ОДИН инстанс на
+     * приложение, хостится здесь (WorldField debug-слой). Живёт СИБЛИНГОМ, а
+     * не ребёнком: legacy-вью стоит в sampling-field shift
+     * (`getFieldShiftWorld`), решётка — в canonical layout-root
+     * (`layoutFieldToWorldPosition`), и visible-гейт legacy её не касается.
+     */
+    private readonly _heroLattice: HeroLatticeTrace;
 
     constructor(worldField: WorldField) {
         super();
         this.name = "WorldFieldDebugView";
         this.worldField = worldField;
+        this._heroLattice = new HeroLatticeTrace(worldField.heroLatticeConfig);
         this.add(this._gridGroup, this._centerGroup, this._localGroup, this._sampleGroup, this._startGroup, this._textureGroup);
     }
 
     update() {
+        this._syncHeroLattice();
         const { debugShowGrid, debugShowCenterChunk, debugShowLocalBounds, debugShowSamples, debugShowStartPoints, debugShowTexture } = this.worldField.chunkConfig;
         const isVisible = debugShowGrid || debugShowCenterChunk || debugShowLocalBounds || debugShowSamples || debugShowStartPoints || debugShowTexture;
 
@@ -300,7 +312,24 @@ export class WorldFieldDebugView extends Group {
         });
     }
 
+    /**
+     * Решётка монтируется соседом в тот же parent при первом кадре (App
+     * добавляет только этот вью); canonical focus — презентационный канал
+     * кадра. D Off — нулевая стоимость (гейт внутри `HeroLatticeTrace`).
+     */
+    private _syncHeroLattice() {
+        const lattice = this._heroLattice;
+        if (!lattice.parent && this.parent) this.parent.add(lattice);
+        lattice.update(this.worldField, readChunkTraceFrameFocus());
+    }
+
+    /** Доступ для headless-тестов и мониторов (единственный инстанс). */
+    getHeroLattice() {
+        return this._heroLattice;
+    }
+
     dispose() {
+        this._heroLattice.dispose();
         this._clearGroup(this._gridGroup);
         this._clearGroup(this._centerGroup);
         this._clearGroup(this._localGroup);

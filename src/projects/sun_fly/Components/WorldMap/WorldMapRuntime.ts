@@ -23,6 +23,7 @@ import {
 } from "three";
 
 import type { HeroMapActorSnapshot } from "../Hero/HeroMapActorSnapshot";
+import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type {
     MorphMeshMapProjectionSnapshot,
     MorphMeshMapProjectionProvider,
@@ -78,7 +79,8 @@ export type WorldMapExternalRepresentationOwner = "morph_mesh";
 type TierMeshMap = Record<"near" | "mid" | "far" | "preload", InstancedMesh>;
 
 const TIER_ORDER: Array<keyof TierMeshMap> = ["near", "mid", "far", "preload"];
-const ZONE_VERTEX_CAPACITY = TIER_ORDER.length * 8;
+// Surface-окно — плоская рамка (8 вершин), volume-окно — 12-рёберный бокс (24).
+const ZONE_VERTEX_CAPACITY = TIER_ORDER.length * 24;
 const LANDMARK_CAPACITY = 64;
 
 function disposeMaterial(material: Material | Material[]) {
@@ -96,6 +98,8 @@ export class WorldMapRuntime extends Group {
         providers: 0,
         available_layers: 0,
         retained_records: 0,
+        prepared_records: 0,
+        submitted_records: 0,
         shown_records: 0,
         ring_culled: 0,
         representation_layers: 0,
@@ -193,6 +197,7 @@ export class WorldMapRuntime extends Group {
     };
     private readonly _heroHeadingColor = new Color(WORLD_MAP_COLORS.heading);
     private readonly _heroVelocityColor = new Color(WORLD_MAP_COLORS.velocity);
+    private readonly _recordStageColor = new Color(1, 1, 1);
     private readonly _zonePositions = new Float32Array(ZONE_VERTEX_CAPACITY * 3);
     private readonly _zoneColors = new Float32Array(ZONE_VERTEX_CAPACITY * 3);
     private readonly _zonePositionAttribute = new BufferAttribute(this._zonePositions, 3);
@@ -220,6 +225,26 @@ export class WorldMapRuntime extends Group {
     private readonly _heroVectorColors = new Float32Array(12);
     private readonly _heroVectorPositionAttribute = new BufferAttribute(this._heroVectorPositions, 3);
     private readonly _heroVectors: LineSegments;
+    /**
+     * Canonical Production Focus кадра (стабильная ссылка host-а, читается live).
+     * Hero marker и world cell grid используют canonical/unwrapped адрес героя,
+     * а не сырые scene-координаты; без snapshot действует fallback raw (лаборатория
+     * со статичным миром, где scroll offset равен нулю).
+     */
+    private _productionFocus: ProductionFocusSnapshot | null = null;
+    private readonly _heroCanonicalOffset = new Vector3();
+    private readonly _worldCellScratch = new Vector3();
+    /** Мировая клеточная сетка внутри страниц: бледные линии + клетка героя. */
+    private readonly _worldCellGrid = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6 }),
+    );
+    private readonly _heroCellBox = new LineSegments(
+        new BufferGeometry(),
+        new LineBasicMaterial({ color: WORLD_MAP_COLORS.hero, transparent: true, opacity: 0.9 }),
+    );
+    private _worldCellStateKey = "";
+    private readonly _worldCellHeroCell = { x: 0, y: 0, z: 0, valid: false };
 
     constructor(private readonly _sources: WorldMapRuntimeSources, config?: Partial<WorldMapConfig>) {
         super();
@@ -235,6 +260,12 @@ export class WorldMapRuntime extends Group {
         this._pageGrid.frustumCulled = false;
         this._selectedPage.frustumCulled = false;
         this._ringGrid.frustumCulled = false;
+        this._worldCellGrid.name = "WorldMapWorldCellGrid";
+        this._worldCellGrid.frustumCulled = false;
+        this._worldCellGrid.visible = false;
+        this._heroCellBox.name = "WorldMapHeroCellBox";
+        this._heroCellBox.frustumCulled = false;
+        this._heroCellBox.visible = false;
         this._axes.name = "WorldMapOrigin";
         this._heroStartMarker.name = "WorldMapHeroStartMarker";
         this._heroStartMarker.visible = false;
@@ -287,6 +318,8 @@ export class WorldMapRuntime extends Group {
             this._pageGrid,
             this._selectedPage,
             this._ringGrid,
+            this._worldCellGrid,
+            this._heroCellBox,
             this._dockOverlay,
             this._axes,
             this._heroStartMarker,
@@ -310,6 +343,17 @@ export class WorldMapRuntime extends Group {
             this._schematicLayers.setDescriptors(sources.schematicLayers ?? []);
         }
         if (sources.landmarks !== undefined) this._sources.landmarks = sources.landmarks;
+        this.invalidate();
+    }
+
+    /**
+     * Host передаёт стабильную ссылку canonical Production Focus один раз;
+     * значения читаются live на каждом sync. Карта остаётся read-only: снапшот
+     * не мутируется и не пишется обратно.
+     */
+    setProductionFocus(focus: ProductionFocusSnapshot | null) {
+        if (this._productionFocus === focus) return;
+        this._productionFocus = focus;
         this.invalidate();
     }
 
@@ -340,6 +384,8 @@ export class WorldMapRuntime extends Group {
         this._pageGrid.visible = this._documentTraceVisible("page_grid");
         this._selectedPage.visible = this._documentTraceVisible("selected_page");
         this._ringGrid.visible = this._ringFramesVisible();
+        this._worldCellGrid.visible = this._documentTraceVisible("world_cells");
+        if (!this._worldCellGrid.visible) this._heroCellBox.visible = false;
         if (!this.config.show_dock_overlay || !this.config.editor.enabled) {
             this._dockOverlay.visible = false;
         }
@@ -374,6 +420,7 @@ export class WorldMapRuntime extends Group {
             || this._externalRepresentationOwner != null;
         if (!this.visible) return;
         this._syncHero();
+        this._syncWorldCellGrid();
         if (elapsed - this._lastRefreshAt < this.config.refresh_interval_s) return;
         this._lastRefreshAt = elapsed;
         const morphProvider = this._sources.morphSurface;
@@ -402,6 +449,10 @@ export class WorldMapRuntime extends Group {
         disposeMaterial(this._selectedPage.material);
         this._ringGrid.geometry.dispose();
         disposeMaterial(this._ringGrid.material);
+        this._worldCellGrid.geometry.dispose();
+        disposeMaterial(this._worldCellGrid.material);
+        this._heroCellBox.geometry.dispose();
+        disposeMaterial(this._heroCellBox.material);
         this._dockOverlay.geometry.dispose();
         disposeMaterial(this._dockOverlay.material);
         this._axes.geometry.dispose();
@@ -434,6 +485,8 @@ export class WorldMapRuntime extends Group {
             this._pageGrid.visible = false;
             this._selectedPage.visible = false;
             this._ringGrid.visible = false;
+            this._worldCellGrid.visible = false;
+            this._heroCellBox.visible = false;
             this._axes.visible = false;
             this.monitors.base_cell_size = 0;
             this.monitors.document_pages = 0;
@@ -663,6 +716,177 @@ export class WorldMapRuntime extends Group {
         lines.geometry = geometry;
     }
 
+    /** Презентационный латч клетки (гистерезис 0.15): нет дребезга на границе. */
+    private _latchWorldCellAxis(continuous: number, previous: number | null) {
+        if (previous === null || !Number.isFinite(previous)) return Math.round(continuous);
+        return Math.abs(continuous - previous) <= 0.65 ? previous : Math.round(continuous);
+    }
+
+    /**
+     * Мировая клеточная сетка внутри страниц (default-off канал `world_cells`):
+     * бледные линии канонических клеток всего документа, отдельный бокс клетки
+     * героя и модуляция яркости/прозрачности линий по близости героя.
+     * Герой читается ТОЛЬКО по canonical-адресу (`ProductionFocus`); rebuild —
+     * по смене латченной клетки героя либо документа, не per-frame.
+     */
+    private _syncWorldCellGrid() {
+        const layout = this._documentLayout;
+        const visible = layout != null
+            && !this._isExternalRepresentationOnly()
+            && this._documentTraceVisible("world_cells");
+        this._worldCellGrid.visible = visible;
+        if (!visible) {
+            this._heroCellBox.visible = false;
+            this._worldCellStateKey = "";
+            return;
+        }
+        const reference = layout.reference;
+        const cell = reference.baseCellSize;
+        const heroCell = this._worldCellHeroCell;
+        const focus = this._productionFocus;
+        if (focus?.valid && cell > 0) {
+            // canonical world = origin + canonicalLayout (= scene − scrollOffset).
+            const cx = (focus.origin.x + focus.canonicalLayoutPosition.x - reference.originWorld.x) / cell;
+            const cy = (focus.origin.y + focus.canonicalLayoutPosition.y - reference.originWorld.y) / cell;
+            const cz = (focus.origin.z + focus.canonicalLayoutPosition.z - reference.originWorld.z) / cell;
+            heroCell.x = this._latchWorldCellAxis(cx, heroCell.valid ? heroCell.x : null);
+            heroCell.y = this._latchWorldCellAxis(cy, heroCell.valid ? heroCell.y : null);
+            heroCell.z = this._latchWorldCellAxis(cz, heroCell.valid ? heroCell.z : null);
+            heroCell.valid = true;
+        } else {
+            heroCell.valid = false;
+        }
+        const stateKey = `${this._documentStateKey}|wc|${heroCell.valid
+            ? `${heroCell.x}/${heroCell.y}/${heroCell.z}`
+            : "none"}`;
+        if (stateKey !== this._worldCellStateKey) {
+            this._worldCellStateKey = stateKey;
+            this._rebuildWorldCellGrid(layout);
+        }
+        const showHeroCell = heroCell.valid;
+        this._heroCellBox.visible = showHeroCell;
+        if (showHeroCell) {
+            this._ensureHeroCellBoxGeometry();
+            this._heroCellBox.position.set(
+                reference.originWorld.x + heroCell.x * cell,
+                reference.originWorld.y + heroCell.y * cell,
+                reference.originWorld.z + heroCell.z * cell,
+            );
+            this._heroCellBox.scale.setScalar(Math.max(0.001, cell));
+        }
+    }
+
+    private _heroCellBoxBuilt = false;
+
+    private _ensureHeroCellBoxGeometry() {
+        if (this._heroCellBoxBuilt) return;
+        this._heroCellBoxBuilt = true;
+        const h = 0.5;
+        const v: number[] = [];
+        const edge = (
+            ax: number, ay: number, az: number,
+            bx: number, by: number, bz: number,
+        ) => v.push(ax, ay, az, bx, by, bz);
+        // 12 рёбер unit-куба: per-frame меняются только position/scale.
+        edge(-h, -h, -h, h, -h, -h); edge(h, -h, -h, h, -h, h);
+        edge(h, -h, h, -h, -h, h); edge(-h, -h, h, -h, -h, -h);
+        edge(-h, h, -h, h, h, -h); edge(h, h, -h, h, h, h);
+        edge(h, h, h, -h, h, h); edge(-h, h, h, -h, h, -h);
+        edge(-h, -h, -h, -h, h, -h); edge(h, -h, -h, h, h, -h);
+        edge(h, -h, h, h, h, h); edge(-h, -h, h, -h, h, h);
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(v, 3));
+        geometry.computeBoundingSphere();
+        this._heroCellBox.geometry.dispose();
+        this._heroCellBox.geometry = geometry;
+    }
+
+    /** Сверх этого числа клеток XZ сетка строится длинными линиями без модуляции. */
+    private static readonly _WORLD_CELL_MODULATION_CAP = 16384;
+
+    private _rebuildWorldCellGrid(layout: Readonly<WorldMapDocumentLayout>) {
+        const { bounds, reference } = layout;
+        const cell = reference.baseCellSize;
+        const cellsX = Math.max(1, layout.totalCellsX);
+        const cellsZ = Math.max(1, layout.totalCellsZ);
+        const heroCell = this._worldCellHeroCell;
+        // Slice — Y-клетка героя, зажатая в документ; без героя — выбранная страница.
+        let sliceY = layout.selectedPage.bounds.centerY;
+        if (heroCell.valid) {
+            sliceY = Math.min(
+                bounds.maxY,
+                Math.max(bounds.minY, reference.originWorld.y + heroCell.y * cell),
+            );
+        }
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const paleR = 0.22;
+        const paleG = 0.39;
+        const paleB = 0.48;
+        const heroWorldX = reference.originWorld.x + heroCell.x * cell;
+        const heroWorldY = reference.originWorld.y + heroCell.y * cell;
+        const heroWorldZ = reference.originWorld.z + heroCell.z * cell;
+        const brightnessAt = (midX: number, midZ: number) => {
+            if (!heroCell.valid) return 0.35;
+            const dx = Math.abs(midX - heroWorldX) / cell;
+            const dy = Math.abs(sliceY - heroWorldY) / cell;
+            const dz = Math.abs(midZ - heroWorldZ) / cell;
+            const dist = Math.max(dx, dy, dz);
+            const falloff = Math.max(0, 1 - dist / 8);
+            return 0.22 + 0.78 * falloff * falloff;
+        };
+        const pushSegment = (
+            ax: number, az: number, bx: number, bz: number,
+            brightness: number,
+        ) => {
+            positions.push(ax, sliceY, az, bx, sliceY, bz);
+            const r = paleR * brightness * 3;
+            const g = paleG * brightness * 3;
+            const b = paleB * brightness * 3;
+            colors.push(r, g, b, r, g, b);
+        };
+        if (cellsX * cellsZ <= WorldMapRuntime._WORLD_CELL_MODULATION_CAP) {
+            // Пер-клеточные сегменты: модуляция яркости по близости героя.
+            for (let x = 0; x <= cellsX; x++) {
+                const worldX = bounds.minX + x * cell;
+                for (let j = 0; j < cellsZ; j++) {
+                    const z0 = bounds.minZ + j * cell;
+                    pushSegment(
+                        worldX, z0, worldX, z0 + cell,
+                        brightnessAt(worldX, z0 + cell * 0.5),
+                    );
+                }
+            }
+            for (let z = 0; z <= cellsZ; z++) {
+                const worldZ = bounds.minZ + z * cell;
+                for (let j = 0; j < cellsX; j++) {
+                    const x0 = bounds.minX + j * cell;
+                    pushSegment(
+                        x0, worldZ, x0 + cell, worldZ,
+                        brightnessAt(x0 + cell * 0.5, worldZ),
+                    );
+                }
+            }
+        } else {
+            // Cost guard: слишком большой документ — длинные бледные линии.
+            for (let x = 0; x <= cellsX; x++) {
+                const worldX = bounds.minX + x * cell;
+                pushSegment(worldX, bounds.minZ, worldX, bounds.maxZ, 0.35);
+            }
+            for (let z = 0; z <= cellsZ; z++) {
+                const worldZ = bounds.minZ + z * cell;
+                pushSegment(bounds.minX, worldZ, bounds.maxX, worldZ, 0.35);
+            }
+        }
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        this._worldCellGrid.geometry.dispose();
+        this._worldCellGrid.geometry = geometry;
+    }
+
     private _refreshSurface(
         provider: MorphMeshMapProjectionProvider | null,
         map: Readonly<MorphMeshMapProjectionSnapshot> | null,
@@ -733,6 +957,8 @@ export class WorldMapRuntime extends Group {
         this.monitors.providers = 0;
         this.monitors.available_layers = 0;
         this.monitors.retained_records = 0;
+        this.monitors.prepared_records = 0;
+        this.monitors.submitted_records = 0;
         const hideAllRecordPools = () => {
             TIER_ORDER.forEach(tier => {
                 this._recordMeshes[tier].count = 0;
@@ -779,18 +1005,37 @@ export class WorldMapRuntime extends Group {
             && morphMap?.available === true
             && morphMap.enabled;
 
+        // Runtime overlay строго по ОДНОМУ owner за раз (WORLD_MAP_RULES):
+        // pre-pass выбирает единственный слой; явный selected_layer побеждает,
+        // morph-приоритет действует только в режиме "all".
+        let overlayOwnerId: string | null = null;
+        let overlayLayerId: string | null = null;
+        this._sources.registry.forEach((provider, snapshot) => {
+            if (!this._matchesLayer(snapshot.ownerId, snapshot.layerId)) return;
+            if (!snapshot.available || !snapshot.enabled) return;
+            if (
+                overlayOwnerId === null
+                || (this.config.selected_layer === "all"
+                    && snapshot.ownerId === "morph_mesh"
+                    && snapshot.layerId === "surface")
+            ) {
+                overlayOwnerId = snapshot.ownerId;
+                overlayLayerId = snapshot.layerId;
+            }
+        });
+
         this._sources.registry.forEach((provider, snapshot) => {
             this.monitors.providers++;
             if (snapshot.available) this.monitors.available_layers++;
-            if (!this._matchesLayer(snapshot.ownerId, snapshot.layerId)) return;
+            if (snapshot.ownerId !== overlayOwnerId || snapshot.layerId !== overlayLayerId) return;
             // `show_disabled_layers` belongs exclusively to deterministic
             // authored/schematic layers. Live residency diagnostics never
             // resurrect a disabled production owner or its retained records.
             if (!snapshot.available || !snapshot.enabled) return;
             this.monitors.retained_records += snapshot.counts.retainedRecords;
-            if (!zoneSnapshot || snapshot.ownerId === "morph_mesh" && snapshot.layerId === "surface") {
-                zoneSnapshot = snapshot;
-            }
+            this.monitors.prepared_records += snapshot.counts.preparedRecords;
+            this.monitors.submitted_records += snapshot.counts.submittedRecords;
+            zoneSnapshot = snapshot;
             if (!this.config.show_records || !provider.forEachWorldLayerRecord) return;
             const projectTreeGround = canProjectGroundRecords
                 && snapshot.ownerId === "world_visual_lab_trees"
@@ -860,6 +1105,13 @@ export class WorldMapRuntime extends Group {
                 );
                 this._matrix.compose(this._position, this._identityRotation, this._scale);
                 this._recordMeshes[tier].setMatrixAt(index, this._matrix);
+                // Стадии record «retained → prepared → submitted» кодируются
+                // яркостью instanceColor поверх цвета тира (легенда в GUI).
+                const stage = record.submitted ? 1 : record.prepared ? 0.66 : 0.34;
+                this._recordMeshes[tier].setColorAt(
+                    index,
+                    this._recordStageColor.setScalar(stage),
+                );
                 counts[tier]++;
                 proxyCount++;
             });
@@ -871,6 +1123,7 @@ export class WorldMapRuntime extends Group {
             mesh.count = Math.min(counts[tier], this._recordCapacity);
             mesh.visible = this.config.show_records && this.config.runtime_overlay[tier];
             mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
             shown += mesh.count;
         });
         this.monitors.shown_records = shown;
@@ -885,15 +1138,18 @@ export class WorldMapRuntime extends Group {
             || !snapshot?.windows
             || !snapshot.focusWorld
             || !snapshot.cellSize
-            || (snapshot.spatialType !== "surface_2d" && snapshot.spatialType !== "surface_shell")
         ) {
             this._zones.visible = false;
             return;
         }
+        // Surface-владельцы — плоские XZ-рамки (Y-глубина = 1 клетка);
+        // volume_3d рисует настоящие XYZ-боксы окон (windows.y честно виден).
+        const volume = snapshot.spatialType === "volume_3d";
         this._zones.visible = true;
         const stateKey = [
             snapshot.ownerId,
             snapshot.layerId,
+            snapshot.spatialType,
             snapshot.focusCell?.x,
             snapshot.focusCell?.y,
             snapshot.focusCell?.z,
@@ -901,10 +1157,15 @@ export class WorldMapRuntime extends Group {
             snapshot.focusWorld.y.toFixed(4),
             snapshot.focusWorld.z.toFixed(4),
             snapshot.cellSize.x.toFixed(4),
+            snapshot.cellSize.y.toFixed(4),
             snapshot.windows.near?.xz,
             snapshot.windows.mid?.xz,
             snapshot.windows.far?.xz,
             snapshot.windows.preload?.xz,
+            snapshot.windows.near?.y,
+            snapshot.windows.mid?.y,
+            snapshot.windows.far?.y,
+            snapshot.windows.preload?.y,
             Number(this.config.runtime_overlay.near),
             Number(this.config.runtime_overlay.mid),
             Number(this.config.runtime_overlay.far),
@@ -914,21 +1175,80 @@ export class WorldMapRuntime extends Group {
         this._zoneStateKey = stateKey;
         const y = snapshot.focusWorld.y + Math.max(0.02, snapshot.cellSize.y * 0.02);
         let vertexOffset = 0;
-        if (this.config.runtime_overlay.preload) {
-            vertexOffset = this._writeZoneWindow(snapshot.windows.preload, this._tierColors.preload, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        }
-        if (this.config.runtime_overlay.far) {
-            vertexOffset = this._writeZoneWindow(snapshot.windows.far, this._tierColors.far, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        }
-        if (this.config.runtime_overlay.mid) {
-            vertexOffset = this._writeZoneWindow(snapshot.windows.mid, this._tierColors.mid, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        }
-        if (this.config.runtime_overlay.near) {
-            vertexOffset = this._writeZoneWindow(snapshot.windows.near, this._tierColors.near, snapshot.focusWorld.x, snapshot.focusWorld.z, snapshot.cellSize.x, y, vertexOffset);
-        }
+        const writeTier = (
+            window: { xz: number; y: number } | null,
+            color: Color,
+        ) => {
+            if (!window) return;
+            if (volume) {
+                vertexOffset = this._writeZoneBox(window, color, snapshot, vertexOffset);
+            } else {
+                vertexOffset = this._writeZoneWindow(window, color, snapshot.focusWorld!.x, snapshot.focusWorld!.z, snapshot.cellSize!.x, y, vertexOffset);
+            }
+        };
+        if (this.config.runtime_overlay.preload) writeTier(snapshot.windows.preload, this._tierColors.preload);
+        if (this.config.runtime_overlay.far) writeTier(snapshot.windows.far, this._tierColors.far);
+        if (this.config.runtime_overlay.mid) writeTier(snapshot.windows.mid, this._tierColors.mid);
+        if (this.config.runtime_overlay.near) writeTier(snapshot.windows.near, this._tierColors.near);
         this._zones.geometry.setDrawRange(0, vertexOffset);
         this._zonePositionAttribute.needsUpdate = true;
         this._zoneColorAttribute.needsUpdate = true;
+    }
+
+    /** XYZ-бокс окна volume-владельца: 12 рёбер вокруг focusWorld. */
+    private _writeZoneBox(
+        window: { xz: number; y: number },
+        color: Color,
+        snapshot: Readonly<WorldLayerSnapshot>,
+        vertexOffset: number,
+    ) {
+        const focus = snapshot.focusWorld!;
+        const cellSize = snapshot.cellSize!;
+        const halfXZ = window.xz * cellSize.x * 0.5;
+        const halfY = Math.max(cellSize.y * 0.5, window.y * cellSize.y * 0.5);
+        const x0 = focus.x - halfXZ;
+        const x1 = focus.x + halfXZ;
+        const y0 = focus.y - halfY;
+        const y1 = focus.y + halfY;
+        const z0 = focus.z - halfXZ;
+        const z1 = focus.z + halfXZ;
+        vertexOffset = this._writeZoneEdge(x0, z0, x1, z0, y0, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x1, z0, x1, z1, y0, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x1, z1, x0, z1, y0, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x0, z1, x0, z0, y0, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x0, z0, x1, z0, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x1, z0, x1, z1, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x1, z1, x0, z1, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneEdge(x0, z1, x0, z0, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneVerticalEdge(x0, z0, y0, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneVerticalEdge(x1, z0, y0, y1, color, vertexOffset);
+        vertexOffset = this._writeZoneVerticalEdge(x1, z1, y0, y1, color, vertexOffset);
+        return this._writeZoneVerticalEdge(x0, z1, y0, y1, color, vertexOffset);
+    }
+
+    private _writeZoneVerticalEdge(
+        x: number,
+        z: number,
+        y0: number,
+        y1: number,
+        color: Color,
+        vertexOffset: number,
+    ) {
+        const a = vertexOffset * 3;
+        const b = a + 3;
+        this._zonePositions[a] = x;
+        this._zonePositions[a + 1] = y0;
+        this._zonePositions[a + 2] = z;
+        this._zonePositions[b] = x;
+        this._zonePositions[b + 1] = y1;
+        this._zonePositions[b + 2] = z;
+        this._zoneColors[a] = color.r;
+        this._zoneColors[a + 1] = color.g;
+        this._zoneColors[a + 2] = color.b;
+        this._zoneColors[b] = color.r;
+        this._zoneColors[b + 1] = color.g;
+        this._zoneColors[b + 2] = color.b;
+        return vertexOffset + 2;
     }
 
     /**
@@ -1053,6 +1373,26 @@ export class WorldMapRuntime extends Group {
         this._landmarkMesh.instanceMatrix.needsUpdate = true;
     }
 
+    /**
+     * Canonical marker transform: scene → canonical/unwrapped адрес героя.
+     * В WORLD_SCROLL scene-Hero стоит, а canonical адрес движется — маркер
+     * обязан идти по неподвижному authored-документу вместе с адресом
+     * (`ProductionFocus.layoutScrollOffset`; в HERO_MOVE offset нулевой).
+     */
+    private _resolveHeroCanonicalOffset() {
+        const focus = this._productionFocus;
+        if (focus?.valid) {
+            this._heroCanonicalOffset.set(
+                -focus.layoutScrollOffset.x,
+                0,
+                -focus.layoutScrollOffset.z,
+            );
+        } else {
+            this._heroCanonicalOffset.set(0, 0, 0);
+        }
+        return this._heroCanonicalOffset;
+    }
+
     private _syncHero() {
         if (this._isExternalRepresentationOnly() || !this.config.show_hero) {
             this._heroProxy.visible = false;
@@ -1064,14 +1404,15 @@ export class WorldMapRuntime extends Group {
         this._heroProxy.visible = visible;
         this._heroVectors.visible = visible;
         if (!snapshot || !visible) return;
-        this._heroProxy.position.copy(snapshot.boundsCenter);
+        const canonicalOffset = this._resolveHeroCanonicalOffset();
+        this._heroProxy.position.copy(snapshot.boundsCenter).add(canonicalOffset);
         this._heroProxy.quaternion.copy(snapshot.orientation);
         this._heroProxy.scale.set(
             Math.max(0.02, snapshot.boundsExtents.x * 2),
             Math.max(0.02, snapshot.boundsExtents.y * 2),
             Math.max(0.02, snapshot.boundsExtents.z * 2),
         );
-        const origin = snapshot.position;
+        const origin = this._worldCellScratch.copy(snapshot.position).add(canonicalOffset);
         const headingEnd = this._position.copy(origin).addScaledVector(
             snapshot.heading,
             Math.max(0.3, snapshot.boundsRadius * 2),

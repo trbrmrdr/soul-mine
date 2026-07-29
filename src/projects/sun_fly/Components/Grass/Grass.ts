@@ -137,6 +137,7 @@ import {
 	createChunkTraceGridAnchorField,
 	resolveEffectiveVerticalZoneFromWorld,
 } from "../WorldField/ChunkTraceGridAnchor";
+import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
 import { CHUNK_WINDOW_INERT_BAND_REASON } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
@@ -2958,6 +2959,8 @@ export default class Grass extends Group {
 	 * НЕ пересеивается (эталон MorphMesh); камера — только frustum/visible.
 	 */
 	setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+		// Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
+		publishChunkTraceFrameFocus(focus ?? null);
 		if (focus && focus.valid) {
 			this._productionFocusHeroWorld.copy(focus.heroWorldPosition);
 			this._productionFocusValid = true;

@@ -1548,6 +1548,14 @@ export class Hero extends BaseHero {
         this._heroMotion.setDebugTravelFrame(delta, pointerActive);
     }
 
+    /**
+     * Hero Placement (⌖ drag): positional constraint при Live-симуляции.
+     * `null` завершает drag и передаёт ограниченную drag velocity движению.
+     */
+    setPlacementConstraintTarget(target: Vector3 | null, constrainY = true) {
+        this._heroMotion.setPlacementConstraintTarget(target, constrainY);
+    }
+
     resetToSpawn() {
         this.posHero.copy(this.confHero.spawn.position);
         this.helperBox.to.position.copy(this.posHero);

@@ -199,6 +199,31 @@ function testInnerLattice() {
     assertEqual(view.getMetrics().geometryUploads, uploads + 1, "lattice change rebuilds once");
     assertEqual(lines.geometry.drawRange.count, 96 + 16 * 4,
         "near face-lattice adds 16×(W+1) vertices");
+
+    // 2.5 A: полная XYZ-решётка (Hero Lattice near-окно) — 3 семейства ×
+    // (W+1)² линий × 2 вершины; W=3 → 96. Смена режима — один rebuild.
+    view.updateVolume(makeInput({
+        bands: [
+            { id: "preload", window: 17, color: CHUNK_TIER_COLORS.preload },
+            { id: "far", window: 15, color: CHUNK_TIER_COLORS.far },
+            { id: "mid", window: 7, color: CHUNK_TIER_COLORS.mid },
+            { id: "near", window: 3, color: CHUNK_TIER_COLORS.near, lattice: "volume" },
+        ],
+    }));
+    assertEqual(view.getMetrics().geometryUploads, uploads + 2, "faces→volume rebuilds once (state key)");
+    assertEqual(lines.geometry.drawRange.count, 96 + 3 * 16 * 2,
+        "near volume-lattice adds 3×(W+1)²×2 vertices");
+    // Алиас legacy true ≡ faces: возврат — снова один rebuild, те же 64.
+    view.updateVolume(makeInput({
+        bands: [
+            { id: "preload", window: 17, color: CHUNK_TIER_COLORS.preload },
+            { id: "far", window: 15, color: CHUNK_TIER_COLORS.far },
+            { id: "mid", window: 7, color: CHUNK_TIER_COLORS.mid },
+            { id: "near", window: 3, color: CHUNK_TIER_COLORS.near, lattice: "faces" },
+        ],
+    }));
+    assertEqual(lines.geometry.drawRange.count, 96 + 16 * 4,
+        "explicit 'faces' matches legacy true vertex count");
     view.dispose();
 }
 

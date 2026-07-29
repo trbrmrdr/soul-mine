@@ -71,10 +71,18 @@
 - Production surface trees используют `TreeChunkLodRenderer` и реальные `WorldField.activeChunks`; отдельная tree chunk-сетка запрещена.
 - Submitted наземных деревьев гейтится минимальным record-frustum тестом по
   `optimizationCamera` (этап 2, 2026-07-25): консервативная сфера записи
-  (полудиагональ + 2 клетки запаса), переключается только `record.group.visible`
-  и счётчики `frustum_visible/culled_records`. Residency, retained records, fade,
+  (полудиагональ + `TREE_RECORD_FRUSTUM_SLACK_CELLS` = 3 клетки запаса —
+  ревью 2.5: сфера центрирована на базовой плоскости слоя, поэтому запас
+  покрывает и рельеф под чанком, и высоту кроны; 2 клеток при cell 5 высоким
+  кронам не хватало), переключается только `record.group.visible`
+  и счётчики `frustum_visible/culled_records` (обнуляются при
+  выключении/очистке слоя вместе с runtime). Residency, retained records, fade,
   identity и planned/debug trace камеру не читают; `camera = null` показывает все
-  records (лаборатории). Методика проверки «камера-глазами игрока»: Hero Preview
+  records (лаборатории). WorldLayer-snapshot наземных деревьев публикует
+  ФАКТИЧЕСКИЙ hero-driven residency-адрес кадра
+  (`TreeChunkLodRenderer.getResidencyFocusView`, `focusSource:"hero"`);
+  `"custom"` остаётся только честным window-center fallback-ом кадров без
+  ProductionFocus. Методика проверки «камера-глазами игрока»: Hero Preview
   ON — culling считается по debug-preview камере героя, наблюдать observer-ом со
   стороны; без preview `optimizationCamera` совпадает с вью-камерой, поэтому всё
   видимое на экране закономерно submitted.

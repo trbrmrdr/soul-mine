@@ -21,6 +21,22 @@ import {
     WORLD_DATA_WINDOW_LIMITS,
 } from "../../config";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addChunkLayerFieldInput } from "./ChunkLayerControl";
+import {
+    createChunkTraceEffectiveField,
+    createChunkTraceFocusCellField,
+    createChunkTraceGridAnchorField,
+    CHUNK_TRACE_EFFECTIVE_INFO,
+    CHUNK_TRACE_FOCUS_CELL_INFO,
+    CHUNK_TRACE_GRID_ANCHOR_INFO,
+} from "./ChunkTraceGridAnchor";
+import {
+    createHeroLatticeConfig,
+    HERO_LATTICE_CONFIG_STORAGE_KEY,
+    HERO_LATTICE_INFO,
+    normalizeHeroLatticeConfigInPlace,
+    type HeroLatticeConfig,
+} from "./HeroLatticeConfig";
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
 
@@ -121,10 +137,15 @@ export class WorldField {
         surfaceMax: 0,
         hasCenterChunk: false,
     }
+    /** Config общей решётки героя (Hero Lattice) — хранится у WorldField. */
+    readonly heroLatticeConfig: HeroLatticeConfig;
     private _chunkBuildStateKey = "";
     private _chunkDataStateKey = "";
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
+        this.heroLatticeConfig = normalizeHeroLatticeConfigInPlace(
+            options.Read("-" + HERO_LATTICE_CONFIG_STORAGE_KEY, createHeroLatticeConfig(), true),
+        );
         this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
 
         if (input) {
@@ -337,6 +358,83 @@ export class WorldField {
             propagateToAncestors: false,
             onChange: () => this.saveWorldChunkConfig(),
         });
+
+        // «Единая презентация чанков»: общая бледная решётка героя. Config и
+        // GUI живут у WorldField (корневой Chunks), сам вью — сосед
+        // WorldFieldDebugView; residency-полей здесь нет.
+        const latticeFolder = folder.addFolder({ title: "Hero Lattice (Решётка героя)", expanded: false });
+        const lattice = this.heroLatticeConfig;
+        const saveLattice = () => {
+            this.saveHeroLatticeConfig();
+            (latticeFolder as any)?.refresh?.();
+        };
+        addConfigDescriptionList({
+            folder: latticeFolder,
+            expanded: false,
+            items: [
+                ...HERO_LATTICE_INFO,
+                CHUNK_TRACE_GRID_ANCHOR_INFO,
+                CHUNK_TRACE_FOCUS_CELL_INFO,
+                CHUNK_TRACE_EFFECTIVE_INFO,
+            ],
+        });
+        addConfigDebugToggle({
+            folder: latticeFolder,
+            model: lattice,
+            key: "enabled",
+            tooltip: "Hero Lattice: бледная подложка единой презентации чанков (D Off — нулевая стоимость)",
+            propagateToAncestors: false,
+            onChange: saveLattice,
+        });
+        ([
+            { id: "hero_lattice_near", label: "Near Window (Ближнее окно)", key: "near", tierColor: "near" as const },
+            { id: "hero_lattice_mid", label: "Mid Window (Среднее окно)", key: "mid", tierColor: "mid" as const },
+            { id: "hero_lattice_far", label: "Far Window (Дальнее окно)", key: "far", tierColor: "far" as const },
+            { id: "hero_lattice_preload", label: "Preload Window (Прогрев)", key: "preload", tierColor: "preload" as const },
+        ]).forEach((band) => {
+            addChunkLayerFieldInput(latticeFolder, {
+                id: band.id,
+                label: band.label,
+                model: lattice.windows,
+                key: band.key,
+                kind: "number",
+                min: 1,
+                max: 129,
+                step: 2,
+                tierColor: band.tierColor,
+                onChange: saveLattice,
+            });
+        });
+        // Канонический порядок полей Debug Display (§6.4):
+        // heightOffset → Grid Anchor → Focus Cell → Effective.
+        addChunkLayerFieldInput(latticeFolder, {
+            id: "hero_lattice_height_offset",
+            label: "Trace Height Offset (Смещение)",
+            model: lattice.debug,
+            key: "height_offset",
+            kind: "number",
+            min: -50,
+            max: 50,
+            step: 0.5,
+            onChange: saveLattice,
+        });
+        addChunkLayerFieldInput(latticeFolder, createChunkTraceGridAnchorField({
+            model: lattice.debug,
+            key: "grid_anchor",
+            onChange: saveLattice,
+        }));
+        addChunkLayerFieldInput(latticeFolder, createChunkTraceFocusCellField({
+            model: lattice.debug,
+            key: "show_focus_cell",
+            onChange: saveLattice,
+        }));
+        addChunkLayerFieldInput(latticeFolder, createChunkTraceEffectiveField({
+            model: lattice.debug,
+            key: "effective_zones",
+            onChange: saveLattice,
+            disabled: () => true,
+            disabledReason: () => "Окна решётки уже объёмные и строятся от героя — Effective тождественен её полосам",
+        }));
 
         // folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
         // folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });
@@ -1074,6 +1172,12 @@ export class WorldField {
         this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
         world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
+    }
+
+    saveHeroLatticeConfig() {
+        normalizeHeroLatticeConfigInPlace(this.heroLatticeConfig);
+        options.Set("-" + HERO_LATTICE_CONFIG_STORAGE_KEY, this.heroLatticeConfig);
+        return this.heroLatticeConfig;
     }
 
     dispose() {

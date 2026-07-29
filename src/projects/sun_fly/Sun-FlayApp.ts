@@ -55,6 +55,7 @@ import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLa
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
 import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
 import { WorldMapCameraFlight } from './Components/WorldMap/WorldMapCameraFlight';
+import { HeroPlacementEditor } from './Components/WorldMap/HeroPlacementEditor';
 import {
 	createSunFlyWorldMapSchematicLayers,
 	setSunFlyWorldMapSchematicHostAvailability,
@@ -506,7 +507,54 @@ export default class SunFlyApp extends BaseApp {
 			));
 			this._worldRecipe = worldRecipe;
 			this._syncWorldRecipeHeroMarker();
-			this._syncRecipeGizmo();
+			// Hero Placement: единственный adapter поверх общего
+			// BaseApp.editableTransformHost (исключение WORLD_MAP_RULES);
+			// прежний локальный _recipeGizmo мигрирован сюда.
+			this._heroPlacementEditor = new HeroPlacementEditor({
+				owner: this.mainGroup,
+				host: this.editableTransformHost,
+				getHeroWorldPosition: (out) => {
+					if (!this.hero) return false;
+					out.copy(this.hero.posHero);
+					return true;
+				},
+				getScrollOffset: (out) => {
+					if (this._productionFocus.valid) {
+						out.copy(this._productionFocus.layoutScrollOffset);
+					} else {
+						out.set(0, 0, 0);
+					}
+				},
+				isMapMode: () => this._isWorldMapHostActive(),
+				onDragFrame: (canonicalDelta, targetY) => {
+					// Горизонталь placement идёт ТОЛЬКО в канонический travel-канал
+					// (паттерн W2.5 teleport): residency и окно WorldField следуют,
+					// «выйти за сетку» невозможно. Y — вертикальный assist сцены.
+					if (canonicalDelta) {
+						this._placementDragDelta.add(canonicalDelta);
+						this._placementDragActive = true;
+					} else {
+						this._placementDragActive = false;
+						this._placementDragDelta.set(0, 0, 0);
+					}
+					if (targetY != null && this.hero) {
+						this._placementTargetY.set(0, targetY, 0);
+						this.hero.setPlacementConstraintTarget(this._placementTargetY, true);
+					} else {
+						this.hero?.setPlacementConstraintTarget(null, true);
+					}
+				},
+				onCommit: (canonical, mapMode) => {
+					const recipe = this._worldRecipe;
+					if (!recipe) return;
+					// Один commit canonical XYZ в существующий hero_start;
+					// в Map-режиме редактируются только X/Z (Y сохраняется).
+					recipe.hero_start.x = canonical.x;
+					recipe.hero_start.z = canonical.z;
+					if (!mapMode) recipe.hero_start.y = canonical.y;
+					this._commitWorldRecipe();
+				},
+			});
 			const startupEditor = this._worldMap.config.editor;
 			// Hero capability регистрируется после _make_object(). Поэтому startup
 			// pose восстанавливается при первом реальном push map-контекста: так
@@ -1495,92 +1543,52 @@ export default class SunFlyApp extends BaseApp {
 				})
 				: undefined,
 			readHeroStart: this.hero
-				? () => ({
-					x: this.hero!.position.x,
-					y: this.hero!.position.y,
-					z: this.hero!.position.z,
-					// Курс героя порт пока не знает: capture сохраняет прежний yaw.
-					yaw_deg: Number.NaN,
-				})
+				? () => {
+					// hero_start — canonical/authored адрес: scene − scroll,
+					// одинаковый в HERO_MOVE и WORLD_SCROLL (паритет §3.1).
+					const scrollX = this._productionFocus.valid
+						? this._productionFocus.layoutScrollOffset.x
+						: 0;
+					const scrollZ = this._productionFocus.valid
+						? this._productionFocus.layoutScrollOffset.z
+						: 0;
+					return {
+						x: this.hero!.posHero.x - scrollX,
+						y: this.hero!.posHero.y,
+						z: this.hero!.posHero.z - scrollZ,
+						// Курс героя порт пока не знает: capture сохраняет прежний yaw.
+						yaw_deg: Number.NaN,
+					};
+				}
 				: undefined,
 		};
 	}
 
-	/** Перекрестие hero_start на 3D-карте: видно только в Map editor. */
-	private _recipeGizmo: TransformControls | null = null;
-	private _recipeGizmoDragging = false;
+	/** Hero Placement adapter (⌖) поверх единственного editableTransformHost. */
+	private _heroPlacementEditor: HeroPlacementEditor | null = null;
+	/** Кадровые канонические drag-инкременты placement для travel-канала. */
+	private readonly _placementDragDelta = new Vector3();
+	private _placementDragActive = false;
+	private readonly _placementTargetY = new Vector3();
 	private _pendingRecipeTeleport: Vector3 | null = null;
 	private readonly _recipeTeleportDelta = new Vector3();
-
-	private _disposeRecipeGizmo() {
-		if (!this._recipeGizmo) return;
-		// TransformControls.dispose() в этой версии three падает (traverse на
-		// controls); используем тот же safe-паттерн, что BaseApp: detach +
-		// disconnect + ручной dispose геометрий helper-а.
-		const controls = this._recipeGizmo;
-		const helper = controls.getHelper?.();
-		controls.detach?.();
-		(controls as any).disconnect?.();
-		helper?.traverse?.((child: THREE.Object3D & {
-			geometry?: { dispose?: () => void };
-			material?: { dispose?: () => void } | { dispose?: () => void }[];
-		}) => {
-			child.geometry?.dispose?.();
-			const material = child.material;
-			if (Array.isArray(material)) material.forEach((entry) => entry?.dispose?.());
-			else material?.dispose?.();
-		});
-		helper?.removeFromParent();
-		this._recipeGizmo = null;
-		this._recipeGizmoDragging = false;
-	}
-
-	/**
-	 * Drag-гизмо старта героя на 3D-карте: TransformControls тащит крест
-	 * рецепта по XZ (Y скрыт). Активен только в Map editor с input=inspect.
-	 */
-	private _syncRecipeGizmo() {
-		const marker = this._worldMap?.heroStartMarkerObject ?? null;
-		const active = this._isWorldMapHostActive()
-			&& this._worldMap.config.editor.input_owner === "inspect"
-			&& this._worldRecipe != null
-			&& marker != null;
-		if (!active) {
-			this._disposeRecipeGizmo();
-			return;
-		}
-		if (this._recipeGizmo) return;
-		const gizmo = new TransformControls(this.camera, this.div_click);
-		gizmo.setSize(0.6);
-		gizmo.setMode("translate");
-		gizmo.setSpace("world");
-		(gizmo as any).showY = false;
-		this.mainGroup.add(gizmo.getHelper());
-		gizmo.attach(marker!);
-		(gizmo as any).addEventListener("dragging-changed", (event: { value?: boolean }) => {
-			this._recipeGizmoDragging = event.value === true;
-			// Save — на отпускании, а не на каждом тике перетаскивания.
-			if (!this._recipeGizmoDragging) this._commitWorldRecipe();
-		});
-		(gizmo as any).addEventListener("objectChange", () => {
-			const recipe = this._worldRecipe;
-			const target = this._worldMap?.heroStartMarkerObject;
-			if (!recipe || !target) return;
-			recipe.hero_start.x = target.position.x;
-			recipe.hero_start.z = target.position.z;
-			this._syncWorldRecipeHeroMarker();
-		});
-		this._recipeGizmo = gizmo;
-	}
 
 	/** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
 	private _queueRecipeTeleport() {
 		if (!this.hero || !this._worldRecipe) return;
 		const start = this._worldRecipe.hero_start;
+		// hero_start хранится в canonical/authored координатах: дельта считается
+		// от canonical-адреса героя (scene − scroll), паритет HERO_MOVE/WORLD_SCROLL.
+		const scrollX = this._productionFocus.valid
+			? this._productionFocus.layoutScrollOffset.x
+			: 0;
+		const scrollZ = this._productionFocus.valid
+			? this._productionFocus.layoutScrollOffset.z
+			: 0;
 		this._recipeTeleportDelta.set(
-			start.x - this.hero.posHero.x,
+			start.x - (this.hero.posHero.x - scrollX),
 			0,
-			start.z - this.hero.posHero.z,
+			start.z - (this.hero.posHero.z - scrollZ),
 		);
 		this._pendingRecipeTeleport = this._recipeTeleportDelta;
 		this._worldRecipeStatus.last_action = `teleport → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
@@ -1627,7 +1635,6 @@ export default class SunFlyApp extends BaseApp {
 		options.Set(WORLD_MAP_CONFIG_STORAGE_KEY, map.config);
 		(options.gui as any)?.refresh?.();
 		this._syncWorldRecipeHeroMarker();
-		this._syncRecipeGizmo();
 	}
 
 	/**
@@ -1735,6 +1742,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
+		this._heroPlacementEditor?.dispose();
+		this._heroPlacementEditor = null;
 		this._restoreWorldMapProductionVisibility();
 		if (this._worldMapContextViewCamera === "development") {
 			this._storeMapCameraPose();
@@ -1783,7 +1792,6 @@ export default class SunFlyApp extends BaseApp {
 			"World Map host disposed",
 		);
 		delete this.mainGroup.userData.worldLandmarkDescriptors;
-		this._disposeRecipeGizmo();
 		this._worldMap?.dispose();
 		this._worldMap = null;
 		this._debugGizmoProviderDisposers.splice(0).forEach((dispose) => dispose());
@@ -2156,6 +2164,13 @@ export default class SunFlyApp extends BaseApp {
 				onCapture: () => this._captureWorldRecipe(),
 				onApply: () => this._applyWorldRecipe(),
 				onTeleport: () => this._queueRecipeTeleport(),
+				placementGizmo: this._heroPlacementEditor ? {
+					metadata: this._heroPlacementEditor.guiMetadata,
+					isActive: () => this._heroPlacementEditor?.requested === true,
+					setActive: (active) => this._heroPlacementEditor?.setRequested(active),
+					isAvailable: () => this.hero != null,
+					subscribe: (sync) => this._heroPlacementEditor?.subscribeState(sync) ?? (() => {}),
+				} : undefined,
 				ownerLinks: {
 					morph: morphFolder
 						? { target: morphFolder, ancestors: [visualWorldFolder, worldSurfaceFolder], label: "MorphMesh" }
@@ -2515,11 +2530,9 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	protected override suppressDevelopmentCameraDoubleClick(event: PointerEvent) {
-		const recipeGizmo = this._recipeGizmo;
+		// Placement-гизмо живёт в общем editableTransformHost: его drag/hover
+		// уже блокируют reset базовым host-гейтом BaseApp.
 		return super.suppressDevelopmentCameraDoubleClick(event)
-			|| this._recipeGizmoDragging
-			|| recipeGizmo?.dragging === true
-			|| recipeGizmo?.axis != null
 			|| this.hero?.isCameraSocketEditorInteracting() === true;
 	}
 
@@ -2591,7 +2604,6 @@ export default class SunFlyApp extends BaseApp {
 			this._cameraCoordinator.pushContext("xr", { viewCamera: "hero", inputOwner: "hero" });
 			if (enteringXr) {
 				this._syncWorldRecipeHeroMarker();
-				this._syncRecipeGizmo();
 			}
 			if (this.targetCamera !== this.perspectCamera) {
 				this.options.base.hasOrthographicCamera = false;
@@ -2620,7 +2632,6 @@ export default class SunFlyApp extends BaseApp {
 		// от XR handoff; остановленный выход уже retarget-ит sync выше.
 		this._syncWorldMapEditorContext();
 		this._syncWorldRecipeHeroMarker();
-		this._syncRecipeGizmo();
 		if (
 			this._worldMap?.config.editor.enabled === true
 			&& this._worldMapContextActive
@@ -2695,14 +2706,24 @@ export default class SunFlyApp extends BaseApp {
 				this.hero.resetToSpawn();
 				travelFrame.delta.set(0, 0);
 			}
+			// Placement drag: канонические инкременты гизмо считаются ДО
+			// prepareFrame и вливаются в тот же единственный travel-канал.
+			this._heroPlacementEditor?.feedConstraint();
 			this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
+			if (this._placementDragActive || this._placementDragDelta.lengthSq() > 0) {
+				this._debugMapTravelDelta.add(this._placementDragDelta);
+				this._placementDragDelta.set(0, 0, 0);
+			}
 			if (this._pendingRecipeTeleport) {
 				// Разовый телепорт из рецепта — тем же travel-каналом, что Dock.
 				this._debugMapTravelDelta.add(this._pendingRecipeTeleport);
 				this._pendingRecipeTeleport = null;
 				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, true);
 			} else {
-				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, travelFrame.active);
+				this.hero.setDebugTravelFrame(
+					this._debugMapTravelDelta,
+					travelFrame.active || this._placementDragActive,
+				);
 			}
 		}
 
@@ -2725,10 +2746,6 @@ export default class SunFlyApp extends BaseApp {
 			if (xrActive || this.hero.confCamera.enable || heroShiftSteal || this.hero.hasExternalInput) {
 				allowBaseCameraControl = false;
 			}
-		}
-		if (this._recipeGizmoDragging) {
-			// Перетаскивание креста старта не должно вращать камеру карты.
-			allowBaseCameraControl = false;
 		}
 		const mapEditor = this._worldMap?.config.editor;
 		if (mapEditor?.enabled === true) {
@@ -2773,6 +2790,12 @@ export default class SunFlyApp extends BaseApp {
 		this.morph_mesh?.setProductionFocus(productionFocus);
 		this.worldWind?.setProductionFocus(productionFocus);
 		this.grass?.setProductionFocus(productionFocus);
+		// Map — не production owner: focus нужен hero-маркеру и world cell grid
+		// только как canonical-адрес (read-only ссылка, без второго lifecycle).
+		this._worldMap?.setProductionFocus(productionFocus);
+		// Placement proxy следует за завершённой Hero-симуляцией кадра; во время
+		// drag гизмо владеет proxy, а constraint уже подан до prepareFrame.
+		this._heroPlacementEditor?.update(this.camera);
 		this.cloudField?.applyMorphEnvironment(
 			this.morph_mesh?.config.environment ?? null,
 			false,

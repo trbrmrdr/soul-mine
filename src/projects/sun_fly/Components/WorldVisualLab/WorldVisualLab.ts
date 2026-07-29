@@ -244,6 +244,7 @@ export class WorldVisualLab extends Group {
     private readonly _treeLayerOrigin = new Vector3();
     private readonly _treeLayerOffset = new Vector3();
     private readonly _treeLayerFocus = new Vector3();
+    private readonly _treeFocusView = { focusCellX: 0, focusCellZ: 0, heroDriven: false };
     private readonly _treeIslandOrigin = new Vector3();
     private readonly _treeIslandOffset = new Vector3();
     private readonly _treeWindVelocity = new Vector3();
@@ -1451,9 +1452,15 @@ export class WorldVisualLab extends Group {
         this.world.getOriginPosition(this._treeLayerOrigin);
         this.world.fieldToWorldPosition(0, 0, this._treeLayerOrigin.y, this._treeLayerOffset);
         this._treeLayerOffset.sub(this._treeLayerOrigin);
+        // Ревью Этапа 2: snapshot публикует ФАКТИЧЕСКИЙ residency-адрес кадра
+        // (hero-driven из renderer-а), а не window-center; "custom" остаётся
+        // только честным fallback-ом, когда кадр шёл без ProductionFocus.
+        const focusView = this._treeChunkLod.getResidencyFocusView(this._treeFocusView);
+        const focusCellX = focusView.heroDriven ? focusView.focusCellX : centerX;
+        const focusCellZ = focusView.heroDriven ? focusView.focusCellZ : centerZ;
         this.world.fieldToWorldPosition(
-            centerX * chunkSize,
-            centerZ * chunkSize,
+            focusCellX * chunkSize,
+            focusCellZ * chunkSize,
             this._treeLayerOrigin.y,
             this._treeLayerFocus,
         );
@@ -1464,9 +1471,9 @@ export class WorldVisualLab extends Group {
             chunkSize,
             origin: this._treeLayerOrigin,
             layoutToWorldOffset: this._treeLayerOffset,
-            focusSource: "custom",
-            focusCellX: centerX,
-            focusCellZ: centerZ,
+            focusSource: focusView.heroDriven ? "hero" : "custom",
+            focusCellX,
+            focusCellZ,
             focusWorld: this._treeLayerFocus,
             activeSpeciesCount: speciesIds.length,
         });

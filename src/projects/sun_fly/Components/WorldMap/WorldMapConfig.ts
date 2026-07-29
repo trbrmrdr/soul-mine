@@ -81,6 +81,12 @@ export type WorldMapDocumentTraceConfig = {
     page_ring: boolean;
     page_address: boolean;
     base_cells: boolean;
+    /**
+     * Мировая клеточная сетка внутри страниц: бледные линии канонических клеток,
+     * клетка героя (canonical адрес) и модуляция линий по близости героя.
+     * Default-off; документ и residency не меняет.
+     */
+    world_cells: boolean;
     origin: boolean;
 };
 
@@ -159,6 +165,7 @@ export function createWorldMapConfig(): WorldMapConfig {
             page_ring: true,
             page_address: true,
             base_cells: true,
+            world_cells: false,
             origin: true,
         },
         runtime_overlay: {
@@ -343,6 +350,7 @@ export function normalizeWorldMapConfig(
             page_ring: hasDocumentTrace ? trace.page_ring !== false : legacyGridEnabled,
             page_address: hasDocumentTrace ? trace.page_address !== false : legacyGridEnabled,
             base_cells: hasDocumentTrace ? trace.base_cells !== false : legacyGridEnabled,
+            world_cells: trace.world_cells === true,
             origin: hasDocumentTrace ? trace.origin !== false : legacyOriginEnabled,
         },
         runtime_overlay: {

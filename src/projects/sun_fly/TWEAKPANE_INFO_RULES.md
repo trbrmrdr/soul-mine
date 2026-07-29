@@ -435,7 +435,7 @@ addConfigResetButton({
 - numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён;
 - если выбор source выполняется custom picker-ом без list/input binding, единственный persistent id регистрируется у Folder Clipboard через `registerTweakpaneSerializableValue(...)`; второй mirror-input запрещён, но Folder JSON обязан переносить source id вместе с offset;
 - live-фаза применяет значение в памяти без storage, commit-фаза нормализует и сохраняет ровно один раз на `pointerup`/завершении drag;
-- `pointerup` обязан немедленно снять drag/gameplay/camera gate даже при потере pointer capture; повторный `⌖`, `Escape` или один pointer-down по свободному canvas завершает выбранный editor. `pointercancel`, `lostpointercapture` и потеря фокуса окна также идемпотентно завершают drag, освобождают visual pose и выключают editor; зависший `dragging/axis` до следующего двойного клика запрещён;
+- `pointerup` обязан немедленно снять drag/gameplay/camera gate даже при потере pointer capture. Видимость гизмо управляется только Tweakpane: повторный `⌖`, локальный `D Off` владельца или dispose. Клик по свободному canvas НЕ выключает editor и НЕ снимает attach; `Escape`, `pointercancel`, `lostpointercapture` и потеря фокуса окна идемпотентно завершают только активный drag (один commit) и освобождают visual pose, не меняя видимость; зависший `dragging/axis` до следующего двойного клика запрещён;
 - используется фактическая frame-camera текущего render-pass; отдельная editor-camera и новый input-owner запрещены;
 - активные `dragging` или hover `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Мир, physics и simulation продолжают работать. Render-camera и, для bone socket, полная визуальная pose фиксируются только на время drag, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
 - `D` сам по себе не ставит мир или анимацию на паузу. Camera guard начинается только при фактическом hover оси или drag, а фиксация visual pose — только при drag; при `D Off` нет создания, sampling и per-frame update helper-а;
@@ -852,6 +852,14 @@ mirror-config.
   объявляются через `debug.extraFields`
   того же `ChunkLayerControl` и рендерятся после общих полей; локальные копии
   секции запрещены;
+- standalone-хосты БЕЗ полного `ChunkLayerControl` (секция «Hero Lattice» в
+  `WorldField.initGUI`, корневой Chunks) рендерят поля ЕДИНСТВЕННОЙ общей
+  реализацией `addChunkLayerFieldInput(folder, field)` из того же файла —
+  декларации по-прежнему только фабриками (`createChunkTraceGridAnchorField`
+  / `...FocusCellField` / `...EffectiveField`); порядок полей тот же
+  (heightOffset → Grid Anchor → Focus Cell → Effective), storage-ключ
+  решётки — `hero_lattice_config`, у Effective — disabled с причиной (окна
+  решётки уже объёмные и строятся от героя);
 - Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и
   `Policy Bounds`: отдельную 12-рёберную призму каждого tier с его собственным
   XZ footprint. Грани, диагональная паутина и fake XYZ cells запрещены;

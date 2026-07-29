@@ -303,7 +303,15 @@ tests/dev audit, но никогда не входит в update/render loop.
   (`development → inspect`, `hero → hero`); внутренний resolved `none` остаётся
   только непоказываемым compatibility/unavailable fallback;
 - Map camera не пишет transform Hero. Hero получает команды через общий input
-  router и обычную симуляцию, поэтому результат совпадает с игрой;
+  router и обычную симуляцию, поэтому результат совпадает с игрой.
+  Документированное исключение (2026-07-25): Hero Placement через единственный
+  `BaseApp.editableTransformHost` — один placement-adapter пишет canonical
+  `hero_start`, а горизонтальная drag-delta подаётся ТОЛЬКО в канонический
+  travel-канал (`setDebugTravelFrame`; WORLD_SCROLL скроллит мир под героем,
+  HERO_MOVE двигает героя — residency/окна следуют штатно); вертикаль — Y-assist
+  scene-режима. Полный контракт в `WORLD_MAP_RULES.ru.md`, раздел
+  «Hero Placement». Камера карты, overlays и schematic/runtime слои Map
+  по-прежнему не пишут Hero;
 - camera-dependent gizmo вызывают `prepareRender` непосредственно перед каждым
   pass своей камеры.
 

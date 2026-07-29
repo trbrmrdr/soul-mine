@@ -63,8 +63,11 @@ Main frame может быть Perspective либо Orthographic. Дополни
 
 Завершение редактора детерминировано: window-level `pointerup` очищает также
 внутренний `TransformControls.dragging/axis`, затем делает не более одного commit.
-Повторный `⌖`, `Escape` или click по свободному canvas выключает editor;
-`pointercancel`, lost capture и blur дополнительно освобождают visual-pose lock.
+Видимость гизмо управляется только Tweakpane: повторный `⌖`, локальный `D Off`
+или dispose. Click по свободному canvas не выключает editor и не снимает attach;
+`Escape`, `pointercancel`, lost capture и blur завершают только активный drag и
+освобождают visual-pose lock, не меняя видимость (контракт
+`DEBUG_GIZMO_RULES.ru.md`, 2026-07-25).
 
 ## 2. Пользовательские режимы
 

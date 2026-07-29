@@ -22,8 +22,12 @@ export type ChunkVolumeTraceBand = {
      * debug-контрактом единых 4 зон); default 1.
      */
     alpha?: number;
-    /** Внутренняя клеточная решётка окна (Island inner_lattice), default off. */
-    lattice?: boolean;
+    /**
+     * Клеточная разлиновка окна: `faces` (≡ legacy `true`, Island
+     * inner_lattice — только грани окна) или `volume` (полная XYZ-решётка,
+     * Hero Lattice near-окно). Default off.
+     */
+    lattice?: boolean | "faces" | "volume";
 };
 
 /** 12 рёбер unit-куба `[-0.5, 0.5]³` для transform-only подсветки клетки. */
@@ -234,7 +238,7 @@ export class ChunkVolumeTraceView extends Group {
         for (let index = 0; index < bands.length; index++) {
             const band = bands[index];
             key += `|${band.id}:${this._normalizeWindow(band.window)}:${band.color}`
-                + `:${band.alpha ?? 1}:${band.lattice === true ? 1 : 0}`;
+                + `:${band.alpha ?? 1}:${band.lattice === "volume" ? 2 : (band.lattice === true || band.lattice === "faces") ? 1 : 0}`;
         }
         return key;
     }
@@ -251,22 +255,21 @@ export class ChunkVolumeTraceView extends Group {
                 const window = this._normalizeWindow(band.window);
                 const half = window * cellSize * 0.5;
                 this._builder.box(-half, -half, -half, half, half, half, this._bandColor, alpha);
-                if (band.lattice === true) {
+                const radius = Math.floor(window * 0.5);
+                const bounds = {
+                    minX: -radius, maxX: radius,
+                    minY: -radius, maxY: radius,
+                    minZ: -radius, maxZ: radius,
+                };
+                if (band.lattice === "volume") {
+                    // Полная внутренняя XYZ-решётка (Hero Lattice near-окно):
+                    // Y-уровни — её XZ-срезы; общий cap делений на ось.
+                    this._builder.latticeXYZ(bounds, 0, 0, 0, cellSize, this._bandColor, alpha);
+                } else if (band.lattice === true || band.lattice === "faces") {
                     // Разлиновка только на гранях окна (Island inner_lattice):
                     // верх/низ — XZ-решётки, бока — вертикальные линии; без
                     // внутренних сечений, общий cap делений на ось.
-                    const radius = Math.floor(window * 0.5);
-                    this._builder.boxFaceLattice(
-                        {
-                            minX: -radius, maxX: radius,
-                            minY: -radius, maxY: radius,
-                            minZ: -radius, maxZ: radius,
-                        },
-                        0, 0, 0,
-                        cellSize,
-                        this._bandColor,
-                        alpha,
-                    );
+                    this._builder.boxFaceLattice(bounds, 0, 0, 0, cellSize, this._bandColor, alpha);
                 }
             });
         this._commitBuilder();

@@ -12,8 +12,10 @@ import {
     addTweakpaneTextRow,
     decorateTweakpaneFolder,
     refreshTweakpaneBindings,
+    registerTweakpaneEditableGizmo,
     type TweakpaneTextRowControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import type { EditableTransformMetadata } from "../../../../base/debug/EditableTransformHost";
 import { CHUNK_GUI_COLORS } from "../WorldField/ChunkGuiCoordinator";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import {
@@ -1046,6 +1048,18 @@ export type AddWorldRecipeFolderOptions = {
     onApply: () => void;
     /** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
     onTeleport?: () => void;
+    /**
+     * Hero Placement ⌖: единственный editable-adapter приложения поверх общего
+     * `BaseApp.editableTransformHost`. Видимость гизмо — только эта кнопка
+     * (контракт DEBUG_GIZMO_RULES); второй TransformControls запрещён.
+     */
+    placementGizmo?: {
+        metadata: EditableTransformMetadata;
+        isActive: () => boolean;
+        setActive: (active: boolean) => void;
+        isAvailable?: () => boolean;
+        subscribe?: (sync: () => void) => () => void;
+    };
     /** Ссылки `↗` секций рецепта на канонические папки владельцев. */
     ownerLinks?: {
         morph?: WorldRecipeOwnerLink;
@@ -1065,6 +1079,7 @@ export function addWorldRecipeFolder({
     onCapture,
     onApply,
     onTeleport,
+    placementGizmo,
     ownerLinks,
 }: AddWorldRecipeFolderOptions) {
     const folder = parentFolder.addFolder({ title, expanded: false });
@@ -1137,7 +1152,7 @@ export function addWorldRecipeFolder({
 
     ownerSection("Hero start", WORLD_MAP_COLORS.hero);
     // 2D-пад старта героя: интерактивная точка Tweakpane.
-    (folder as any).addInput(heroPad, "start", {
+    const heroPadBinding = (folder as any).addInput(heroPad, "start", {
         label: "hero start XZ pad",
         x: { step: 0.5 },
         y: { step: 0.5 },
@@ -1146,6 +1161,19 @@ export function addWorldRecipeFolder({
         recipe.hero_start.z = heroPad.start.y;
         commit(ev);
     });
+    if (placementGizmo) {
+        // ⌖ Hero Placement: показ/скрытие гизмо — ТОЛЬКО эта кнопка (или D Off/
+        // dispose). Drag двигает живого Hero через positional constraint, а
+        // canonical значение остаётся этим же hero_start.
+        const gizmoHandle = registerTweakpaneEditableGizmo({
+            input: heroPadBinding,
+            metadata: placementGizmo.metadata,
+            isActive: placementGizmo.isActive,
+            setActive: placementGizmo.setActive,
+            isAvailable: placementGizmo.isAvailable,
+        });
+        placementGizmo.subscribe?.(gizmoHandle.sync);
+    }
     add(recipe.hero_start, "y", { label: "hero y", step: 0.5 });
     add(recipe.hero_start, "yaw_deg", { label: "hero yaw°", min: -180, max: 180, step: 1 });
     if (onTeleport) {

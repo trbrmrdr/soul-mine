@@ -239,7 +239,63 @@ Map Document не имеет отдельного authored/resident/evicted stor
 `hero → hero`); скрытый resolved `none` используется только при фактической
 недоступности выбранного input owner. При возврате из Hero Camera восстанавливается
 Development Camera. Map runtime не пишет transform Hero; simulated Hero получает input
-через production router и обычный Hero lifecycle.
+через production router и обычный Hero lifecycle. Единственное документированное
+исключение — Hero Placement через общий `BaseApp.editableTransformHost`
+(раздел «Hero Placement» ниже); камера карты, overlays, schematic/runtime слои и
+любой Map-renderer этим исключением не пользуются.
+
+## Hero Placement (документированное исключение, 2026-07-25)
+
+Прямое размещение Hero гизмо — единственный разрешённый путь записи позиции Hero
+из режима карты. Полный контракт:
+
+- **Один host.** Placement работает только через единственный
+  `BaseApp.editableTransformHost` и один placement-adapter приложения. Второй
+  `TransformControls`, локальный host или второй camera/input owner запрещены.
+  Прежний `_recipeGizmo` карты мигрирован на общий host; формат данных
+  `hero_start` в `world_recipe` сохраняется без изменения схемы.
+- **Одно canonical value.** Adapter пишет одно каноническое значение —
+  `hero_start` (world XYZ) существующего `WorldRecipe`; второй config,
+  mirror-state и отдельная карта placement запрещены.
+- **Доступность.** Placement доступен в Map editor (оси XZ, сохранённый Y не
+  меняется) и в обычной сцене / Hero view / Observer / Free (XYZ) — это один
+  adapter и одно значение, а не два режима с разными данными.
+- **Видимость гизмо** — только по контракту `DEBUG_GIZMO_RULES.ru.md`
+  («Видимость ⌖-гизмо управляется только Tweakpane»): показ/скрытие только
+  кнопкой `⌖` или `D Off`; клик в пустое место сцены НЕ скрывает гизмо и НЕ
+  снимает attach; `Escape`/blur/`pointercancel` завершают только активный drag
+  (с одним commit), не меняя видимость.
+- **Drag живёт в канонической системе адресов** (аддендум 2026-07-25): гизмо НЕ
+  уводит героя из чанкового окна. Горизонтальная drag-delta подаётся ТОЛЬКО в
+  единственный канонический travel-канал (`hero.setDebugTravelFrame`, паттерн
+  W2.5 teleport/Dock): в WORLD_SCROLL мир скроллится под героем (герой остаётся
+  у origin), в HERO_MOVE герой движется — residency и WorldField window следуют
+  штатно, focus cell шагает по клеткам, «выйти за сетку» невозможно. Прямое
+  присваивание scene-позиции вне travel-канала запрещено. Вертикаль (только
+  scene-режим, XYZ-гизмо) — отдельный Y-assist `HeroMotion` без накопления
+  импульса. Simulation остаётся Live: surface sampling, contacts, animations и
+  потребители скорости продолжают штатный кадр; camera input/follow/reset
+  блокируются только штатными гейтами `EditableTransformHost` (hover оси/drag).
+  В scene-режиме под WORLD_SCROLL proxy гизмо контент-анкеруется (следует за
+  scroll), чтобы цель оставалась над той же мировой точкой.
+- **На отпускании** drag завершается штатным осушением travel-канала (те же
+  caps, что у Dock); вертикальный assist передаёт ограниченную drag velocity по
+  Y; движение продолжается без reset (в воздухе — падение, внутри поверхности —
+  штатный вывод collision solver-ом); ground contact сохраняется. Выполняется
+  ровно ОДИН commit canonical XYZ в существующий `hero_start` (live-фаза
+  storage не трогает).
+- **Границы.** Двигается всегда ГЕРОЙ (канонический адрес; мир бесконечен).
+  Map Document фиксирован и НЕ следует за героем автоматически; выход героя за
+  края документа разрешён — мир генерится, карта просто не показывает.
+  Пере-центрирование документа — только явное действие
+  (`Center document on World start` / origin pad). Границы контента — не здесь
+  (будущий Domain-слой из WorldRecipe).
+- **Map On/Off** не пересоздаёт мир: тот же Hero, тот же production world,
+  retained records не сбрасываются, camera flight остаётся прежним плавным
+  переходом без телепорта/reset.
+- **Parity.** `HERO_MOVE` и `WORLD_SCROLL` сохраняют canonical-паритет
+  (placement оперирует canonical/unwrapped адресом, а не scene-координатами);
+  placement не меняет сохранённый Travel Mode.
 
 ## Решётка, runtime diagnostics и axis overlay
 
@@ -249,11 +305,27 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   нужны для отдельного упражнения, они оформляются default-off diagnostic overlay
   со своим явным `D`, а не обычным map layer или частью authored preview;
 - `Zones` и `Records` выключены по умолчанию, включаются независимо от authored
-  preview и читают только live snapshots. Flat XZ zones запрещены для настоящих
-  volume owners; Rocks/Shrubs/Cover и другие surface records не становятся
-  объёмными квадратами;
-- Hero marker остаётся отдельным Map layer. Его координаты, дальний масштаб,
-  placement и teleport не входят в документный или landmark-контракт.
+  preview и читают только live snapshots. Runtime overlay работает по одному
+  owner за раз (`selected_layer`; явный выбор всегда побеждает morph-приоритет
+  режима `All`). Surface-владельцы рисуются плоскими XZ-рамками окон; настоящие
+  volume owners (`volume_3d`) получают честные XYZ-боксы окон с реальной
+  `windows.y`-глубиной — flat XZ zones для них запрещены. Rocks/Shrubs/Cover и
+  другие surface records не становятся объёмными квадратами. Маркеры `Records`
+  кодируют стадию яркостью instanceColor: retained (тусклый) → prepared
+  (средний) → submitted (полный); мониторы retained/prepared/submitted
+  суммируются в Runtime Diagnostics;
+- Hero marker остаётся отдельным Map layer и читает ТОЛЬКО canonical/unwrapped
+  Hero-адрес (`ProductionFocus`: scene − `layoutScrollOffset`), а не сырые
+  scene-координаты: в WORLD_SCROLL маркер движется по неподвижному authored
+  документу при неподвижном scene-Hero. Дальний масштаб, placement и teleport
+  не входят в документный или landmark-контракт;
+- `world_cells` — default-off канал `document_trace`: мировая клеточная сетка
+  внутри страниц (страницы кратны базовым клеткам) — бледные пер-клеточные
+  линии по всему документу, отдельный 12-рёберный бокс canonical-клетки героя и
+  модуляция яркости/прозрачности линий по близости героя (Chebyshev-дистанция в
+  клетках, латч клетки с гистерезисом 0.15). Rebuild — только по смене латченной
+  клетки героя либо документа; сверх cap плотности рисуются длинные линии без
+  модуляции. Канал не меняет документ, residency или production state.
 
 ## Schematic owner layers
 

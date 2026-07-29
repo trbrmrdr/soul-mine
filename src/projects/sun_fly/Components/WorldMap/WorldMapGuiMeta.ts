@@ -296,6 +296,7 @@ export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [
     { id: "map-page-ring", label: "Page ring", description: "XZ-кольцо detail вокруг selected page; не residency window.", color: WORLD_MAP_COLORS.pageRing, shape: "line" },
     { id: "map-page-address", label: "Page address", description: "XYZ page address и canonical first-cell address в monitor.", color: WORLD_MAP_COLORS.selectedPage, shape: "point" },
     { id: "map-base-cells", label: "Base cells", description: "Canonical base-cell XZ grid на фактической высоте выбранной page.", color: WORLD_MAP_COLORS.baseCells, shape: "line" },
+    { id: "map-world-cells", label: "World cells", description: "Мировая клеточная сетка внутри страниц: бледные линии клеток, canonical клетка героя и модуляция линий по близости героя. Default-off.", color: WORLD_MAP_COLORS.baseCells, shape: "line" },
     { id: "map-origin", label: "World origin", description: "Canonical World origin; axis planes в обычной Map отсутствуют.", color: WORLD_MAP_COLORS.origin, shape: "line" },
 ];
 
@@ -305,13 +306,13 @@ export const WORLD_MAP_RUNTIME_LEGEND: DebugLegendItem[] = [
     { id: "map-far", label: "Far", description: "Дальняя production-зона.", color: WORLD_MAP_COLORS.far, shape: "volume" },
     { id: "map-preload", label: "Preload", description: "Подготовленная невидимая production-зона.", color: WORLD_MAP_COLORS.preload, shape: "volume" },
     { id: "map-zones", label: "Zones", description: "Контуры live-зон выбранного owner (красятся тирами).", color: WORLD_MAP_COLORS.zones, shape: "line" },
-    { id: "map-records", label: "Records", description: "Отдельные diagnostic markers retained records; не authored preview.", color: WORLD_MAP_COLORS.records, shape: "point" },
+    { id: "map-records", label: "Records", description: "Отдельные diagnostic markers retained records; не authored preview. Яркость маркера кодирует стадию record: retained (тусклый) → prepared (средний) → submitted (полный).", color: WORLD_MAP_COLORS.records, shape: "point" },
 ];
 
 export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     ...WORLD_MAP_DOCUMENT_TRACE_LEGEND,
     ...WORLD_MAP_RUNTIME_LEGEND,
-    { id: "map-hero", label: "Hero", description: "Отдельный actor marker; дальние координаты исправляются следующей задачей.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
+    { id: "map-hero", label: "Hero", description: "Отдельный actor marker по canonical/unwrapped Hero-адресу (ProductionFocus): в WORLD_SCROLL маркер движется по неподвижной карте при неподвижном scene-Hero.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
     { id: "map-landmark", label: "Landmark", description: "Canonical authored AABB и page membership одного shared descriptor.", color: WORLD_MAP_COLORS.landmark, shape: "volume" },
     { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
 ];
@@ -323,6 +324,7 @@ const WORLD_MAP_DOCUMENT_TRACE_CHANNELS = {
     "map-page-ring": "page_ring",
     "map-page-address": "page_address",
     "map-base-cells": "base_cells",
+    "map-world-cells": "world_cells",
     "map-origin": "origin",
 } as const;
 
@@ -405,6 +407,8 @@ export const WORLD_MAP_MONITORS: MonitorListItem[] = [
     { key: "providers", label: "providers" },
     { key: "available_layers", label: "available layers" },
     { key: "retained_records", label: "retained records" },
+    { key: "prepared_records", label: "prepared records" },
+    { key: "submitted_records", label: "submitted records" },
     { key: "shown_records", label: "shown proxies" },
     { key: "ring_culled", label: "ring dimmed" },
     { key: "representation_layers", label: "representation layers" },

@@ -235,6 +235,14 @@ export class HeroMotion {
     private readonly _debugTravelVelocity = new Vector3();
     private _debugTravelPointerActive = false;
     private _debugTravelFrameActive = false;
+    // Hero Placement (⌖ drag): positional constraint при Live-симуляции.
+    private readonly _placementTargetWorld = new Vector3();
+    private readonly _placementDragVelocity = new Vector3();
+    private readonly _placementPrevPos = new Vector3();
+    private _placementActive = false;
+    private _placementConstrainY = true;
+    private _placementHasPrev = false;
+    private _placementSpeedCap = 0;
     private readonly _interactionState: GrassInteractionState = {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
@@ -882,6 +890,39 @@ export class HeroMotion {
         this._debugTravelPointerActive = pointerActive;
     }
 
+    /**
+     * Hero Placement (⌖ drag), вертикальный assist. Горизонталь placement живёт
+     * ТОЛЬКО в каноническом travel-канале (`setDebugTravelFrame`): в
+     * WORLD_SCROLL мир скроллится под героем, в HERO_MOVE герой движется —
+     * residency/окна следуют штатно, прямое присваивание scene-позиции
+     * запрещено. Здесь удерживается только Y (scene-режим гизмо): пин к target.y
+     * без накопления импульса; `null` завершает и передаёт ограниченную
+     * вертикальную drag velocity (в воздухе — падение без reset).
+     */
+    setPlacementConstraintTarget(target: Vector3 | null, constrainY = true) {
+        if (target) {
+            this._placementTargetWorld.copy(target);
+            this._placementConstrainY = constrainY;
+            if (!this._placementActive) {
+                this._placementDragVelocity.set(0, 0, 0);
+                this._placementHasPrev = false;
+            }
+            this._placementActive = true;
+            return;
+        }
+        if (!this._placementActive) return;
+        this._placementActive = false;
+        this._placementHasPrev = false;
+        if (this._placementConstrainY) {
+            this._verticalVelocity = this._placementDragVelocity.y;
+        }
+        this._placementDragVelocity.set(0, 0, 0);
+    }
+
+    get placementConstraintActive() {
+        return this._placementActive;
+    }
+
     subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
         this._controlModeListeners.add(listener);
         return () => this._controlModeListeners.delete(listener);
@@ -1312,6 +1353,7 @@ export class HeroMotion {
             : world.surface.unavailableReason;
         this._fieldInfoRuntime.surface_available = this.surfaceAvailability.available ? 1 : 0;
         this._prepareDebugTravelFrame(delta, world);
+        this._preparePlacementFrame(heroPos, delta);
         this._manualDiveHeld = inputReady && manualDiveHeld;
         this._inputSource = inputReady ? inputSource : "NONE";
         const reverseBrakeInput = this._isFlightReverseBrakeInput(frameInputDir, frameHasShift);
@@ -1427,6 +1469,7 @@ export class HeroMotion {
 
         if (!this.surfaceAvailability.available) {
             this._stepUnavailableSurface(heroPos, delta);
+            this._applyPlacementPin(heroPos);
             return;
         }
 
@@ -1443,6 +1486,41 @@ export class HeroMotion {
             refreshSurfaceFieldDistance(fieldSample, heroPos.y);
         }
         this._resolveFieldContact(heroPos, world, fieldSample, delta);
+        this._applyPlacementPin(heroPos);
+    }
+
+    /**
+     * Вертикальный пин substep-а (только scene-режим гизмо): Y удерживается у
+     * target, солвер не копит скрытый вертикальный импульс. XZ не трогаем —
+     * горизонталь принадлежит каноническому travel-каналу.
+     */
+    private _applyPlacementPin(heroPos: Vector3) {
+        if (!this._placementActive || !this._placementConstrainY) return;
+        heroPos.y = this._placementTargetWorld.y;
+        const cap = this._placementSpeedCap;
+        this._verticalVelocity = Math.max(
+            -cap,
+            Math.min(cap, this._placementDragVelocity.y),
+        );
+    }
+
+    private _preparePlacementFrame(heroPos: Vector3, delta: number) {
+        if (!this._placementActive || !this._placementConstrainY) return;
+        const dt = Math.max(0.0001, Math.min(0.1, Number(delta) || 0));
+        this._placementSpeedCap = Math.max(
+            1,
+            this.conf.motion.cruise.max_speed * Math.max(1, this.conf.boost.speed_mul),
+        ) * 2;
+        if (!this._placementHasPrev) {
+            this._placementPrevPos.copy(heroPos);
+            this._placementHasPrev = true;
+        }
+        heroPos.y = this._placementTargetWorld.y;
+        const cap = this._placementSpeedCap;
+        const vy = Math.max(-cap, Math.min(cap, (heroPos.y - this._placementPrevPos.y) / dt));
+        const smooth = 1 - Math.exp(-dt * 10);
+        this._placementDragVelocity.y += (vy - this._placementDragVelocity.y) * smooth;
+        this._placementPrevPos.copy(heroPos);
     }
 
     private _sampleSurfaceField(heroPos: Vector3, world: HeroWorldMotionContext) {
@@ -4288,6 +4366,9 @@ export class HeroMotion {
         this._debugTravelVelocity.set(0, 0, 0);
         this._debugTravelPointerActive = false;
         this._debugTravelFrameActive = false;
+        this._placementActive = false;
+        this._placementHasPrev = false;
+        this._placementDragVelocity.set(0, 0, 0);
         this._terrainApproachPlanner.reset();
         this._terrainApproachPlanPending = false;
         this._terrainApproachFrameDelta = 0;

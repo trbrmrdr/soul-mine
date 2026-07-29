@@ -31,3 +31,11 @@ export const CHUNK_TRACE_INERT_BAND_ALPHA = 0.35;
  * объект в релизе не рисуется — в дебаге «призрак» Far-цветом с этой альфой.
  */
 export const CHUNK_TRACE_OUT_ALPHA = 0.25;
+
+/**
+ * Альфа общей бледной решётки героя (Hero Lattice, «Единая презентация
+ * чанков»): подложка читается ПОД насыщенными highlight-слоями владельцев,
+ * поэтому вся решётка — рамки, разлиновка, Y-уровни — рисуется этой альфой.
+ * Цвета зон — те же `CHUNK_TIER_COLORS`.
+ */
+export const CHUNK_TRACE_LATTICE_ALPHA = 0.18;

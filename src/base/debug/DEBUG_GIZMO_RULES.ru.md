@@ -121,9 +121,10 @@ coverage ledger. Ключи не переименовываются; новый 
   пустое место сцены или по любому другому объекту НЕ скрывает гизмо и НЕ
   снимает attach; Escape/blur/cancel завершают только активный drag (с одним
   commit по общему правилу), не меняя видимость. Второго механизма
-  показа/скрытия нет. (Зафиксировано 2026-07-25; если текущая реализация
-  `EditableTransformHost` прячет гизмо по click-away — это отклонение от
-  контракта, устранить при ближайшей задаче на editable-гизмо.)
+  показа/скрытия нет. (Зафиксировано 2026-07-25; реализация
+  `EditableTransformHost` приведена к контракту в тот же день: click-away
+  удалён, `Escape`/blur/cancel завершают только drag через
+  `finishActiveDrag(...)`.)
 - **`D` Off — строго ноль.** При выключенном debug владельца не выполняются
   sampling, update снапшота, обход истории и создание объектов; скрытый gizmo не
   обновляется (инварианты `DebugDrawGizmos.ts` и `FieldDebugSystem.update`).
@@ -377,10 +378,12 @@ physics продолжают кадр. Owner bone socket дополнитель�
 preview-pass interaction camera возвращается к main pass.
 
 Завершение interaction также централизовано: `pointerup` делает не более одного
-commit и сразу снимает gates; повторный `⌖`, `Escape` или pointer-down по
-свободному canvas выключает выбранный editor. `pointercancel`, потеря pointer
-capture и blur окна обязаны освободить drag/axis и visual pose без ожидания
-double-click или попадания в маленькую ось helper-а.
+commit и сразу снимает gates. Видимость гизмо принадлежит только Tweakpane
+(повторный `⌖`, локальный `D Off`, dispose); pointer-down по свободному canvas
+НЕ выключает editor и НЕ снимает attach. `Escape`, `pointercancel`, потеря
+pointer capture и blur окна завершают только активный drag (один commit) и
+освобождают axis/visual pose без ожидания double-click, не меняя видимость
+гизмо.
 
 ### Compatibility boundary
 
