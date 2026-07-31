@@ -760,7 +760,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             const distance = Math.max(Math.abs(chunk.chunkX - cx), Math.abs(chunk.chunkZ - cz));
             if (distance > maxRadius) return;
             const band = classifyTreeLodBand(distance, config.near_chunks, config.mid_chunks, config.far_chunks);
-            desired.set(`${chunk.key}@${chunk.revision}`, { chunk, band });
+            desired.set(chunk.key, { chunk, band });
         });
         return desired;
     }
@@ -835,6 +835,17 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         world: TreesWorldContext,
         config: WorldVisualLabConfig["trees"],
     ) {
+        // Canonical cell key is stable identity. Generator revision only means
+        // payload freshness after a real data/config rebuild.
+        desired.forEach(({ chunk }, id) => {
+            const record = this._records.get(id);
+            if (!record || record.revision === chunk.revision) return;
+            this._disposeRecord(record);
+            this._records.delete(id);
+            this._budgetDeferredRecordIds.delete(id);
+            this._budgetDeferredEntries.delete(id);
+            this._densityEmptyRecordIds.delete(id);
+        });
         this._densityEmptyRecordIds.forEach(id => {
             if (!desired.has(id)) this._densityEmptyRecordIds.delete(id);
         });

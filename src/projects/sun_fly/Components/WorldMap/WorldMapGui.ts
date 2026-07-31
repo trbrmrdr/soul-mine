@@ -33,7 +33,6 @@ import type { DevelopmentCameraConfig } from "../../../../base/camera/Developmen
 import {
     createWorldMapDocumentLegend,
     createWorldMapOwnerLegend,
-    createWorldMapRuntimeLegend,
     WORLD_MAP_ACCENT,
     WORLD_MAP_COLORS,
     WORLD_MAP_DISPLAY_INFO,
@@ -43,7 +42,6 @@ import {
     WORLD_MAP_MONITORS,
     WORLD_MAP_OWNER_GROUP_META,
     WORLD_MAP_REPRESENTATION_INFO,
-    WORLD_MAP_RUNTIME_INFO,
     WORLD_RECIPE_INFO,
 } from "./WorldMapGuiMeta";
 import {
@@ -67,11 +65,6 @@ export type BuildWorldMapGuiOptions = {
     config: WorldMapConfig;
     monitors?: Record<string, any>;
     onChange: (config: WorldMapConfig) => void;
-    /**
-     * Owner-опции фильтра слоёв из `WorldMapRuntime.getLayerOwnerOptions()`.
-     * Ручной список owners запрещён; fallback остаётся только как compat.
-     */
-    layerOptions?: Record<string, string>;
     /** Read-only owner stage descriptors; Map never applies owner modes. */
     representationLayers?: readonly WorldMapRepresentationLayerGuiEntry[];
     /** Centers the authored document on the World Recipe hero start. */
@@ -118,18 +111,7 @@ const WIND_PRESENTATION_DEFAULT_KEYS = [
     "wind_vector_thickness_cells",
 ] as const;
 
-const RUNTIME_OVERLAY_DEFAULT_KEYS = [
-    "selected_layer",
-    "show_zones",
-    "show_records",
-    "record_limit",
-] as const;
-
 const VISUAL_ROOT_DEFAULT_KEYS = [
-    "selected_layer",
-    "show_zones",
-    "show_records",
-    "record_limit",
     ...SURFACE_DEFAULT_KEYS,
     ...DISPLAY_DEFAULT_KEYS,
     ...WIND_PRESENTATION_DEFAULT_KEYS,
@@ -184,7 +166,6 @@ function getVisualRootDefaults(
     return {
         ...pickDefaults(VISUAL_ROOT_DEFAULT_KEYS),
         editor: defaults.editor,
-        runtime_overlay: defaults.runtime_overlay,
         schematic_layers: layerDefaults,
         schematic_channels: channelDefaults,
     };
@@ -637,7 +618,6 @@ export function buildWorldMapGui({
     config,
     monitors,
     onChange,
-    layerOptions,
     representationLayers,
     onCenterOnStart,
 }: BuildWorldMapGuiOptions) {
@@ -830,74 +810,6 @@ export function buildWorldMapGui({
         getDefaults: () => getWorldMapRepresentationDefaults(representationLayers),
         tooltip: "Reset descriptor Map layers and Representation presentation only",
         onReset: commit,
-    });
-
-    const runtimeFolder = folder.addFolder({
-        title: "Runtime Diagnostics",
-        expanded: false,
-    });
-    decorateTweakpaneFolder(runtimeFolder, WORLD_MAP_ACCENT);
-    const runtimeMonitors = WORLD_MAP_MONITORS.filter((monitor) => (
-        !DOCUMENT_MONITOR_KEYS.has(monitor.key)
-    ));
-    addConfigDescriptionList({
-        folder: runtimeFolder,
-        expanded: false,
-        items: WORLD_MAP_RUNTIME_INFO,
-        model: monitors,
-        monitors: monitors ? runtimeMonitors : undefined,
-        lazyMonitors: true,
-    });
-    addConfigDebugToggle({
-        folder: runtimeFolder,
-        model: config.runtime_overlay as unknown as Record<string, any>,
-        key: "enabled",
-        title: "D",
-        tooltip: "Production residency diagnostics (default Off)",
-        legend: createWorldMapRuntimeLegend(config, commit),
-        alwaysShowLegend: true,
-        propagateToAncestors: false,
-        onChange: commit,
-    });
-    addConfigResetButton({
-        folder: runtimeFolder,
-        target: config as unknown as Record<string, any>,
-        getDefaults: () => {
-            const defaults = createWorldMapConfig();
-            return {
-                ...pickDefaults(RUNTIME_OVERLAY_DEFAULT_KEYS),
-                runtime_overlay: defaults.runtime_overlay,
-            } as unknown as Record<string, any>;
-        },
-        tooltip: "Reset only Map runtime diagnostics",
-        onReset: commit,
-    });
-    const addRuntimeInput = (
-        model: Record<string, any>,
-        key: string,
-        params: Record<string, any> = {},
-    ) => (runtimeFolder as any).addInput(model, key, params).on("change", commit);
-    const resolvedLayerOptions: Record<string, string> = layerOptions
-        ? { ...layerOptions }
-        : { All: "all" };
-    if (!Object.values(resolvedLayerOptions).includes(config.selected_layer)) {
-        resolvedLayerOptions[`Saved: ${config.selected_layer}`] = config.selected_layer;
-    }
-    addRuntimeInput(config as unknown as Record<string, any>, "selected_layer", {
-        label: "Owner",
-        options: resolvedLayerOptions,
-    });
-    addRuntimeInput(config as unknown as Record<string, any>, "show_zones", { label: "Zone bounds" });
-    addRuntimeInput(config as unknown as Record<string, any>, "show_records", { label: "Record markers" });
-    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "near", { label: "Near" });
-    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "mid", { label: "Mid" });
-    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "far", { label: "Far" });
-    addRuntimeInput(config.runtime_overlay as unknown as Record<string, any>, "preload", { label: "Preload" });
-    addRuntimeInput(config as unknown as Record<string, any>, "record_limit", {
-        label: "Marker limit",
-        min: 0,
-        max: 8192,
-        step: 32,
     });
 
     const setOwnerNavigationTargets = (

@@ -92,7 +92,12 @@ import {
     type HeroWorldInput,
 } from "./HeroWorldContext";
 
-export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
+export type {
+    MotionMode,
+    GrassInteractionState,
+    HeroCameraMotionState,
+    HeroDebugTravelQueueSnapshot,
+} from "./HeroMotion";
 
 export type HeroGuiLayout = {
     spaceFieldFolder?: FolderApi;
@@ -1548,6 +1553,18 @@ export class Hero extends BaseHero {
         this._heroMotion.setDebugTravelFrame(delta, pointerActive);
     }
 
+    cancelDebugTravelPending() {
+        this._heroMotion.cancelDebugTravelPending();
+    }
+
+    flushDebugTravelPending(out: Vector3) {
+        return this._heroMotion.flushDebugTravelPending(out);
+    }
+
+    getDebugTravelSnapshot() {
+        return this._heroMotion.getDebugTravelSnapshot();
+    }
+
     /**
      * Hero Placement (⌖ drag): positional constraint при Live-симуляции.
      * `null` завершает drag и передаёт ограниченную drag velocity движению.
@@ -1559,6 +1576,24 @@ export class Hero extends BaseHero {
     resetToSpawn() {
         this.posHero.copy(this.confHero.spawn.position);
         this.helperBox.to.position.copy(this.posHero);
+        this._heroMotion.resetAfterTeleport();
+    }
+
+    /**
+     * Atomically applies an app-owned local/render teleport before resetting
+     * motion. Canonical/rebase state remains the navigation owner's concern.
+     */
+    teleportRenderPosition(position: Readonly<Vector3>): void {
+        this.posHero.set(position.x, position.y, position.z);
+        this.helperBox.to.position.copy(this.posHero);
+        this._heroMotion.resetAfterTeleport();
+    }
+
+    /**
+     * App-level teleport hook. The canonical navigation owner positions Hero
+     * atomically, then resets motion without changing `posHero` here.
+     */
+    resetMotionAfterTeleport() {
         this._heroMotion.resetAfterTeleport();
     }
 

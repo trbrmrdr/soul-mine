@@ -45,12 +45,16 @@ export interface ProductionFocusCell {
 export interface ProductionFocusSnapshot {
     /** Hero scene/render позиция (совпадает с `posHero`). */
     readonly heroWorldPosition: Readonly<Vector3>;
+    /** Явно названный alias scene/render позиции для C/L/R diagnostics. */
+    readonly localRenderPosition: Readonly<Vector3>;
     /**
      * Canonical/unwrapped Hero layout позиция: XZ без WORLD_SCROLL presentation,
      * Y относительно `origin.y`. Одинакова для HERO_MOVE и WORLD_SCROLL в одной
      * логической точке пути.
      */
     readonly canonicalLayoutPosition: Readonly<Vector3>;
+    /** Canonical Hero XYZ в world frame: `origin + canonicalLayoutPosition`. */
+    readonly canonicalWorldPosition: Readonly<Vector3>;
     /** Canonical XYZ focus cell общей решётки `WorldField` (center-index контракт). */
     readonly focusCell: ProductionFocusCell;
     /** `WorldField.origin` — мировой ноль `(0,0,0)`, не переезжает к Hero/Camera. */
@@ -60,6 +64,11 @@ export interface ProductionFocusSnapshot {
      * задаёт layout↔world transform: `world = origin + layout + layoutScrollOffset`.
      */
     readonly layoutScrollOffset: Readonly<Vector3>;
+    /**
+     * Floating-origin/render rebase R. Инвариант кадра:
+     * `localRenderPosition = canonicalWorldPosition - renderRebaseOffset`.
+     */
+    readonly renderRebaseOffset: Readonly<Vector3>;
     /** Базовый размер куба (`WorldField.chunkSize`). */
     readonly cellSize: number;
     /** Hero velocity (world-space); `(0,0,0)`, если неизвестна. */
@@ -79,8 +88,10 @@ export interface ProductionFocusSnapshot {
 export class ProductionFocus implements ProductionFocusSnapshot {
     readonly heroWorldPosition = new Vector3();
     readonly canonicalLayoutPosition = new Vector3();
+    readonly canonicalWorldPosition = new Vector3();
     readonly origin = new Vector3();
     readonly layoutScrollOffset = new Vector3();
+    readonly renderRebaseOffset = new Vector3();
     readonly heroVelocity = new Vector3();
     cellSize = 1;
     travelRevision = 0;
@@ -91,6 +102,10 @@ export class ProductionFocus implements ProductionFocusSnapshot {
 
     get focusCell(): ProductionFocusCell {
         return this._focusCell;
+    }
+
+    get localRenderPosition(): Readonly<Vector3> {
+        return this.heroWorldPosition;
     }
 
     /**
@@ -116,6 +131,9 @@ export class ProductionFocus implements ProductionFocusSnapshot {
         );
         const layoutY = this.heroWorldPosition.y - this.origin.y;
         this.canonicalLayoutPosition.set(this._layoutXZ.x, layoutY, this._layoutXZ.y);
+        this.canonicalWorldPosition
+            .copy(this.origin)
+            .add(this.canonicalLayoutPosition);
 
         // layout→world transform восстанавливается из позиции: разница между scene и
         // layout XZ и есть unwrapped WORLD_SCROLL смещение (Y миром не скроллится).
@@ -123,6 +141,11 @@ export class ProductionFocus implements ProductionFocusSnapshot {
             this.heroWorldPosition.x - this.origin.x - this._layoutXZ.x,
             0,
             this.heroWorldPosition.z - this.origin.z - this._layoutXZ.y,
+        );
+        this.renderRebaseOffset.set(
+            -this.layoutScrollOffset.x,
+            0,
+            -this.layoutScrollOffset.z,
         );
 
         // Canonical focus cell — тот же center-index, что и WorldVolumeGrid.worldToCell.
@@ -140,6 +163,15 @@ export class ProductionFocus implements ProductionFocusSnapshot {
             ? (hero.travelRevision as number)
             : 0;
         this.valid = true;
+        return this;
+    }
+
+    /**
+     * WorldField может поднять revision при relocation того же сэмпла. App
+     * обновляет только metadata до fan-out, не пересчитывая координаты.
+     */
+    setTravelRevision(revision: number) {
+        this.travelRevision = Number.isFinite(revision) ? revision : 0;
         return this;
     }
 }

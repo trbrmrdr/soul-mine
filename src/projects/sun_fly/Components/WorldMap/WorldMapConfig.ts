@@ -6,11 +6,6 @@ import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 export const WORLD_MAP_CONFIG_STORAGE_KEY = SUN_FLY_STORAGE_KEYS.worldMap;
 
-/**
- * "all" либо ownerId любого зарегистрированного provider-а. Ручной whitelist
- * запрещён: опции фильтра строятся из WorldLayerSnapshotRegistry.
- */
-export type WorldMapLayerFilter = string;
 export type WorldMapEditorSimulation = "paused" | "live";
 export type WorldMapEditorView = "schematic" | "mixed" | "production";
 export type WorldMapEditorViewCamera = "development" | "hero";
@@ -64,14 +59,6 @@ export type WorldMapEditorConfig = {
     map_camera: WorldMapCameraPose | null;
 };
 
-export type WorldMapRuntimeOverlayConfig = {
-    enabled: boolean;
-    near: boolean;
-    mid: boolean;
-    far: boolean;
-    preload: boolean;
-};
-
 /** Independent debug trace of the fixed Map document; never controls residency. */
 export type WorldMapDocumentTraceConfig = {
     enabled: boolean;
@@ -98,16 +85,12 @@ export type WorldMapConfig = {
     editor: WorldMapEditorConfig;
     document: WorldMapDocumentConfig;
     document_trace: WorldMapDocumentTraceConfig;
-    runtime_overlay: WorldMapRuntimeOverlayConfig;
     show_surface: boolean;
-    show_zones: boolean;
-    show_records: boolean;
     show_hero: boolean;
     show_landmarks: boolean;
     /** Активная dock-карта проецируется overlay-плоскостью на 3D-карту. */
     show_dock_overlay: boolean;
     show_disabled_layers: boolean;
-    selected_layer: WorldMapLayerFilter;
     /** Map-owned visibility only; keys are stable ownerId/layerId identities. */
     schematic_layers: Record<string, boolean>;
     /** Flat ownerId/layerId/channelId mask. Source metadata supplies defaults. */
@@ -127,18 +110,16 @@ export type WorldMapConfig = {
     layer_spacing_cells: number;
     wind_vector_scale_cells: number;
     wind_vector_thickness_cells: number;
-    record_limit: number;
     refresh_interval_s: number;
     /** Page-ring: полные прокси только вокруг выбранной страницы документа. */
     page_ring_enabled: boolean;
     page_ring: number;
 };
 
-export type WorldMapConfigPatch = Omit<Partial<WorldMapConfig>, "editor" | "document" | "document_trace" | "runtime_overlay" | "schematic_layers" | "schematic_channels"> & {
+export type WorldMapConfigPatch = Omit<Partial<WorldMapConfig>, "editor" | "document" | "document_trace" | "schematic_layers" | "schematic_channels"> & {
     editor?: Partial<WorldMapEditorConfig>;
     document?: Partial<WorldMapDocumentConfig>;
     document_trace?: Partial<WorldMapDocumentTraceConfig>;
-    runtime_overlay?: Partial<WorldMapRuntimeOverlayConfig>;
     schematic_layers?: Record<string, boolean>;
     schematic_channels?: Record<string, boolean>;
 };
@@ -168,21 +149,11 @@ export function createWorldMapConfig(): WorldMapConfig {
             world_cells: false,
             origin: true,
         },
-        runtime_overlay: {
-            enabled: false,
-            near: true,
-            mid: true,
-            far: true,
-            preload: false,
-        },
         show_surface: true,
-        show_zones: false,
-        show_records: false,
         show_hero: true,
         show_landmarks: true,
         show_dock_overlay: false,
         show_disabled_layers: false,
-        selected_layer: "all",
         schematic_layers: { ...WORLD_MAP_SCHEMATIC_LAYER_DEFAULTS },
         schematic_channels: {},
         surface_mode: "combined",
@@ -195,7 +166,6 @@ export function createWorldMapConfig(): WorldMapConfig {
         layer_spacing_cells: 0.08,
         wind_vector_scale_cells: 0.65,
         wind_vector_thickness_cells: 0.035,
-        record_limit: 2048,
         refresh_interval_s: 0.2,
         page_ring_enabled: false,
         page_ring: 1,
@@ -248,10 +218,6 @@ function mergedSource(
             ...base.document_trace,
             ...(isRecord(source.document_trace) ? source.document_trace : {}),
         },
-        runtime_overlay: {
-            ...base.runtime_overlay,
-            ...(isRecord(source.runtime_overlay) ? source.runtime_overlay : {}),
-        },
         schematic_layers: isRecord(source.schematic_layers)
             ? source.schematic_layers
             : base.schematic_layers,
@@ -299,7 +265,6 @@ export function normalizeWorldMapConfig(
     const editor = source.editor;
     const document = source.document;
     const trace = source.document_trace;
-    const runtimeOverlay = source.runtime_overlay;
     const hasDocumentTrace = isRecord(rawSource.document_trace);
     const legacyGridEnabled = rawSource.show_grid !== false;
     const legacyOriginEnabled = rawSource.show_origin !== false;
@@ -316,7 +281,6 @@ export function normalizeWorldMapConfig(
         || rawInputOwner === "hero"
         ? rawInputOwner
         : viewCamera === "hero" ? "hero" : "inspect";
-    const selected = source.selected_layer;
     return {
         enabled: source.enabled !== false,
         editor: {
@@ -353,23 +317,11 @@ export function normalizeWorldMapConfig(
             world_cells: trace.world_cells === true,
             origin: hasDocumentTrace ? trace.origin !== false : legacyOriginEnabled,
         },
-        runtime_overlay: {
-            enabled: runtimeOverlay.enabled === true,
-            near: runtimeOverlay.near !== false,
-            mid: runtimeOverlay.mid !== false,
-            far: runtimeOverlay.far !== false,
-            preload: runtimeOverlay.preload === true,
-        },
         show_surface: source.show_surface !== false,
-        show_zones: source.show_zones === true,
-        show_records: source.show_records === true,
         show_hero: source.show_hero !== false,
         show_landmarks: source.show_landmarks !== false,
         show_dock_overlay: source.show_dock_overlay === true,
         show_disabled_layers: source.show_disabled_layers === true,
-        selected_layer: typeof selected === "string" && selected.trim() !== ""
-            ? selected
-            : "all",
         schematic_layers: normalizeSchematicLayers(source.schematic_layers),
         schematic_channels: normalizeSchematicChannels(source.schematic_channels),
         surface_mode: source.surface_mode === "height" || source.surface_mode === "noise_mask"
@@ -395,7 +347,6 @@ export function normalizeWorldMapConfig(
             source.wind_vector_thickness_cells,
             defaults.wind_vector_thickness_cells,
         ))),
-        record_limit: int(source.record_limit, defaults.record_limit, 0, 8192),
         refresh_interval_s: Math.max(0.05, Math.min(2, finite(source.refresh_interval_s, defaults.refresh_interval_s))),
         page_ring_enabled: source.page_ring_enabled === true,
         page_ring: int(source.page_ring, defaults.page_ring, 0, 3),
@@ -411,20 +362,23 @@ export function applyWorldMapConfigInPlace(
     const editor = target.editor;
     const document = target.document;
     const documentTrace = target.document_trace;
-    const runtimeOverlay = target.runtime_overlay;
     const schematicLayers = target.schematic_layers;
     const schematicChannels = target.schematic_channels;
     Object.assign(target, normalized);
+    const legacyTarget = target as unknown as Record<string, unknown>;
+    delete legacyTarget.runtime_overlay;
+    delete legacyTarget.show_zones;
+    delete legacyTarget.show_records;
+    delete legacyTarget.selected_layer;
+    delete legacyTarget.record_limit;
     target.editor = editor;
     target.document = document;
     target.document_trace = documentTrace;
-    target.runtime_overlay = runtimeOverlay;
     target.schematic_layers = schematicLayers;
     target.schematic_channels = schematicChannels;
     Object.assign(editor, normalized.editor);
     Object.assign(document, normalized.document);
     Object.assign(documentTrace, normalized.document_trace);
-    Object.assign(runtimeOverlay, normalized.runtime_overlay);
     Object.keys(schematicLayers).forEach((key) => delete schematicLayers[key]);
     Object.assign(schematicLayers, normalized.schematic_layers);
     Object.keys(schematicChannels).forEach((key) => delete schematicChannels[key]);

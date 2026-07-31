@@ -93,7 +93,7 @@ export class GrassGroundWorldLayerAdapter implements WorldLayerSnapshotProvider 
     sync(input: GrassGroundLayerSync) {
         this._renderer = input.renderer;
         const snapshot = this._snapshot as MutableSnapshot;
-        const shift = input.worldField.getFieldShiftWorld(1);
+        const shift = input.worldField.getDataFieldShiftWorld(1);
         const chunkWorld = Math.max(0.0001, Number(input.chunkWorld) || 1);
         const wrapDeltaX = input.renderer?.worldLayerState.wrapDeltaX ?? 0;
         const wrapDeltaZ = input.renderer?.worldLayerState.wrapDeltaZ ?? 0;

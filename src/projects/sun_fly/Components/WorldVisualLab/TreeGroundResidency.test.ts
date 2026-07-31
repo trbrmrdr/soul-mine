@@ -62,8 +62,13 @@ function makeTraceConfig(patch: Partial<TreeSurfaceTraceConfig> = {}): TreeSurfa
 // --- Residency: Hero-адрес из ProductionFocus, без камеры -------------------
 
 function testFocusFromProductionFocus() {
-    // origin в 0, окно в фазе 0: heroField = hero - origin. round(12/5)=2, round(-7/5)=-1.
-    const focus = resolveTreeResidencyFocus(makeFocus(12, 33, -7), makeWindow(), 0, 0);
+    // WorldField уже спроецировал Hero в data-space F.
+    const focus = resolveTreeResidencyFocus(makeFocus(12, 33, -7), makeWindow({
+        centerChunkX: 2,
+        centerChunkZ: -1,
+        centerFieldX: 12,
+        centerFieldZ: -7,
+    }), 0, 0);
     assert(focus.fromProductionFocus, "focus.fromProductionFocus true");
     assertEqual(focus.focusCellX, 2, "focusCellX round(12/5)");
     assertEqual(focus.focusCellZ, -1, "focusCellZ round(-7/5)");
@@ -93,21 +98,31 @@ function testFocusIgnoresInvalidSnapshot() {
 }
 
 function testHeroMoveEqualsWorldScroll() {
-    // Одна логическая точка пути, два режима: HERO_MOVE (двигается Hero, фаза окна
-    // стоит) и WORLD_SCROLL (Hero в origin, фаза окна сдвинута на ту же дельту).
-    // Оба должны дать одинаковый focus cell и стабильные IDs.
+    // Одна logical point уже даёт одинаковое WorldField F в обоих режимах.
     const chunkSize = 5;
     const move = 37;
 
     const heroMove = resolveTreeResidencyFocus(
         makeFocus(move, 10, -move),
-        makeWindow({ chunkSize, centerFieldX: 0, centerFieldZ: 0 }),
+        makeWindow({
+            chunkSize,
+            centerChunkX: Math.round(move / chunkSize),
+            centerChunkZ: Math.round(-move / chunkSize),
+            centerFieldX: move,
+            centerFieldZ: -move,
+        }),
         0,
         0,
     );
     const worldScroll = resolveTreeResidencyFocus(
         makeFocus(0, 10, 0),
-        makeWindow({ chunkSize, centerFieldX: move, centerFieldZ: -move }),
+        makeWindow({
+            chunkSize,
+            centerChunkX: Math.round(move / chunkSize),
+            centerChunkZ: Math.round(-move / chunkSize),
+            centerFieldX: move,
+            centerFieldZ: -move,
+        }),
         0,
         0,
     );
@@ -122,12 +137,34 @@ function testCameraCannotShiftResidency() {
     // мир не меняются, адрес детерминирован: движение/поворот камеры физически не
     // может изменить focus cell, centerField или fromProductionFocus.
     const focus = makeFocus(23.4, 5, -11.1);
-    const window = makeWindow({ chunkSize: 5, centerFieldX: 0, centerFieldZ: 0 });
+    const window = makeWindow({
+        chunkSize: 5,
+        centerChunkX: 5,
+        centerChunkZ: -2,
+        centerFieldX: 23.4,
+        centerFieldZ: -11.1,
+    });
     const a = resolveTreeResidencyFocus(focus, window, 0, 0);
     const b = resolveTreeResidencyFocus(focus, window, 0, 0);
     assertEqual(a.focusCellX, b.focusCellX, "residency deterministic focusCellX");
     assertEqual(a.focusCellZ, b.focusCellZ, "residency deterministic focusCellZ");
     assertNear(a.centerFieldX, b.centerFieldX, "residency deterministic centerFieldX");
+}
+
+function testHeroYCannotShiftGroundResidency() {
+    const window = makeWindow({
+        chunkSize: 5,
+        centerChunkX: 5,
+        centerChunkZ: -2,
+        centerFieldX: 23.4,
+        centerFieldZ: -11.1,
+    });
+    const low = resolveTreeResidencyFocus(makeFocus(23.4, 0, -11.1), window, 0, 0);
+    const high = resolveTreeResidencyFocus(makeFocus(23.4, 80, -11.1), window, 0, 0);
+    assertEqual(low.focusCellX, high.focusCellX, "Hero Y must not move ground focusCellX");
+    assertEqual(low.focusCellZ, high.focusCellZ, "Hero Y must not move ground focusCellZ");
+    assertNear(low.centerFieldX, high.centerFieldX, "Hero Y must not move ground centerFieldX");
+    assertNear(low.centerFieldZ, high.centerFieldZ, "Hero Y must not move ground centerFieldZ");
 }
 
 // --- Классификация полос -----------------------------------------------------
@@ -273,8 +310,8 @@ function testTraceGridAnchorPresentationOnly() {
     assertEqual(effectiveOn.effective?.verticalZone, "far", "vertical zone passes to the view");
 }
 
-// A2: continuous-центр окна (адаптер) делает hero-режим scene-стационарным под
-// flow. Инвариант мира: centerField = worldToFieldXZ(origin) = -flowOffset
+// A2: continuous data-центр F=C+A делает hero-режим scene-стационарным под
+// flow. Инвариант мира: centerField = canonical Hero + autonomous phase
 // (комментарий TreeChunkLodRenderer), корень группы = origin + flowOffset.
 // До фикса centerField обновлялся только при rebuild (ступенькой раз в клетку),
 // и hero-scene дрейфовал с flow ровно как world.
@@ -285,8 +322,8 @@ function testHeroAnchorSceneStationaryUnderFlow() {
     const heroSceneXs: number[] = [];
     const worldSceneXs: number[] = [];
     for (const p of [0, 1.7, 3.9, 6.2]) {
-        const centerFieldX = p;
-        const flowOffsetX = -centerFieldX;
+        const centerFieldX = 7.3 + p;
+        const flowOffsetX = -p;
         const window = makeWindow({
             chunkSize,
             centerFieldX,
@@ -321,6 +358,7 @@ const tests: Array<[string, () => void]> = [
     ["focus ignores invalid snapshot", testFocusIgnoresInvalidSnapshot],
     ["HERO_MOVE == WORLD_SCROLL", testHeroMoveEqualsWorldScroll],
     ["camera cannot shift residency", testCameraCannotShiftResidency],
+    ["Hero Y cannot shift ground residency", testHeroYCannotShiftGroundResidency],
     ["classify tree lod band", testClassifyTreeLodBand],
     ["trace bands use tier colors", testTraceInputBandsUseTierColors],
     ["trace control-size windows", testTraceControlSizeWindows],

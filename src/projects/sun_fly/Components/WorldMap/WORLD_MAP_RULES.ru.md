@@ -24,8 +24,11 @@ production owner, не создаёт mirror config и не управляет r
   development-view, свободную map pose и `followActor=false`;
 - `enabled` остаётся локальной видимостью map projection внутри уже активного режима.
 - normalize/reset/load/save применяют config in-place и сохраняют identity как минимум
-  для `map.editor`, `map.document`, `map.document_trace`, `map.runtime_overlay` и
-  `map.schematic_layers`; после создания Tweakpane bindings эти ссылки не заменяются.
+  для `map.editor`, `map.document`, `map.document_trace`, `map.schematic_layers` и
+  `map.schematic_channels`; после создания Tweakpane bindings эти ссылки не заменяются;
+- старые поля `runtime_overlay`, `show_zones`, `show_records`, `selected_layer` и
+  `record_limit` нормализация молча отбрасывает. Они не мигрируют во второй config,
+  authored channel mask или owner runtime.
 
 ## Стабильный 3D-документ
 
@@ -46,12 +49,12 @@ production owner, не создаёт mirror config и не управляет r
 - карта и production owners используют один `WorldFrame`: world origin,
   `metersPerWorldUnit`, base cell size и целочисленные XYZ cell IDs. Страница карты
   является агрегатом этих cells, а не второй системой координат;
-- Map Document фиксирован. Подвижные Hero focus и Near/Mid/Far owner windows
-  рисуются поверх него только как runtime overlay;
+- Map Document фиксирован. Подвижные Hero focus и Near/Mid/Far owner windows остаются
+  в owner-local/центральном `Chunks D` и не рисуются Map-owned overlay;
 - Morph и document-preview samplers используют authored/static domain без runtime
   time phase и `WORLD_SCROLL` (`WorldField.worldToAuthoredFieldXZ`, authored root
   островов). Поэтому поверхность, острова, лес и трава не плывут по документу при
-  движении мира; подвижными остаются только явно включённые runtime overlays.
+  движении мира; Hero marker отдельно читает canonical/unwrapped actor address.
 
 ## GUI-проекции
 
@@ -61,11 +64,6 @@ production owner, не создаёт mirror config и не управляет r
   `World Scale` обязательно входит в переставляемый набор; частичный remove/add
   только Map/последующих siblings и ручная перестановка DOM запрещены. Поздние
   sibling-системы (`World Recipe`, diagnostics) остаются после этого префикса;
-- опции `selected_layer` строятся из `WorldLayerSnapshotRegistry`; их стабильное
-  значение содержит `ownerId/layerId`, поэтому два слоя одного owner-а не
-  схлопываются. Ручной whitelist owners в GUI и normalize запрещён. Сохранённый
-  адрес незарегистрированного слоя остаётся видимым (`Saved: …`), а не
-  переписывается молча;
 - `Map` хранит единственный существующий Map Editor `⏻`; рядом находится root `▦`,
   подключённый тем же общим `addTweakpaneCanonicalFolderToggle(...)`, что у
   chunk-aware owners. Он показывает единственную заранее созданную normal Folder
@@ -86,14 +84,13 @@ production owner, не создаёт mirror config и не управляет r
   и второй lifecycle запрещены;
 - document trace показывает document bounds, page grid, selected page, page ring,
   page address и canonical base cells; XZ не подменяет реальную Y/page-height;
-- runtime zones/records вынесены в явно отдельную диагностику owners и по умолчанию
-  выключены: это не topology документа и не authored preview;
+- runtime zones/records остаются только в owner-local/центральном `Chunks D`;
+  Map не сканирует registry/records и не создаёт их geometry;
 - Quick Panel имеет единый `MAP`-переключатель и совместимые Overlay Stack tabs;
 - после скрытой `Chunks · Map` структура компактна и фиксирована: открытые direct
-  sections `Editor Mode` и `Map Display`, одна collapsed Folder `Representation` и
-  одна collapsed Folder `Runtime Diagnostics`. Длинные evidence-строки в корне Map
-  запрещены; все controls и объяснения runtime diagnostics живут только внутри своей
-  default-off Folder.
+  sections `Editor Mode` и `Map Display` и одна collapsed Folder `Representation`.
+  Map-owned `Runtime Diagnostics`, live residency inputs/legend/monitors и второй
+  records preview запрещены.
 
 `Representation` строит список из descriptor registry, а не из ручного whitelist.
 Для каждого зарегистрированного Map owner создаётся collapsed Folder (`Morph`,
@@ -118,8 +115,8 @@ sources, без второй палитры; при aggregate Off остаётс
 Scoped Reset `Representation` работает in-place и сбрасывает только Map `D` всех
 descriptor-based owner layers, channel masks к source `defaultEnabled`, Morph Map
 presentation и Wind Map vector scale/thickness. Он не меняет Editor Mode, Map
-Display/stack/lift/spacing, `Chunks · Map`/Document, Runtime Diagnostics, production
-Enable или runtime owner `D`.
+Display/stack/lift/spacing, `Chunks · Map`/Document, production Enable или runtime
+owner `D`.
 Для Map действует намеренное исключение: legend всегда находится слева от `D` и
 остаётся видимой muted при `D Off`; при unavailable она disabled/muted и показывает
 причину. Availability управляет только effective visibility и disabled-состоянием:
@@ -154,7 +151,9 @@ Enable или runtime owner `D`.
 
 ## Источники
 
-- `WorldLayerSnapshotRegistry` — единственный каталог live layer snapshots;
+- `WorldLayerSnapshotRegistry` остаётся scene-level каталогом live layer snapshots
+  для production/Chunks/debug contracts; World Map не обходит его ради geometry,
+  record proxy или собственной residency-диагностики;
 - существующий `ChunkRepresentationProvider` каждого владельца сообщает
   Production/Simplified/Schematic, availability и точную unavailable reason;
 - schematic descriptor/source владельца — единственный источник обычного слоя
@@ -196,19 +195,14 @@ Owner `D` остаётся подробной production-диагностико�
 
 - Morph overview использует ограниченную low-resolution сетку всего документа,
   detail — ограниченную сетку выбранной page/ring; обе обновляются по map interval;
-- live retained records и zones являются default-off runtime diagnostics. Их
-  pooled proxy не подменяет обычный schematic owner layer;
-- surface records не рисуются бессмысленными объёмными box-proxy: форма map proxy
-  определяется schematic descriptor-ом владельца;
-- `record_limit` ограничивает общую сумму map proxy во всех Near/Mid/Far/Preload,
-  а не каждый tier отдельно; production records не удаляются;
-- Hero-вектора и контуры зон обновляют постоянные typed buffers без кадрового
-  создания geometry, attributes и colors;
+- live retained records, residency zones и их counters Map не опрашивает; Map-owned
+  record pools, zone buffers и rebuild/render path отсутствуют;
+- форма authored Map proxy определяется schematic descriptor-ом владельца и не
+  выводится из runtime records;
+- Hero-вектора обновляют постоянные typed buffers без кадрового создания geometry,
+  attributes и colors;
 - изменение документа перестраивает только pooled line geometry; на обычном кадре
   document grid не аллоцирует и не следует за runtime focus;
-- выключенная runtime diagnostics Folder не опрашивает live registry; Morph overview,
-  schematic owner layers и Hero остаются
-  независимо управляемыми projection layers;
 - PBR, GLTF, animation mixer, owner density texture и второй lifecycle карта не создаёт;
 - при Map Off update немедленно завершается и не опрашивает providers.
 - `editor.view = production`, owner Section D Off и channel Off также прекращают
@@ -297,23 +291,17 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   (placement оперирует canonical/unwrapped адресом, а не scene-координатами);
   placement не меняет сохранённый Travel Mode.
 
-## Решётка, runtime diagnostics и axis overlay
+## Решётка, actor marker и axis overlay
 
 - грани выбранной страницы разлинованы canonical cells по правилу «плотная
   решётка только у выбранного/detail ring»; остальные страницы — дешёвые рамки;
 - обычная карта не рисует `show_axis_planes`. Если осевые плоскости действительно
   нужны для отдельного упражнения, они оформляются default-off diagnostic overlay
   со своим явным `D`, а не обычным map layer или частью authored preview;
-- `Zones` и `Records` выключены по умолчанию, включаются независимо от authored
-  preview и читают только live snapshots. Runtime overlay работает по одному
-  owner за раз (`selected_layer`; явный выбор всегда побеждает morph-приоритет
-  режима `All`). Surface-владельцы рисуются плоскими XZ-рамками окон; настоящие
-  volume owners (`volume_3d`) получают честные XYZ-боксы окон с реальной
-  `windows.y`-глубиной — flat XZ zones для них запрещены. Rocks/Shrubs/Cover и
-  другие surface records не становятся объёмными квадратами. Маркеры `Records`
-  кодируют стадию яркостью instanceColor: retained (тусклый) → prepared
-  (средний) → submitted (полный); мониторы retained/prepared/submitted
-  суммируются в Runtime Diagnostics;
+- live `Zones`/`Records`, tier-фильтр и retained/prepared/submitted counters не
+  принадлежат карте. Эти данные остаются в `WorldLayerSnapshot`, owner-local
+  `Chunks · Owner`, центральных `Chunks` и owner runtime evidence; Map-owned
+  scanning, geometry и monitors запрещены;
 - Hero marker остаётся отдельным Map layer и читает ТОЛЬКО canonical/unwrapped
   Hero-адрес (`ProductionFocus`: scene − `layoutScrollOffset`), а не сырые
   scene-координаты: в WORLD_SCROLL маркер движется по неподвижному authored
@@ -335,8 +323,8 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 - `ownerId` и `layerId` образуют адрес слоя: слои одного owner-а, например Morph
   surface и Objects/environment scatter, не схлопываются только по `ownerId`;
 - обычный schematic слой покрывает документ и получает более подробную выбранную
-  page/ring в пределах собственного budget. Residency вокруг камеры остаётся
-  отдельной default-off runtime diagnostics;
+  page/ring в пределах собственного budget. Residency вокруг Hero/камеры остаётся
+  owner-local runtime evidence и не проецируется Map;
 - один owner рисуется один раз. После подключения schematic descriptor старый raw
   density/hash preview и generic live proxy этого же обычного слоя удаляются;
 - provider не меняется: Map не создаёт owner records, physics, config, production
@@ -380,8 +368,8 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 
 - обычный Wind Map слой содержит максимум три fixed AABB `Ground/Mid/Sky` и ровно
   12 внешних рёбер каждого. `BoxGeometry` wireframe, диагонали, residency fragments и
-  Near/Mid/Far/Preload здесь запрещены; они остаются только в default-off Runtime
-  Diagnostics;
+  Near/Mid/Far/Preload здесь запрещены; они остаются только в owner-local
+  `Chunks · Wind`/центральном `Chunks D`;
 - bounded Wind region использует authored cell bounds; `world_stratum` использует XZ
   документа и фиксированные authored Y bounds. Channels `Ground/Mid/Sky/Vectors`
   управляют реальной geometry; цвета приходят из Wind source metadata;

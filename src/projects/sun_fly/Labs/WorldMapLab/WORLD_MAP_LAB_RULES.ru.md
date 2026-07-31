@@ -8,10 +8,11 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
 - все SunFly owners получают один `WorldMapLabOptions` namespace через lab
   webpack replacement;
 - `WorldLayerSnapshotRegistry` принадлежит App и регистрирует готовые production
-  providers без копирования snapshots;
-- `WorldMapRuntime` читает registry, `MorphMesh.mapProjectionProvider`, owner
-  `schematicLayers`, canonical `SUN_FLY_WORLD_LANDMARKS` и
-  `Hero.getMapActorSnapshot()`; fake chunks, плоскость y=0 и local records запрещены;
+  providers без копирования snapshots; Map не сканирует registry ради zones/records;
+- `WorldMapRuntime` читает `MorphMesh.mapProjectionProvider`, owner
+  `schematicLayers` с Representation evidence, canonical
+  `SUN_FLY_WORLD_LANDMARKS` и `Hero.getMapActorSnapshot()`; fake chunks,
+  Map-owned live residency/records, плоскость y=0 и local records запрещены;
 - GUI карты монтируется ровно одним вызовом общего `addWorldMapGuiFolder`:
   лаборатория не создаёт собственные Map Enable, D, legend, Reset или копии
   контролов документа;
@@ -21,9 +22,9 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
   topology и header `[legend][D][↺][ⓘ]`, не попадает в production `Chunks` и не
   получает отдельный Enable;
 - после скрытой `Chunks · Map` остаются только открытые direct sections `Editor Mode`
-  и `Map Display`, затем collapsed `Representation` и `Runtime Diagnostics`;
-  owner Folder внутри `Representation` строятся из descriptor registry, а не из
-  отдельного Lab whitelist;
+  и `Map Display`, затем collapsed `Representation`; Map-owned `Runtime Diagnostics`
+  и её live scanning/geometry отсутствуют. Owner Folder внутри `Representation`
+  строятся из descriptor registry, а не из отдельного Lab whitelist;
 - central `Chunks` и local Morph/Grass/Trees folders монтируют один и тот же
   `ChunkLayerControl`; это GUI-проекции, а не mirror config.
 
@@ -55,8 +56,9 @@ Hero и `WorldMapRuntime`. Она не является новым owner мир�
 ## Identity config
 
 - normalize/reset/load/save используют общий identity-preserving apply-in-place path;
-- ссылки `map.editor`, `map.document`, `map.document_trace`, `map.runtime_overlay` и
-  `map.schematic_layers` не заменяются после создания bindings;
+- ссылки `map.editor`, `map.document`, `map.document_trace`, `map.schematic_layers` и
+  `map.schematic_channels` не заменяются после создания bindings; старое
+  `runtime_overlay` и связанные поля отбрасываются normalizer-ом;
 - reset соответствующего блока меняет только его поля и не создаёт stale GUI binding.
 
 ## Стоимость

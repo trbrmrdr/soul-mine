@@ -150,6 +150,7 @@ export type DebugMapRuntimeState = {
 export type DebugMapTravelFrame = {
     delta: Vector2;
     active: boolean;
+    cancelRequested: boolean;
     resetRequested: boolean;
     modeRequested: DebugMapTravelMode | null;
 };
@@ -343,11 +344,13 @@ export class DebugMapDock {
     private _travelMode: DebugMapTravelMode = "WORLD_SCROLL";
     private readonly _pendingTravelDelta = new Vector2();
     private _travelPointerActive = false;
+    private _travelCancelRequested = false;
     private _travelResetRequested = false;
     private _travelModeRequested: DebugMapTravelMode | null = null;
     private readonly _travelFrame: DebugMapTravelFrame = {
         delta: new Vector2(),
         active: false,
+        cancelRequested: false,
         resetRequested: false,
         modeRequested: null,
     };
@@ -434,7 +437,8 @@ export class DebugMapDock {
                 this._pendingTravelDelta.x += fieldX;
                 this._pendingTravelDelta.y += fieldZ;
             },
-            setTravelActive: (active) => { this._travelPointerActive = active; },
+            setTravelActive: (active) => this._setTravelPointerActive(active),
+            cancelTravelPending: () => this._requestTravelCancel(),
             commitView: () => this._commitViewport(),
         });
         this._syncLayout();
@@ -781,11 +785,11 @@ export class DebugMapDock {
     }
 
     private _setInteractionTool(tool: DebugMapInteractionTool) {
+        this._interactionController?.cancel();
         if (this.config.interaction_tool === tool) {
             this._syncViewportControls();
             return;
         }
-        this._interactionController?.cancel();
         this.config.interaction_tool = tool;
         this._syncLayout();
         this._commitViewport();
@@ -819,6 +823,7 @@ export class DebugMapDock {
         this._interactionController?.cancel();
         this._pendingTravelDelta.set(0, 0);
         this._travelPointerActive = false;
+        this._travelCancelRequested = true;
         this._travelResetRequested = true;
         this.config.interaction_tool = "map";
         this._drawCooldown = 0;
@@ -857,15 +862,48 @@ export class DebugMapDock {
         this._syncViewportControls();
     }
 
+    cancelPendingTravel() {
+        this._interactionController?.cancel();
+        this._requestTravelCancel();
+    }
+
+    flushPendingTravel(out: Vector2) {
+        out.copy(this._pendingTravelDelta);
+        const hadPending = out.lengthSq() > 0;
+        this._interactionController?.cancel();
+        this._pendingTravelDelta.set(0, 0);
+        this._travelPointerActive = false;
+        this._travelCancelRequested = false;
+        return hadPending;
+    }
+
     consumeTravelFrame(): DebugMapTravelFrame {
         this._travelFrame.delta.copy(this._pendingTravelDelta);
         this._travelFrame.active = this._travelPointerActive;
+        this._travelFrame.cancelRequested = this._travelCancelRequested;
         this._travelFrame.resetRequested = this._travelResetRequested;
         this._travelFrame.modeRequested = this._travelModeRequested;
         this._pendingTravelDelta.set(0, 0);
+        this._travelCancelRequested = false;
         this._travelResetRequested = false;
         this._travelModeRequested = null;
         return this._travelFrame;
+    }
+
+    private _setTravelPointerActive(active: boolean) {
+        if (!active && this._travelPointerActive) {
+            // Release/cancel owns the unconsumed pointer command. The Hero
+            // queue receives an explicit cancellation in the same app frame.
+            this._requestTravelCancel();
+            return;
+        }
+        this._travelPointerActive = active;
+    }
+
+    private _requestTravelCancel() {
+        this._pendingTravelDelta.set(0, 0);
+        this._travelPointerActive = false;
+        this._travelCancelRequested = true;
     }
 
     applyConfig(patch: Partial<DebugMapDockConfig>, commit = true) {

@@ -185,7 +185,7 @@ export class WorldFieldDebugView extends Group {
     }
 
     private _updateRootTransform() {
-        const shift = this.worldField.getFieldShiftWorld(1, this._tmpRootShift);
+        const shift = this.worldField.getDataFieldShiftWorld(1, this._tmpRootShift);
         this.position.set(
             this.worldField.origin.x + shift.x,
             this.worldField.origin.y,

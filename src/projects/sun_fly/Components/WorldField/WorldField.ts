@@ -38,6 +38,12 @@ import {
     type HeroLatticeConfig,
 } from "./HeroLatticeConfig";
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ProductionFocusSnapshot } from "./ProductionFocus";
+import {
+    WorldNavigationRuntime,
+    type WorldTravelMode,
+} from "./WorldNavigationRuntime";
+import { reconcileWorldFieldWindow } from "./WorldFieldWindowReuse";
 
 
 const createWorldChunkDefaults = (): WorldChunkConfig => ({
@@ -71,6 +77,21 @@ const WORLD_CHUNK_MONITORS: MonitorListItem[] = [
     { key: "px", label: "height step", format: (v: number) => Number(v || 0).toFixed(4) },
     { key: "surfaceMin", label: "surface min", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "surfaceMax", label: "surface max", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "retainedChunkCount", label: "retained cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "enteringChunkCount", label: "entering cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "leavingChunkCount", label: "leaving cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "topologyRevision", label: "topology rev", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "travelRevision", label: "travel rev", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "canonicalX", label: "C canonical X", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "canonicalY", label: "C canonical Y", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "canonicalZ", label: "C canonical Z", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "localRenderX", label: "L local/render X", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "localRenderY", label: "L local/render Y", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "localRenderZ", label: "L local/render Z", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "renderRebaseX", label: "R render rebase X", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "renderRebaseY", label: "R render rebase Y", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "renderRebaseZ", label: "R render rebase Z", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "frameInvariantError", label: "C/L/R error", format: (v: number) => Number(v || 0).toExponential(2) },
 ];
 
 const WORLD_CHUNK_DEBUG_INFO: ConfigDescriptionItem[] = [
@@ -90,11 +111,11 @@ export class WorldField {
     dPosMapTime = new Vector2();
     private readonly _worldPhase = new Vector2();
     /**
-     * Unwrapped virtual-world displacement used only by stable layout grids.
-     * Sampling `fieldOffset` also changes when terrain flow parameters preserve
-     * their phase, so it must never be used as the chunk-coordinate source.
+     * Единственный runtime frame навигации. Legacy layout offset остаётся
+     * alias-ом его transform, а не второй копией состояния.
      */
-    private readonly _layoutScrollOffset = new Vector2();
+    readonly navigation = new WorldNavigationRuntime();
+    private readonly _layoutScrollOffset = this.navigation.layoutScrollOffset;
     private readonly _travelResetStep = new Vector3();
     heightTexture: Texture | null = null;
     heightTextureSize = 0;
@@ -111,6 +132,10 @@ export class WorldField {
     private readonly _tmpFieldShiftWorld = new Vector3();
     private readonly _tmpHeightTextureCenterField = new Vector2();
     private readonly _tmpSampleFieldPosition = new Vector2();
+    private readonly _tmpProductionFocusWorld = new Vector3();
+    private readonly _productionFocusCanonicalLayout = new Vector3();
+    private readonly _productionFocusDataCenter = new Vector2();
+    private _productionFocusValid = false;
 
     time = 0;
     amplitude = 0;
@@ -136,11 +161,30 @@ export class WorldField {
         surfaceMin: 0,
         surfaceMax: 0,
         hasCenterChunk: false,
+        retainedChunkCount: 0,
+        enteringChunkCount: 0,
+        leavingChunkCount: 0,
+        enteringShellCount: 0,
+        leavingShellCount: 0,
+        topologyRevision: 0,
+        dataWindowRelocationCount: 0,
+        travelRevision: 0,
+        canonicalX: 0,
+        canonicalY: 0,
+        canonicalZ: 0,
+        localRenderX: 0,
+        localRenderY: 0,
+        localRenderZ: 0,
+        renderRebaseX: 0,
+        renderRebaseY: 0,
+        renderRebaseZ: 0,
+        frameInvariantError: 0,
     }
     /** Config общей решётки героя (Hero Lattice) — хранится у WorldField. */
     readonly heroLatticeConfig: HeroLatticeConfig;
     private _chunkBuildStateKey = "";
     private _chunkDataStateKey = "";
+    private _hasBuiltChunkWindow = false;
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
         this.heroLatticeConfig = normalizeHeroLatticeConfigInPlace(
@@ -176,6 +220,32 @@ export class WorldField {
     }
 
     /**
+     * Единственный Hero-driven адрес production data window. Snapshot
+     * копируется: WorldField не удерживает mutable ProductionFocus владельца.
+     * Camera намеренно отсутствует.
+     */
+    setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
+        if (focus && focus.valid) {
+            this._productionFocusCanonicalLayout.copy(focus.canonicalLayoutPosition);
+            this._productionFocusValid = true;
+            this.navigation.setFramePositions(
+                focus.canonicalWorldPosition
+                    ?? this._tmpProductionFocusWorld
+                        .copy(focus.origin)
+                        .add(focus.canonicalLayoutPosition),
+                focus.localRenderPosition ?? focus.heroWorldPosition,
+            );
+        } else {
+            this._productionFocusValid = false;
+        }
+
+        const revisionBefore = this.navigation.travelRevision;
+        this._rebuildChunksIfNeeded();
+        this._syncChunkDebug();
+        return this.navigation.travelRevision !== revisionBefore;
+    }
+
+    /**
      * Advances only the procedural sampling phase. Physics substeps use this
      * between two already-synchronised frame times; it intentionally performs
      * no chunk rebuild, texture upload or material work.
@@ -192,6 +262,11 @@ export class WorldField {
         out.set(
             phaseWorld.x * this.frequency,
             phaseWorld.y * this.frequency
+        );
+        this.navigation.updateAutonomousSamplingOffset(
+            phaseWorld.x,
+            -phaseWorld.y,
+            this.getWorldPeriod(),
         );
         return out;
     }
@@ -457,10 +532,19 @@ export class WorldField {
 
     rebuildChunkWindow() {
         const prevChunkMap = new Map(this.activeChunks);
+        const previousCenterX = this.chunkDebug.centerChunkX;
+        const previousCenterZ = this.chunkDebug.centerChunkZ;
 
         if (!this.chunkConfig.enabled) {
             this.activeChunks.clear();
             this.disposeSurfaceTexture();
+            this.chunkDebug.retainedChunkCount = 0;
+            this.chunkDebug.enteringChunkCount = 0;
+            this.chunkDebug.leavingChunkCount = prevChunkMap.size;
+            this.chunkDebug.enteringShellCount = 0;
+            this.chunkDebug.leavingShellCount = prevChunkMap.size > 0 ? 1 : 0;
+            this.chunkDebug.topologyRevision += 1;
+            this._hasBuiltChunkWindow = true;
             this._syncChunkDebug();
             return this.activeChunks;
         }
@@ -469,21 +553,22 @@ export class WorldField {
         const layout = this.generator.getWindowLayout(centerField, this.chunkConfig);
         const nextChunkDataKey = this._getChunkDataStateKey();
         const canReuseChunks = this._chunkDataStateKey === nextChunkDataKey;
-
-        this.activeChunks.clear();
-        layout.coords.forEach(coord => {
-            const key = this.generator.getChunkKey(coord.chunkX, coord.chunkZ);
-            const prevChunk = canReuseChunks ? prevChunkMap.get(key) ?? null : null;
-            const nextChunk = prevChunk ?? this.generator.buildChunk(
-                coord.chunkX,
-                coord.chunkZ,
+        const reuse = reconcileWorldFieldWindow(
+            prevChunkMap,
+            layout.coords,
+            canReuseChunks,
+            (chunkX, chunkZ) => this.generator.getChunkKey(chunkX, chunkZ),
+            (chunkX, chunkZ) => this.generator.buildChunk(
+                chunkX,
+                chunkZ,
                 this.amplitude,
                 this.frequency,
                 this.chunkConfig,
                 this._terrainConfig,
-            );
-            this.activeChunks.set(key, nextChunk);
-        });
+            ),
+        );
+        this.activeChunks.clear();
+        reuse.active.forEach((chunk, key) => this.activeChunks.set(key, chunk));
 
         this.chunkDebug.centerChunkX = layout.centerChunkX;
         this.chunkDebug.centerChunkZ = layout.centerChunkZ;
@@ -495,6 +580,21 @@ export class WorldField {
         );
         this._chunkDataStateKey = nextChunkDataKey;
         this._chunkBuildStateKey = this._getChunkBuildStateKey();
+        const centerChanged = this._hasBuiltChunkWindow
+            && (previousCenterX !== layout.centerChunkX || previousCenterZ !== layout.centerChunkZ);
+        this.chunkDebug.retainedChunkCount = reuse.retainedCount;
+        this.chunkDebug.enteringChunkCount = reuse.enteringCount;
+        this.chunkDebug.leavingChunkCount = reuse.leavingCount;
+        this.chunkDebug.enteringShellCount = centerChanged && reuse.enteringCount > 0 ? 1 : 0;
+        this.chunkDebug.leavingShellCount = centerChanged && reuse.leavingCount > 0 ? 1 : 0;
+        this.chunkDebug.topologyRevision += 1;
+        if (centerChanged) {
+            this.chunkDebug.dataWindowRelocationCount += 1;
+            if (this._productionFocusValid) {
+                this.navigation.markDataWindowRelocation();
+            }
+        }
+        this._hasBuiltChunkWindow = true;
         this._syncChunkDebug();
         return this.activeChunks;
     }
@@ -636,7 +736,7 @@ export class WorldField {
     }
 
     getChunkAtWorld(x: number, z: number) {
-        const fieldPos = this._getFieldPosition(x, z);
+        const fieldPos = this._getDataFieldPosition(x, z);
         return this.getChunkAtField(fieldPos.x, fieldPos.y);
     }
 
@@ -655,13 +755,31 @@ export class WorldField {
         );
     }
 
+    dataFieldToWorldPosition(
+        fieldX: number,
+        fieldZ: number,
+        y = this.origin.y,
+        out: Vector3 = new Vector3(),
+    ) {
+        return this.navigation.dataFieldToWorldPosition(fieldX, fieldZ, y, this.origin, out);
+    }
+
     getHeightTextureCenterField(out: Vector2 = new Vector2()) {
         return out.copy(this._surfaceTextureFieldCenter);
     }
 
     getHeightTextureCenterWorld(y = this.origin.y, out: Vector3 = new Vector3()) {
         const centerField = this.getHeightTextureCenterField(this._tmpHeightTextureCenterField);
-        return this.fieldToWorldPosition(centerField.x, centerField.y, y, out);
+        return this.dataFieldToWorldPosition(centerField.x, centerField.y, y, out);
+    }
+
+    getDataWindowCenterField(out: Vector2 = new Vector2()) {
+        return out.copy(this._getFieldCenterPosition());
+    }
+
+    getProductionFocusLocalRenderPosition(out: Vector3 = new Vector3()) {
+        if (!this._productionFocusValid) return null;
+        return out.copy(this.navigation.localRenderPosition);
     }
 
     worldToFieldPosition(posWorld: Vector3, out: Vector2 = new Vector2()) {
@@ -676,6 +794,19 @@ export class WorldField {
             localX + phaseWorld.x,
             localZ - phaseWorld.y,
         );
+    }
+
+    /**
+     * Unwrapped active-data field. Unlike raw shader phase, this transform
+     * removes WORLD_SCROLL and periodic wrapping, so chunk keys/records stay
+     * identical for HERO_MOVE and WORLD_SCROLL at one canonical address.
+     */
+    worldToDataFieldXZ(worldX: number, worldZ: number, out: Vector2 = new Vector2()) {
+        return this.navigation.worldToDataFieldXZ(worldX, worldZ, this.origin, out);
+    }
+
+    worldToDataFieldPosition(posWorld: Vector3, out: Vector2 = new Vector2()) {
+        return this.worldToDataFieldXZ(posWorld.x, posWorld.z, out);
     }
 
     /**
@@ -725,7 +856,7 @@ export class WorldField {
     sampleHeightField(fieldX: number, fieldZ: number) {
         const chunk = this.getChunkAtField(fieldX, fieldZ);
         if (chunk) return chunk.sampleHeightWorld(fieldX, fieldZ);
-        const worldPos = this.fieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
+        const worldPos = this.dataFieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
         return this.sampleHeight(worldPos, this.origin) - this.origin.y;
     }
 
@@ -756,7 +887,7 @@ export class WorldField {
     }
 
     samplePointField(fieldX: number, fieldZ: number, out: Vector3 = new Vector3()) {
-        const world = this.fieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
+        const world = this.dataFieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
         const localY = this.sampleHeightField(fieldX, fieldZ);
         return out.set(world.x, this.origin.y + localY, world.z);
     }
@@ -861,8 +992,7 @@ export class WorldField {
         // WORLD_SCROLL advances the virtual world even though the procedural
         // sampling phase is wrapped. Keep the layout displacement exact and
         // unwrapped so large steps and frequency changes cannot move cell IDs.
-        this._layoutScrollOffset.x -= move.x;
-        this._layoutScrollOffset.y -= move.z;
+        this.navigation.applyWorldScroll(move);
         this.fieldOffset.x -= move.x;
         this.fieldOffset.y -= move.z;
         this.wrapFieldOffset();
@@ -870,13 +1000,35 @@ export class WorldField {
     }
 
     resetTravelOffset() {
-        if (this._layoutScrollOffset.lengthSq() <= 0.0000000001) return this.fieldOffset;
         this._travelResetStep.set(
             this._layoutScrollOffset.x,
             0,
             this._layoutScrollOffset.y,
         );
-        return this.applyScroll(this._travelResetStep);
+        // Компенсируем presentation phase до очистки frame offsets. Это одна
+        // reset-транзакция, не обычный WORLD_SCROLL шаг.
+        this.fieldOffset.x -= this._travelResetStep.x;
+        this.fieldOffset.y -= this._travelResetStep.z;
+        this.navigation.resetFrame();
+        this.wrapFieldOffset();
+        return this.fieldOffset;
+    }
+
+    convertTravelMode(previous: WorldTravelMode, next: WorldTravelMode) {
+        return this.navigation.convertMode(previous, next);
+    }
+
+    markTeleported() {
+        this.navigation.markTeleport();
+        return this.navigation.travelRevision;
+    }
+
+    get travelRevision() {
+        return this.navigation.travelRevision;
+    }
+
+    get navigationDiagnostics(): Readonly<WorldNavigationRuntime> {
+        return this.navigation;
     }
 
     getFieldShiftWorld(mult = 1, out: Vector3 = new Vector3()): Vector3 {
@@ -886,6 +1038,15 @@ export class WorldField {
             (-phaseWorld.x) * mult,
             0,
             (+phaseWorld.y) * mult
+        );
+    }
+
+    /** Unwrapped production data-field → local render shift (`-B`). */
+    getDataFieldShiftWorld(mult = 1, out: Vector3 = new Vector3()): Vector3 {
+        return out.set(
+            -this.navigation.dataFieldOrigin.x * mult,
+            0,
+            -this.navigation.dataFieldOrigin.y * mult,
         );
     }
 
@@ -958,7 +1119,7 @@ export class WorldField {
         const chunk = this.getChunkAtWorld(posWorld.x, posWorld.z);
         const fallbackHeight = this._sampleFallbackHeightWorld(posWorld);
         if (!chunk) return fallbackHeight;
-        const fieldPos = this._getFieldPosition(posWorld.x, posWorld.z);
+        const fieldPos = this._getDataFieldPosition(posWorld.x, posWorld.z);
         const chunkHeight = chunk.sampleHeightWorld(fieldPos.x, fieldPos.y) + this.origin.y;
         return Number.isFinite(chunkHeight) ? chunkHeight : fallbackHeight;
     }
@@ -971,7 +1132,7 @@ export class WorldField {
     private _sampleHeightFromSurfaceGrid(posWorld: Vector3) {
         if (!this._surfaceHeightValues || !this._surfaceTextureWidth || this.heightTextureSize <= 0) return null;
 
-        const fieldPos = this._getFieldPosition(posWorld.x, posWorld.z);
+        const fieldPos = this._getDataFieldPosition(posWorld.x, posWorld.z);
         const half = this.heightTextureSize * 0.5;
         const localX = fieldPos.x - this._surfaceTextureFieldCenter.x;
         const localZ = fieldPos.y - this._surfaceTextureFieldCenter.y;
@@ -1056,6 +1217,17 @@ export class WorldField {
         this.chunkDebug.px = this.chunkConfig.chunkSize / Math.max(1, this.chunkConfig.chunkResolution);
         this.chunkDebug.samplePointCount = Math.max(2, Math.floor(this.chunkConfig.chunkResolution) + 1);
         this.chunkDebug.hasCenterChunk = this.activeChunks.has(this.generator.getChunkKey(this.chunkDebug.centerChunkX, this.chunkDebug.centerChunkZ));
+        this.chunkDebug.travelRevision = this.navigation.travelRevision;
+        this.chunkDebug.canonicalX = this.navigation.canonicalWorldPosition.x;
+        this.chunkDebug.canonicalY = this.navigation.canonicalWorldPosition.y;
+        this.chunkDebug.canonicalZ = this.navigation.canonicalWorldPosition.z;
+        this.chunkDebug.localRenderX = this.navigation.localRenderPosition.x;
+        this.chunkDebug.localRenderY = this.navigation.localRenderPosition.y;
+        this.chunkDebug.localRenderZ = this.navigation.localRenderPosition.z;
+        this.chunkDebug.renderRebaseX = this.navigation.renderRebaseOffset.x;
+        this.chunkDebug.renderRebaseY = this.navigation.renderRebaseOffset.y;
+        this.chunkDebug.renderRebaseZ = this.navigation.renderRebaseOffset.z;
+        this.chunkDebug.frameInvariantError = this.navigation.invariantError.length();
     }
 
     private _getSurfaceTextureStateKey(size: number, resolution: number) {
@@ -1066,8 +1238,8 @@ export class WorldField {
         ].join("|");
     }
 
-    private _getFieldPosition(worldX: number, worldZ: number) {
-        return this.worldToFieldXZ(worldX, worldZ, this._tmpSampleFieldPosition);
+    private _getDataFieldPosition(worldX: number, worldZ: number) {
+        return this.worldToDataFieldXZ(worldX, worldZ, this._tmpSampleFieldPosition);
     }
 
     private _getPhaseWorld(out: Vector2 = new Vector2()) {
@@ -1081,16 +1253,26 @@ export class WorldField {
     }
 
     private _getSurfaceTextureOffset(out: Vector2 = new Vector2()) {
-        const centerField = this._getFieldCenterPosition();
         out.set(
-            centerField.x - this._surfaceTextureFieldCenter.x,
-            centerField.y - this._surfaceTextureFieldCenter.y,
+            this.navigation.dataFieldOrigin.x - this._surfaceTextureFieldCenter.x,
+            this.navigation.dataFieldOrigin.y - this._surfaceTextureFieldCenter.y,
         );
         return out;
     }
 
     private _getFieldCenterPosition() {
-        return this._getFieldPosition(this.origin.x, this.origin.z);
+        if (!this._productionFocusValid) {
+            return this.navigation.projectLayoutToDataField(
+                0,
+                0,
+                this._productionFocusDataCenter,
+            );
+        }
+        return this.navigation.projectLayoutToDataField(
+            this._productionFocusCanonicalLayout.x,
+            this._productionFocusCanonicalLayout.z,
+            this._productionFocusDataCenter,
+        );
     }
 
     private _wrapField(v: number, half: number): number {

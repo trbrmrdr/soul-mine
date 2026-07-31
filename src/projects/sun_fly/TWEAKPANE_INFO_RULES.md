@@ -367,8 +367,8 @@ World preview нужен, если параметр относится к:
 - клик по legend-кнопке раскрывает/закрывает внутри группы компактную таблицу `цвет → label → description`;
 - описание каждого цвета живёт в самой debug-легенде и не дублируется в Group Info; Description swatch добавляется только по прямому запросу пользователя;
 - выключение `D` всегда скрывает header-маркеры и закрывает таблицу легенды;
-- единственное исключение — Map-owned projection group (`Chunks · Map`, owner Folder
-  внутри `Representation` или `Runtime Diagnostics`): её legend-кнопка всегда
+- единственное исключение — Map-owned projection group (`Chunks · Map` или owner Folder
+  внутри `Representation`): её legend-кнопка всегда
   остаётся слева от `D`. При `D Off` она видима, но приглушена; при unavailable
   она disabled/muted и показывает ту же точную причину. Это только Map-визуализация:
   обычные owner/chunk легенды вне Map по-прежнему скрываются при `D Off`;
@@ -662,8 +662,9 @@ addLabeledSectionBlade({
 - для обычного component GUI поддерживать не более одного уровня вложенных Folder; второй уровень допускается только для самостоятельного subsystem с режимной изоляцией, а не ради визуального заголовка;
 - `Map` — явное структурное исключение: после первой скрытой normal Folder
   `Chunks · Map` она содержит открытые direct sections `Editor Mode` и
-  `Map Display`, затем одну collapsed Folder `Representation` и одну collapsed
-  Folder `Runtime Diagnostics`. Внутри `Representation` разрешён ровно один
+  `Map Display`, затем одну collapsed Folder `Representation`. Map-owned
+  Runtime Diagnostics и её live residency controls запрещены. Внутри
+  `Representation` разрешён ровно один
   уровень collapsed owner Folder, динамически построенных из descriptor registry;
   дробить соседние controls на произвольные локальные Folder по-прежнему запрещено;
 - `Presets` из нескольких обычных кнопок не требует отдельной Folder, если пользователь должен видеть эти действия сразу: использовать подписанный Section Blade и кнопки непосредственно под ним;
@@ -903,10 +904,11 @@ mirror-config.
 
 После скрытой `Chunks · Map` World Map имеет компактный фиксированный каркас:
 открытые direct sections `Editor Mode` и `Map Display`, collapsed Folder
-`Representation` и collapsed Folder `Runtime Diagnostics`. `Representation`
-создаёт collapsed owner Folder для каждого зарегистрированного descriptor-а, включая
-будущих owners, без ручного whitelist. Owner Folder и `Runtime Diagnostics` используют
-`[legend][D][↺][ⓘ]`; title/header owner-а выполняет штатный переход к canonical owner,
+`Representation`. Map-owned Runtime Diagnostics, live residency scan и zones/records
+geometry отсутствуют; production evidence остаётся у владельцев и в read-only строках
+`Representation`. `Representation` создаёт collapsed owner Folder для каждого
+зарегистрированного descriptor-а, включая будущих owners, без ручного whitelist.
+Owner Folder использует `[legend][D][↺][ⓘ]`; title/header owner-а выполняет штатный переход к canonical owner,
 а channels и Representation/evidence находятся только внутри раскрытой Folder.
 Родительская Folder `Representation` использует
 `[aggregate legend][aggregate D][↺][ⓘ]`. Она регистрирует обычный debug scope поверх
@@ -919,8 +921,8 @@ metadata каналов существующих authored sources и не зав
 она остаётся видимой muted по Map-исключению. Scoped Reset `Representation` применяет
 изменения in-place и сбрасывает только descriptor Map `D`, masks каналов к source
 `defaultEnabled`, Morph Map presentation и Wind Map vector scale/thickness. Он не
-меняет Editor Mode, Map Display/stack/lift/spacing, `Chunks · Map`, Runtime Diagnostics,
-production Enable или runtime owner `D`.
+меняет Editor Mode, Map Display/stack/lift/spacing, `Chunks · Map`, production Enable
+или runtime owner `D`.
 Для Map это намеренное исключение поведения легенды: она остаётся видимой слева от
 `D`, при `D Off` приглушается, а при unavailable становится disabled/muted с точной
 причиной. Map `D` является только master отображения authored map-слоя этой группы и

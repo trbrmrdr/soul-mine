@@ -9,10 +9,10 @@ export const WORLD_MAP_LAB_ACCENT = "#58d9ff";
 export const WORLD_MAP_LAB_INFO: ConfigDescriptionItem[] = [
     {
         name: "World Map Lab",
-        desc: "Read-only композиция production MorphMesh, Grass, Trees и Hero. Карта читает их snapshots и никогда не создаёт второй мир, fake chunks или mirror config.",
+        desc: "Read-only композиция production MorphMesh, Grass, Trees и Hero. Карта читает owner-authored schematic sources и actor/surface state, не создавая второй мир, fake chunks или mirror config.",
         bullets: [
             "Все production-владельцы сохраняют собственные config/apply/save и lifecycle.",
-            "Map Off прекращает опрос map providers, но не меняет enabled владельцев.",
+            "Map Off прекращает document/schematic update и render карты, но не меняет enabled владельцев.",
             "BaseApp остаётся единственным владельцем Development Camera и inspect input.",
         ],
     },
@@ -22,20 +22,9 @@ export const WORLD_MAP_LAB_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Map legend",
-        desc: "Цвета показывают реальные зоны и actor snapshot production-владельцев.",
+        desc: "Цвета показывают fixed document trace, authored landmarks и actor snapshot; live residency остаётся в owner-local Chunks D.",
         legend: WORLD_MAP_LEGEND,
     },
-];
-
-export const WORLD_MAP_LAB_MAP_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", desc: "Включает только read-only карту. Production Morph/Grass/Trees/Hero продолжают жить по своим настройкам.", showInInfo: false },
-    { name: "show_production_visuals", desc: "Показывает production Morph/Grass/Trees поверх схемы. При Off owners всё равно обновляют реальные snapshots, но их тяжёлый scene visual скрыт.", showInInfo: false },
-    { name: "selected_layer", desc: "Выбирает owner для зон и фильтрует retained-record proxies.", showInInfo: false },
-    { name: "show_surface", desc: "Показывает дешёвую Morph height/density проекцию без PBR.", showInInfo: false },
-    { name: "show_records", desc: "Показывает ограниченный pooled proxy-набор реальных retained records.", showInInfo: false },
-    { name: "show_hero", desc: "Показывает bounds, heading и velocity из HeroMapActorSnapshot.", showInInfo: false },
-    { name: "surface_resolution", desc: "Low-resolution samples на сторону; production surface geometry не меняется.", showInInfo: false },
-    { name: "record_limit", desc: "Общий предел proxy карты, а не предел production records каждого owner.", showInInfo: false },
 ];
 
 export const WORLD_MAP_LAB_HERO_INFO: ConfigDescriptionItem[] = [

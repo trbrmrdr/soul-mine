@@ -855,7 +855,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
         if (interactionState) {
             const contactRuntime = this._resolveContactRuntime(interactionState, interactionConfig, grassHeight);
-            worldField.worldToFieldPosition(interactionState.position, this._tmpCurrent);
+            worldField.worldToDataFieldPosition(interactionState.position, this._tmpCurrent);
             this._updateWindowCenter(worldField, this._tmpCurrent);
 
             if (!this._prevHeroField) {
@@ -1870,7 +1870,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMaterial.uniforms.uCloseTime.value = interactionConfig.close;
         this._previewMaterial.uniforms.uMode.value = PREVIEW_MODE_INDEX[interactionConfig.preview.mode] ?? 0;
 
-        worldField.fieldToWorldPosition(
+        worldField.dataFieldToWorldPosition(
             this._windowCenterField.x,
             this._windowCenterField.y,
             worldField.origin.y,

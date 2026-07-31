@@ -9,6 +9,7 @@ import {
 } from "../Grass/GrassWorldContext";
 import type { WorldFieldUniformTarget } from "../WorldField/WorldFieldTypes";
 import type { MorphMesh } from "./MorphMesh";
+import { resolveMorphSurfaceAnchor } from "./MorphMeshSurfaceAnchor";
 
 /**
  * Production-мост MorphMesh/WorldField → Grass по образцу
@@ -33,7 +34,10 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
     }
 
     getAnchorPosition(out: Vector3) {
-        return out.copy(this._source.position);
+        const focus = this._source.worldField?.getProductionFocusLocalRenderPosition(out);
+        // Ground Grass follows the production window in XZ only. Hero altitude
+        // is not a root transform: blade Y comes from the Morph surface.
+        return resolveMorphSurfaceAnchor(out, focus, this._source.position);
     }
 
     getWindowWidth(chSize: number) {
@@ -60,13 +64,13 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
     getFieldShiftWorld(out: Vector3) {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(0, 0, 0);
-        return worldField.getFieldShiftWorld(1, out);
+        return worldField.getDataFieldShiftWorld(1, out);
     }
 
     worldToFieldPosition(world: Vector3, out: Vector2) {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(world.x, world.z);
-        return worldField.worldToFieldPosition(world, out);
+        return worldField.worldToDataFieldPosition(world, out);
     }
 
     getWorldPeriod() {

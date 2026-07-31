@@ -11,6 +11,7 @@ export type DebugMapInteractionControllerOptions = {
     panMap: (fieldX: number, fieldZ: number) => void;
     queueTravel: (fieldX: number, fieldZ: number) => void;
     setTravelActive: (active: boolean) => void;
+    cancelTravelPending: () => void;
     commitView: () => void;
 };
 
@@ -54,6 +55,8 @@ export class DebugMapInteractionController {
         this._element.addEventListener("lostpointercapture", this._onLostPointerCapture);
         this._element.addEventListener("contextmenu", this._onContextMenu);
         this._element.addEventListener("wheel", this._onWheel, { passive: false });
+        window.addEventListener("pointerup", this._onWindowPointerEnd);
+        window.addEventListener("pointercancel", this._onWindowPointerEnd);
         window.addEventListener("blur", this._cancel);
         window.addEventListener("pagehide", this._cancel);
         document.addEventListener("visibilitychange", this._onVisibilityChange);
@@ -78,6 +81,8 @@ export class DebugMapInteractionController {
         this._element.removeEventListener("lostpointercapture", this._onLostPointerCapture);
         this._element.removeEventListener("contextmenu", this._onContextMenu);
         this._element.removeEventListener("wheel", this._onWheel);
+        window.removeEventListener("pointerup", this._onWindowPointerEnd);
+        window.removeEventListener("pointercancel", this._onWindowPointerEnd);
         window.removeEventListener("blur", this._cancel);
         window.removeEventListener("pagehide", this._cancel);
         document.removeEventListener("visibilitychange", this._onVisibilityChange);
@@ -168,10 +173,13 @@ export class DebugMapInteractionController {
         this._applyScreenDelta(next.x - previous.x, next.y - previous.y, travel);
     };
 
-    private readonly _onPointerUp = (event: PointerEvent) => {
+    private _finishPointer(event: PointerEvent, consumeEvent: boolean) {
         if (!this._pointers.has(event.pointerId)) return;
-        event.preventDefault();
-        event.stopPropagation();
+        if (consumeEvent) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this._options.cancelTravelPending();
         this._pointers.delete(event.pointerId);
         if (this._element.hasPointerCapture?.(event.pointerId)) {
             this._element.releasePointerCapture?.(event.pointerId);
@@ -186,6 +194,18 @@ export class DebugMapInteractionController {
         this._setTravelActive(this._pointers.size === 1 && remaining?.tool === "travel");
         this._options.setZoom(this._options.getZoom(), false);
         this._options.commitView();
+    }
+
+    private readonly _onPointerUp = (event: PointerEvent) => {
+        this._finishPointer(event, true);
+    };
+
+    /**
+     * Pointer capture is an optimization, not the owner of terminal cleanup.
+     * A release delivered outside the stack still cancels both travel stages.
+     */
+    private readonly _onWindowPointerEnd = (event: PointerEvent) => {
+        this._finishPointer(event, false);
     };
 
     private readonly _onContextMenu = (event: MouseEvent) => {
@@ -196,6 +216,7 @@ export class DebugMapInteractionController {
 
     private readonly _onLostPointerCapture = (event: PointerEvent) => {
         if (!this._pointers.has(event.pointerId)) return;
+        this._options.cancelTravelPending();
         this._pointers.delete(event.pointerId);
         this._setTravelActive(false);
         this._pinching = false;
@@ -220,6 +241,7 @@ export class DebugMapInteractionController {
     };
 
     private readonly _cancel = () => {
+        this._options.cancelTravelPending();
         const hadGesture = this._pointers.size > 0 || this._pinching || this._travelActive;
         this._pointers.forEach((_pointer, pointerId) => {
             if (this._element.hasPointerCapture?.(pointerId)) {

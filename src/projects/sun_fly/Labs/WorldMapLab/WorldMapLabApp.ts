@@ -177,7 +177,6 @@ export class WorldMapLabApp extends BaseApp {
             cloud: null,
         };
         this._map = new WorldMapRuntime({
-            registry: this._registry,
             morphSurface: this._morphMesh.mapProjectionProvider,
             hero: this._hero,
             schematicLayers: createSunFlyWorldMapSchematicLayers(mapOwnerSources),
@@ -275,7 +274,6 @@ export class WorldMapLabApp extends BaseApp {
             parentFolder: root,
             config: this._config.map,
             monitors: this._map.monitors,
-            layerOptions: this._map.getLayerOwnerOptions(),
             representationLayers: this._map.getRepresentationLayerGuiEntries(),
             onChange: () => this._applyConfig(true),
             expanded: true,
@@ -664,7 +662,7 @@ export class WorldMapLabApp extends BaseApp {
                 `Map: ${this._config.map.enabled ? "on" : "off"}`,
                 `Hero: ${this._runtime.representation}`,
                 `View/Input: ${this._runtime.viewCamera} / ${this._runtime.inputOwner}`,
-                `Providers: ${this._map.monitors.available_layers}/${this._map.monitors.providers}`,
+                `Authored: ${this._map.monitors.schematic_shown}/${this._map.monitors.schematic_available}`,
                 this._runtime.reason,
             ].join(" · ");
         }

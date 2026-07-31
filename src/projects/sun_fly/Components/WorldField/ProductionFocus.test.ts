@@ -70,6 +70,22 @@ function testCanonicalLayoutRemovesOriginAndScroll() {
     assertNear(focus.layoutScrollOffset.x, 12, "recovered scroll X");
     assertNear(focus.layoutScrollOffset.y, 0, "scroll Y is always 0");
     assertNear(focus.layoutScrollOffset.z, -8, "recovered scroll Z");
+    assert(focus.localRenderPosition === focus.heroWorldPosition, "local render alias shares snapshot vector");
+    assertNear(focus.canonicalWorldPosition.x, 18, "canonical world X");
+    assertNear(focus.canonicalWorldPosition.y, 25, "canonical world Y");
+    assertNear(focus.canonicalWorldPosition.z, 23, "canonical world Z");
+    assertNear(focus.renderRebaseOffset.x, -12, "render rebase X");
+    assertNear(focus.renderRebaseOffset.z, 8, "render rebase Z");
+    assertNear(
+        focus.canonicalWorldPosition.x - focus.renderRebaseOffset.x,
+        focus.localRenderPosition.x,
+        "C/L/R invariant X",
+    );
+    assertNear(
+        focus.canonicalWorldPosition.z - focus.renderRebaseOffset.z,
+        focus.localRenderPosition.z,
+        "C/L/R invariant Z",
+    );
     // Passthrough полей.
     assertNear(focus.origin.x, 10, "origin passthrough X");
     assertNear(focus.origin.y, 4, "origin passthrough Y");
@@ -119,6 +135,8 @@ function testVelocityAndTravelRevision() {
     const noVel = new ProductionFocus().sample(world, { worldPosition: { x: 0, y: 0, z: 0 }, travelRevision: 7 });
     assert(noVel.heroVelocity.lengthSq() === 0, "missing velocity is zero vector");
     assert(noVel.travelRevision === 7, "travelRevision passthrough");
+    noVel.setTravelRevision(8);
+    assert(noVel.travelRevision === 8, "post-relocation revision update");
     assert(noVel.valid, "snapshot valid after sample");
 }
 

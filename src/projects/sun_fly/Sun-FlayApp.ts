@@ -12,6 +12,7 @@ import { AmbientLight, CanvasTexture, CircleGeometry, Clock, Color, DirectionalL
 import { Hero } from './Components/Hero/Hero';
 import type { SunFlyQuickCameraMode } from './Components/QuickControls/SunFlyFeatureRegistry';
 import type { HeroInputMode } from './Components/Hero/BaseHero';
+import type { MotionMode } from './Components/Hero/HeroMotionTypes';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { FolderApi, TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
@@ -138,6 +139,8 @@ export default class SunFlyApp extends BaseApp {
 	private readonly _cloudScreenFieldShift = new Vector3();
 	private readonly _cloudSunDirection = new Vector3();
 	private readonly _debugMapTravelDelta = new Vector3();
+	private readonly _debugMapFlushDelta = new Vector2();
+	private _lastWorldMotionMode: MotionMode | null = null;
 	private _xrBridge: SunFlyXRBridge | null = null;
 	private _xrPreviousOrthographicCamera: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
@@ -482,7 +485,6 @@ export default class SunFlyApp extends BaseApp {
 			// reference only. Archetype rendering/physics/placement stay out of scope.
 			this.mainGroup.userData.worldLandmarkDescriptors = this._worldLandmarks;
 			this._worldMap = new WorldMapRuntime({
-				registry: this.worldLayerSnapshots,
 				morphSurface: this.morph_mesh?.mapProjectionProvider ?? null,
 				hero: this.hero,
 				schematicLayers: worldMapSchematicLayers,
@@ -1544,18 +1546,21 @@ export default class SunFlyApp extends BaseApp {
 				: undefined,
 			readHeroStart: this.hero
 				? () => {
-					// hero_start — canonical/authored адрес: scene − scroll,
-					// одинаковый в HERO_MOVE и WORLD_SCROLL (паритет §3.1).
-					const scrollX = this._productionFocus.valid
-						? this._productionFocus.layoutScrollOffset.x
-						: 0;
-					const scrollZ = this._productionFocus.valid
-						? this._productionFocus.layoutScrollOffset.z
-						: 0;
+					// hero_start — canonical-world XYZ. C = L + R одинаково
+					// работает в HERO_MOVE и WORLD_SCROLL.
+					if (this.worldField) {
+						this.worldField.navigationDiagnostics
+							.localRenderToCanonicalWorldPosition(
+								this.hero!.posHero,
+								this._canonicalHeroReadback,
+							);
+					} else {
+						this._canonicalHeroReadback.copy(this.hero!.posHero);
+					}
 					return {
-						x: this.hero!.posHero.x - scrollX,
-						y: this.hero!.posHero.y,
-						z: this.hero!.posHero.z - scrollZ,
+						x: this._canonicalHeroReadback.x,
+						y: this._canonicalHeroReadback.y,
+						z: this._canonicalHeroReadback.z,
 						// Курс героя порт пока не знает: capture сохраняет прежний yaw.
 						yaw_deg: Number.NaN,
 					};
@@ -1570,27 +1575,75 @@ export default class SunFlyApp extends BaseApp {
 	private readonly _placementDragDelta = new Vector3();
 	private _placementDragActive = false;
 	private readonly _placementTargetY = new Vector3();
-	private _pendingRecipeTeleport: Vector3 | null = null;
-	private readonly _recipeTeleportDelta = new Vector3();
+	private _pendingRecipeTeleportTarget: Vector3 | null = null;
+	private readonly _recipeTeleportTarget = new Vector3();
+	private readonly _canonicalTeleportDelta = new Vector3();
+	private readonly _canonicalTeleportCurrentWorld = new Vector3();
+	private readonly _canonicalTeleportRenderPosition = new Vector3();
+	private readonly _canonicalHeroReadback = new Vector3();
 
-	/** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
-	private _queueRecipeTeleport() {
-		if (!this.hero || !this._worldRecipe) return;
-		const start = this._worldRecipe.hero_start;
-		// hero_start хранится в canonical/authored координатах: дельта считается
-		// от canonical-адреса героя (scene − scroll), паритет HERO_MOVE/WORLD_SCROLL.
-		const scrollX = this._productionFocus.valid
-			? this._productionFocus.layoutScrollOffset.x
-			: 0;
-		const scrollZ = this._productionFocus.valid
-			? this._productionFocus.layoutScrollOffset.z
-			: 0;
-		this._recipeTeleportDelta.set(
-			start.x - (this.hero.posHero.x - scrollX),
-			0,
-			start.z - (this.hero.posHero.z - scrollZ),
+	/**
+	 * Absolute canonical-world navigation API for recipe teleport and future
+	 * Hero Placement. Debug travel queue is intentionally not involved.
+	 */
+	setCanonicalHeroPosition(target: { readonly x: number; readonly y: number; readonly z: number }) {
+		if (!this.hero || !this.worldField) return false;
+		this.cancelDebugTravelPending();
+		const navigation = this.worldField.navigationDiagnostics;
+		navigation.localRenderToCanonicalWorldPosition(
+			this.hero.posHero,
+			this._canonicalTeleportCurrentWorld,
 		);
-		this._pendingRecipeTeleport = this._recipeTeleportDelta;
+		this._canonicalTeleportDelta.set(
+			target.x - this._canonicalTeleportCurrentWorld.x,
+			0,
+			target.z - this._canonicalTeleportCurrentWorld.z,
+		);
+
+		if (this.hero.getWorldMotionMode() === "WORLD_SCROLL") {
+			this.worldField.applyScroll(this._canonicalTeleportDelta);
+		}
+		navigation.canonicalWorldToLocalRenderPosition(
+			target,
+			this._canonicalTeleportRenderPosition,
+		);
+		this.hero.teleportRenderPosition(this._canonicalTeleportRenderPosition);
+		this.worldField.markTeleported();
+		return true;
+	}
+
+	/**
+	 * Cancels both stages of Debug Map travel: the not-yet-consumed dock delta
+	 * and Hero's speed-limited remainder. No movement is applied.
+	 */
+	cancelDebugTravelPending() {
+		this.debugMapDock.cancelPendingTravel();
+		this.hero?.cancelDebugTravelPending();
+	}
+
+	/**
+	 * Atomically returns every not-yet-applied Debug Map delta, including the
+	 * dock input stage and Hero queue, then clears both owners.
+	 */
+	flushDebugTravelPending(out: Vector3) {
+		let hadHeroPending = false;
+		if (this.hero) {
+			hadHeroPending = this.hero.flushDebugTravelPending(out);
+		} else {
+			out.set(0, 0, 0);
+		}
+		const hadDockPending = this.debugMapDock.flushPendingTravel(this._debugMapFlushDelta);
+		out.x += this._debugMapFlushDelta.x;
+		out.z += this._debugMapFlushDelta.y;
+		return hadHeroPending || hadDockPending;
+	}
+
+	/** Разовый absolute teleport мира к canonical hero_start. */
+	private _queueRecipeTeleport() {
+		if (!this.hero || !this.worldField || !this._worldRecipe) return;
+		const start = this._worldRecipe.hero_start;
+		this._recipeTeleportTarget.set(start.x, start.y, start.z);
+		this._pendingRecipeTeleportTarget = this._recipeTeleportTarget;
 		this._worldRecipeStatus.last_action = `teleport → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
 	}
 
@@ -1913,7 +1966,6 @@ export default class SunFlyApp extends BaseApp {
 				config: this._worldMap.config,
 				monitors: this._worldMap.monitors,
 				onChange: () => this._commitWorldMapConfig(),
-				layerOptions: this._worldMap.getLayerOwnerOptions(),
 				representationLayers: this._worldMap.getRepresentationLayerGuiEntries(),
 				onCenterOnStart: () => this._centerWorldMapDocumentOnStart(),
 			});
@@ -2697,14 +2749,38 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero && this.morph_mesh) {
 			const travelFrame = this.debugMapDock.consumeTravelFrame();
+			let absoluteTeleportApplied = false;
 			if (travelFrame.modeRequested) {
 				this.hero.setWorldMotionMode(travelFrame.modeRequested, true);
 			}
-			this.debugMapDock.syncTravelMode(this.hero.getWorldMotionMode());
+			const currentWorldMotionMode = this.hero.getWorldMotionMode();
+			if (this._lastWorldMotionMode == null) {
+				this._lastWorldMotionMode = currentWorldMotionMode;
+			} else if (this._lastWorldMotionMode !== currentWorldMotionMode) {
+				// App-level frame transaction catches Dock, Tweakpane and preset
+				// writes alike. Conversion preserves C/L/R and only folds active
+				// scroll into the invisible rebase channel.
+				this.cancelDebugTravelPending();
+				this.worldField?.convertTravelMode(
+					this._lastWorldMotionMode,
+					currentWorldMotionMode,
+				);
+				this._lastWorldMotionMode = currentWorldMotionMode;
+				travelFrame.delta.set(0, 0);
+				travelFrame.active = false;
+			}
+			this.debugMapDock.syncTravelMode(currentWorldMotionMode);
+			if (travelFrame.cancelRequested) {
+				this.hero.cancelDebugTravelPending();
+				travelFrame.delta.set(0, 0);
+				travelFrame.active = false;
+			}
 			if (travelFrame.resetRequested) {
+				this.hero.cancelDebugTravelPending();
 				this.morph_mesh.resetTravelOffset();
 				this.hero.resetToSpawn();
 				travelFrame.delta.set(0, 0);
+				travelFrame.active = false;
 			}
 			// Placement drag: канонические инкременты гизмо считаются ДО
 			// prepareFrame и вливаются в тот же единственный travel-канал.
@@ -2714,17 +2790,17 @@ export default class SunFlyApp extends BaseApp {
 				this._debugMapTravelDelta.add(this._placementDragDelta);
 				this._placementDragDelta.set(0, 0, 0);
 			}
-			if (this._pendingRecipeTeleport) {
-				// Разовый телепорт из рецепта — тем же travel-каналом, что Dock.
-				this._debugMapTravelDelta.add(this._pendingRecipeTeleport);
-				this._pendingRecipeTeleport = null;
-				this.hero.setDebugTravelFrame(this._debugMapTravelDelta, true);
-			} else {
-				this.hero.setDebugTravelFrame(
-					this._debugMapTravelDelta,
-					travelFrame.active || this._placementDragActive,
-				);
+			if (this._pendingRecipeTeleportTarget) {
+				this.setCanonicalHeroPosition(this._pendingRecipeTeleportTarget);
+				this._pendingRecipeTeleportTarget = null;
+				this._debugMapTravelDelta.set(0, 0, 0);
+				absoluteTeleportApplied = true;
+				travelFrame.active = false;
 			}
+			this.hero.setDebugTravelFrame(
+				this._debugMapTravelDelta,
+				!absoluteTeleportApplied && (travelFrame.active || this._placementDragActive),
+			);
 		}
 
 		if (this.morph_mesh) {
@@ -2782,14 +2858,21 @@ export default class SunFlyApp extends BaseApp {
 			? this._productionFocus.sample(this.worldField, {
 				worldPosition: this.hero?.posHero ?? this.worldField.origin,
 				velocity: this.hero?.getSkyMotionVelocity(this._productionFocusVelocity) ?? null,
+				travelRevision: this.worldField.travelRevision,
 			})
 			: null;
+		if (productionFocus && this.worldField) {
+			// WorldField может поднять revision ровно здесь, если canonical focus
+			// пересёк data cell. Fan-out получает уже итоговую revision кадра.
+			this.worldField.setProductionFocus(productionFocus);
+			productionFocus.setTravelRevision(this.worldField.travelRevision);
+		}
 		// Каждый кадр до draw/update владельцев: невалидный снапшот обязан
 		// сбрасывать hero-якорь (fallback posHero), поэтому вызовы не разовые.
 		// Scatter получает focus через Morph; WorldWind держит одно-кадровый латч.
 		this.morph_mesh?.setProductionFocus(productionFocus);
-		this.worldWind?.setProductionFocus(productionFocus);
 		this.grass?.setProductionFocus(productionFocus);
+		this.worldWind?.setProductionFocus(productionFocus);
 		// Map — не production owner: focus нужен hero-маркеру и world cell grid
 		// только как canonical-адрес (read-only ссылка, без второго lifecycle).
 		this._worldMap?.setProductionFocus(productionFocus);

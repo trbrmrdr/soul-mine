@@ -94,9 +94,13 @@ import {
     createHeroMotionDebugVectorProgress,
     createHeroMotionDebugVectors,
 } from "./HeroMotionDebug";
+import {
+    HeroDebugTravelQueue,
+    type HeroDebugTravelQueueSnapshot,
+} from "./HeroDebugTravelQueue";
 import { HeroProceduralPose } from "./HeroProceduralPose";
 import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
-import { planHeroMotionSubsteps, resolveHeroDebugTravelStep } from "./HeroMotionSubsteps";
+import { planHeroMotionSubsteps } from "./HeroMotionSubsteps";
 import {
     shouldStartBoostFromExplicitInput,
     shouldStartBoostFromForwardDoubleTap,
@@ -141,6 +145,7 @@ export type {
     FieldControllerMode,
     MotionMode,
 } from "./HeroMotionTypes";
+export type { HeroDebugTravelQueueSnapshot } from "./HeroDebugTravelQueue";
 
 type HeroMotionPrepareArgs = {
     heroPos: Vector3;
@@ -231,10 +236,7 @@ export class HeroMotion {
     private readonly _tmpMoveStep = new Vector3();
     private readonly _preContactPosition = new Vector3();
     private readonly _contactPositionCorrection = new Vector3();
-    private readonly _debugTravelPendingDelta = new Vector3();
-    private readonly _debugTravelVelocity = new Vector3();
-    private _debugTravelPointerActive = false;
-    private _debugTravelFrameActive = false;
+    private readonly _debugTravelQueue = new HeroDebugTravelQueue();
     // Hero Placement (⌖ drag): positional constraint при Live-симуляции.
     private readonly _placementTargetWorld = new Vector3();
     private readonly _placementDragVelocity = new Vector3();
@@ -885,9 +887,19 @@ export class HeroMotion {
     }
 
     setDebugTravelFrame(delta: Vector3, pointerActive: boolean) {
-        this._debugTravelPendingDelta.add(delta);
-        this._debugTravelPendingDelta.y = 0;
-        this._debugTravelPointerActive = pointerActive;
+        this._debugTravelQueue.setFrame(delta, pointerActive);
+    }
+
+    cancelDebugTravelPending() {
+        this._debugTravelQueue.cancel();
+    }
+
+    flushDebugTravelPending(out: Vector3) {
+        return this._debugTravelQueue.flush(out);
+    }
+
+    getDebugTravelSnapshot(): HeroDebugTravelQueueSnapshot {
+        return this._debugTravelQueue.getSnapshot();
     }
 
     /**
@@ -1378,12 +1390,14 @@ export class HeroMotion {
         }
         this._animationInputDir.copy(frameInputDir);
         this._animationHasShift = frameHasShift;
-        if (this._debugTravelFrameActive) {
-            const localX = this._debugTravelVelocity.dot(controlFrame.right);
-            const localZ = this._debugTravelVelocity.dot(controlFrame.forward);
+        if (this._debugTravelQueue.frameActive) {
+            const localX = this._debugTravelQueue.frameVelocity.dot(controlFrame.right);
+            const localZ = this._debugTravelQueue.frameVelocity.dot(controlFrame.forward);
             const inputScale = Math.max(0.000001, Math.abs(localX), Math.abs(localZ));
             this._animationInputDir.set(localX / inputScale, 0, localZ / inputScale);
-            this._animationHasShift = this._debugTravelVelocity.lengthSq() > 0.000001;
+            this._animationHasShift = (
+                this._debugTravelQueue.frameVelocity.lengthSq() > 0.000001
+            );
         }
         this._updateCameraControlIntent(controlFrame, frameInputDir, frameHasShift, delta);
         this._takeoffAnimTime = Math.max(0, this._takeoffAnimTime - Math.max(0, delta));
@@ -1676,11 +1690,13 @@ export class HeroMotion {
         const targetVerticalSpeed = this._usesVerticalFlightControl()
             ? Math.max(Math.abs(this._verticalVelocity), Math.max(0, this.conf.motion.control.vertical_power))
             : Math.abs(this._verticalVelocity);
-        const targetRelativeSpeed = this._debugTravelFrameActive
+        const targetRelativeSpeed = this._debugTravelQueue.frameActive
             ? Math.hypot(
-                this._debugTravelVelocity.x + (surfaceFlow.x + environment.x) * fieldResponseK,
+                this._debugTravelQueue.frameVelocity.x
+                    + (surfaceFlow.x + environment.x) * fieldResponseK,
                 targetVerticalSpeed + environment.y * fieldResponseK,
-                this._debugTravelVelocity.z + (surfaceFlow.z + environment.z) * fieldResponseK,
+                this._debugTravelQueue.frameVelocity.z
+                    + (surfaceFlow.z + environment.z) * fieldResponseK,
             )
             : Math.hypot(
                 desired.x * targetScale + (surfaceFlow.x + environment.x) * fieldResponseK,
@@ -3187,10 +3203,10 @@ export class HeroMotion {
             this._horizontalMotionContext,
             false,
         );
-        if (this._debugTravelFrameActive) {
-            this._appliedMoveVelocity.copy(this._debugTravelVelocity);
+        if (this._debugTravelQueue.frameActive) {
+            this._appliedMoveVelocity.copy(this._debugTravelQueue.frameVelocity);
             this._rebuildEffectiveVelocity(
-                this._debugTravelVelocity,
+                this._debugTravelQueue.frameVelocity,
                 this._effectiveMoveVelocity,
                 surfaceFlow,
                 environment,
@@ -3199,8 +3215,8 @@ export class HeroMotion {
         this._updateLocomotionHeading();
         this._updateLocomotionRuntime(
             delta,
-            this._debugTravelFrameActive
-                ? this._debugTravelVelocity.lengthSq() > 0.000001
+            this._debugTravelQueue.frameActive
+                ? this._debugTravelQueue.frameVelocity.lengthSq() > 0.000001
                 : desired.lengthSq() > 0.000001,
         );
         this._updateLaunchHeadingRuntime();
@@ -3222,33 +3238,12 @@ export class HeroMotion {
     }
 
     private _prepareDebugTravelFrame(delta: number, world: HeroWorldMotionContext) {
-        const pendingDistance = this._debugTravelPendingDelta.length();
-        const hasDelta = pendingDistance > 0.00001;
-        this._debugTravelFrameActive = this._debugTravelPointerActive || hasDelta;
-        if (hasDelta) {
-            const simulatedDelta = Math.max(0.0001, Math.min(0.1, Number(delta) || 0));
-            const sampleSpacing = world.surface.getSampleSpacing();
-            const stepDistance = resolveHeroDebugTravelStep({
-                pendingDistance,
-                delta: simulatedDelta,
-                cruiseSpeed: this.conf.motion.cruise.max_speed,
-                boostMultiplier: this.conf.boost.speed_mul,
-                sampleSpacing,
-            });
-            this._debugTravelVelocity
-                .copy(this._debugTravelPendingDelta)
-                .multiplyScalar(stepDistance / pendingDistance / simulatedDelta);
-            this._debugTravelPendingDelta.addScaledVector(
-                this._debugTravelVelocity,
-                -simulatedDelta,
-            );
-            if (this._debugTravelPendingDelta.lengthSq() <= 0.0000000001) {
-                this._debugTravelPendingDelta.set(0, 0, 0);
-            }
-        } else {
-            this._debugTravelVelocity.set(0, 0, 0);
-            this._debugTravelPendingDelta.set(0, 0, 0);
-        }
+        this._debugTravelQueue.prepareFrame({
+            delta,
+            cruiseSpeed: this.conf.motion.cruise.max_speed,
+            boostMultiplier: this.conf.boost.speed_mul,
+            sampleSpacing: world.surface.getSampleSpacing(),
+        });
     }
 
     private _prepareMovementFrame(inputDir: Vector3, hasShift: boolean) {
@@ -3270,8 +3265,8 @@ export class HeroMotion {
     }
 
     private _updateLocomotionHeading() {
-        const headingVelocity = this._debugTravelFrameActive
-            ? this._debugTravelVelocity
+        const headingVelocity = this._debugTravelQueue.frameActive
+            ? this._debugTravelQueue.frameVelocity
             : this._moveVelocity;
         const x = headingVelocity.x;
         const z = headingVelocity.z;
@@ -4362,10 +4357,7 @@ export class HeroMotion {
         this._appliedMoveVelocity.set(0, 0, 0);
         this._effectiveMoveVelocity.set(0, 0, 0);
         this._totalVelocity.set(0, 0, 0);
-        this._debugTravelPendingDelta.set(0, 0, 0);
-        this._debugTravelVelocity.set(0, 0, 0);
-        this._debugTravelPointerActive = false;
-        this._debugTravelFrameActive = false;
+        this._debugTravelQueue.clear();
         this._placementActive = false;
         this._placementHasPrev = false;
         this._placementDragVelocity.set(0, 0, 0);
@@ -4477,7 +4469,9 @@ export class HeroMotion {
         state.externalResolvedVelocity.y = 0;
 
         state.intentVelocity.copy(
-            this._debugTravelFrameActive ? this._debugTravelVelocity : this._moveVelocity,
+            this._debugTravelQueue.frameActive
+                ? this._debugTravelQueue.frameVelocity
+                : this._moveVelocity,
         );
         state.intentVelocity.y = this._preContactVerticalVelocity;
 

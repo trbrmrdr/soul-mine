@@ -35,8 +35,10 @@ Snapshot не входит в Project JSON и обновляется owner-ом 
 
 `WorldLayerSnapshotRegistry` принадлежит scene/application integration owner.
 Он хранит providers по стабильному `ownerId + layerId`, не копирует snapshots и
-не вызывает update владельца. Chunks, Debug Map и World Map обходят один каталог;
-локальные компоненты не регистрируют себя в нём самостоятельно.
+не вызывает update владельца. Chunks и Debug Map могут читать этот каталог;
+World Map не обходит его ради zones/records geometry, а получает authored source и
+Representation evidence через descriptor adapters. Локальные компоненты не
+регистрируют себя в registry самостоятельно.
 
 Один компонент может публиковать несколько `layerId`. Например MorphMesh имеет
 постоянную поверхность и отдельную россыпь объектов. `ownerId + layerId` является
@@ -63,9 +65,10 @@ Snapshot не входит в Project JSON и обновляется owner-ом 
 - unavailable source не перечисляется, не занимает display slot и не стирает
   requested Map `D`/channel mask.
 
-`WorldLayerSnapshot` остаётся live runtime evidence и источником Runtime Diagnostics.
-Подменять им authored source или читать retained records для обычного Map preview
-запрещено.
+`WorldLayerSnapshot` остаётся live runtime evidence владельца для local/central
+Chunks, Debug Map и read-only строк `Representation`. Map-owned Runtime Diagnostics
+удалена: Map не сканирует snapshot registry и retained records ради geometry.
+Подменять snapshot-ом authored source для обычного Map preview запрещено.
 
 ## 2. Spatial type, runtime kind и presence mode
 
@@ -154,6 +157,13 @@ draw/update. Вызовы не разовые: у Morph/Scatter снапшот �
 сбрасывает hero-якорь до fallback `posHero`), у WorldWind и Grass латч действует
 ровно один кадр.
 
+Authoritative frame-order фиксирован: завершённый Hero state → ровно один
+`WorldField.setProductionFocus(...)` в `Sun-FlayApp` → relocation и итоговый
+`travelRevision` → запись этой revision в уже созданный snapshot → fan-out
+Morph/Grass/WorldWind/Map. `MorphMesh.setProductionFocus(...)` только потребляет
+готовый snapshot для carrier/scatter/trace и не имеет права повторно писать
+`WorldField`.
+
 Production Focus coverage (кто на ProductionFocus, роль камеры):
 
 | Владелец / слой | Residency-адрес | ProductionFocus consumer | Камера (`optimizationCamera`) |
@@ -161,9 +171,9 @@ Production Focus coverage (кто на ProductionFocus, роль камеры):
 | IslandField | canonical focus cell (XYZ) | ✅ `update(focus, camera, delta)` | только frustum/visible |
 | WorldWind Region Grid | Hero-адрес packed pool | ✅ `setProductionFocus(focus)` каждый кадр (одно-кадровый латч; fallback — Hero anchor `update`) | только frustum/submission |
 | Trees ground | hero, аффинная проекция в sampling-space (`TreeGroundResidency`) | ✅ `worldVisualLab.update(..., productionFocus)`; без снапшота — идентичный внутренний fallback | только frustum/visible |
-| Morph surface | field-domain окно общего мира (carrier не пересеивается) | ✅ `setProductionFocus(focus)`: canonical адрес trace/snapshot + hero vertical tier | только frustum/visible |
+| Morph surface | unwrapped field-domain окно `F = canonical Hero + autonomous phase`; surface-only carrier следует local/render Hero без смены mesh identity | ✅ `setProductionFocus(focus)`: data window + carrier + trace/vertical tier | только frustum/visible |
 | Morph scatter (Surface Objects) | field-domain records `WorldField.activeChunks` | ✅ через Morph (`focusSource:"hero"`, hero vertical tier) | только frustum/visible |
-| Grass ground tiles | field-domain окно общего мира (тайлы не пересеиваются — эталон Morph) | ✅ `setProductionFocus(focus)`: hero-якорь vertical tier/trace/effective; fallback — contact producer (`posHero`) | только ручной frustum-test tiles |
+| Grass ground tiles | то же unwrapped field-domain окно WorldField; retained tiles следуют Hero и переиспользуют overlap | ✅ `setProductionFocus(focus)`: data center + hero-якорь vertical tier/trace/effective; fallback — contact producer (`posHero`) | только ручной frustum-test tiles |
 | Grass island / Trees island | records IslandField (`presenceAuthorityOwnerId`) | второй focus НЕ передаётся — читают Island records | только frustum IslandField |
 | CloudField | `fullscreen_field` / interval demand | ❌ намеренно (hero.posHero + camera demand как есть) | conservative demand-test raymarch |
 | Map | authored document (не production owner) | ❌ намеренно | Map camera не пишет production |
@@ -171,10 +181,27 @@ Production Focus coverage (кто на ProductionFocus, роль камеры):
 Documented exception «residency от камеры» не нужен ни одному owner: у Grass
 посылка «camera_tiles требует камеру» опровергнута аудитом этапа 2 — камера в tile
 renderer выполняет только ручной frustum-test (`visible/submitted`), а центр окна
-тайлов приходит из world-anchor поля, не из камеры. Hero-follow пересеивание
-field-domain окон (Morph carrier/scatter, Grass tiles) в `HERO_MOVE` за пределами
-data window — отдельная задача уровня `WorldField` (данные/height texture живут в
-окне вокруг origin), а не per-owner адаптер; см. follow-up в отчёте этапа 2.
+тайлов приходит из world-anchor поля, не из камеры. Hero-follow relocation
+field-domain окон реализуется на уровне единственного `WorldField`: canonical
+ProductionFocus выбирает data center, а Morph carrier/scatter, Grass и Trees
+читают общий data transform. Per-owner scroll runtime не создаётся.
+
+Surface-owner Y regression guard:
+
+- `MorphMeshSurfaceCarrier`, Ground Grass и legacy surface-anchor
+  `MorphMeshTreesWorldAdapter` читают из `ProductionFocus.localRenderPosition`
+  только XZ. Их root Y остаётся стабильным owner/Morph origin; высоту surface
+  content задаёт height field, а не высота Hero;
+- ground `TreeChunkLodRenderer` не читает surface-anchor: его root остаётся
+  `WorldField.origin + data-field shift` только по XZ, records/IDs не
+  пересоздаются при движении Hero по Y;
+- Morph scatter/Surface Objects хранит records в data-field и применяет ровно
+  один root shift `getDataFieldShiftWorld()` с Y=0. Второй XZ shift запрещён;
+- IslandField и WorldWind сохраняют полный XYZ ProductionFocus. Island
+  Grass/Trees читают root и records только из IslandField и не наследуют
+  ground surface-anchor;
+- Cloud/Sky, actor-attached particles и authored Map document в этот
+  surface-anchor контракт не мигрируют.
 
 `metersPerWorldUnit` в первой интеграции проецируется из канонического Morph
 physical scale. Snapshot не создаёт второй scale config. Все spatial/debug данные
@@ -290,8 +317,8 @@ tests/dev audit, но никогда не входит в update/render loop.
   не создаёт owner records, config, production renderer или второй lifecycle;
 - Wind читает настоящие XYZ Ground/Mid/Sky Region Grid AABB; Cloud остаётся
   `fullscreen_field` и, пока bounded source отложен, disabled с точной причиной;
-- production zones/records являются отдельной default-off runtime diagnostics,
-  а не authored preview или fallback отсутствующей Schematic;
+- production zones/records остаются в owner-local/центральном `Chunks D` и не
+  являются Map-owned preview или fallback отсутствующей Schematic;
 - Field Legacy не регистрируется как map owner;
 - Hero по умолчанию показывается bounds-блоком, heading и velocity; полная модель
   включается отдельным preview-флагом;
@@ -381,6 +408,7 @@ Shared registry, `Sun-FlayApp`, Map catalog, Chunks coordinator и верхни�
 - симметричный вход/выход без pop;
 - frustum меняет submission, но не lifecycle;
 - forced release имеет причину и счётчик;
-- D/Map Off не вызывает sampling/обход records;
-- карта и world-debug показывают одни production-счётчики;
+- owner D Off и выключенные Debug Map channels не вызывают sampling/обход records;
+- Map Off не вызывает authored sampling, а Map никогда не сканирует live records;
+- owner-local Chunks/debug и Representation evidence читают один production snapshot;
 - локальная/Chunks/Quick проекции используют один builder и точные ссылки.

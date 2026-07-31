@@ -3,6 +3,50 @@ export type GrassNumericInterval = {
     max: number;
 };
 
+export type GrassInteractionFramePoint = Readonly<{
+    x: number;
+    y: number;
+}>;
+
+export type MutableGrassInteractionFramePoint = {
+    x: number;
+    y: number;
+};
+
+/**
+ * Unwrapped data-field → render-relative frame относительно WorldField.origin.
+ *
+ * Сдвиг data-field равен `-B`, где B — data-field координата локального render
+ * origin. Camera-tile roots и interaction diagnostics используют одно и то же
+ * аффинное преобразование.
+ */
+export const resolveGrassInteractionRenderRelative = (
+    fieldPosition: GrassInteractionFramePoint,
+    dataFieldShiftWorld: GrassInteractionFramePoint,
+    out: MutableGrassInteractionFramePoint,
+) => {
+    out.x = fieldPosition.x + dataFieldShiftWorld.x;
+    out.y = fieldPosition.y + dataFieldShiftWorld.y;
+    return out;
+};
+
+/**
+ * Эквивалент shader pressure UV для двух точек в общем render-relative frame.
+ * TS-версия нужна только как regression oracle; production consumer остаётся
+ * в shader.
+ */
+export const resolveGrassInteractionPressureUv = (
+    rootRenderRelative: GrassInteractionFramePoint,
+    windowCenterRenderRelative: GrassInteractionFramePoint,
+    windowSize: number,
+    out: MutableGrassInteractionFramePoint,
+) => {
+    const safeWindowSize = Math.max(0.000001, Math.abs(Number(windowSize) || 0));
+    out.x = (rootRenderRelative.x - windowCenterRenderRelative.x) / safeWindowSize + 0.5;
+    out.y = (rootRenderRelative.y - windowCenterRenderRelative.y) / safeWindowSize + 0.5;
+    return out;
+};
+
 export const evaluateGrassPressure = (value: number, range: GrassNumericInterval) => {
     const min = Math.min(range.min, range.max);
     const max = Math.max(range.min, range.max);

@@ -20,8 +20,11 @@ export interface GrassWorldFieldPort {
     };
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
     getFieldShiftWorld(scale: number, out?: Vector3): Vector3;
+    getDataFieldShiftWorld(scale: number, out?: Vector3): Vector3;
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
+    worldToDataFieldPosition(world: Vector3, out: Vector2): Vector2;
     fieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
+    dataFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
     worldToLayoutFieldXZ(worldX: number, worldZ: number, out: Vector2): Vector2;
     layoutFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
     getWorldPeriod(): number;
@@ -55,9 +58,9 @@ export interface GrassWorldContext {
     getChunkWorldSize(): number;
     /** Публикует общие uniforms поля в материал травы. */
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
-    /** Мировой сдвиг потока поля. */
+    /** Локальный render-сдвиг unwrapped production data-field (`-B`). */
     getFieldShiftWorld(out: Vector3): Vector3;
-    /** Перевод world-позиции в field-space XZ. */
+    /** Перевод world-позиции в unwrapped production data-field XZ. */
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
     /** Период мира для детерминированной density-карты. */
     getWorldPeriod(): number;

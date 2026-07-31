@@ -18,17 +18,10 @@ export const WORLD_MAP_COLORS = {
     selectedPage: "#58d9ff",
     pageRing: CHUNK_TIER_COLORS.mid,
     baseCells: "#31556a",
-    // Цвета тиров — общий токен; локальные HEX запрещены правилом единообразия.
-    near: CHUNK_TIER_COLORS.near,
-    mid: CHUNK_TIER_COLORS.mid,
-    far: CHUNK_TIER_COLORS.far,
-    preload: CHUNK_TIER_COLORS.preload,
     hero: "#58d9ff",
     velocity: "#ff7bd5",
     heading: "#fff27a",
     origin: "#d7e4ef",
-    zones: "#9fb7c9",
-    records: "#c8d8e8",
     // Axis tokens color Document X/Y/Z labels; normal Map has no axis planes.
     axisX: "#ff5a52",
     axisY: "#36d66b",
@@ -45,7 +38,7 @@ export const WORLD_MAP_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "Morph Height / Ground Height Mask / Combined используют весь документ и detail выбранной page/ring без PBR.",
             "Chunks · Map — скрываемая normal Folder topology документа; её D не управляет production residency.",
-            "Near/Mid/Far/Preload — отдельная default-off runtime diagnostic, а не границы документа.",
+            "Live residency, retained records и owner-local Chunks D остаются у production владельцев и не проецируются Map-owned geometry.",
             "Карта не создаёт chunks, physics, textures, models или второй owner lifecycle.",
             "Owner schematic layers читают существующие provider snapshots и реальные source descriptors.",
         ],
@@ -261,16 +254,6 @@ export function createWorldMapOwnerLegend({
     });
 }
 
-export const WORLD_MAP_RUNTIME_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "Runtime overlay",
-        desc: "Default-off production residency windows и retained-record markers. Они диагностируют runtime и не являются authored owner layers.",
-        fieldHelp: false,
-    },
-    { name: "selected_layer", label: "Owner", desc: "Фильтрует record proxy и выбирает owner live-зон.", showInInfo: false },
-    { name: "record_limit", label: "Marker limit", desc: "Общий предел pooled diagnostic markers; production records не меняются.", showInInfo: false },
-];
-
 export const WORLD_MAP_DISPLAY_INFO: ConfigDescriptionItem[] = [
     {
         name: "Display",
@@ -300,18 +283,8 @@ export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [
     { id: "map-origin", label: "World origin", description: "Canonical World origin; axis planes в обычной Map отсутствуют.", color: WORLD_MAP_COLORS.origin, shape: "line" },
 ];
 
-export const WORLD_MAP_RUNTIME_LEGEND: DebugLegendItem[] = [
-    { id: "map-near", label: "Near", description: "Ближняя production-зона.", color: WORLD_MAP_COLORS.near, shape: "volume" },
-    { id: "map-mid", label: "Mid", description: "Средняя production-зона.", color: WORLD_MAP_COLORS.mid, shape: "volume" },
-    { id: "map-far", label: "Far", description: "Дальняя production-зона.", color: WORLD_MAP_COLORS.far, shape: "volume" },
-    { id: "map-preload", label: "Preload", description: "Подготовленная невидимая production-зона.", color: WORLD_MAP_COLORS.preload, shape: "volume" },
-    { id: "map-zones", label: "Zones", description: "Контуры live-зон выбранного owner (красятся тирами).", color: WORLD_MAP_COLORS.zones, shape: "line" },
-    { id: "map-records", label: "Records", description: "Отдельные diagnostic markers retained records; не authored preview. Яркость маркера кодирует стадию record: retained (тусклый) → prepared (средний) → submitted (полный).", color: WORLD_MAP_COLORS.records, shape: "point" },
-];
-
 export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     ...WORLD_MAP_DOCUMENT_TRACE_LEGEND,
-    ...WORLD_MAP_RUNTIME_LEGEND,
     { id: "map-hero", label: "Hero", description: "Отдельный actor marker по canonical/unwrapped Hero-адресу (ProductionFocus): в WORLD_SCROLL маркер движется по неподвижной карте при неподвижном scene-Hero.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
     { id: "map-landmark", label: "Landmark", description: "Canonical authored AABB и page membership одного shared descriptor.", color: WORLD_MAP_COLORS.landmark, shape: "volume" },
     { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
@@ -347,43 +320,6 @@ export function createWorldMapDocumentLegend(
     });
 }
 
-const WORLD_MAP_RUNTIME_CHANNELS = {
-    "map-zones": "show_zones",
-    "map-records": "show_records",
-} as const;
-
-export function createWorldMapRuntimeLegend(
-    config: WorldMapConfig,
-    onChange?: () => void,
-): DebugLegendItem[] {
-    return WORLD_MAP_RUNTIME_LEGEND.map(item => {
-        const displayKey = WORLD_MAP_RUNTIME_CHANNELS[item.id as keyof typeof WORLD_MAP_RUNTIME_CHANNELS];
-        if (displayKey) {
-            return {
-                ...item,
-                channel: {
-                    isEnabled: () => config[displayKey] === true,
-                    setEnabled: (enabled: boolean) => {
-                        config[displayKey] = enabled;
-                        onChange?.();
-                    },
-                },
-            };
-        }
-        const tier = item.id.slice("map-".length) as keyof WorldMapConfig["runtime_overlay"];
-        return {
-            ...item,
-            channel: {
-                isEnabled: () => config.runtime_overlay[tier] === true,
-                setEnabled: (enabled: boolean) => {
-                    config.runtime_overlay[tier] = enabled;
-                    onChange?.();
-                },
-            },
-        };
-    });
-}
-
 export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
     {
         name: "Recipe (Рецепт мира)",
@@ -404,13 +340,6 @@ export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_MAP_MONITORS: MonitorListItem[] = [
-    { key: "providers", label: "providers" },
-    { key: "available_layers", label: "available layers" },
-    { key: "retained_records", label: "retained records" },
-    { key: "prepared_records", label: "prepared records" },
-    { key: "submitted_records", label: "submitted records" },
-    { key: "shown_records", label: "shown proxies" },
-    { key: "ring_culled", label: "ring dimmed" },
     { key: "representation_layers", label: "representation layers" },
     { key: "schematic_available", label: "schematic available" },
     { key: "schematic_shown", label: "schematic shown" },

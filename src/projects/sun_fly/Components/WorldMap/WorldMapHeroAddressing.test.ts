@@ -123,8 +123,16 @@ function testMarkerParityBetweenTravelModes() {
 
 // ─── Placement commit: scene(XYZ) и map(XZ) пишут один canonical hero_start ──
 function testPlacementCommitCanonicalRoundTrip() {
+    const placementOrigin = { x: 1.5, y: -2.25, z: 7 };
     const scroll = { x: -44, z: 31 };
-    const world = makeWorld(ORIGIN.x, ORIGIN.y, ORIGIN.z, scroll.x, scroll.z, CELL);
+    const world = makeWorld(
+        placementOrigin.x,
+        placementOrigin.y,
+        placementOrigin.z,
+        scroll.x,
+        scroll.z,
+        CELL,
+    );
     const heroScene = { x: 8, y: 11, z: -14 };
     const focus = new ProductionFocus().sample(world, { worldPosition: heroScene });
 
@@ -136,6 +144,7 @@ function testPlacementCommitCanonicalRoundTrip() {
     const mapProxy = new Vector3(heroScene.x, heroScene.y, heroScene.z)
         .sub(focus.layoutScrollOffset);
     assertNear(sceneCommit.x, mapProxy.x, "commit parity scene/map X");
+    assertNear(sceneCommit.y, heroScene.y, "canonical world Y ignores non-zero origin");
     assertNear(sceneCommit.z, mapProxy.z, "commit parity scene/map Z");
 
     // Constraint target из map-proxy обязан вернуться в те же scene-координаты.
@@ -156,7 +165,7 @@ function testPlacementCommitCanonicalRoundTrip() {
     assertNear(markerPoint(afterMove).z, start.z, "teleport HERO_MOVE lands Z");
     // WORLD_SCROLL: мир уезжает на −delta, сцена героя неподвижна.
     const scrollWorld = makeWorld(
-        ORIGIN.x, ORIGIN.y, ORIGIN.z,
+        placementOrigin.x, placementOrigin.y, placementOrigin.z,
         scroll.x - delta.x,
         scroll.z - delta.z,
         CELL,

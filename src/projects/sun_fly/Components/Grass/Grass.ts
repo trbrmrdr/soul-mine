@@ -37,7 +37,10 @@ import {
 } from "./GrassWorldLayerAdapters";
 import { GrassPulsePropagationField, type GrassPulseSpreadDebugSnapshot } from "./GrassPulsePropagationField";
 import type { GrassInteractionState } from "../Hero/Hero";
-import { getGrassIslandReachWorld } from "./GrassInteractionMath";
+import {
+	getGrassIslandReachWorld,
+	resolveGrassInteractionRenderRelative,
+} from "./GrassInteractionMath";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import {
 	createGrassConfigDefaults,
@@ -3152,9 +3155,11 @@ export default class Grass extends Group {
 		} else {
 			this._pulsePropagationField.reset();
 		}
-		this._interactionWindowCenter
-			.copy(this._interactionWindowFieldCenter)
-			.sub(this._meshFieldCenter);
+		resolveGrassInteractionRenderRelative(
+			this._interactionWindowFieldCenter,
+			this._flowOffset,
+			this._interactionWindowCenter,
+		);
 		this.green_mat.uniforms.uInteractionWindowCenter.value.copy(this._interactionWindowCenter);
 		this._interactionField.getTexelSize(this._interactionTexelSize);
 		this.green_mat.uniforms.uInteractionTexelSize.value.copy(this._interactionTexelSize);
@@ -3177,11 +3182,17 @@ export default class Grass extends Group {
 		debugState.flow_z = this._flowOffset.y;
 		debugState.interaction_root_x = this._interactionRootOffset.x;
 		debugState.interaction_root_z = this._interactionRootOffset.y;
-		this._interactionCarrierContact.copy(this._interactionContactField).sub(this._meshFieldCenter).add(this._flowOffset);
+		resolveGrassInteractionRenderRelative(
+			this._interactionContactField,
+			this._flowOffset,
+			this._interactionCarrierContact,
+		);
 		this._interactionLegacyCenter.copy(this._interactionWindowFieldCenter).sub(this._meshFieldCenter);
-		this._interactionCarrierCenter
-			.copy(this._interactionWindowFieldCenter)
-			.sub(this._meshFieldCenter);
+		resolveGrassInteractionRenderRelative(
+			this._interactionWindowFieldCenter,
+			this._flowOffset,
+			this._interactionCarrierCenter,
+		);
 		debugState.carrier_contact_x = this._interactionCarrierContact.x;
 		debugState.carrier_contact_z = this._interactionCarrierContact.y;
 		debugState.center_legacy_x = this._interactionLegacyCenter.x;
@@ -3856,6 +3867,7 @@ export default class Grass extends Group {
 				densityPeriod: worldField.getWorldPeriod(),
 				fieldCenterX: this._meshFieldCenter.x,
 				fieldCenterZ: this._meshFieldCenter.y,
+				fieldCenterUnwrapped: true,
 				streamFade: {
 					mode: this.config.tree.camera_tiles.stream_fade.mode,
 					time: this.config.tree.camera_tiles.stream_fade.time,

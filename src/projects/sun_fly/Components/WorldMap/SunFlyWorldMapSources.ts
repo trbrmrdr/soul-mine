@@ -38,8 +38,8 @@ const createUnavailableSource = (
 
 /**
  * Единственная SunFly composition-точка. Она только соединяет owner-owned
- * providers с Map-owned renderer: config, generation, records и lifecycle
- * остаются у владельцев.
+ * authored schematic sources с Map-owned schematic renderer. Runtime records,
+ * config, generation и lifecycle остаются у владельцев.
  */
 export function createSunFlyWorldMapSchematicLayers(
     sources: Readonly<SunFlyWorldMapOwnerSources>,

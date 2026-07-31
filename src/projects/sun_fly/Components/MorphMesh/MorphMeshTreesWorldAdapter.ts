@@ -16,6 +16,7 @@ import {
 } from "../WorldVisualLab/TreesWorldContext";
 import type { MorphMesh } from "./MorphMesh";
 import { morphMeshTerrainConfigKey } from "./MorphMeshEnvironmentConfig";
+import { resolveMorphSurfaceAnchor } from "./MorphMeshSurfaceAnchor";
 
 /** Production-мост MorphMesh/WorldField к узкому world-port деревьев. */
 export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
@@ -93,19 +94,14 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
         out.windowSize = Math.max(1, Math.floor(Number(worldField.chunkDebug.windowSize) || 1));
         out.centerChunkX = Number(worldField.chunkDebug.centerChunkX) || 0;
         out.centerChunkZ = Number(worldField.chunkDebug.centerChunkZ) || 0;
-        // Continuous-центр sampling-окна на КАЖДЫЙ вызов — та же формула, что
-        // _getFieldCenterPosition в rebuildChunkWindow (worldToFieldXZ от
-        // origin), поэтому в момент rebuild значения совпадают без скачка.
+        // Continuous production data center F = canonical Hero + autonomous
+        // sampling phase. centerChunk остаётся snapped реально собранным окном.
         // chunkDebug.centerFieldX/Z обновляется только при rebuild (ступенькой
         // раз в клетку) и делал Grid Anchor hero ≡ world; кусочно-постоянный
         // центр также смещал до целого чанка Center Exclusion, edge fade и
         // baseY-сэмплинг. centerChunkX/Z намеренно остаются из chunkDebug: они
         // обязаны совпадать с реально собранным окном.
-        worldField.worldToFieldXZ(
-            worldField.origin.x,
-            worldField.origin.z,
-            this._continuousCenterField,
-        );
+        worldField.getDataWindowCenterField(this._continuousCenterField);
         out.centerFieldX = Number(this._continuousCenterField.x) || 0;
         out.centerFieldZ = Number(this._continuousCenterField.y) || 0;
         return out;
@@ -148,20 +144,23 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
     }
 
     getAnchorPosition(out: Vector3) {
-        return out.copy(this._source.position);
+        const focus = this._source.worldField?.getProductionFocusLocalRenderPosition(out);
+        // Surface-only anchor for legacy dust/cloud/surface and calibration.
+        // Ground TreeChunkLodRenderer owns its separate stable origin + XZ flow.
+        return resolveMorphSurfaceAnchor(out, focus, this._source.position);
     }
 
     getFlowOffset(out: Vector3) {
         const worldField = this._source.worldField;
         return worldField
-            ? worldField.getFieldShiftWorld(1, out)
+            ? worldField.getDataFieldShiftWorld(1, out)
             : TREES_STATIC_WORLD_CONTEXT.getFlowOffset(out);
     }
 
     fieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3) {
         const worldField = this._source.worldField;
         return worldField
-            ? worldField.fieldToWorldPosition(fieldX, fieldZ, y, out)
+            ? worldField.dataFieldToWorldPosition(fieldX, fieldZ, y, out)
             : TREES_STATIC_WORLD_CONTEXT.fieldToWorldPosition(fieldX, fieldZ, y, out);
     }
 

@@ -55,9 +55,9 @@
 - `src/projects/sun_fly/Components/WorldMap/WorldMapRuntime.ts`
   Read-only Map-owned проекция: low-resolution Morph Height/Noise·Mask/Combined
   всего документа с detail выбранной page/ring, owner schematic descriptors
-  Morph/Grass/Objects/Trees/Wind/Islands/Cloud, отдельные default-off runtime
-  zones/records, Hero marker и canonical landmarks. Карта не владеет production
-  residency, PBR, GLTF, physics или вторым chunk lifecycle.
+  Morph/Grass/Objects/Trees/Wind/Islands/Cloud, Hero marker и canonical landmarks.
+  Карта не сканирует live residency/records и не владеет production residency,
+  PBR, GLTF, physics или вторым chunk lifecycle.
 - `src/projects/sun_fly/Labs/WorldMapLab`
   Первая отдельная лаборатория общей карты. Использует единственную BaseApp
   Development Camera и независимые `viewCamera` / `inputOwner`.
@@ -695,13 +695,13 @@ Scatter-слой Surface Objects публикует отдельный descripto
   (`page_cells × page_cells × page_cells_y`). Отдельный map cell size, дробные
   страницы и второй chunk-lifecycle для карты запрещены.
 - Документ карты фиксирован: страницы и их identity не следуют за Hero focus и
-  Near/Mid/Far. Симуляция прохода героя рисует его окна поверх документа отдельным
-  overlay и не сдвигает страницы.
+  Near/Mid/Far. Runtime-окна остаются в owner-local/центральном `Chunks D` и не
+  рисуются Map-owned overlay поверх документа.
 - Detail карты управляется страничным кольцом (`page_ring_enabled` / `page_ring`,
   по умолчанию Off): дешёвый overview продолжает покрывать весь документ, а
-  выбранная page и соседнее ring получают более подробную Map-проекцию. Runtime
-  zones/records остаются отдельной default-off production-диагностикой. Это
-  render-detail policy карты, а не residency; chunk lifecycle для Map не создаётся.
+  выбранная page и соседнее ring получают более подробную Map-проекцию. Это
+  render-detail policy карты, а не residency; live zones/records scan и chunk
+  lifecycle для Map не создаются.
 - Schematic-содержимое страниц строится из `Representation`-стадий владельцев и
   нейтральных owner-declared `WorldAuthoredSchematicSource` без создания production
   instances. Контракт source живёт в `WorldField`, не импортирует `WorldMap`,
@@ -711,12 +711,13 @@ Scatter-слой Surface Objects публикует отдельный descripto
   providers; Field Legacy в этот каталог не входит. Отсутствующая стадия или
   bounded source disabled с точной owner/source reason. Fallback proxy допустим
   только когда сам owner объявляет его настоящим schematic source.
-- `Chunks · Map`, owner Folder внутри `Map → Representation` и
-  `Runtime Diagnostics` используют единый header `[legend][D][↺][ⓘ]`. Их `D` —
+- `Chunks · Map` и owner Folder внутри `Map → Representation` используют единый
+  header `[legend][D][↺][ⓘ]`. Их `D` —
   независимый Map-only master authored-документа: он не меняет production Enable и
   owner runtime `D`. Каналы, цвета и описания переиспользуются, но master-state не
   связывается. Открытые direct sections `Editor Mode` и `Map Display` остаются перед
-  двумя collapsed Folder и не превращаются в длинный evidence-поток.
+  единственной collapsed Folder `Representation` и не превращаются в длинный
+  evidence-поток. Map-owned Runtime Diagnostics запрещена.
 - Родительская `Map → Representation` использует
   `[aggregate legend][aggregate D][↺][ⓘ]`. Aggregate `D` не хранит новый config-флаг:
   существующая debug-иерархия вычисляет `Off / Mixed / On` по доступным дочерним Map
@@ -730,7 +731,7 @@ Scatter-слой Surface Objects публикует отдельный descripto
   остаётся видимой muted. Scoped Reset работает in-place и сбрасывает только Map `D`
   descriptor-слоёв, masks к `defaultEnabled`, Morph Map presentation и Wind Map
   vector scale/thickness. Editor Mode, Map Display/stack/lift/spacing, `Chunks · Map`,
-  Runtime Diagnostics, production Enable и runtime owner `D` не изменяются.
+  production Enable и runtime owner `D` не изменяются.
 - В Map легенда является намеренным исключением общего owner-поведения: она всегда
   стоит слева от `D`, остаётся видимой muted при `D Off`, а при unavailable становится
   disabled/muted и показывает причину. Вне Map owner/chunk легенда при `D Off`

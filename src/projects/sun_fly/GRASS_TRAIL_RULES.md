@@ -39,6 +39,14 @@ Trail живёт в координатах поверхности через `Wo
 - chunk-persistent trail cache
 - atlas только для текущего окна чтения
 
+Render-применение atlas использует тот же frame, что camera-tile roots. Если
+`B = dataFieldOrigin`, `F = interactionWindowFieldCenter`, а
+`dataFieldShiftWorld = -B`, то shader-center относительно `WorldField.origin` равен
+`F + dataFieldShiftWorld = F - B`. Формула `F - meshFieldCenter` запрещена: она
+смешивает data-window и render frame и в Hero-follow окне ложно сводит центр к нулю.
+Diagnostic carrier contact/center переводятся тем же `field + (-B)`, а их local
+delta считается только после общего преобразования.
+
 Это нужно, чтобы:
 - след оставался в мире после прохода героя
 - движение мира и движение героя были одним и тем же trail-domain

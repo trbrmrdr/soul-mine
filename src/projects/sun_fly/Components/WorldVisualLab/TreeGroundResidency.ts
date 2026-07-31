@@ -49,11 +49,9 @@ export type TreeResidencyFocus = {
 /**
  * Residency-адрес наземных деревьев.
  *
- * При наличии canonical `ProductionFocus` scene-позиция Hero проецируется в ту же
- * sampling field, где живут чанки: `worldToFieldXZ` аффинна, поэтому
- * `heroField = windowCenterField + (heroWorld - origin)` точно, без импорта
- * concrete `WorldField`. Камера в вычисление не входит вообще — движение и поворот
- * камеры не могут изменить focus cell, IDs или residency center.
+ * WorldField уже проецирует canonical ProductionFocus в unwrapped sampling
+ * data-space. Поэтому consumer читает готовый центр окна и не добавляет Hero
+ * второй раз. Камера в вычисление не входит вообще.
  *
  * Без snapshot остаётся fallback на центр окна `WorldField` (тоже Hero-driven и
  * camera-independent), поэтому слой работает и до подключения integration hook.
@@ -66,17 +64,16 @@ export function resolveTreeResidencyFocus(
 ): TreeResidencyFocus {
     const chunkSize = Math.max(0.0001, Number(window.chunkSize) || 1);
     if (productionFocus?.valid) {
-        const hero = productionFocus.heroWorldPosition;
-        const heroFieldX = window.centerFieldX + (hero.x - originX);
-        const heroFieldZ = window.centerFieldZ + (hero.z - originZ);
         return {
-            focusCellX: Math.round(heroFieldX / chunkSize),
-            focusCellZ: Math.round(heroFieldZ / chunkSize),
-            centerFieldX: heroFieldX,
-            centerFieldZ: heroFieldZ,
+            focusCellX: Math.round(Number(window.centerChunkX) || 0),
+            focusCellZ: Math.round(Number(window.centerChunkZ) || 0),
+            centerFieldX: Number(window.centerFieldX) || 0,
+            centerFieldZ: Number(window.centerFieldZ) || 0,
             fromProductionFocus: true,
         };
     }
+    void originX;
+    void originZ;
     return {
         focusCellX: Math.round(Number(window.centerChunkX) || 0),
         focusCellZ: Math.round(Number(window.centerChunkZ) || 0),

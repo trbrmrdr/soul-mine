@@ -139,6 +139,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private readonly _materials = new Map<string, ScatterMaterial>();
     private readonly _geometries = new Map<string, THREE.BufferGeometry>();
     private readonly _fieldShift = new THREE.Vector3();
+    private readonly _dataWindowFocus = new THREE.Vector2();
     private readonly _normal = new THREE.Vector3();
     private readonly _position = new THREE.Vector3();
     private readonly _scale = new THREE.Vector3();
@@ -346,7 +347,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this.visible = (enabled && this._verticalDetail > 0.001) || traceEnabled;
         this._debugRoot.visible = traceEnabled;
         if (!traceEnabled) this._chunkTrace.hide();
-        this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
+        this.position.copy(worldField.getDataFieldShiftWorld(1, this._fieldShift));
+        worldField.getDataWindowCenterField(this._dataWindowFocus);
         if (!enabled) {
             this._clearRecords("owner_disabled");
             this._disposeAssets();
@@ -624,7 +626,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             const band: MorphScatterBand = distance <= config.near_chunks ? "near" : distance <= config.mid_chunks ? "mid" : "preload";
             // LOD-zone is mutable render state, not object identity. Keeping one
             // id preserves transforms while Purple/Mid/Near swap only geometry.
-            const id = `${chunk.key}@${chunk.revision}`;
+            const id = chunk.key;
             desired.set(id, { chunk, band });
         });
         return desired;
@@ -655,6 +657,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         });
         desired.forEach(({ chunk, band }, id) => {
             let record = this._records.get(id);
+            if (record && record.revision !== chunk.revision) {
+                this._removeRecord(id);
+                record = undefined;
+            }
             if (!record) {
                 record = this._createChunkRecord(id, chunk, band, worldField, environment);
                 this._records.set(id, record);
@@ -894,8 +900,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const chunkSize = Math.max(0.001, record.size || worldField.chunkDebug.chunkSize);
         const innerRadius = (environment.scatter.mid_chunks + 0.5) * chunkSize;
         const outerRadius = (environment.scatter.mid_chunks + preloadChunks + 0.5) * chunkSize;
-        const visibleX = record.centerX + this._fieldShift.x;
-        const visibleZ = record.centerZ + this._fieldShift.z;
+        const visibleX = record.centerX - this._dataWindowFocus.x;
+        const visibleZ = record.centerZ - this._dataWindowFocus.y;
         const distance = Math.max(Math.abs(visibleX), Math.abs(visibleZ));
         return smoothstep01((outerRadius - distance) / Math.max(0.001, outerRadius - innerRadius));
     }

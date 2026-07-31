@@ -385,7 +385,7 @@ World Wind не нужен.
   budget и детерминированную lattice; source использует canonical `sampleWorld`-
   capability без camera-local focus и не создаёт отдельное wind field;
 - Near/Mid/Far/Preload, packed ranges и active fragments принадлежат только owner D и
-  default-off Runtime Diagnostics, но не обычному authored Map слою.
+  `Chunks · Wind`/центральному `Chunks`, но не обычному authored Map слою.
 
 ## Grass adapter
 

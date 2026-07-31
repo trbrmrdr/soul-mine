@@ -34,6 +34,7 @@ import {
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 import { MorphMeshLodDebug } from "./MorphMeshLodDebug";
+import { MorphMeshSurfaceCarrier } from "./MorphMeshSurfaceCarrier";
 import {
     constrainMorphMeshLodResolution,
     constrainMorphMeshLodWindow,
@@ -206,6 +207,7 @@ export class MorphMesh extends THREE.Group {
     private _surfaceMaterials: ShaderMaterial[] = []
     private _surfaceDepthMeshes: Mesh[] = []
     private _surfaceDepthMaterials: ShaderMaterial[] = []
+    private readonly _surfaceCarrier = new MorphMeshSurfaceCarrier()
     private _surfaceStateKey = ""
     private _surfaceDirty = true
     private _lastChunkSize = -1
@@ -657,6 +659,7 @@ export class MorphMesh extends THREE.Group {
         super()
         this.add(this._environmentScatter);
         this.add(this._scaleReference);
+        this.add(this._surfaceCarrier);
         this.worldField = worldField ?? new WorldField();
         // Сохраняем публичные ссылки для совместимости с текущим кодом.
         this.fieldOffset = this.worldField.fieldOffset;
@@ -938,11 +941,11 @@ export class MorphMesh extends THREE.Group {
 
     private _disposeSurfaceMeshes() {
         this._surfaceDepthMeshes.forEach(mesh => {
-            this.remove(mesh);
+            this._surfaceCarrier.remove(mesh);
             (mesh.material as ShaderMaterial)?.dispose();
         });
         this._surfaceMeshes.forEach(mesh => {
-            this.remove(mesh);
+            this._surfaceCarrier.remove(mesh);
             mesh.geometry?.dispose();
             const mat = mesh.material as ShaderMaterial;
             mat?.dispose();
@@ -1044,8 +1047,8 @@ export class MorphMesh extends THREE.Group {
         this._surfaceMaterials.push(material);
         this._surfaceDepthMeshes.push(depthMesh);
         this._surfaceDepthMaterials.push(depthMaterial);
-        this.add(depthMesh);
-        this.add(sectorMesh);
+        this._surfaceCarrier.add(depthMesh);
+        this._surfaceCarrier.add(sectorMesh);
         if (band === "near") {
             this.mesh = sectorMesh;
         }
@@ -1411,6 +1414,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._surfaceProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         this._surfaceFrustum.setFromProjectionMatrix(this._surfaceProjectionView);
         this.updateWorldMatrix(true, false);
+        this._surfaceCarrier.updateWorldMatrix(false, true);
 
         this._surfaceMeshes.forEach(mesh => {
             const sphere = mesh.geometry.boundingSphere;
@@ -2168,6 +2172,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             // Один бинд в общие uniform-объекты вместо цикла по ch_size² материалам.
             const shared = this._ensureSharedFieldUniforms();
             this.worldField.bindMaterialUniforms(shared);
+            this._surfaceCarrier.resolveHeightTextureOffset(
+                this.worldField,
+                shared.uTexture_offset.value,
+            );
             shared.cameraPos.value.copy(this.tmpCameraPos);
         }
         this._surfaceChunkLayerControl?.refreshRepresentation();
@@ -2201,15 +2209,18 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     /**
      * Canonical Production Focus (Hero-адрес) для planned trace и публикуемого
-     * focus снапшота. Читается лениво в следующем `draw`/`prepareFrameState`.
-     * Реальный field-домен стриминг поверхности не пересеивается — focus задаёт
-     * только canonical окно/адрес (эталон Grass). `camera` остаётся отдельной
+     * focus снапшота. WorldField и surface carrier следуют тому же canonical
+     * адресу; retained overlap не пересоздаётся. `camera` остаётся отдельной
      * frustum/vertical-LOD зависимостью и приходит через `draw(...)`; параметр
      * принят ради симметрии с owner-контрактом IslandField.
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined, camera: Camera | null = null) {
         // Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
         publishChunkTraceFrameFocus(focus ?? null);
+        // Authoritative relocation/revision WorldField уже завершён в
+        // SunFlyApp до fan-out владельцев. Morph только потребляет итоговый
+        // snapshot; повторная запись здесь перемещала бы WorldField дважды.
+        this._surfaceCarrier.setProductionFocus(focus);
         if (focus && focus.valid) {
             this._productionFocusCell.x = Math.round(focus.focusCell.x);
             this._productionFocusCell.y = Math.round(focus.focusCell.y);

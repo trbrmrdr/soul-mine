@@ -139,6 +139,12 @@
 - reset возвращает Hero в config spawn, обнуляет накопленный movement/runtime state и убирает
   unwrapped travel-offset WorldField; production конфиги и автономные фазы среды не сбрасываются;
 - при pointer cancel, blur, pagehide и hidden-document временный input обязан нейтрализоваться.
+- pointer release явно отменяет неприменённый pending remainder; speed-limited
+  queue также предоставляет отдельные `cancel`/`flush`, а composition-root API
+  `SunFlyApp.cancelDebugTravelPending()` / `flushDebugTravelPending(out)`
+  атомарно охватывает и dock-stage, и Hero remainder; absolute placement/
+  teleport не проходит через очередь и задаёт canonical-world XYZ через
+  `setCanonicalHeroPosition(...)` без повторного добавления `WorldField.origin`;
 - Канонические Tweakpane-группы идут в порядке `Space Field → Travel Mode → Chunks → Hero → ~ World ~`.
   `Travel Mode` является app-level точкой стыка мира и персонажа, но `world_motion`
   по-прежнему хранится в Character Motion config без mirror-state.

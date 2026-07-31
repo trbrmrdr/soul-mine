@@ -17,7 +17,6 @@ import {
     MeshBasicMaterial,
     PlaneGeometry,
     Quaternion,
-    SphereGeometry,
     type Texture,
     Vector3,
 } from "three";
@@ -27,10 +26,7 @@ import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type {
     MorphMeshMapProjectionSnapshot,
     MorphMeshMapProjectionProvider,
-    MorphMeshMapProjectionSample,
 } from "../MorphMesh/MorphMeshMapProjection";
-import type { WorldLayerSnapshot, WorldLayerSnapshotProvider, WorldLayerTier } from "../WorldField/WorldLayerSnapshot";
-import type { WorldLayerSnapshotRegistry } from "../WorldField/WorldLayerSnapshotRegistry";
 import {
     getWorldAuthoredSchematicChannelKey,
     type WorldAuthoredSchematicChannel,
@@ -63,7 +59,6 @@ export type WorldMapHeroSource = {
 };
 
 export type WorldMapRuntimeSources = {
-    registry: WorldLayerSnapshotRegistry;
     morphSurface: MorphMeshMapProjectionProvider | null;
     hero: WorldMapHeroSource | null;
     /** Preferred canonical grid source. Morph snapshot is the compatibility fallback. */
@@ -76,11 +71,6 @@ export type WorldMapRuntimeSources = {
 
 export type WorldMapExternalRepresentationOwner = "morph_mesh";
 
-type TierMeshMap = Record<"near" | "mid" | "far" | "preload", InstancedMesh>;
-
-const TIER_ORDER: Array<keyof TierMeshMap> = ["near", "mid", "far", "preload"];
-// Surface-окно — плоская рамка (8 вершин), volume-окно — 12-рёберный бокс (24).
-const ZONE_VERTEX_CAPACITY = TIER_ORDER.length * 24;
 const LANDMARK_CAPACITY = 64;
 
 function disposeMaterial(material: Material | Material[]) {
@@ -95,13 +85,6 @@ export class WorldMapRuntime extends Group {
     config: WorldMapConfig;
     private readonly _configListeners = new Set<() => void>();
     readonly monitors = {
-        providers: 0,
-        available_layers: 0,
-        retained_records: 0,
-        prepared_records: 0,
-        submitted_records: 0,
-        shown_records: 0,
-        ring_culled: 0,
         representation_layers: 0,
         schematic_available: 0,
         schematic_shown: 0,
@@ -146,7 +129,7 @@ export class WorldMapRuntime extends Group {
     /** Рамки страниц кольца полной детализации (page_ring) на XZ-срезе; цвет — Mid-тир. */
     private readonly _ringGrid = new LineSegments(
         new BufferGeometry(),
-        new LineBasicMaterial({ color: WORLD_MAP_COLORS.mid, transparent: true, opacity: 0.85 }),
+        new LineBasicMaterial({ color: WORLD_MAP_COLORS.pageRing, transparent: true, opacity: 0.85 }),
     );
     /**
      * Проекция активной dock-карты на 3D-карту (Overlay Stack). Текстуру и
@@ -161,12 +144,6 @@ export class WorldMapRuntime extends Group {
     private readonly _heroStartMarker = new AxesHelper(1);
     private readonly _morphOverview = new WorldMapMorphOverview();
     private readonly _schematicLayers: WorldMapSchematicLayers;
-    private readonly _zones: LineSegments;
-    /** Runtime diagnostics use bounds ellipsoids, never authored-preview boxes. */
-    private readonly _recordGeometry = new SphereGeometry(0.5, 8, 6);
-    private _recordMeshes: TierMeshMap;
-    private _recordCapacity = 0;
-    private readonly _recordCounts = { near: 0, mid: 0, far: 0, preload: 0 };
     private readonly _landmarkGeometry = new BoxGeometry(1, 1, 1);
     private readonly _landmarkMesh = new InstancedMesh(
         this._landmarkGeometry,
@@ -183,27 +160,9 @@ export class WorldMapRuntime extends Group {
     private readonly _position = new Vector3();
     private readonly _scale = new Vector3();
     private readonly _identityRotation = new Quaternion();
-    private readonly _surfaceSample: MorphMeshMapProjectionSample = {
-        worldX: 0,
-        worldY: 0,
-        worldZ: 0,
-        density: 1,
-    };
-    private readonly _tierColors = {
-        near: new Color(WORLD_MAP_COLORS.near),
-        mid: new Color(WORLD_MAP_COLORS.mid),
-        far: new Color(WORLD_MAP_COLORS.far),
-        preload: new Color(WORLD_MAP_COLORS.preload),
-    };
     private readonly _heroHeadingColor = new Color(WORLD_MAP_COLORS.heading);
     private readonly _heroVelocityColor = new Color(WORLD_MAP_COLORS.velocity);
-    private readonly _recordStageColor = new Color(1, 1, 1);
-    private readonly _zonePositions = new Float32Array(ZONE_VERTEX_CAPACITY * 3);
-    private readonly _zoneColors = new Float32Array(ZONE_VERTEX_CAPACITY * 3);
-    private readonly _zonePositionAttribute = new BufferAttribute(this._zonePositions, 3);
-    private readonly _zoneColorAttribute = new BufferAttribute(this._zoneColors, 3);
     private _lastRefreshAt = -Infinity;
-    private _zoneStateKey = "";
     private _documentStateKey = "";
     private _documentLayout: WorldMapDocumentLayout | null = null;
     /**
@@ -280,19 +239,6 @@ export class WorldMapRuntime extends Group {
         this._dockOverlay.frustumCulled = false;
         this._dockOverlay.visible = false;
 
-        this._zonePositionAttribute.setUsage(DynamicDrawUsage);
-        this._zoneColorAttribute.setUsage(DynamicDrawUsage);
-        const zoneGeometry = new BufferGeometry();
-        zoneGeometry.setAttribute("position", this._zonePositionAttribute);
-        zoneGeometry.setAttribute("color", this._zoneColorAttribute);
-        zoneGeometry.setDrawRange(0, 0);
-        this._zones = new LineSegments(
-            zoneGeometry,
-            new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }),
-        );
-        this._zones.name = "WorldMapZoneOutlines";
-        this._zones.frustumCulled = false;
-
         for (let vertex = 0; vertex < 4; vertex++) {
             const color = vertex < 2 ? this._heroHeadingColor : this._heroVelocityColor;
             const offset = vertex * 3;
@@ -311,7 +257,6 @@ export class WorldMapRuntime extends Group {
         this._heroProxy.name = "WorldMapHeroProxy";
         this._heroVectors.name = "WorldMapHeroVectors";
         this._heroVectors.frustumCulled = false;
-        this._recordMeshes = this._createRecordMeshes(Math.max(1, this.config.record_limit));
         this.add(
             this._documentGrid,
             this._documentBounds,
@@ -326,15 +271,12 @@ export class WorldMapRuntime extends Group {
             this._morphOverview,
             this._schematicLayers,
             this._landmarkMesh,
-            this._zones,
         );
-        TIER_ORDER.forEach(tier => this.add(this._recordMeshes[tier]));
         this.add(this._heroProxy, this._heroVectors);
         this.applyConfig(this.config);
     }
 
     setSources(sources: Partial<WorldMapRuntimeSources>) {
-        if (sources.registry) this._sources.registry = sources.registry;
         if (sources.morphSurface !== undefined) this._sources.morphSurface = sources.morphSurface;
         if (sources.hero !== undefined) this._sources.hero = sources.hero;
         if (sources.documentGrid !== undefined) this._sources.documentGrid = sources.documentGrid;
@@ -378,7 +320,6 @@ export class WorldMapRuntime extends Group {
     applyConfig(config: WorldMapConfigPatch | Partial<WorldMapConfig>) {
         applyWorldMapConfigInPlace(this.config, config);
         this.visible = this.config.enabled && this.config.editor.enabled;
-        this._zones.visible = this.config.runtime_overlay.enabled && this.config.show_zones;
         this._documentBounds.visible = this._documentTraceVisible("bounds");
         this._documentGrid.visible = this._documentTraceVisible("base_cells");
         this._pageGrid.visible = this._documentTraceVisible("page_grid");
@@ -390,24 +331,15 @@ export class WorldMapRuntime extends Group {
             this._dockOverlay.visible = false;
         }
         this._axes.visible = this._documentTraceVisible("origin");
-        TIER_ORDER.forEach(tier => {
-            this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
-                && this.config.show_records
-                && this.config.runtime_overlay[tier];
-        });
         this._heroProxy.visible = this.config.show_hero;
         this._heroVectors.visible = this.config.show_hero;
         this._landmarkMesh.visible = this.config.show_landmarks;
-        if (this._recordCapacity !== Math.max(1, this.config.record_limit)) {
-            this._replaceRecordMeshes(Math.max(1, this.config.record_limit));
-        }
         this.invalidate();
         this._configListeners.forEach(listener => listener());
     }
 
     invalidate() {
         this._lastRefreshAt = -Infinity;
-        this._zoneStateKey = "";
         this._documentStateKey = "";
     }
 
@@ -430,15 +362,12 @@ export class WorldMapRuntime extends Group {
         // slots, затем отдельный Morph renderer читает slot своего descriptor-а.
         this._refreshSchematicLayers(morphProvider);
         this._refreshSurface(morphProvider, morphMap);
-        this._refreshWorldLayers(morphProvider, morphMap);
         this._syncLandmarks();
     }
 
     dispose() {
         this._morphOverview.dispose();
         this._schematicLayers.dispose();
-        this._zones.geometry.dispose();
-        disposeMaterial(this._zones.material);
         this._documentGrid.geometry.dispose();
         disposeMaterial(this._documentGrid.material);
         this._documentBounds.geometry.dispose();
@@ -459,14 +388,9 @@ export class WorldMapRuntime extends Group {
         disposeMaterial(this._axes.material);
         this._heroStartMarker.geometry.dispose();
         disposeMaterial(this._heroStartMarker.material);
-        this._recordGeometry.dispose();
         this._landmarkMesh.dispose();
         disposeMaterial(this._landmarkMesh.material);
         this._landmarkGeometry.dispose();
-        TIER_ORDER.forEach(tier => {
-            this._recordMeshes[tier].dispose();
-            disposeMaterial(this._recordMeshes[tier].material);
-        });
         this._heroProxy.geometry.dispose();
         disposeMaterial(this._heroProxy.material);
         this._heroVectors.geometry.dispose();
@@ -948,309 +872,6 @@ export class WorldMapRuntime extends Group {
         if (map) this.monitors.meters_per_unit = map.metersPerWorldUnit;
     }
 
-    private _refreshWorldLayers(
-        morphProvider: MorphMeshMapProjectionProvider | null,
-        morphMap: Readonly<MorphMeshMapProjectionSnapshot> | null,
-    ) {
-        const counts = this._recordCounts;
-        counts.near = counts.mid = counts.far = counts.preload = 0;
-        this.monitors.providers = 0;
-        this.monitors.available_layers = 0;
-        this.monitors.retained_records = 0;
-        this.monitors.prepared_records = 0;
-        this.monitors.submitted_records = 0;
-        const hideAllRecordPools = () => {
-            TIER_ORDER.forEach(tier => {
-                this._recordMeshes[tier].count = 0;
-                this._recordMeshes[tier].visible = false;
-            });
-        };
-        if (this._isExternalRepresentationOnly()) {
-            this.monitors.shown_records = 0;
-            this._zones.visible = false;
-            hideAllRecordPools();
-            return;
-        }
-        if (!this.config.runtime_overlay.enabled) {
-            this.monitors.shown_records = 0;
-            this._zones.visible = false;
-            hideAllRecordPools();
-            return;
-        }
-        // Page-ring (W2.3): полная детализация только выбранной страницы и кольца
-        // соседей; дальние страницы представлены рамками сетки документа.
-        const ringLayout = this.config.page_ring_enabled && this.config.editor.enabled
-            ? this._documentLayout
-            : null;
-        let ringMinX = -Infinity;
-        let ringMaxX = Infinity;
-        let ringMinY = -Infinity;
-        let ringMaxY = Infinity;
-        let ringMinZ = -Infinity;
-        let ringMaxZ = Infinity;
-        if (ringLayout) {
-            const page = ringLayout.selectedPage.bounds;
-            const ring = Math.max(0, Math.floor(this.config.page_ring));
-            ringMinX = Math.max(ringLayout.bounds.minX, page.minX - page.sizeX * ring);
-            ringMaxX = Math.min(ringLayout.bounds.maxX, page.maxX + page.sizeX * ring);
-            ringMinY = Math.max(ringLayout.bounds.minY, page.minY - page.sizeY * ring);
-            ringMaxY = Math.min(ringLayout.bounds.maxY, page.maxY + page.sizeY * ring);
-            ringMinZ = Math.max(ringLayout.bounds.minZ, page.minZ - page.sizeZ * ring);
-            ringMaxZ = Math.min(ringLayout.bounds.maxZ, page.maxZ + page.sizeZ * ring);
-        }
-        let ringCulled = 0;
-        let zoneSnapshot: Readonly<WorldLayerSnapshot> | null = null;
-        let proxyCount = 0;
-        const canProjectGroundRecords = morphProvider != null
-            && morphMap?.available === true
-            && morphMap.enabled;
-
-        // Runtime overlay строго по ОДНОМУ owner за раз (WORLD_MAP_RULES):
-        // pre-pass выбирает единственный слой; явный selected_layer побеждает,
-        // morph-приоритет действует только в режиме "all".
-        let overlayOwnerId: string | null = null;
-        let overlayLayerId: string | null = null;
-        this._sources.registry.forEach((provider, snapshot) => {
-            if (!this._matchesLayer(snapshot.ownerId, snapshot.layerId)) return;
-            if (!snapshot.available || !snapshot.enabled) return;
-            if (
-                overlayOwnerId === null
-                || (this.config.selected_layer === "all"
-                    && snapshot.ownerId === "morph_mesh"
-                    && snapshot.layerId === "surface")
-            ) {
-                overlayOwnerId = snapshot.ownerId;
-                overlayLayerId = snapshot.layerId;
-            }
-        });
-
-        this._sources.registry.forEach((provider, snapshot) => {
-            this.monitors.providers++;
-            if (snapshot.available) this.monitors.available_layers++;
-            if (snapshot.ownerId !== overlayOwnerId || snapshot.layerId !== overlayLayerId) return;
-            // `show_disabled_layers` belongs exclusively to deterministic
-            // authored/schematic layers. Live residency diagnostics never
-            // resurrect a disabled production owner or its retained records.
-            if (!snapshot.available || !snapshot.enabled) return;
-            this.monitors.retained_records += snapshot.counts.retainedRecords;
-            this.monitors.prepared_records += snapshot.counts.preparedRecords;
-            this.monitors.submitted_records += snapshot.counts.submittedRecords;
-            zoneSnapshot = snapshot;
-            if (!this.config.show_records || !provider.forEachWorldLayerRecord) return;
-            const projectTreeGround = canProjectGroundRecords
-                && snapshot.ownerId === "world_visual_lab_trees"
-                && snapshot.layerId === "ground";
-            // Поверхностные слои живут на высоте рельефа, а не в Y-странице
-            // документа: кольцо режет их только по XZ, иначе смена selected Y
-            // «выключает» траву/деревья целиком.
-            const ringSkipY = snapshot.spatialType === "surface_shell"
-                || snapshot.spatialType === "surface_2d";
-            provider.forEachWorldLayerRecord(record => {
-                if (proxyCount >= this.config.record_limit) return;
-                if (record.phase === "hidden") return;
-                const tier = this._normalizeTier(record.tier);
-                if (!this.config.runtime_overlay[tier]) return;
-                // Кольцо действует только ВНУТРИ документа: дальние страницы
-                // ПРИГЛУШАЮТСЯ, но не прячутся — карта всегда показывает все
-                // слои (правило стадий). Записи вне документа — обычный
-                // runtime-overlay вокруг камеры/героя, их кольцо не трогает.
-                let ringDim = 1;
-                if (ringLayout) {
-                    const documentBounds = ringLayout.bounds;
-                    const insideDocument = record.centerX >= documentBounds.minX
-                        && record.centerX <= documentBounds.maxX
-                        && record.centerY >= documentBounds.minY
-                        && record.centerY <= documentBounds.maxY
-                        && record.centerZ >= documentBounds.minZ
-                        && record.centerZ <= documentBounds.maxZ;
-                    if (insideDocument && (
-                        record.centerX < ringMinX || record.centerX > ringMaxX
-                        || (!ringSkipY && (record.centerY < ringMinY || record.centerY > ringMaxY))
-                        || record.centerZ < ringMinZ || record.centerZ > ringMaxZ
-                    )) {
-                        ringCulled++;
-                        ringDim = 0.18;
-                    }
-                }
-                const index = counts[tier];
-                if (index >= this._recordCapacity) return;
-                const presence = Math.max(0.04, Math.min(1, record.presenceRender)) * ringDim;
-                let centerY = record.centerY;
-                if (
-                    projectTreeGround
-                    && morphProvider!.sampleMorphMeshMapPoint(
-                        record.centerX,
-                        record.centerZ,
-                        this._surfaceSample,
-                    )
-                ) {
-                    // Tree records publish their chunk center on the layout plane.
-                    // The map-only proxy follows the same cheap Morph height sample
-                    // as the surface projection; production tree transforms remain
-                    // owned by WorldVisualLab and are never changed here.
-                    const pivotY = this._documentLayout?.reference.originWorld.y
-                        ?? morphMap!.gridOriginWorld.y;
-                    centerY = pivotY
-                        + (this._surfaceSample.worldY - pivotY)
-                            * this.config.height_exaggeration
-                        + 0.012;
-                }
-                this._position.set(record.centerX, centerY, record.centerZ);
-                this._scale.set(
-                    Math.max(0.02, record.halfX * 2 * presence),
-                    snapshot.spatialType === "surface_2d" || snapshot.spatialType === "surface_shell"
-                        ? Math.max(0.04, (snapshot.cellSize?.y ?? record.halfY * 2) * 0.08)
-                        : Math.max(0.02, record.halfY * 2 * presence),
-                    Math.max(0.02, record.halfZ * 2 * presence),
-                );
-                this._matrix.compose(this._position, this._identityRotation, this._scale);
-                this._recordMeshes[tier].setMatrixAt(index, this._matrix);
-                // Стадии record «retained → prepared → submitted» кодируются
-                // яркостью instanceColor поверх цвета тира (легенда в GUI).
-                const stage = record.submitted ? 1 : record.prepared ? 0.66 : 0.34;
-                this._recordMeshes[tier].setColorAt(
-                    index,
-                    this._recordStageColor.setScalar(stage),
-                );
-                counts[tier]++;
-                proxyCount++;
-            });
-        });
-
-        let shown = 0;
-        TIER_ORDER.forEach(tier => {
-            const mesh = this._recordMeshes[tier];
-            mesh.count = Math.min(counts[tier], this._recordCapacity);
-            mesh.visible = this.config.show_records && this.config.runtime_overlay[tier];
-            mesh.instanceMatrix.needsUpdate = true;
-            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-            shown += mesh.count;
-        });
-        this.monitors.shown_records = shown;
-        this.monitors.ring_culled = ringCulled;
-        this._syncZones(zoneSnapshot);
-    }
-
-    private _syncZones(snapshot: Readonly<WorldLayerSnapshot> | null) {
-        if (
-            !this.config.runtime_overlay.enabled
-            || !this.config.show_zones
-            || !snapshot?.windows
-            || !snapshot.focusWorld
-            || !snapshot.cellSize
-        ) {
-            this._zones.visible = false;
-            return;
-        }
-        // Surface-владельцы — плоские XZ-рамки (Y-глубина = 1 клетка);
-        // volume_3d рисует настоящие XYZ-боксы окон (windows.y честно виден).
-        const volume = snapshot.spatialType === "volume_3d";
-        this._zones.visible = true;
-        const stateKey = [
-            snapshot.ownerId,
-            snapshot.layerId,
-            snapshot.spatialType,
-            snapshot.focusCell?.x,
-            snapshot.focusCell?.y,
-            snapshot.focusCell?.z,
-            snapshot.focusWorld.x.toFixed(4),
-            snapshot.focusWorld.y.toFixed(4),
-            snapshot.focusWorld.z.toFixed(4),
-            snapshot.cellSize.x.toFixed(4),
-            snapshot.cellSize.y.toFixed(4),
-            snapshot.windows.near?.xz,
-            snapshot.windows.mid?.xz,
-            snapshot.windows.far?.xz,
-            snapshot.windows.preload?.xz,
-            snapshot.windows.near?.y,
-            snapshot.windows.mid?.y,
-            snapshot.windows.far?.y,
-            snapshot.windows.preload?.y,
-            Number(this.config.runtime_overlay.near),
-            Number(this.config.runtime_overlay.mid),
-            Number(this.config.runtime_overlay.far),
-            Number(this.config.runtime_overlay.preload),
-        ].join("|");
-        if (stateKey === this._zoneStateKey) return;
-        this._zoneStateKey = stateKey;
-        const y = snapshot.focusWorld.y + Math.max(0.02, snapshot.cellSize.y * 0.02);
-        let vertexOffset = 0;
-        const writeTier = (
-            window: { xz: number; y: number } | null,
-            color: Color,
-        ) => {
-            if (!window) return;
-            if (volume) {
-                vertexOffset = this._writeZoneBox(window, color, snapshot, vertexOffset);
-            } else {
-                vertexOffset = this._writeZoneWindow(window, color, snapshot.focusWorld!.x, snapshot.focusWorld!.z, snapshot.cellSize!.x, y, vertexOffset);
-            }
-        };
-        if (this.config.runtime_overlay.preload) writeTier(snapshot.windows.preload, this._tierColors.preload);
-        if (this.config.runtime_overlay.far) writeTier(snapshot.windows.far, this._tierColors.far);
-        if (this.config.runtime_overlay.mid) writeTier(snapshot.windows.mid, this._tierColors.mid);
-        if (this.config.runtime_overlay.near) writeTier(snapshot.windows.near, this._tierColors.near);
-        this._zones.geometry.setDrawRange(0, vertexOffset);
-        this._zonePositionAttribute.needsUpdate = true;
-        this._zoneColorAttribute.needsUpdate = true;
-    }
-
-    /** XYZ-бокс окна volume-владельца: 12 рёбер вокруг focusWorld. */
-    private _writeZoneBox(
-        window: { xz: number; y: number },
-        color: Color,
-        snapshot: Readonly<WorldLayerSnapshot>,
-        vertexOffset: number,
-    ) {
-        const focus = snapshot.focusWorld!;
-        const cellSize = snapshot.cellSize!;
-        const halfXZ = window.xz * cellSize.x * 0.5;
-        const halfY = Math.max(cellSize.y * 0.5, window.y * cellSize.y * 0.5);
-        const x0 = focus.x - halfXZ;
-        const x1 = focus.x + halfXZ;
-        const y0 = focus.y - halfY;
-        const y1 = focus.y + halfY;
-        const z0 = focus.z - halfXZ;
-        const z1 = focus.z + halfXZ;
-        vertexOffset = this._writeZoneEdge(x0, z0, x1, z0, y0, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z0, x1, z1, y0, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z1, x0, z1, y0, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x0, z1, x0, z0, y0, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x0, z0, x1, z0, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z0, x1, z1, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z1, x0, z1, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x0, z1, x0, z0, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneVerticalEdge(x0, z0, y0, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneVerticalEdge(x1, z0, y0, y1, color, vertexOffset);
-        vertexOffset = this._writeZoneVerticalEdge(x1, z1, y0, y1, color, vertexOffset);
-        return this._writeZoneVerticalEdge(x0, z1, y0, y1, color, vertexOffset);
-    }
-
-    private _writeZoneVerticalEdge(
-        x: number,
-        z: number,
-        y0: number,
-        y1: number,
-        color: Color,
-        vertexOffset: number,
-    ) {
-        const a = vertexOffset * 3;
-        const b = a + 3;
-        this._zonePositions[a] = x;
-        this._zonePositions[a + 1] = y0;
-        this._zonePositions[a + 2] = z;
-        this._zonePositions[b] = x;
-        this._zonePositions[b + 1] = y1;
-        this._zonePositions[b + 2] = z;
-        this._zoneColors[a] = color.r;
-        this._zoneColors[a + 1] = color.g;
-        this._zoneColors[a + 2] = color.b;
-        this._zoneColors[b] = color.r;
-        this._zoneColors[b + 1] = color.g;
-        this._zoneColors[b + 2] = color.b;
-        return vertexOffset + 2;
-    }
-
     /**
      * Overlay Stack: активная dock-карта на 3D-карте. Host подаёт живую
      * текстуру канваса и мировой квадрат покрытия вьюпорта dock; null или
@@ -1434,53 +1055,6 @@ export class WorldMapRuntime extends Group {
         this._heroVectorPositionAttribute.needsUpdate = true;
     }
 
-    private _writeZoneWindow(
-        window: { xz: number; y: number } | null,
-        color: Color,
-        focusX: number,
-        focusZ: number,
-        cellSizeX: number,
-        y: number,
-        vertexOffset: number,
-    ) {
-        if (!window) return vertexOffset;
-        const half = window.xz * cellSizeX * 0.5;
-        const x0 = focusX - half;
-        const x1 = focusX + half;
-        const z0 = focusZ - half;
-        const z1 = focusZ + half;
-        vertexOffset = this._writeZoneEdge(x0, z0, x1, z0, y, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z0, x1, z1, y, color, vertexOffset);
-        vertexOffset = this._writeZoneEdge(x1, z1, x0, z1, y, color, vertexOffset);
-        return this._writeZoneEdge(x0, z1, x0, z0, y, color, vertexOffset);
-    }
-
-    private _writeZoneEdge(
-        ax: number,
-        az: number,
-        bx: number,
-        bz: number,
-        y: number,
-        color: Color,
-        vertexOffset: number,
-    ) {
-        const a = vertexOffset * 3;
-        const b = a + 3;
-        this._zonePositions[a] = ax;
-        this._zonePositions[a + 1] = y;
-        this._zonePositions[a + 2] = az;
-        this._zonePositions[b] = bx;
-        this._zonePositions[b + 1] = y;
-        this._zonePositions[b + 2] = bz;
-        this._zoneColors[a] = color.r;
-        this._zoneColors[a + 1] = color.g;
-        this._zoneColors[a + 2] = color.b;
-        this._zoneColors[b] = color.r;
-        this._zoneColors[b + 1] = color.g;
-        this._zoneColors[b + 2] = color.b;
-        return vertexOffset + 2;
-    }
-
     /** Крест старта как attach-цель TransformControls хоста; позицией владеет sync. */
     get heroStartMarkerObject() {
         return this._heroStartMarker;
@@ -1500,44 +1074,6 @@ export class WorldMapRuntime extends Group {
         );
     }
 
-    private _matchesLayer(ownerId: string, layerId: string) {
-        return this.config.selected_layer === "all"
-            || this.config.selected_layer === `${ownerId}/${layerId}`
-            || this.config.selected_layer === ownerId;
-    }
-
-    /**
-     * Owner-опции фильтра из live registry и neutral authored descriptors.
-     * Ручной список запрещён; Wind и другие source-only слои тоже появляются
-     * автоматически. Вызывается при построении GUI, не per-frame.
-     */
-    getLayerOwnerOptions(): Record<string, string> {
-        const options: Record<string, string> = { All: "all" };
-        const seen = new Set<string>();
-        const addOption = (ownerId: string, layerId: string) => {
-            if (!ownerId || !layerId) return;
-            const address = `${ownerId}/${layerId}`;
-            if (seen.has(address)) return;
-            seen.add(address);
-            const ownerLabel = ownerId
-                .split("_")
-                .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
-                .join(" ");
-            const layerLabel = layerId
-                .split("_")
-                .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
-                .join(" ");
-            options[`${ownerLabel} · ${layerLabel}`] = address;
-        };
-        this._sources.registry.forEach((_provider, snapshot) => {
-            addOption(snapshot.ownerId, snapshot.layerId);
-        });
-        for (const descriptor of this._schematicLayers.descriptors) {
-            addOption(descriptor.source.ownerId, descriptor.source.layerId);
-        }
-        return options;
-    }
-
     getRepresentationLayerGuiEntries(): readonly WorldMapRepresentationLayerGuiEntry[] {
         return this._schematicLayers.getGuiEntries();
     }
@@ -1549,62 +1085,4 @@ export class WorldMapRuntime extends Group {
         return this._externalRepresentationOwner != null && !editorProjectionActive;
     }
 
-    private _normalizeTier(tier: WorldLayerTier): keyof TierMeshMap {
-        return tier === "near" || tier === "mid" || tier === "far" || tier === "preload"
-            ? tier
-            : "near";
-    }
-
-    private _createShapePool(
-        name: string,
-        geometry: BufferGeometry,
-        wireframe: boolean,
-        capacity: number,
-    ): TierMeshMap {
-        const create = (tier: keyof TierMeshMap) => {
-            const mesh = new InstancedMesh(
-                geometry,
-                new MeshBasicMaterial({
-                    color: WORLD_MAP_COLORS[tier],
-                    transparent: true,
-                    opacity: wireframe
-                        ? (tier === "preload" ? 0.28 : 0.4)
-                        : (tier === "preload" ? 0.22 : 0.5),
-                    wireframe,
-                    depthWrite: false,
-                }),
-                capacity,
-            );
-            mesh.name = `WorldMap${name}:${tier}`;
-            mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-            mesh.count = 0;
-            mesh.frustumCulled = false;
-            return mesh;
-        };
-        return {
-            near: create("near"),
-            mid: create("mid"),
-            far: create("far"),
-            preload: create("preload"),
-        };
-    }
-
-    private _createRecordMeshes(capacity: number): TierMeshMap {
-        this._recordCapacity = capacity;
-        return this._createShapePool("Records", this._recordGeometry, true, capacity);
-    }
-
-    private _replaceRecordMeshes(capacity: number) {
-        const previous = this._recordMeshes;
-        TIER_ORDER.forEach(tier => previous[tier].removeFromParent());
-        this._recordMeshes = this._createRecordMeshes(capacity);
-        TIER_ORDER.forEach(tier => {
-            this._recordMeshes[tier].visible = this.config.runtime_overlay.enabled
-                && this.config.show_records
-                && this.config.runtime_overlay[tier];
-            this.add(this._recordMeshes[tier]);
-            previous[tier].dispose();
-            disposeMaterial(previous[tier].material);
-        });
-    }
 }

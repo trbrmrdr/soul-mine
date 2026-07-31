@@ -142,6 +142,8 @@ export type GrassCameraTileUpdateInput = {
     densityPeriod: number;
     fieldCenterX: number;
     fieldCenterZ: number;
+    /** Центр уже приведён WorldField к unwrapped production data-space. */
+    fieldCenterUnwrapped?: boolean;
     delta: number;
     streamFade: {
         mode: GrassStreamFadeMode;
@@ -397,7 +399,7 @@ export class GrassCameraTileRenderer extends Group {
 
         const tileSize = Math.max(0.25, this._debugTileSize);
         const searchRadius = Math.max(0, Number(request.searchRadius) || 0);
-        worldField.worldToFieldPosition(request.sourcePosition, this._energyQueryField);
+        worldField.worldToDataFieldPosition(request.sourcePosition, this._energyQueryField);
         const queryFieldX = this._energyQueryField.x + this._wrapDeltaX;
         const queryFieldZ = this._energyQueryField.y + this._wrapDeltaZ;
         const minChunkX = worldField.generator.getChunkIndex(queryFieldX - searchRadius, tileSize);
@@ -528,7 +530,7 @@ export class GrassCameraTileRenderer extends Group {
         const root = this._sampleCanonicalRoot(entry.chunkX, entry.chunkZ, candidateIndex, tileSize);
         const fieldX = entry.chunkX * tileSize + root.x - this._wrapDeltaX;
         const fieldZ = entry.chunkZ * tileSize + root.z - this._wrapDeltaZ;
-        worldField.fieldToWorldPosition(fieldX, fieldZ, worldField.origin.y, out.position);
+        worldField.dataFieldToWorldPosition(fieldX, fieldZ, worldField.origin.y, out.position);
         out.position.y = worldField.sampleHeightWorld(out.position);
         out.handle.chunkX = entry.chunkX;
         out.handle.chunkZ = entry.chunkZ;
@@ -711,7 +713,7 @@ export class GrassCameraTileRenderer extends Group {
         const record = this._recordSnapshot as MutableWorldLayerRecordSnapshot;
         for (let index = 0; index < this._entries.length; index++) {
             const entry = this._entries[index];
-            worldField.fieldToWorldPosition(
+            worldField.dataFieldToWorldPosition(
                 entry.chunkX * this._debugTileSize - this._wrapDeltaX,
                 entry.chunkZ * this._debugTileSize - this._wrapDeltaZ,
                 worldField.origin.y,
@@ -1133,6 +1135,15 @@ export class GrassCameraTileRenderer extends Group {
         const rawX = Number(input.fieldCenterX) || 0;
         const rawZ = Number(input.fieldCenterZ) || 0;
         const period = Math.max(0, Number(input.densityPeriod) || 0);
+        if (input.fieldCenterUnwrapped === true) {
+            this._hasFieldCenter = true;
+            this._fieldPeriod = period;
+            this._lastFieldCenterX = rawX;
+            this._lastFieldCenterZ = rawZ;
+            this._unwrappedFieldCenterX = rawX;
+            this._unwrappedFieldCenterZ = rawZ;
+            return { x: rawX, z: rawZ };
+        }
         if (!this._hasFieldCenter || Math.abs(period - this._fieldPeriod) > 0.0001) {
             this._hasFieldCenter = true;
             this._fieldPeriod = period;
