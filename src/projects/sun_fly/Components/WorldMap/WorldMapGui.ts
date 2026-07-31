@@ -953,17 +953,18 @@ export type WorldRecipeOwnerLink = {
 export type AddWorldRecipeFolderOptions = {
     parentFolder: FolderApi;
     title?: string;
+    index?: number;
     recipe: WorldRecipeConfig;
     status: { last_action: string };
     onCommit: () => void;
     onCapture: () => void;
     onApply: () => void;
-    /** Разовый телепорт мира к hero_start тем же travel-каналом, что Dock. */
-    onTeleport?: () => void;
+    /** Разовый direct Move Hero in World к hero_start. */
+    onMoveHero?: () => void;
     /**
      * Hero Placement ⌖: единственный editable-adapter приложения поверх общего
-     * `BaseApp.editableTransformHost`. Видимость гизмо — только эта кнопка
-     * (контракт DEBUG_GIZMO_RULES); второй TransformControls запрещён.
+     * `BaseApp.editableTransformHost`. World Recipe, Quick и Debug Map
+     * проецируют один requested-state; второй TransformControls запрещён.
      */
     placementGizmo?: {
         metadata: EditableTransformMetadata;
@@ -981,20 +982,21 @@ export type AddWorldRecipeFolderOptions = {
     };
 };
 
-/** World Recipe sibling Folder: authored values plus Capture/Apply (W2.4). */
+/** Root World Recipe Folder: authored values plus Capture/Apply (W2.4). */
 export function addWorldRecipeFolder({
     parentFolder,
     title = "World Recipe",
+    index,
     recipe,
     status,
     onCommit,
     onCapture,
     onApply,
-    onTeleport,
+    onMoveHero,
     placementGizmo,
     ownerLinks,
 }: AddWorldRecipeFolderOptions) {
-    const folder = parentFolder.addFolder({ title, expanded: false });
+    const folder = parentFolder.addFolder({ title, expanded: false, index });
     addConfigDescriptionList({ folder, expanded: false, items: WORLD_RECIPE_INFO });
     addConfigResetButton({
         folder,
@@ -1015,15 +1017,10 @@ export function addWorldRecipeFolder({
         key: string,
         params: Record<string, any> = {},
     ) => (folder as any).addInput(model, key, params).on("change", commit);
-    // Пад пишет в тот же hero_start (x → x, y пада → z мира), второй state нет.
-    const heroPad = { start: { x: recipe.hero_start.x, y: recipe.hero_start.z } };
-
     add(recipe as unknown as Record<string, any>, "name", { label: "name" });
     add(recipe as unknown as Record<string, any>, "live_apply", { label: "apply live" });
     (folder as any).addButton({ title: "Capture from world" }).on("click", () => {
         onCapture();
-        heroPad.start.x = recipe.hero_start.x;
-        heroPad.start.y = recipe.hero_start.z;
         refreshTweakpaneBindings(folder);
     });
     (folder as any).addButton({ title: "Apply to world" }).on("click", onApply);
@@ -1063,33 +1060,32 @@ export function addWorldRecipeFolder({
     add(recipe.seeds, "tree_density", { label: "tree seed", min: 0, max: 999999, step: 1 });
 
     ownerSection("Hero start", WORLD_MAP_COLORS.hero);
-    // 2D-пад старта героя: интерактивная точка Tweakpane.
-    const heroPadBinding = (folder as any).addInput(heroPad, "start", {
-        label: "hero start XZ pad",
+    // Canonical model is bound directly: Point3d accepts x/y/z and leaves the
+    // sibling yaw_deg field intact. No mirror-config or separate Y binding.
+    const heroStartBinding = (folder as any).addInput(recipe, "hero_start", {
+        label: "hero_start XYZ",
         x: { step: 0.5 },
         y: { step: 0.5 },
-    }).on("change", (ev: { last?: boolean }) => {
-        recipe.hero_start.x = heroPad.start.x;
-        recipe.hero_start.z = heroPad.start.y;
-        commit(ev);
-    });
+        z: { step: 0.5 },
+    }).on("change", commit);
     if (placementGizmo) {
-        // ⌖ Hero Placement: показ/скрытие гизмо — ТОЛЬКО эта кнопка (или D Off/
-        // dispose). Drag двигает живого Hero через positional constraint, а
-        // canonical значение остаётся этим же hero_start.
+        // World Recipe, Quick and Debug Map project the same requested state
+        // and the same shared-host adapter.
         const gizmoHandle = registerTweakpaneEditableGizmo({
-            input: heroPadBinding,
+            input: heroStartBinding,
             metadata: placementGizmo.metadata,
             isActive: placementGizmo.isActive,
             setActive: placementGizmo.setActive,
             isAvailable: placementGizmo.isAvailable,
         });
-        placementGizmo.subscribe?.(gizmoHandle.sync);
+        placementGizmo.subscribe?.(() => {
+            gizmoHandle.sync();
+            heroStartBinding.refresh?.();
+        });
     }
-    add(recipe.hero_start, "y", { label: "hero y", step: 0.5 });
     add(recipe.hero_start, "yaw_deg", { label: "hero yaw°", min: -180, max: 180, step: 1 });
-    if (onTeleport) {
-        (folder as any).addButton({ title: "Teleport world to start" }).on("click", onTeleport);
+    if (onMoveHero) {
+        (folder as any).addButton({ title: "Move Hero to start" }).on("click", onMoveHero);
     }
     return folder;
 }

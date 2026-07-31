@@ -32,7 +32,11 @@ export type GrassInteractionState = {
     pressure?: number;
     softness?: number;
     mass?: number;
+    /** Bounded environment-facing world velocity; never a physics handoff. */
+    velocity?: Vector3;
     speed?: number;
+    /** True only while the canonical Move Hero in World owner pins the target. */
+    placementActive?: boolean;
     boundsHeight?: number;
     boundsWidth?: number;
     boundsDepth?: number;

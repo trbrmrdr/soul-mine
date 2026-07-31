@@ -154,6 +154,7 @@ export type HeroMotionGuiHandles = {
     arcadeSurfaceFolder: FolderApi;
     speedFolder: FolderApi;
     worldModeFolder: FolderApi;
+    legacyTravelFolder: FolderApi;
     fieldCurveControl: CustomBezierControl;
     jumpCurveControl: CustomBezierControl;
     diveCurveControl: CustomBezierControl;
@@ -886,7 +887,7 @@ export function initHeroMotionGui({
         "Reset Body response legacy",
     );
 
-    initWorldModeGUI(worldModeFolder ?? motionFolder, conf, onChange);
+    const legacyTravelFolder = initWorldModeGUI(worldModeFolder ?? motionFolder, conf, onChange);
 
     const fieldFolder = fieldRootFolder.addFolder({
         title: "Core",
@@ -1512,6 +1513,7 @@ export function initHeroMotionGui({
         arcadeSurfaceFolder,
         speedFolder,
         worldModeFolder: worldModeFolder ?? motionFolder,
+        legacyTravelFolder,
         fieldCurveControl,
         jumpCurveControl,
         diveCurveControl,
@@ -1909,25 +1911,30 @@ function initProceduralPoseGUI(
 }
 
 function initWorldModeGUI(folder: FolderApi, conf: HeroMotionConfig, onChange: () => void) {
-    folder.addInput(conf.move, "world_motion", {
-        label: "world_mode",
+    const legacyFolder = folder.addFolder({
+        title: "Legacy Travel Modes",
+        expanded: false,
+    });
+    legacyFolder.addInput(conf.move, "world_motion", {
+        label: "raw travel mode",
         options: {
-            WORLD_SCROLL: "WORLD_SCROLL",
-            HERO_MOVE: "HERO_MOVE",
+            "WORLD_SCROLL · legacy": "WORLD_SCROLL",
+            "HERO_MOVE · raw legacy": "HERO_MOVE",
         },
     }).on("change", onChange);
     addConfigDescriptionList({
-        folder,
+        folder: legacyFolder,
         expanded: false,
         items: HERO_MOTION_WORLD_MODE_INFO,
     });
     addConfigResetButton({
-        folder,
+        folder: legacyFolder,
         target: conf.move as unknown as Record<string, any>,
         getDefaults: () => ({
             world_motion: createHeroMotionDefaultConfig().move.world_motion,
         }),
-        tooltip: "Reset Travel Mode to default",
+        tooltip: "Reset legacy Travel Mode to default",
         onReset: onChange,
     });
+    return legacyFolder;
 }

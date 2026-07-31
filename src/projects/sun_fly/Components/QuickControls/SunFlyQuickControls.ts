@@ -228,6 +228,39 @@ export class SunFlyQuickControls {
         ] as const;
 
         this._toolbar.innerHTML = "";
+        if (this._visiblePanels?.has("map") ?? true) {
+            const placementGroup = document.createElement("div");
+            placementGroup.className = "sunfly-quick-controls__item";
+            placementGroup.dataset.quickAction = "hero-placement";
+            placementGroup.classList.toggle("is-active", state.heroPlacement.active);
+            placementGroup.classList.toggle("is-unavailable", !state.heroPlacement.available);
+            const placementButton = document.createElement("button");
+            placementButton.type = "button";
+            placementButton.className = "sunfly-quick-controls__main";
+            placementButton.disabled = !state.heroPlacement.available;
+            placementButton.title = state.heroPlacement.available
+                ? "Move Hero in World · XYZ scene / XZ Map"
+                : "Move Hero in World is unavailable";
+            placementButton.setAttribute("aria-label", placementButton.title);
+            placementButton.setAttribute(
+                "aria-pressed",
+                state.heroPlacement.active ? "true" : "false",
+            );
+            const placementIcon = document.createElement("span");
+            placementIcon.className = "sunfly-quick-controls__main-icon";
+            placementIcon.setAttribute("aria-hidden", "true");
+            placementIcon.textContent = "⌖";
+            const placementCode = document.createElement("span");
+            placementCode.className = "sunfly-quick-controls__main-code";
+            placementCode.setAttribute("aria-hidden", "true");
+            placementCode.textContent = "HERO";
+            placementButton.append(placementIcon, placementCode);
+            placementButton.addEventListener("click", () => {
+                this._registry.setHeroPlacementEnabled(!state.heroPlacement.active);
+            });
+            placementGroup.appendChild(placementButton);
+            this._toolbar.appendChild(placementGroup);
+        }
         buttons
             .filter((item) => this._visiblePanels?.has(item.id) ?? true)
             .forEach((item) => {

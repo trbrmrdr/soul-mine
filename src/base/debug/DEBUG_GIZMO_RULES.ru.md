@@ -105,23 +105,32 @@ coverage ledger. Ключи не переименовываются; новый 
 - **Editable helper не является stage-renderer-ом.** Lifecycle единственного
   `TransformControls` нового контракта принадлежит app/scene-scoped
   `EditableTransformHost`, созданному в `BaseApp`; component не создаёт второй
-  host. Владелец регистрирует adapter с frame-математикой и изменяет только
-  канонический config через live/commit contract. Eligible
+  host. Обычный владелец регистрирует adapter с frame-математикой и изменяет
+  только канонический config через live/commit contract. SunFly
+  `Move Hero in World` — документированное production placement-исключение:
+  adapter задаёт absolute canonical runtime target Hero, HeroMotion samples
+  contact и pin-ит его, а `world_recipe.hero_start` сохраняется один раз в
+  commit. Release оставляет terminal pin на один advancing frame (и до resume
+  при paused delta `0`), обнуляет camera-derived/self velocity и не разрешает
+  contact-correction породить `WORLD_SCROLL`. Eligible
   numeric/Point2D/Point3D binding регистрируется явно и получает `⌖` с metadata
   `operation/valueKind/space/axes/frame/anchor`, локальным D-gate и общим color
-  token. `DebugGizmoStage`, его snapshot и
-  renderer остаются read-only; source bone/mesh/simulation не мутируются.
+  token. `DebugGizmoStage`, его snapshot и renderer остаются read-only; обычные
+  source bone/mesh/simulation не мутируются. Hero placement не использует
+  `DebugGizmoStage` как write-path и не даёт другим debug helpers такого права.
   Hover оси и drag блокируют camera input/follow/reset, но не simulation; visual
   pose фиксируется только на время drag. Live-значение не пишет storage, один
   commit выполняется при завершении drag. При `D Off` helper не создаётся и не
   обновляется.
-- **Видимость `⌖`-гизмо управляется только Tweakpane.** Гизмо показывается
-  исключительно явным включением `⌖` у binding-а и скрывается только явным
-  выключением `⌖`, выключением локального D владельца или dispose хоста. Клик в
-  пустое место сцены или по любому другому объекту НЕ скрывает гизмо и НЕ
-  снимает attach; Escape/blur/cancel завершают только активный drag (с одним
-  commit по общему правилу), не меняя видимость. Второго механизма
-  показа/скрытия нет. (Зафиксировано 2026-07-25; реализация
+- **Видимость `⌖`-гизмо управляется явным owner-state.** Обычно гизмо
+  показывается `⌖` у canonical Tweakpane binding-а и скрывается повторным `⌖`,
+  выключением локального D владельца или dispose хоста. Единственное production-
+  исключение — SunFly `Move Hero in World`: World Recipe, Quick `⌖ HERO` и
+  Debug Map переключают один `HeroPlacementEditor.requested`; это три UI-проекции
+  одного state/adapter, а не второй механизм. Клик в пустое место сцены или по
+  любому другому объекту НЕ скрывает гизмо и НЕ снимает attach; Escape/blur/cancel
+  завершают только активный drag (с одним commit по общему правилу), не меняя
+  visibility state. (Зафиксировано 2026-07-25; реализация
   `EditableTransformHost` приведена к контракту в тот же день: click-away
   удалён, `Escape`/blur/cancel завершают только drag через
   `finishActiveDrag(...)`.)
@@ -360,7 +369,8 @@ resolve-ит owner frame и не обновляет proxy.
 `uniform-radius` нормализует scale к одному числу; `xyz-extents` хранит три
 полуразмера. Owner может менять только proxy и canonical value. Bone, skin,
 render mesh, physics transform и read-only debug snapshot не являются attach-
-целью.
+целью. Для SunFly Hero Placement canonical value является runtime target Hero:
+его меняет только `moveHeroInWorld`, а не attach к Hero mesh/physics object.
 
 Автоматичность GUI означает обязательство автора GUI, а не runtime-поиск. Если
 canonical numeric/Point2D/Point3D параметр семантически является редактируемой
@@ -369,34 +379,47 @@ world frame плюс локальный `D`, агент обязан явно з
 adapter и `⌖` через `registerTweakpaneEditableGizmo(...)`. Поиск по имени, label
 или форме объекта запрещён. Read-only debug vectors, derived values, physics
 output и значения без однозначного обратного преобразования не регистрируются.
+SunFly Hero Placement — явно документированный command-level owner: его один
+Point3d binding находится в root `World Recipe`, а Quick/Debug Map только
+переключают тот же зарегистрированный adapter.
 
 Host централизованно блокирует development camera input/follow/reset при hover
 оси или drag. Только drag включает app-level gameplay input gate; simulation и
 physics продолжают кадр. Owner bone socket дополнительно фиксирует render-camera
 и полную visual pose на время drag. `prepareRender(frameCamera)` принимает
 фактическую Perspective либо Orthographic camera каждого pass; после временного
-preview-pass interaction camera возвращается к main pass.
+preview-pass interaction camera возвращается к main pass. Каждая смена camera
+обязана в том же `prepareRender` пересчитать root/gizmo/picker matrices общего
+`TransformControls`: простая замена ссылки на camera оставляет invisible
+hit-area от последнего preview-pass и отдаёт видимый main-pass drag камере.
 
 Завершение interaction также централизовано: `pointerup` делает не более одного
-commit и сразу снимает gates. Видимость гизмо принадлежит только Tweakpane
-(повторный `⌖`, локальный `D Off`, dispose); pointer-down по свободному canvas
-НЕ выключает editor и НЕ снимает attach. `Escape`, `pointercancel`, потеря
-pointer capture и blur окна завершают только активный drag (один commit) и
-освобождают axis/visual pose без ожидания double-click, не меняя видимость
-гизмо.
+commit и сразу снимает gates. Requested visibility принадлежит owner-state
+(обычно Tweakpane `⌖`/локальный `D`; у Hero Placement — те же state через
+World Recipe, Quick или Debug Map). Pointer-down по свободному canvas НЕ
+выключает editor и НЕ снимает attach. `Escape`, `pointercancel`, потеря pointer
+capture и blur окна завершают только активный drag (один commit) и освобождают
+axis/visual pose без ожидания double-click, не меняя requested visibility.
 
 ### Compatibility boundary
 
 До отдельных миграций вне нового contract остаются только:
 
-- legacy scene selector `BaseApp.transformControls` /
-  `Sun-FlayApp.makeTransformKontrol()`;
-- World Map recipe start gizmo `Sun-FlayApp._recipeGizmo`;
 - studio light editor `HeroLabApp._lightTransform`.
 
-Они не регистрируются в `EditableTransformHost` и не дают права создавать второй
-host. Hero Camera уже использует app host; World Map recipe, legacy selector и
-HeroLab Lights в этой пилотной миграции не меняются.
+Hero Placement мигрирован полностью: World Recipe, Quick `⌖ HERO` и основная
+Hero-команда Debug Map включают один `HeroPlacementEditor`, зарегистрированный в
+`BaseApp.editableTransformHost`. В сцене и production-only Map он использует
+scene-local XYZ, а при видимой через Development Camera authored Map projection —
+canonical XZ-проекцию того же owner/target. Hero Camera остаётся scene-local.
+Development Camera anchor/Focus/Reset/double-click обязаны использовать ровно
+тот же frame-gate, что proxy; активный `⌖ HERO` может retarget-ить только
+существующий Map camera flight, но не Document и не host. Старые
+`Sun-FlayApp.makeTransformKontrol()` и
+`_recipeGizmo` отсутствуют в обычном runtime-пути.
+
+HeroLab studio light остаётся лабораторным compatibility-исключением, не
+регистрируется в app host и не даёт права создавать второй host в production.
 
 ## 9. Автосборка GUI-контракта из metadata
 

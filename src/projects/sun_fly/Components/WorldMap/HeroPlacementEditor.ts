@@ -24,7 +24,7 @@ const MAP_AXES: readonly EditableTransformAxis[] = ["x", "z"];
 function createPlacementMetadata(axes: readonly EditableTransformAxis[]): EditableTransformMetadata {
     return {
         id: HERO_PLACEMENT_TRANSFORM_ID,
-        label: "Hero Placement",
+        label: "Move Hero in World",
         operation: "move",
         valueKind: "world-position",
         space: "world",
@@ -33,7 +33,9 @@ function createPlacementMetadata(axes: readonly EditableTransformAxis[]): Editab
         anchor: "hero.posHero → world_recipe.hero_start",
         live: true,
         commit: "drag-end",
-        debugGate: "Map · World Recipe ⌖",
+        debugGate: "World Recipe / Debug Map / Quick ⌖ HERO",
+        activationHint: "World Recipe / Debug Map / Quick ⌖ HERO",
+        visibilityHint: "World Recipe, Quick ⌖ HERO и Debug Map переключают один owner; Escape завершает только drag, клик в пустоту гизмо не прячет",
         color: WORLD_MAP_COLORS.hero,
     };
 }
@@ -41,53 +43,115 @@ function createPlacementMetadata(axes: readonly EditableTransformAxis[]): Editab
 const SCENE_METADATA = createPlacementMetadata(SCENE_AXES);
 const MAP_METADATA = createPlacementMetadata(MAP_AXES);
 
+export type HeroPlacementEditorPhase =
+    | "begin"
+    | "input"
+    | "hold"
+    | "commit"
+    | "release";
+
+export type HeroPlacementEditorEvent = {
+    phase: HeroPlacementEditorPhase;
+    mapMode: boolean;
+    /**
+     * Wall/editor delta. It remains live while Map pauses simulation and is
+     * used only to derive the bounded environment-facing drag velocity.
+     */
+    editorDelta: number;
+};
+
+export type HeroPlacementMapView = "schematic" | "mixed" | "production";
+export type HeroPlacementMapViewCamera = "development" | "hero";
+
+/**
+ * XZ/canonical frame нужен только когда authored Map projection действительно
+ * видима через Development Camera. Production-only и Hero Camera оставляют
+ * реального Hero в local/render XYZ frame.
+ */
+export function shouldUseHeroPlacementMapFrame(input: {
+    hostActive: boolean;
+    mapProjectionEnabled: boolean;
+    view: HeroPlacementMapView;
+    viewCamera: HeroPlacementMapViewCamera;
+}) {
+    return input.hostActive
+        && input.mapProjectionEnabled
+        && input.viewCamera === "development"
+        && input.view !== "production";
+}
+
+/**
+ * Development Camera обязана читать тот же frame, в котором сейчас находится
+ * placement proxy. Иначе после render rebase камера фокусируется на scene-local
+ * L, а authored Map gizmo остаётся в canonical C = L + R.
+ */
+export function resolveHeroPlacementDevelopmentAnchor(input: {
+    localHeroPosition: Readonly<Vector3>;
+    useMapFrame: boolean;
+    localRenderToCanonicalWorldPosition: (
+        local: Readonly<Vector3>,
+        out: Vector3,
+    ) => Vector3;
+    out: Vector3;
+}) {
+    if (input.useMapFrame) {
+        return input.localRenderToCanonicalWorldPosition(
+            input.localHeroPosition,
+            input.out,
+        );
+    }
+    return input.out.copy(input.localHeroPosition);
+}
+
 export type HeroPlacementEditorOptions = {
     /** Scene-owner для proxy (обычно mainGroup приложения). */
     owner: Object3D;
     /** ЕДИНСТВЕННЫЙ app-host editable contract; второй TransformControls запрещён. */
     host: EditableTransformHost;
-    /** `false` — героя ещё нет; `out` заполняется scene-позицией (`posHero`). */
-    getHeroWorldPosition: (out: Vector3) => boolean;
-    /** Unwrapped WORLD_SCROLL offset кадра (`ProductionFocus.layoutScrollOffset`). */
-    getScrollOffset: (out: Vector3) => void;
-    /** Map editor активен: оси XZ, proxy живёт в canonical/authored координатах. */
+    /** `false` — героя ещё нет; `out` получает canonical world position. */
+    getHeroCanonicalPosition: (out: Vector3) => boolean;
+    /** Единственный WorldNavigationRuntime конвертирует proxy сцены в canonical. */
+    localRenderToCanonicalWorldPosition: (
+        local: Readonly<Vector3>,
+        out: Vector3,
+    ) => Vector3;
+    /** Обратная проекция canonical target в текущий local/render frame. */
+    canonicalWorldToLocalRenderPosition: (
+        canonical: Readonly<Vector3>,
+        out: Vector3,
+    ) => Vector3;
+    /** Видимая authored Map projection: оси XZ, proxy в canonical координатах. */
     isMapMode: () => boolean;
     /**
-     * Кадровый drag-инкремент в КАНОНИЧЕСКОМ адресе (XZ). Host подаёт его в
-     * единственный канонический travel-канал (`setDebugTravelFrame`): в
-     * WORLD_SCROLL мир скроллится под героем, в HERO_MOVE герой движется —
-     * residency/окна всех владельцев следуют штатно. `null` — release.
-     * `targetY` — вертикальный assist только в scene-режиме (иначе null).
+     * Единая canonical-команда placement. Она не проходит через Debug Travel,
+     * speed limiter или travel remainder. В Map proxy даёт XZ-проекцию того же
+     * target; в сцене — XYZ.
      */
-    onDragFrame: (canonicalDelta: Vector3 | null, targetY: number | null) => void;
-    /** Ровно один commit canonical XYZ на отпускании drag. */
-    onCommit: (canonical: Readonly<Vector3>, mapMode: boolean) => void;
+    moveHeroInWorld: (
+        canonical: Readonly<Vector3>,
+        event: HeroPlacementEditorEvent,
+    ) => void;
 };
 
 /**
  * Единственный Hero Placement adapter поверх общего `BaseApp.editableTransformHost`
  * (документированное исключение WORLD_MAP_RULES «Hero Placement»). Гизмо двигает
- * proxy; живой Hero держится positional constraint-ом при Live-симуляции, а
- * canonical значение — существующий `world_recipe.hero_start`. Видимость гизмо
- * принадлежит только Tweakpane ⌖ (контракт DEBUG_GIZMO_RULES).
+ * proxy; живой Hero удерживается в canonical target и при Live, и при Paused
+ * editor tick. Ровно один drag-end commit сохраняет существующий
+ * `world_recipe.hero_start`.
  */
 export class HeroPlacementEditor {
     private _proxy: Group | null = null;
     private _marker: Mesh | null = null;
     private _requested = false;
     private _mapMode = false;
-    private _camera: Camera | null = null;
     private _releaseAdapter: (() => void) | null = null;
     private _releaseInteraction: (() => void) | null = null;
     private readonly _stateListeners = new Set<() => void>();
     private readonly _target = new Vector3();
-    private readonly _scroll = new Vector3();
     private readonly _heroScratch = new Vector3();
-    /** Канонический адрес proxy на прошлом feed-е и scroll последней анкеровки. */
-    private readonly _dragCanonical = new Vector3();
-    private readonly _lastScroll = new Vector3();
-    private readonly _dragDelta = new Vector3();
     private _dragTracking = false;
+    private _lastInputAtMs = 0;
 
     private readonly _adapter: EditableTransformAdapter;
 
@@ -100,12 +164,17 @@ export class HeroPlacementEditor {
             get object() {
                 return editor._ensureProxy();
             },
-            onBegin: () => this._beginDragTracking(),
-            onInput: () => undefined,
+            onBegin: () => this._beginDrag(),
+            onInput: () => this._input(),
             onCommit: () => this._commit(),
             onEnd: () => {
+                this._readCanonicalTarget(this._target);
+                this._options.moveHeroInWorld(this._target, {
+                    phase: "release",
+                    mapMode: this._mapMode,
+                    editorDelta: 0,
+                });
                 this._dragTracking = false;
-                this._options.onDragFrame(null, null);
             },
         };
         this._releaseAdapter = this._options.host.registerAdapter(this._adapter);
@@ -137,7 +206,7 @@ export class HeroPlacementEditor {
             && this._options.host.activeId === HERO_PLACEMENT_TRANSFORM_ID;
     }
 
-    /** ⌖-кнопка: единственный механизм показа/скрытия placement-гизмо. */
+    /** Один owner может включаться из World Recipe, Quick или Debug Map. */
     setRequested(requested: boolean) {
         if (this._requested === requested) return;
         this._requested = requested;
@@ -152,53 +221,48 @@ export class HeroPlacementEditor {
         return () => this._stateListeners.delete(listener);
     }
 
-    /**
-     * Кадровый feed drag-а: вызывается host-приложением ДО `hero.prepareFrame`.
-     * Считает канонический инкремент цели с прошлого кадра и (в scene-режиме под
-     * WORLD_SCROLL) заново анкерует proxy к контенту мира, чтобы гизмо оставалось
-     * над той же мировой точкой, пока travel-канал скроллит мир.
-     */
-    feedConstraint() {
+    /** Editor/placement tick до Hero physics; simulation delta для него не нужен. */
+    tick(editorDelta: number) {
         if (!this.dragging || !this._dragTracking) return;
-        const proxy = this._ensureProxy();
-        this._options.getScrollOffset(this._scroll);
-        if (!this._mapMode) {
-            // Контент-анкеровка: proxyScene = canonical + scrollNow.
-            proxy.position.x += this._scroll.x - this._lastScroll.x;
-            proxy.position.z += this._scroll.z - this._lastScroll.z;
-        }
-        this._lastScroll.copy(this._scroll);
-        const canonicalX = proxy.position.x - (this._mapMode ? 0 : this._scroll.x);
-        const canonicalZ = proxy.position.z - (this._mapMode ? 0 : this._scroll.z);
-        this._dragDelta.set(
-            canonicalX - this._dragCanonical.x,
-            0,
-            canonicalZ - this._dragCanonical.z,
-        );
-        this._dragCanonical.set(canonicalX, 0, canonicalZ);
-        this._options.onDragFrame(
-            this._dragDelta,
-            this._mapMode ? null : proxy.position.y,
-        );
+        this._readCanonicalTarget(this._target);
+        this._options.moveHeroInWorld(this._target, {
+            phase: "hold",
+            mapMode: this._mapMode,
+            editorDelta: Math.max(0, Number(editorDelta) || 0),
+        });
     }
 
-    private _beginDragTracking() {
-        const proxy = this._ensureProxy();
-        this._options.getScrollOffset(this._scroll);
-        this._lastScroll.copy(this._scroll);
-        this._dragCanonical.set(
-            proxy.position.x - (this._mapMode ? 0 : this._scroll.x),
-            0,
-            proxy.position.z - (this._mapMode ? 0 : this._scroll.z),
-        );
+    private _beginDrag() {
+        this._readCanonicalTarget(this._target);
         this._dragTracking = true;
+        this._lastInputAtMs = this._nowMs();
+        this._options.moveHeroInWorld(this._target, {
+            phase: "begin",
+            mapMode: this._mapMode,
+            editorDelta: 0,
+        });
+    }
+
+    private _input() {
+        if (!this._dragTracking) return;
+        const now = this._nowMs();
+        const editorDelta = Math.max(
+            1 / 240,
+            Math.min(0.1, (now - this._lastInputAtMs) / 1000),
+        );
+        this._lastInputAtMs = now;
+        this._readCanonicalTarget(this._target);
+        this._options.moveHeroInWorld(this._target, {
+            phase: "input",
+            mapMode: this._mapMode,
+            editorDelta,
+        });
     }
 
     /** Кадровый sync: активация/оси/позиция proxy. Вызывается после Hero-симуляции. */
     update(camera: Camera) {
-        this._camera = camera;
         const host = this._options.host;
-        const hasHero = this._options.getHeroWorldPosition(this._heroScratch);
+        const hasHero = this._options.getHeroCanonicalPosition(this._heroScratch);
         if (!this._requested || !hasHero) {
             if (host.activeId === HERO_PLACEMENT_TRANSFORM_ID) {
                 host.deactivate(HERO_PLACEMENT_TRANSFORM_ID, true);
@@ -218,11 +282,8 @@ export class HeroPlacementEditor {
         }
         proxy.visible = true;
         if (!this.dragging) {
-            proxy.position.copy(this._heroScratch);
-            if (this._mapMode) {
-                this._options.getScrollOffset(this._scroll);
-                proxy.position.sub(this._scroll);
-            }
+            if (this._mapMode) proxy.position.copy(this._heroScratch);
+            else this._options.canonicalWorldToLocalRenderPosition(this._heroScratch, proxy.position);
         }
         if (host.activeId !== HERO_PLACEMENT_TRANSFORM_ID) {
             host.activate(HERO_PLACEMENT_TRANSFORM_ID, camera);
@@ -250,7 +311,6 @@ export class HeroPlacementEditor {
         }
         this._proxy = null;
         this._marker = null;
-        this._camera = null;
         this._requested = false;
     }
 
@@ -280,13 +340,23 @@ export class HeroPlacementEditor {
     }
 
     private _commit() {
+        this._readCanonicalTarget(this._target);
+        this._options.moveHeroInWorld(this._target, {
+            phase: "commit",
+            mapMode: this._mapMode,
+            editorDelta: 0,
+        });
+        this._emitStateChange();
+    }
+
+    private _readCanonicalTarget(out: Vector3) {
         const proxy = this._ensureProxy();
-        this._target.copy(proxy.position);
-        if (!this._mapMode) {
-            this._options.getScrollOffset(this._scroll);
-            this._target.sub(this._scroll);
-        }
-        this._options.onCommit(this._target, this._mapMode);
+        if (this._mapMode) return out.copy(proxy.position);
+        return this._options.localRenderToCanonicalWorldPosition(proxy.position, out);
+    }
+
+    private _nowMs() {
+        return typeof performance !== "undefined" ? performance.now() : Date.now();
     }
 
     private _emitStateChange() {

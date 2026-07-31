@@ -377,6 +377,11 @@ export type SunFlyFeatureSnapshot = {
         /** Активная dock-карта проецируется на 3D-карту (Overlay Stack). */
         overlayEnabled: boolean;
     };
+    /** Runtime-only projection of the one BaseApp editable placement owner. */
+    heroPlacement: {
+        available: boolean;
+        active: boolean;
+    };
 };
 
 type SunFlyFeatureSources = {
@@ -411,6 +416,12 @@ type SunFlyFeatureSources = {
         setOverlayEnabled?: (enabled: boolean) => void;
         subscribeConfig?: (listener: () => void) => () => void;
     };
+    heroPlacement?: {
+        isActive: () => boolean;
+        setActive: (active: boolean) => void;
+        isAvailable?: () => boolean;
+        subscribe?: (listener: () => void) => () => void;
+    };
 };
 
 export class SunFlyFeatureRegistry {
@@ -429,6 +440,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeWorldWindConfig: () => void;
     private readonly _unsubscribeDebugMapConfig: () => void;
     private readonly _unsubscribeMapEditorConfig: () => void;
+    private readonly _unsubscribeHeroPlacement: () => void;
     private readonly _unsubscribeCameraActorInput: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
@@ -462,6 +474,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeMapEditorConfig = this._sources.mapEditor?.subscribeConfig?.(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribeHeroPlacement = this._sources.heroPlacement?.subscribe?.(
+            () => this._emit(),
+        ) ?? (() => undefined);
         this._unsubscribeCameraActorInput = this._sources.cameraActorInput?.subscribe?.(
             () => this._emit(),
         ) ?? (() => undefined);
@@ -485,6 +500,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeWorldWindConfig();
         this._unsubscribeDebugMapConfig();
         this._unsubscribeMapEditorConfig();
+        this._unsubscribeHeroPlacement();
         this._unsubscribeCameraActorInput();
         this._listeners.clear();
     }
@@ -871,12 +887,22 @@ export class SunFlyFeatureRegistry {
                 overlayEnabled: this._sources.mapEditor?.isOverlayEnabled?.() === true
                     && debugMapDock?.getActiveMapOverlaySnapshot() != null,
             },
+            heroPlacement: {
+                available: this._sources.heroPlacement != null
+                    && this._sources.heroPlacement.isAvailable?.() !== false,
+                active: this._sources.heroPlacement?.isActive() === true,
+            },
         };
     }
 
     /** Включение/выключение режима карты; анимацию камеры выполняет host. */
     setMapEditorEnabled(enabled: boolean) {
         this._sources.mapEditor?.setEnabled(enabled === true);
+        this._changed();
+    }
+
+    setHeroPlacementEnabled(enabled: boolean) {
+        this._sources.heroPlacement?.setActive(enabled === true);
         this._changed();
     }
 

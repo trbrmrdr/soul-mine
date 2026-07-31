@@ -13,6 +13,9 @@ attribute float stretch;
 attribute float rootDensity;
 #ifdef CAMERA_TILE
 attribute float rootRank;
+#ifndef ISLAND_SURFACE
+attribute vec2 lodCloneOrigin;
+#endif
 #endif
 uniform float _h;
 // uniform float time;
@@ -77,6 +80,11 @@ uniform float uGroundHeightMaskSoftness;
 uniform vec3 uLodPerChunk;
 uniform float uGrassChunkFade;
 uniform float uGrassSourcePerChunk;
+#if defined(CAMERA_TILE) && !defined(ISLAND_SURFACE)
+uniform float uGroundLodMorph;
+uniform float uGroundLodSparsePerChunk;
+uniform vec2 uGrassLocalTileCenter;
+#endif
 #endif
 uniform float uAnimationDuration;
 uniform mediump float uAnimationEnabled;
@@ -186,6 +194,25 @@ float getLodTransitionK(float signedDepth, float blendWidth) {
     return sampleLodTransitionCurve(signedDepth / blendWidth);
 }
 
+#ifndef ISLAND_SURFACE
+float getGroundLodCloneProgress() {
+    float sourceCount = max(0.0, uGrassSourcePerChunk);
+    if (sourceCount <= 0.0001) return 0.0;
+    float sparseRatio = clamp(uGroundLodSparsePerChunk / sourceCount, 0.0, 1.0);
+    if (rootRank <= sparseRatio || sparseRatio >= 0.9999) return 1.0;
+
+    float morph = sampleLodTransitionCurve(clamp(uGroundLodMorph, 0.0, 1.0));
+    if (morph <= 0.0001) return 0.0;
+    if (morph >= 0.9999) return 1.0;
+    float birth = clamp(
+        (rootRank - sparseRatio) / max(0.0001, 1.0 - sparseRatio),
+        0.0,
+        1.0
+    );
+    return smoothstep(birth - 0.06, birth + 0.06, morph);
+}
+#endif
+
 float getLodRootVisibility(float band, float rootRadius) {
     float nearCount = max(0.0, uLodPerChunk.x);
     float midCount = max(0.0, uLodPerChunk.y);
@@ -219,7 +246,7 @@ float getLodRootVisibility(float band, float rootRadius) {
 
     // Каждая сторона перехода использует только уже выделенный ей compact
     // draw. Более плотная сторона оставляет общий редкий набор и проявляет
-    // добавочные roots через alpha coverage; hidden Near-pool для Far нет.
+    // добавочные roots через clone morph + alpha; hidden Near-pool для Far нет.
     if (band < 0.5) {
         if (nearCount > midCount) {
             float k = getLodTransitionK(uNearHalf - rootRadius, blendWidth);
@@ -399,6 +426,10 @@ void main() {
     vSideLightFacing = 0.0;
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
+    float groundLodCloneProgress = 1.0;
+#if defined(CAMERA_TILE) && !defined(ISLAND_SURFACE)
+    groundLodCloneProgress = getGroundLodCloneProgress();
+#endif
 #ifdef ISLAND_SURFACE
     // Island roots are already sampled on the analytic top shell. Mesh origin
     // is the stable IslandField record anchor; no XZ wrapping/terrain lookup.
@@ -411,6 +442,10 @@ void main() {
     // MorphMesh. Root identity не wrap-ается внутри render tile.
     vec2 tileOffset = modelMatrix[3].xz - uDpos.xz;
     vec2 tileLocalRoot = offset.xz;
+    // Clone/grow меняет только render-position blade. Terrain, Density, Wind,
+    // Interaction и LOD всегда читают неизменную canonical root identity.
+    vec2 renderTileLocalRoot = mix(lodCloneOrigin, tileLocalRoot, groundLodCloneProgress);
+    vec2 localLodRoot = tileLocalRoot + uGrassLocalTileCenter;
     vec2 rootOffset = tileLocalRoot + tileOffset;
     vec2 tOffset = rootOffset;
 #else
@@ -631,8 +666,13 @@ void main() {
         vSideLightFacing = dot(rootNormal, lightDirection);
     }
 
-    // Канонические roots меняют только alpha coverage на N/M/F переходах.
+    // Общий canonical prefix неподвижен. Только дополнительные roots растут
+    // от ближайшего общего root и набирают alpha на N/M/F переходах.
+#if defined(CAMERA_TILE) && !defined(ISLAND_SURFACE)
+    float rootRadius = max(abs(localLodRoot.x), abs(localLodRoot.y));
+#else
     float rootRadius = max(abs(rootOffset.x), abs(rootOffset.y));
+#endif
     float borderHeightK = 1.0;
 #ifdef CAMERA_TILE
     float lodRootVisibility = 1.0;
@@ -650,6 +690,7 @@ void main() {
     } else {
         lodRootVisibility = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
     }
+    lodRootVisibility = min(lodRootVisibility, groundLodCloneProgress);
     vLodVisibility = lodRootVisibility;
 #endif
 #ifdef ISLAND_SURFACE
@@ -672,8 +713,8 @@ void main() {
     bladeLocal *= groundHeightMask;
 #ifdef CAMERA_TILE
     // Внешний streamed edge по-прежнему растёт целиком. Внутренний LOD
-    // сохраняет размер общего prefix: только полностью скрытые extra roots
-    // схлопываются, а частичные проявляются через alpha coverage во fragment.
+    // сохраняет размер общего prefix, а extra roots растут и расходятся из
+    // локальной clone origin вместе с alpha coverage во fragment.
     float lodGeometryVisible = step(0.0001, lodRootVisibility);
 #ifdef ISLAND_SURFACE
     // Shell scale is applied by the record mesh itself. Here the same owner
@@ -681,7 +722,11 @@ void main() {
     bladeLocal *= lodGeometryVisible;
     vLodVisibility *= clamp(uGrassChunkFade, 0.0, 1.0);
 #else
-    bladeLocal *= lodGeometryVisible * clamp(uGrassChunkFade, 0.0, 1.0);
+    bladeLocal *= (
+        lodGeometryVisible
+        * groundLodCloneProgress
+        * clamp(uGrassChunkFade, 0.0, 1.0)
+    );
 #endif
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
@@ -891,7 +936,11 @@ void main() {
     }
 
 //_____position
-#ifdef CAMERA_TILE
+#if defined(CAMERA_TILE) && !defined(ISLAND_SURFACE)
+    // Временный LOD clone влияет только на позицию отображаемой травинки.
+    vec3 d_pos = vec3(renderTileLocalRoot.x, 0., renderTileLocalRoot.y)
+                + finalBladePosition ;
+#elif defined(CAMERA_TILE)
     // modelViewMatrix уже содержит canonical chunk center + общий field shift.
     // Поэтому вершина остаётся локальной, а rootOffset выше используется для
     // terrain/trail/LOD sampling в фактической мировой позиции.

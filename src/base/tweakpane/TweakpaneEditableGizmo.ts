@@ -52,9 +52,13 @@ export function registerTweakpaneEditableGizmo(
         button.disabled = !available || registration.input.disabled === true;
         button.classList.toggle("tp-editable-gizmo-trigger-active", active);
         button.setAttribute("aria-pressed", String(active));
+        const visibilityHint = registration.metadata.visibilityHint
+            ?? "видимость гизмо — только ⌖ (или D Off); Escape завершает только drag, клик в пустоту гизмо не прячет";
+        const activationHint = registration.metadata.activationHint
+            ?? `D: ${registration.metadata.debugGate}`;
         button.title = available
-            ? `${registration.metadata.label} · ${registration.metadata.operation} / ${registration.metadata.valueKind} · ${registration.metadata.frame} · D: ${registration.metadata.debugGate} · видимость гизмо — только ⌖ (или D Off); Escape завершает только drag, клик в пустоту гизмо не прячет`
-            : `${registration.metadata.label} · сначала включите ${registration.metadata.debugGate}`;
+            ? `${registration.metadata.label} · ${registration.metadata.operation} / ${registration.metadata.valueKind} · ${registration.metadata.frame} · ${activationHint} · ${visibilityHint}`
+            : `${registration.metadata.label} · сначала включите ${activationHint}`;
         button.setAttribute("aria-label", button.title);
     };
 

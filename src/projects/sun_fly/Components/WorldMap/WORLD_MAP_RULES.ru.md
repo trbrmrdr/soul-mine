@@ -62,8 +62,9 @@ production owner, не создаёт mirror config и не управляет r
   через `placeTweakpaneFoldersInOrder(...)` в порядке
   `World Scale → 🗺 Map → SkyBox → CloudField → Layer → Content`. Anchor
   `World Scale` обязательно входит в переставляемый набор; частичный remove/add
-  только Map/последующих siblings и ручная перестановка DOM запрещены. Поздние
-  sibling-системы (`World Recipe`, diagnostics) остаются после этого префикса;
+  только Map/последующих siblings и ручная перестановка DOM запрещены.
+  `World Recipe` не является sibling этого префикса: он находится на корневом
+  уровне сразу после `Travel Mode`. `Map Runtime Diagnostics` не возвращается;
 - `Map` хранит единственный существующий Map Editor `⏻`; рядом находится root `▦`,
   подключённый тем же общим `addTweakpaneCanonicalFolderToggle(...)`, что у
   chunk-aware owners. Он показывает единственную заранее созданную normal Folder
@@ -238,58 +239,74 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 (раздел «Hero Placement» ниже); камера карты, overlays, schematic/runtime слои и
 любой Map-renderer этим исключением не пользуются.
 
-## Hero Placement (документированное исключение, 2026-07-25)
+## Move Hero in World / Hero Placement (каноническое исключение)
 
 Прямое размещение Hero гизмо — единственный разрешённый путь записи позиции Hero
 из режима карты. Полный контракт:
 
-- **Один host.** Placement работает только через единственный
-  `BaseApp.editableTransformHost` и один placement-adapter приложения. Второй
-  `TransformControls`, локальный host или второй camera/input owner запрещены.
-  Прежний `_recipeGizmo` карты мигрирован на общий host; формат данных
-  `hero_start` в `world_recipe` сохраняется без изменения схемы.
-- **Одно canonical value.** Adapter пишет одно каноническое значение —
-  `hero_start` (world XYZ) существующего `WorldRecipe`; второй config,
-  mirror-state и отдельная карта placement запрещены.
-- **Доступность.** Placement доступен в Map editor (оси XZ, сохранённый Y не
-  меняется) и в обычной сцене / Hero view / Observer / Free (XYZ) — это один
-  adapter и одно значение, а не два режима с разными данными.
-- **Видимость гизмо** — только по контракту `DEBUG_GIZMO_RULES.ru.md`
-  («Видимость ⌖-гизмо управляется только Tweakpane»): показ/скрытие только
-  кнопкой `⌖` или `D Off`; клик в пустое место сцены НЕ скрывает гизмо и НЕ
-  снимает attach; `Escape`/blur/`pointercancel` завершают только активный drag
-  (с одним commit), не меняя видимость.
-- **Drag живёт в канонической системе адресов** (аддендум 2026-07-25): гизмо НЕ
-  уводит героя из чанкового окна. Горизонтальная drag-delta подаётся ТОЛЬКО в
-  единственный канонический travel-канал (`hero.setDebugTravelFrame`, паттерн
-  W2.5 teleport/Dock): в WORLD_SCROLL мир скроллится под героем (герой остаётся
-  у origin), в HERO_MOVE герой движется — residency и WorldField window следуют
-  штатно, focus cell шагает по клеткам, «выйти за сетку» невозможно. Прямое
-  присваивание scene-позиции вне travel-канала запрещено. Вертикаль (только
-  scene-режим, XYZ-гизмо) — отдельный Y-assist `HeroMotion` без накопления
-  импульса. Simulation остаётся Live: surface sampling, contacts, animations и
-  потребители скорости продолжают штатный кадр; camera input/follow/reset
-  блокируются только штатными гейтами `EditableTransformHost` (hover оси/drag).
-  В scene-режиме под WORLD_SCROLL proxy гизмо контент-анкеруется (следует за
-  scroll), чтобы цель оставалась над той же мировой точкой.
-- **На отпускании** drag завершается штатным осушением travel-канала (те же
-  caps, что у Dock); вертикальный assist передаёт ограниченную drag velocity по
-  Y; движение продолжается без reset (в воздухе — падение, внутри поверхности —
-  штатный вывод collision solver-ом); ground contact сохраняется. Выполняется
-  ровно ОДИН commit canonical XYZ в существующий `hero_start` (live-фаза
-  storage не трогает).
-- **Границы.** Двигается всегда ГЕРОЙ (канонический адрес; мир бесконечен).
-  Map Document фиксирован и НЕ следует за героем автоматически; выход героя за
-  края документа разрешён — мир генерится, карта просто не показывает.
-  Пере-центрирование документа — только явное действие
-  (`Center document on World start` / origin pad). Границы контента — не здесь
-  (будущий Domain-слой из WorldRecipe).
-- **Map On/Off** не пересоздаёт мир: тот же Hero, тот же production world,
-  retained records не сбрасываются, camera flight остаётся прежним плавным
-  переходом без телепорта/reset.
-- **Parity.** `HERO_MOVE` и `WORLD_SCROLL` сохраняют canonical-паритет
-  (placement оперирует canonical/unwrapped адресом, а не scene-координатами);
-  placement не меняет сохранённый Travel Mode.
+- **Один host и owner.** Placement работает только через единственный
+  `BaseApp.editableTransformHost`, один `HeroPlacementEditor`, один adapter и
+  один target. Второй `TransformControls`, локальный host или второй
+  camera/input owner запрещены. Старый `_recipeGizmo`/scene selector не входит
+  в обычный runtime-путь.
+- **Одна команда.** `SunFlyApp.moveHeroInWorld(...)` получает абсолютный
+  canonical-world XYZ target. World Recipe, Quick `⌖ HERO` и основная
+  Hero-команда Debug Map переключают тот же requested-state этого owner-а, а не
+  собственные режимы движения.
+- **Одна authored-точка.** `world_recipe.hero_start` показывается одним
+  XYZ-binding без XZ mirror и отдельного Y. Во время drag source of truth —
+  текущий canonical target Hero; ровно один drag-end commit копирует финальную
+  XYZ-точку в существующий `hero_start` и один раз сохраняет recipe. Live input
+  storage не трогает.
+- **Проекции.** В обычной сцене / Hero view / Observer / Free используются XYZ
+  `TransformControls`. Видимая через **Development Camera** authored Map
+  projection (`Schematic`/`Mixed`) использует XZ-проекцию того же owner/target и
+  сохраняет canonical Y. `view_camera = hero` всегда остаётся scene-local XYZ:
+  игровую камеру нельзя смешивать с canonical-frame карты.
+  `Production` либо локально выключенная Map projection оставляет scene-local
+  XYZ над реальным Hero: скрытая карта не имеет права переводить gizmo в
+  canonical XZ. Переключение проекции не создаёт второй adapter или mirror-state.
+- **Видимость гизмо** следует owner-state контракту
+  `DEBUG_GIZMO_RULES.ru.md`: World Recipe `⌖`, Quick `⌖ HERO` и Debug Map
+  переключают один `HeroPlacementEditor.requested`. Клик в пустое место сцены
+  НЕ скрывает гизмо и НЕ снимает attach. `Escape`/blur/`pointercancel`
+  завершают только активный drag с одним commit и не меняют requested visibility.
+- **Absolute placement, не travel.** Target напрямую проецируется canonical→local
+  существующим `WorldNavigationRuntime`. Placement не проходит через
+  `HeroDebugTravelQueue`, speed limiter, physics-substep spatial budget или
+  старый remainder, не меняет `Travel Mode`/`R` и не создаёт `WORLD_SCROLL` из
+  placement delta либо contact-correction, пока active/terminal pin владеет Hero.
+- **Live = Paused.** Hero синхронно удерживается ровно в target на input и на
+  отдельном editor/placement tick, который использует wall delta независимо от
+  simulation delta. Поэтому Paused с simulation delta `0` всё равно обновляет
+  position/contact и production owners, не размораживая обычную физику.
+- **Drag velocity — только наблюдение.** Во время drag окружение получает
+  актуальные position/contact и ограниченную placement velocity. Self/physics
+  velocity остаётся нулевой. На release pending placement distance равен нулю,
+  placement-derived XZ/Y velocity и инерция обнулены; Hero остаётся в target, а
+  обычные gravity/contact могут продолжиться со следующего advancing simulation
+  frame. Terminal pin гарантирует один точный live-кадр после release и
+  сохраняется при simulation delta `0` до resume; camera-derived vertical intent
+  тоже обнуляется и не переносится в Y-инерцию.
+- **Один focus того же кадра.** После финального Hero solve приложение строит
+  один `ProductionFocus` из canonical позиции Hero и передаёт его Morph, Grass,
+  Objects, Trees, Islands и Wind. Observer-camera влияет только на
+  frustum/submission и не меняет focus. Дальний placement отмечается как
+  discontinuity для Grass trail и outgoing generations Objects/Trees.
+- **Границы.** Двигается всегда Hero в canonical мире. Map Document фиксирован и
+  НЕ следует за героем автоматически; выход за его края разрешён. Production
+  render-window и owner residency продолжают rebase/streaming вокруг Hero, в том
+  числе на 2–3 прежних render horizon. Пере-центрирование документа — только
+  явное действие (`Center document on World start` / origin pad).
+- **Map On/Off** не пересоздаёт мир: тот же Hero, production world и retained
+  owners. Если `⌖ HERO` уже активен при входе в authored Map либо включается
+  внутри неё, существующий Map camera flight плавно наводит Development Camera
+  на canonical Hero/gizmo, сохраняя map framing. Это camera-only retarget:
+  Map Document, его страницы, persisted config и TransformControls-host не
+  сдвигаются и не дублируются.
+- **Legacy boundary.** Raw `HERO_MOVE` и `WORLD_SCROLL` остаются только в
+  collapsed `Legacy Travel Modes` для compatibility-сравнений. Они не являются
+  основным Hero placement и не участвуют в `Move Hero in World`.
 
 ## Решётка, actor marker и axis overlay
 
@@ -481,6 +498,10 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 - Map-контекст всегда устанавливает `followActor = false` и восстанавливает прежний
   follow при pop. Перелёт выполняется в `beforeMainSceneRender`, после keyboard/orbit
   update, одновременно синхронизирует Orbit target и не попадает в Base camera save.
+- `Focus actor`, `Reset to actor` и double-click используют тот же frame-gate,
+  что Hero placement proxy: canonical Hero в authored Map через Development
+  Camera, scene-local Hero во всех остальных режимах. Поэтому render rebase не
+  может разнести camera target и TransformControls.
 - XR является верхним контекстом: при входе он фиксирует уже установленную map pose
   и останавливает flight; после XR активная карта летит обратно к своей pose. Если
   MAP выключен внутри XR, точный предыдущий Development-ракурс восстанавливается

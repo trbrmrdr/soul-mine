@@ -327,10 +327,14 @@ export class HeroCamera {
     }
 
     initRootGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
-        rootFolder.addButton({ title: "set Camera to Hero" }).on("click", () => {
+        const utilitiesFolder = rootFolder.addFolder({
+            title: "Camera utilities (no Hero move)",
+            expanded: false,
+        });
+        utilitiesFolder.addButton({ title: "Snap scene camera to Hero view" }).on("click", () => {
             this.snapSceneCamera(context.getSceneCamera(), context.getFocusPoint());
         });
-        rootFolder.addButton({ title: "set Hero to Camera" }).on("click", () => {
+        utilitiesFolder.addButton({ title: "Capture scene camera into Hero rig" }).on("click", () => {
             this.captureSceneCamera(context.getSceneCamera(), context.getFocusPoint());
         });
     }

@@ -863,15 +863,15 @@ export const HERO_MOTION_INTERACTION_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_WORLD_MODE_INFO: ConfigDescriptionItem[] = [
     {
         name: "world_mode",
-        desc: "WORLD_SCROLL — основной режим SunFly: герой остаётся у центра, а поверхность/пространство движется вокруг него. HERO_MOVE двигает героя внутри мира и нужен для сравнительных тестов.",
+        desc: "Legacy Travel Modes: WORLD_SCROLL двигает layout мира относительно Hero, HERO_MOVE двигает Hero local/render. Эти raw режимы остаются только для compatibility-сравнений и не являются основной командой placement.",
     },
     {
         name: "Debug Map tools",
-        desc: "Левая панель Debug Map выбирает режим одним нажатием: Map двигает только viewport, Hero включает HERO_MOVE, World включает WORLD_SCROLL. Это один и тот же world_mode, отдельной копии состояния у карты нет.",
+        desc: "Основная команда ⌖ HERO включает общий Move Hero in World и не меняет world_mode. Raw HERO_MOVE/WORLD_SCROLL доступны только в collapsed Legacy Travel Modes; отдельной копии их состояния у карты нет.",
     },
     {
         name: "Reset position",
-        desc: "Сбрасывает накопленный travel-offset мира и возвращает Hero в config spawn. Конфигурация Space Field и автономная фаза среды не сбрасываются.",
+        desc: "Legacy reset сбрасывает накопленный travel-offset мира и возвращает Hero в config spawn. Конфигурация Space Field и автономная фаза среды не сбрасываются.",
     },
 ];
 

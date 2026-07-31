@@ -8,14 +8,13 @@ import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader'
 
 import { options } from './options';
 
-import { AmbientLight, CanvasTexture, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
+import { AmbientLight, CanvasTexture, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
 import type { SunFlyQuickCameraMode } from './Components/QuickControls/SunFlyFeatureRegistry';
 import type { HeroInputMode } from './Components/Hero/BaseHero';
 import type { MotionMode } from './Components/Hero/HeroMotionTypes';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { FolderApi, TabApi } from 'tweakpane';
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
@@ -56,7 +55,12 @@ import type { WorldLayerSnapshotProvider } from './Components/WorldField/WorldLa
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
 import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
 import { WorldMapCameraFlight } from './Components/WorldMap/WorldMapCameraFlight';
-import { HeroPlacementEditor } from './Components/WorldMap/HeroPlacementEditor';
+import {
+	HeroPlacementEditor,
+	resolveHeroPlacementDevelopmentAnchor,
+	shouldUseHeroPlacementMapFrame,
+	type HeroPlacementEditorEvent,
+} from './Components/WorldMap/HeroPlacementEditor';
 import {
 	createSunFlyWorldMapSchematicLayers,
 	setSunFlyWorldMapSchematicHostAvailability,
@@ -135,6 +139,12 @@ import {
 	type SunFlyUnrealBridgeRuntime,
 } from './RuntimeConfig/SunFlyUnrealBridgeRuntime';
 
+type MoveHeroInWorldEvent = HeroPlacementEditorEvent | {
+	phase: "teleport";
+	mapMode: false;
+	editorDelta: number;
+};
+
 export default class SunFlyApp extends BaseApp {
 	private readonly _cloudScreenFieldShift = new Vector3();
 	private readonly _cloudSunDirection = new Vector3();
@@ -166,6 +176,9 @@ export default class SunFlyApp extends BaseApp {
 	private _worldMapContextViewCamera: "development" | "hero" | null = null;
 	private _worldMapReturnToDevelopment = false;
 	private _worldMapRestorePoseImmediately = false;
+	private _heroPlacementMapFrameWasActive = false;
+	private _heroPlacementWasRequested = false;
+	private readonly _heroPlacementMapFocusTarget = new Vector3();
 	private readonly _worldMapHeroReturnDestination = {
 		position: new Vector3(),
 		target: new Vector3(),
@@ -515,47 +528,36 @@ export default class SunFlyApp extends BaseApp {
 			this._heroPlacementEditor = new HeroPlacementEditor({
 				owner: this.mainGroup,
 				host: this.editableTransformHost,
-				getHeroWorldPosition: (out) => {
+				getHeroCanonicalPosition: (out) => {
 					if (!this.hero) return false;
-					out.copy(this.hero.posHero);
+					if (this.worldField) {
+						this.worldField.navigationDiagnostics
+							.localRenderToCanonicalWorldPosition(this.hero.posHero, out);
+					} else {
+						out.copy(this.hero.posHero);
+					}
 					return true;
 				},
-				getScrollOffset: (out) => {
-					if (this._productionFocus.valid) {
-						out.copy(this._productionFocus.layoutScrollOffset);
-					} else {
-						out.set(0, 0, 0);
-					}
+				localRenderToCanonicalWorldPosition: (local, out) => (
+					this.worldField?.navigationDiagnostics
+						.localRenderToCanonicalWorldPosition(local, out)
+					?? out.copy(local)
+				),
+				canonicalWorldToLocalRenderPosition: (canonical, out) => (
+					this.worldField?.navigationDiagnostics
+						.canonicalWorldToLocalRenderPosition(canonical, out)
+					?? out.copy(canonical)
+				),
+				isMapMode: () => this._usesHeroPlacementMapFrame(),
+				moveHeroInWorld: (canonical, event) => {
+					this.moveHeroInWorld(canonical, event);
 				},
-				isMapMode: () => this._isWorldMapHostActive(),
-				onDragFrame: (canonicalDelta, targetY) => {
-					// Горизонталь placement идёт ТОЛЬКО в канонический travel-канал
-					// (паттерн W2.5 teleport): residency и окно WorldField следуют,
-					// «выйти за сетку» невозможно. Y — вертикальный assist сцены.
-					if (canonicalDelta) {
-						this._placementDragDelta.add(canonicalDelta);
-						this._placementDragActive = true;
-					} else {
-						this._placementDragActive = false;
-						this._placementDragDelta.set(0, 0, 0);
-					}
-					if (targetY != null && this.hero) {
-						this._placementTargetY.set(0, targetY, 0);
-						this.hero.setPlacementConstraintTarget(this._placementTargetY, true);
-					} else {
-						this.hero?.setPlacementConstraintTarget(null, true);
-					}
-				},
-				onCommit: (canonical, mapMode) => {
-					const recipe = this._worldRecipe;
-					if (!recipe) return;
-					// Один commit canonical XYZ в существующий hero_start;
-					// в Map-режиме редактируются только X/Z (Y сохраняется).
-					recipe.hero_start.x = canonical.x;
-					recipe.hero_start.z = canonical.z;
-					if (!mapMode) recipe.hero_start.y = canonical.y;
-					this._commitWorldRecipe();
-				},
+			});
+			this.debugMapDock.setHeroPlacementControl({
+				isActive: () => this._heroPlacementEditor?.requested === true,
+				setActive: (active) => this._heroPlacementEditor?.setRequested(active),
+				isAvailable: () => this.hero != null,
+				subscribe: (sync) => this._heroPlacementEditor?.subscribeState(sync) ?? (() => {}),
 			});
 			const startupEditor = this._worldMap.config.editor;
 			// Hero capability регистрируется после _make_object(). Поэтому startup
@@ -707,6 +709,14 @@ export default class SunFlyApp extends BaseApp {
 					this._worldMap?.subscribeConfig(listener) ?? (() => undefined)
 				),
 			},
+			heroPlacement: {
+				isActive: () => this._heroPlacementEditor?.requested === true,
+				setActive: (active) => this._heroPlacementEditor?.setRequested(active),
+				isAvailable: () => this.hero != null,
+				subscribe: (listener) => (
+					this._heroPlacementEditor?.subscribeState(listener) ?? (() => undefined)
+				),
+			},
 		});
 		this._quickControls = new SunFlyQuickControls(this._featureRegistry, this._gameHudRoot);
 		if (this.grass && this.cloudField && this.hero && this.heroSpirit && this._postEffects) {
@@ -733,10 +743,6 @@ export default class SunFlyApp extends BaseApp {
 				refreshGui: () => (options.gui as any)?.refresh?.(),
 			});
 		}
-
-
-
-		this.makeTransformKontrol()
 		this.startDraw();
 
 		// this.initEditor();
@@ -1138,26 +1144,6 @@ export default class SunFlyApp extends BaseApp {
 			});
 	}
 
-	makeTransformKontrol() {
-		// Camera Socket имеет собственный canonical TransformControls. Старый
-		// scene-selector не должен накладывать второй gizmo на ту же птицу.
-		if (this.hero?.isCameraSocketEditorVisible()) {
-			this.transformControls?.detach?.();
-			this.transformControls?.getHelper()?.removeFromParent();
-			(this.transformControls as any)?.disconnect?.();
-			this.transformControls = null;
-			this.selectedObject = null;
-			return;
-		}
-		if (!this._checkMakeTransform()) return
-
-		this.transformControls = new TransformControls(this.camera, this.div_click)
-		this.transformControls.setSize(0.5);
-		this.transformControls.setMode('translate');
-		this.transformControls.setSpace('world');
-		this.mainGroup.add(this.transformControls.getHelper())
-	}
-
 	private _registerWorldLayerProviders(providers: readonly WorldLayerSnapshotProvider[] | null | undefined) {
 		if (!providers) return;
 		for (let i = 0; i < providers.length; i++) {
@@ -1291,6 +1277,58 @@ export default class SunFlyApp extends BaseApp {
 		return this._worldMap?.config.editor.enabled === true
 			&& this._worldMapContextActive
 			&& !this._cameraCoordinator.hasContext("xr");
+	}
+
+	/**
+	 * Один gate для Hero placement proxy, Development Camera anchor и
+	 * camera-flight. Hero Camera всегда остаётся в scene-local frame.
+	 */
+	private _usesHeroPlacementMapFrame() {
+		const map = this._worldMap;
+		return shouldUseHeroPlacementMapFrame({
+			hostActive: this._isWorldMapHostActive(),
+			mapProjectionEnabled: map?.config.enabled === true,
+			view: map?.config.editor.view ?? "production",
+			viewCamera: map?.config.editor.view_camera ?? "development",
+		});
+	}
+
+	private _readHeroCanonicalPosition(out: Vector3) {
+		const hero = this.hero;
+		if (!hero) return false;
+		if (this.worldField) {
+			this.worldField.navigationDiagnostics
+				.localRenderToCanonicalWorldPosition(hero.posHero, out);
+		} else {
+			out.copy(hero.posHero);
+		}
+		return true;
+	}
+
+	/**
+	 * Когда уже запрошенный ⌖ HERO впервые попадает в authored Map frame,
+	 * существующий Map flight плавно переносит только камеру к тому же
+	 * canonical target. Document/layout/config остаются неподвижными.
+	 */
+	private _syncHeroPlacementMapCameraFocus() {
+		const requested = this._heroPlacementEditor?.requested === true;
+		const mapFrameActive = this._usesHeroPlacementMapFrame();
+		const shouldFocus = requested
+			&& mapFrameActive
+			&& (
+				!this._heroPlacementWasRequested
+				|| !this._heroPlacementMapFrameWasActive
+			);
+		this._heroPlacementWasRequested = requested;
+		this._heroPlacementMapFrameWasActive = mapFrameActive;
+		if (
+			shouldFocus
+			&& this._readHeroCanonicalPosition(this._heroPlacementMapFocusTarget)
+		) {
+			this._worldMapCameraFlight.requestEnter(
+				this._heroPlacementMapFocusTarget,
+			);
+		}
 	}
 
 	private _syncWorldMapEditorContext() {
@@ -1571,45 +1609,85 @@ export default class SunFlyApp extends BaseApp {
 
 	/** Hero Placement adapter (⌖) поверх единственного editableTransformHost. */
 	private _heroPlacementEditor: HeroPlacementEditor | null = null;
-	/** Кадровые канонические drag-инкременты placement для travel-канала. */
-	private readonly _placementDragDelta = new Vector3();
-	private _placementDragActive = false;
-	private readonly _placementTargetY = new Vector3();
-	private _pendingRecipeTeleportTarget: Vector3 | null = null;
+	/** Один owner-transition tick после input/release, даже если simulation paused. */
+	private _placementOwnerTickPending = false;
 	private readonly _recipeTeleportTarget = new Vector3();
-	private readonly _canonicalTeleportDelta = new Vector3();
-	private readonly _canonicalTeleportCurrentWorld = new Vector3();
 	private readonly _canonicalTeleportRenderPosition = new Vector3();
 	private readonly _canonicalHeroReadback = new Vector3();
 
 	/**
-	 * Absolute canonical-world navigation API for recipe teleport and future
-	 * Hero Placement. Debug travel queue is intentionally not involved.
+	 * Move Hero in World — единственная canonical placement/navigation команда.
+	 * Она не меняет Travel Mode/R, не вызывает WORLD_SCROLL и не использует
+	 * HeroDebugTravelQueue, speed limiter или старый remainder.
 	 */
-	setCanonicalHeroPosition(target: { readonly x: number; readonly y: number; readonly z: number }) {
+	moveHeroInWorld(
+		target: { readonly x: number; readonly y: number; readonly z: number },
+		event: MoveHeroInWorldEvent,
+	) {
 		if (!this.hero || !this.worldField) return false;
 		this.cancelDebugTravelPending();
 		const navigation = this.worldField.navigationDiagnostics;
-		navigation.localRenderToCanonicalWorldPosition(
-			this.hero.posHero,
-			this._canonicalTeleportCurrentWorld,
-		);
-		this._canonicalTeleportDelta.set(
-			target.x - this._canonicalTeleportCurrentWorld.x,
-			0,
-			target.z - this._canonicalTeleportCurrentWorld.z,
-		);
-
-		if (this.hero.getWorldMotionMode() === "WORLD_SCROLL") {
-			this.worldField.applyScroll(this._canonicalTeleportDelta);
+		if (event.phase === "release") {
+			// Capture the final proxy target even when release arrives through
+			// blur/cancel rather than the ordinary TransformControls pointerup.
+			navigation.canonicalWorldToLocalRenderPosition(
+				target,
+				this._canonicalTeleportRenderPosition,
+			);
+			this.hero.applyWorldPlacementTarget(
+				this._canonicalTeleportRenderPosition,
+				0,
+				false,
+			);
+			this.hero.finishWorldPlacement();
+			this._placementOwnerTickPending = true;
+			return true;
 		}
+
 		navigation.canonicalWorldToLocalRenderPosition(
 			target,
 			this._canonicalTeleportRenderPosition,
 		);
-		this.hero.teleportRenderPosition(this._canonicalTeleportRenderPosition);
-		this.worldField.markTeleported();
+		this.hero.applyWorldPlacementTarget(
+			this._canonicalTeleportRenderPosition,
+			event.editorDelta,
+			event.phase === "input",
+		);
+		this._placementOwnerTickPending = true;
+		if (event.phase === "input" || event.phase === "teleport") {
+			this._notifyPlacementDiscontinuity();
+		}
+		if (event.phase === "commit") {
+			const recipe = this._worldRecipe;
+			if (recipe) {
+				// Map changes only XZ, so target.y already equals the unchanged
+				// canonical Hero Y. One drag-end transaction persists XYZ once.
+				recipe.hero_start.x = target.x;
+				recipe.hero_start.y = target.y;
+				recipe.hero_start.z = target.z;
+				this._commitWorldRecipe();
+			}
+			this.worldField.markTeleported();
+		} else if (event.phase === "teleport") {
+			this.worldField.markTeleported();
+			this.hero.finishWorldPlacement();
+		}
 		return true;
+	}
+
+	/** Compatibility alias for callers that already use the absolute API. */
+	setCanonicalHeroPosition(target: { readonly x: number; readonly y: number; readonly z: number }) {
+		return this.moveHeroInWorld(target, {
+			phase: "teleport",
+			mapMode: false,
+			editorDelta: 0,
+		});
+	}
+
+	private _notifyPlacementDiscontinuity() {
+		this.grass?.markHeroPlacementDiscontinuity();
+		this.morph_mesh?.markHeroPlacementDiscontinuity();
+		this.worldVisualLab?.markHeroPlacementDiscontinuity();
 	}
 
 	/**
@@ -1638,13 +1716,17 @@ export default class SunFlyApp extends BaseApp {
 		return hadHeroPending || hadDockPending;
 	}
 
-	/** Разовый absolute teleport мира к canonical hero_start. */
-	private _queueRecipeTeleport() {
+	/** Разовый direct placement Hero к canonical hero_start. */
+	private _moveHeroToRecipeStart() {
 		if (!this.hero || !this.worldField || !this._worldRecipe) return;
 		const start = this._worldRecipe.hero_start;
 		this._recipeTeleportTarget.set(start.x, start.y, start.z);
-		this._pendingRecipeTeleportTarget = this._recipeTeleportTarget;
-		this._worldRecipeStatus.last_action = `teleport → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
+		this.moveHeroInWorld(this._recipeTeleportTarget, {
+			phase: "teleport",
+			mapMode: false,
+			editorDelta: 0,
+		});
+		this._worldRecipeStatus.last_action = `hero → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
 	}
 
 	private _syncWorldRecipeHeroMarker() {
@@ -2203,19 +2285,21 @@ export default class SunFlyApp extends BaseApp {
 					tooltip: "Open canonical Cloud owner",
 				}] : []),
 			]);
-			this.worldField?.initGUI(chunksFolder);
-		// World Recipe is a sibling of Map. It is mounted after owner folders exist
-		// so its `↗` actions can target their canonical GUI homes.
-		if (this._worldRecipe && worldMapGuiFolder && this._worldMap) {
-			addWorldRecipeFolder({
-				parentFolder: visualWorldFolder,
+		this.worldField?.initGUI(chunksFolder);
+		// World Recipe is a root command immediately after Travel Mode. It is
+		// populated late only so `↗` links can target canonical owner folders.
+		let worldRecipeFolder: FolderApi | null = null;
+		if (this._worldRecipe && this._worldMap) {
+			worldRecipeFolder = addWorldRecipeFolder({
+				parentFolder: this.options.gui as unknown as FolderApi,
 				title: "World Recipe",
+				index: 3,
 				recipe: this._worldRecipe,
 				status: this._worldRecipeStatus,
 				onCommit: () => this._commitWorldRecipe(),
 				onCapture: () => this._captureWorldRecipe(),
 				onApply: () => this._applyWorldRecipe(),
-				onTeleport: () => this._queueRecipeTeleport(),
+				onMoveHero: () => this._moveHeroToRecipeStart(),
 				placementGizmo: this._heroPlacementEditor ? {
 					metadata: this._heroPlacementEditor.guiMetadata,
 					isActive: () => this._heroPlacementEditor?.requested === true,
@@ -2340,6 +2424,20 @@ export default class SunFlyApp extends BaseApp {
 				surfaceContentFolder,
 			],
 		);
+		// Base stays the root anchor at index 0; the project-owned sequence
+		// begins after it, with World Recipe immediately after Travel Mode.
+		placeTweakpaneFoldersInOrder(
+			this.options.gui as unknown as FolderApi,
+			[
+				spaceFieldFolder,
+				travelModeFolder,
+				worldRecipeFolder,
+				chunksFolder,
+				Hero.guiFolder,
+				visualWorldFolder,
+			],
+			1,
+		);
 		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
 		// 	this.options.saveBase();
 		// })
@@ -2453,78 +2551,20 @@ export default class SunFlyApp extends BaseApp {
 		registerEffect("smaa", [SUNFLY_QUICK_CONTROL_TARGETS.effectSmaa]);
 	}
 
-	selectedObject: Object3D | null;
-
-	select(object: Object3D | null,
-		param: {
-			avail?: boolean,// avail - только для помеченных объектов
-			force?: boolean//если объект заблокирован - то только через force
-		} | null = null
-	) {
-		this.selectedObject = object;
-
-		if (object) {
-			this.transformControls?.attach(object)
-		} else {
-			this.transformControls?.detach();
-		}
-	}
-
-	mouseCIrcle: Mesh | null;
-
-	_helperDragEnabled() { return this.transformControls?.dragging; }
-	_helperDragSelected() { return this.selectedObject != null; }
-
 	private _getHeroCameraDevelopmentAnchor(out: Vector3) {
 		if (!this.hero) return false;
 		this.hero.getCameraDevelopmentObserverAnchor(out);
+		resolveHeroPlacementDevelopmentAnchor({
+			localHeroPosition: out,
+			useMapFrame: this._usesHeroPlacementMapFrame(),
+			localRenderToCanonicalWorldPosition: (local, target) => (
+				this.worldField?.navigationDiagnostics
+					.localRenderToCanonicalWorldPosition(local, target)
+				?? target.copy(local)
+			),
+			out,
+		});
 		return true;
-	}
-
-	override checkIntersect(): boolean {
-		if (!options.hasDebug) return;
-
-		if (!this.transformControls) return false;
-
-		const raycaster = this.transformControls.getRaycaster();
-		raycaster.setFromCamera(this.mousePoint, this.camera);
-
-
-		const intersects = raycaster.intersectObjects(this.mainGroup.children, true);
-
-		if (intersects.length > 0) {
-
-			var intersectedObj: Object3D = null;
-			var interAvail = false;
-
-
-			intersects.reverse().forEach(it => {
-
-				if (intersectedObj) return;
-
-				//@ts-ignore
-				if (it.object.avail && it.object.visible) {
-
-					interAvail = true;
-					intersectedObj = it.object;
-				}
-			})
-
-			if (intersectedObj && this.selectedObject != intersectedObj) {
-				this.select(intersectedObj, { avail: interAvail, force: false });
-				return true;
-			}
-
-			if (!intersectedObj) {
-				if (!this.transformControls?.dragging) {
-					this.select(null);
-				}
-				return false;
-			}
-		} else {
-			this.select(null);
-		}
-		return false;
 	}
 
 	_prevEnable = false
@@ -2576,7 +2616,6 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	protected override suppressDevelopmentCameraInput() {
-		if (this._helperDragEnabled()) return true;
 		if (this.hero?.isCameraSocketEditorInteracting()) return true;
 		return this.hero?.hasExternalInput === true;
 	}
@@ -2723,6 +2762,7 @@ export default class SunFlyApp extends BaseApp {
 		const xrInput = this._xrBridge?.update(rawFrameDelta) ?? null;
 		const xrActive = xrInput?.active === true;
 		this._syncXrHeroCameraMode(xrActive);
+		this._syncHeroPlacementMapCameraFocus();
 		// XR context должен быть известен до map-pause: MAP, включённый внутри
 		// XR, откладывает все host-effects и не замораживает игровой кадр.
 		const simulationFrame = this._resolveWorldMapSimulationFrame(elapsed, rawFrameDelta);
@@ -2734,12 +2774,12 @@ export default class SunFlyApp extends BaseApp {
 			? this._xrBridge?.getGameCamera(this.perspectCamera) ?? this.perspectCamera
 			: this.camera;
 		const frameRenderTarget = xrActive ? this.webGLRenderer.getRenderTarget() : null;
-
-		let allowBaseCameraControl = false;
-		if (!this.hasEditor) {
-			this.makeTransformKontrol()
-			allowBaseCameraControl = !this._helperDragEnabled();
-		}
+		const editorDelta = Math.max(0, Math.min(0.1, Number(rawFrameDelta) || 0));
+		// Placement tick is independent of the paused simulation clock.
+		this._heroPlacementEditor?.tick(editorDelta);
+		const placementOwnerTick = this.hero?.worldPlacementActive === true
+			|| this._placementOwnerTickPending;
+		const ownerFrameDelta = placementOwnerTick ? editorDelta : frameDelta;
 
 		if (this.randerPass) this.randerPass.camera = this.targetCamera;
 
@@ -2749,7 +2789,6 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero && this.morph_mesh) {
 			const travelFrame = this.debugMapDock.consumeTravelFrame();
-			let absoluteTeleportApplied = false;
 			if (travelFrame.modeRequested) {
 				this.hero.setWorldMotionMode(travelFrame.modeRequested, true);
 			}
@@ -2782,24 +2821,16 @@ export default class SunFlyApp extends BaseApp {
 				travelFrame.delta.set(0, 0);
 				travelFrame.active = false;
 			}
-			// Placement drag: канонические инкременты гизмо считаются ДО
-			// prepareFrame и вливаются в тот же единственный travel-канал.
-			this._heroPlacementEditor?.feedConstraint();
 			this._debugMapTravelDelta.set(travelFrame.delta.x, 0, travelFrame.delta.y);
-			if (this._placementDragActive || this._placementDragDelta.lengthSq() > 0) {
-				this._debugMapTravelDelta.add(this._placementDragDelta);
-				this._placementDragDelta.set(0, 0, 0);
-			}
-			if (this._pendingRecipeTeleportTarget) {
-				this.setCanonicalHeroPosition(this._pendingRecipeTeleportTarget);
-				this._pendingRecipeTeleportTarget = null;
+			if (this.hero.worldPlacementActive) {
+				// Direct placement and legacy travel are mutually exclusive.
+				this.hero.cancelDebugTravelPending();
 				this._debugMapTravelDelta.set(0, 0, 0);
-				absoluteTeleportApplied = true;
 				travelFrame.active = false;
 			}
 			this.hero.setDebugTravelFrame(
 				this._debugMapTravelDelta,
-				!absoluteTeleportApplied && (travelFrame.active || this._placementDragActive),
+				travelFrame.active && !this.hero.worldPlacementActive,
 			);
 		}
 
@@ -2811,30 +2842,11 @@ export default class SunFlyApp extends BaseApp {
 			// перед рендером (Phase 2a: раньше бинд-цикл выполнялся дважды за кадр).
 			this.morph_mesh.prepareFieldState(frameElapsed, frameDelta);
 		}
-		this.worldWind?.beginFrame(frameDelta, frameElapsed);
+		this.worldWind?.beginFrame(ownerFrameDelta, frameElapsed);
 
 		if (this.hero) {
 			this.hero.prepareFrame(this._heroWorldContext, frameCamera, frameDelta);
-			// Shift отдаёт клавиатуру герою только пока ввод принадлежит герою
-			// (Observe-режим). В свободном режиме (inspect) Shift ускоряет камеру.
-			const heroShiftSteal = this.hero.hasShift
-				&& this._cameraCoordinator.state.inputOwner !== "inspect";
-			if (xrActive || this.hero.confCamera.enable || heroShiftSteal || this.hero.hasExternalInput) {
-				allowBaseCameraControl = false;
-			}
 		}
-		const mapEditor = this._worldMap?.config.editor;
-		if (mapEditor?.enabled === true) {
-			// Картой владеет CameraCoordinator: клавиатура у свободной камеры
-			// ровно тогда, когда координатор отдал ей view и input.
-			const developmentConfig = this.getDevelopmentCameraConfig();
-			allowBaseCameraControl = developmentConfig.enabled && developmentConfig.captureInput;
-		}
-
-		// Клавиатурой владеет base syncDevelopmentCameraMode (координатор +
-		// suppressDevelopmentCameraInput); локальный гейт остался только как
-		// расчёт для чистки в фазе 4.
-		void allowBaseCameraControl;
 
 		if (this.hero) {
 			this.hero.finishFrame(this._heroWorldContext, frameCamera, frameDelta);
@@ -2878,7 +2890,7 @@ export default class SunFlyApp extends BaseApp {
 		this._worldMap?.setProductionFocus(productionFocus);
 		// Placement proxy следует за завершённой Hero-симуляцией кадра; во время
 		// drag гизмо владеет proxy, а constraint уже подан до prepareFrame.
-		this._heroPlacementEditor?.update(this.camera);
+		this._heroPlacementEditor?.update(frameCamera);
 		this.cloudField?.applyMorphEnvironment(
 			this.morph_mesh?.config.environment ?? null,
 			false,
@@ -2897,7 +2909,13 @@ export default class SunFlyApp extends BaseApp {
 			);
 		}
 
-			this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, optimizationCamera)
+			this.morph_mesh?.draw(
+				this.webGLRenderer,
+				frameElapsed,
+				this.hero,
+				optimizationCamera,
+				placementOwnerTick ? ownerFrameDelta : undefined,
+			)
 			// Visualization binds the height texture only after Morph has rebuilt and
 			// rebound the current chunk window, avoiding a one-frame surface mismatch.
 			const cloudVerticalBounds = this.worldField && this.cloudField
@@ -2906,7 +2924,7 @@ export default class SunFlyApp extends BaseApp {
 			this.worldWind?.update(
 				this.hero?.posHero ?? this.worldField?.origin ?? null,
 				optimizationCamera,
-				frameDelta,
+				ownerFrameDelta,
 				cloudVerticalBounds?.center,
 				cloudVerticalBounds?.halfHeight,
 			);
@@ -2914,11 +2932,11 @@ export default class SunFlyApp extends BaseApp {
 			// IslandField; optimizationCamera остаётся камерой frustum/visibility и не
 			// участвует в выборе focus cell.
 			if (productionFocus) {
-				this.islandField?.update(productionFocus, optimizationCamera, frameDelta);
+				this.islandField?.update(productionFocus, optimizationCamera, ownerFrameDelta);
 			}
 		if (this.worldField && this.morph_mesh) {
 			this.debugMapDock.update(
-				frameDelta,
+				ownerFrameDelta,
 				this.worldField,
 				this.morph_mesh,
 				this.grass,
@@ -2937,7 +2955,7 @@ export default class SunFlyApp extends BaseApp {
 		this.fieldDebug?.update();
 
 		this.worldVisualLab?.update(
-			frameDelta,
+			ownerFrameDelta,
 			frameElapsed,
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
@@ -2965,7 +2983,7 @@ export default class SunFlyApp extends BaseApp {
 		// открыт player preview, culling считается по нему, а не по orbit-observer.
 		this.grass?.update(
 			this.webGLRenderer,
-			frameDelta,
+			ownerFrameDelta,
 			frameElapsed,
 			this._grassWorldContext,
 			this.hero?.getGrassInteractionState(this.morph_mesh?.worldField) ?? null,
@@ -2973,6 +2991,7 @@ export default class SunFlyApp extends BaseApp {
 			this._grassWindContext,
 			this.islandField,
 		);
+		this._placementOwnerTickPending = false;
 		this.energyFlow?.update(frameDelta);
 		if (this._energyFlowParticles) {
 			this._energyFlowParticles.observeBurst(this.hero?.getBoostEventSnapshot());

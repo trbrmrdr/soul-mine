@@ -16,21 +16,32 @@
 - можем добавлять новые слои;
 - но базовая схема движения персонажа и пространства должна оставаться одной и той же.
 
-## 1. Главный инвариант проекта
+## 1. Главные инварианты проекта
 
-В `WORLD_SCROLL` двигается не герой через мир, а мир относительно героя.
+Есть два независимых контракта:
 
-Код:
-- вход движения: [`Hero.prepareFrame`](./Components/Hero/Hero.ts#L628-L667)
-- ветка `WORLD_SCROLL`: [`Hero.prepareFrame`](./Components/Hero/Hero.ts#L639-L645)
-- прокрутка мира: [`MorphMesh.applyScroll`](./Components/MorphMesh/MorphMesh.ts#L460-L463)
-- изменение world-state: [`WorldField.applyScroll`](./Components/WorldField/WorldField.ts#L414-L418)
-- получение визуального сдвига: [`WorldField.getFieldShiftWorld`](./Components/WorldField/WorldField.ts#L421-L428)
+- обычная gameplay-физика и raw compatibility travel используют существующий
+  `HERO_MOVE / WORLD_SCROLL`; в ветке `WORLD_SCROLL` двигается layout мира
+  относительно Hero;
+- явное редактирование позиции использует только absolute canonical
+  `Move Hero in World` (§1.2.1). Оно двигает Hero, минует raw travel и не
+  порождает `WORLD_SCROLL`.
+
+Код обычной travel-ветки:
+
+- вход движения: [`Hero.prepareFrame`](./Components/Hero/Hero.ts);
+- прокрутка мира: [`MorphMesh.applyScroll`](./Components/MorphMesh/MorphMesh.ts);
+- изменение world-state: [`WorldField.applyScroll`](./Components/WorldField/WorldField.ts);
+- получение визуального сдвига: [`WorldField.getFieldShiftWorld`](./Components/WorldField/WorldField.ts).
 
 Жёсткое правило:
-- никакой слой не должен придумывать собственную альтернативную систему движения мира;
-- любой слой обязан опираться на тот же `fieldOffset / phase / getFieldShiftWorld()`;
-- если меняется поведение движения, сначала меняется эта цепочка, а не отдельный слой.
+
+- слой не придумывает собственную альтернативную систему движения мира;
+- travel-слой опирается на общий `fieldOffset / phase / getFieldShiftWorld()`;
+- placement-слой опирается на единственную canonical→local проекцию и один
+  `ProductionFocus`, а не эмулирует travel;
+- изменение любого из двух контрактов сначала делается в его composition-root,
+  а не локально в одном consumer-е.
 
 ## 1.1 Carrier-speed пространства как скорость взаимодействия
 
@@ -123,35 +134,66 @@
   Space Field освобождает героя, но не создаёт скрытой связи с camera-only solver-ом;
 - сферы Focus/Operator Spring ограничивают только camera-lag. Выход персонажа за сферу ускоряет/ограничивает camera-point, но не возвращает персонажа внутрь.
 
-## 1.2.1 Debug Map travel
+## 1.2.1 Canonical Hero Placement и legacy Debug Map travel
 
-`DebugMapDock` не является третьим владельцем движения. Его `Move`-жест только выдаёт
-временную XZ-дельту в кадровую точку сборки `SunFlyApp`.
+Основная пользовательская команда размещения — `SunFlyApp.moveHeroInWorld(...)`.
+Она принимает абсолютную canonical-world XYZ-цель и является единственным
+composition-root путём для `World Recipe`, Quick `⌖ HERO` и основной Hero-команды
+Debug Map.
 
-Жёсткий контракт:
+Жёсткий контракт placement:
 
-- `SunFlyApp` передаёт дельту в `HeroMotion` до `prepareFieldState` и `Hero.prepareFrame`;
-- `HeroMotion` использует те же `HERO_MOVE / WORLD_SCROLL`, surface sampling, contact, animation,
-  CameraTargetFrame и physics-substeps, что и обычное управление;
-- большая drag-дельта не становится однокадровым телепортом: она расходуется по
-  скорости текущего character profile и не превышает пространственный бюджет substeps;
-- UI не пишет в `posHero`, `fieldOffset`, Grass, chunks или camera transform напряму;
-- reset возвращает Hero в config spawn, обнуляет накопленный movement/runtime state и убирает
-  unwrapped travel-offset WorldField; production конфиги и автономные фазы среды не сбрасываются;
-- при pointer cancel, blur, pagehide и hidden-document временный input обязан нейтрализоваться.
-- pointer release явно отменяет неприменённый pending remainder; speed-limited
-  queue также предоставляет отдельные `cancel`/`flush`, а composition-root API
-  `SunFlyApp.cancelDebugTravelPending()` / `flushDebugTravelPending(out)`
-  атомарно охватывает и dock-stage, и Hero remainder; absolute placement/
-  teleport не проходит через очередь и задаёт canonical-world XYZ через
-  `setCanonicalHeroPosition(...)` без повторного добавления `WorldField.origin`;
-- Канонические Tweakpane-группы идут в порядке `Space Field → Travel Mode → Chunks → Hero → ~ World ~`.
-  `Travel Mode` является app-level точкой стыка мира и персонажа, но `world_motion`
-  по-прежнему хранится в Character Motion config без mirror-state.
-- На карте нет двухступенчатого выбора `Move + mode`: `Map / Hero / World` сразу выбирают
-  viewport pan, `HERO_MOVE` или `WORLD_SCROLL`. `follow_target` отвечает только за центр карты.
-- Runtime reset обязан одним действием погасить pending pointer-команду, вернуть Hero в
-  config spawn, обнулить unwrapped travel-offset мира и заново центрировать карту на Hero.
+- один `HeroPlacementEditor` использует только `BaseApp.editableTransformHost`;
+  в обычной сцене и `Production`-виде Map доступны scene-local XYZ; только
+  видимая через Development Camera authored Map projection
+  (`Schematic`/`Mixed`) использует XZ того же owner/target с сохранением
+  текущего canonical Y; Hero Camera всегда остаётся scene-local XYZ;
+- proxy, `Focus actor`, `Reset to actor`, double-click и transient Map flight
+  используют один frame-gate. При активном `⌖ HERO` вход в authored Map плавно
+  кадрирует canonical Hero/gizmo без перемещения Map Document или создания
+  второго camera/TransformControls owner;
+- placement напрямую проецирует canonical target в текущий local/render frame.
+  Он не проходит через `HeroDebugTravelQueue`, speed limiter, physics-substep
+  spatial budget или старый remainder, не меняет `world_motion`/`R` и никогда не
+  вызывает `WORLD_SCROLL` ни из placement delta, ни из contact-correction, пока
+  active/terminal placement pin владеет позицией;
+- Hero синхронно удерживается точно в target на input и на отдельном
+  editor/placement tick. Поэтому одинаковый контракт работает в Live и в Paused
+  при simulation delta `0`; surface/contact sampling и production owners получают
+  актуальную позицию в том же кадре;
+- во время drag наружу публикуется только ограниченная наблюдаемая drag velocity.
+  Она не становится self/physics velocity. На release placement pending равен
+  нулю, XZ/Y placement velocity и физическая инерция обнулены, а обычные gravity
+  и contact могут продолжиться со следующего advancing simulation frame.
+  Terminal pin держит точный target один live-кадр, а при simulation delta `0` —
+  до реального возобновления симуляции; camera-derived vertical intent также
+  обнуляется и не может стать post-release Y-инерцией;
+- commit происходит ровно один раз после завершения drag: финальная canonical XYZ
+  записывается в существующий `world_recipe.hero_start` и сохраняется одной
+  транзакцией. Live input не пишет storage;
+- после финального Hero solve приложение один раз строит `ProductionFocus` из
+  canonical позиции Hero и передаёт его Morph, Grass, Objects, Trees, Islands и
+  Wind. Observer-camera остаётся только источником frustum/visibility;
+- дальний placement отмечает discontinuity у следовых/retained owners: Grass не
+  соединяет старую и новую точки ложным pressure trail, а Objects/Trees не
+  накапливают цепочку outgoing generations;
+- Map Document остаётся фиксированным authored-документом и не ограничивает мир.
+  Hero может выйти за его края; production render-window и owner residency обязаны
+  продолжить генерацию вокруг `ProductionFocus`.
+
+Старые raw `HERO_MOVE` / `WORLD_SCROLL` остаются отдельным compatibility travel
+инструментом в collapsed `Legacy Travel Modes`. Для него `DebugMapDock` по-прежнему
+не является владельцем физики: dock выдаёт временную XZ-дельту, `HeroMotion`
+исполняет её через обычную simulation/queue, большая дельта расходуется по speed
+и substep budget, а cancel/flush атомарно охватывают dock-stage и Hero remainder.
+Этот legacy путь не используется и не рекламируется как основное перемещение Hero.
+
+Канонические Tweakpane-группы идут в порядке
+`Space Field → Travel Mode → World Recipe → Chunks → Hero → ~ World ~`.
+`follow_target` Debug Map отвечает только за центр viewport. Legacy runtime reset
+гасит pointer/pending input, возвращает Hero в config spawn, обнуляет unwrapped
+travel-offset мира и заново центрирует карту, не сбрасывая production-конфиги и
+автономные фазы среды.
 
 ## 1.3 Hero / air_capability: прыжок, планирование и полёт
 
@@ -282,13 +324,21 @@ Tweakpane остаётся редактором параметров, но ча�
 
 ## 2. Главная цепочка обновления
 
-Нормальный порядок мыслить так:
+Обычный gameplay/travel кадр:
 
 1. Игрок даёт ввод.
-2. `Hero` превращает ввод в `move`.
-3. Если активен `WORLD_SCROLL`, то `move` идёт в `morphMesh.applyScroll(move)`, а не в перенос самого героя по миру.
-4. `WorldField` обновляет `fieldOffset`, фазу и текстуры поля.
-5. Слои среды читают один и тот же world-shift и уже в своих окнах показывают поверхность, траву, деревья, частицы, воду, воздух и так далее.
+2. `Hero` превращает ввод в физический `move`.
+3. `HERO_MOVE` меняет local/render позицию Hero; legacy `WORLD_SCROLL` передаёт
+   `move` в `morphMesh.applyScroll(move)`.
+4. `WorldField` обновляет общий navigation/layout state, фазу и текстуры поля.
+5. После финального Hero solve один `ProductionFocus` передаётся всем production
+   owners; слои показывают поверхность, траву, деревья, частицы, воду и воздух в
+   собственных bounded окнах.
+
+Placement кадр начинается раньше этой цепочки: `moveHeroInWorld` синхронно
+задаёт absolute target и placement pin, после чего тот же Hero solve/contact и
+тот же единственный `ProductionFocus` выполняются в текущем кадре. Placement
+delta не проходит через пункт 3 raw travel-ветки.
 
 Точка сборки слоёв:
 - [`Sun-FlayApp.draw`](./Sun-FlayApp.ts#L476-L485)
@@ -381,9 +431,13 @@ Tweakpane остаётся редактором параметров, но ча�
 - как устроен debug.
 
 Что менять нельзя:
-- саму базовую схему `Hero -> MorphMesh.applyScroll -> WorldField -> layers`;
-- смысл `WORLD_SCROLL`;
-- единый world-shift контракт.
+
+- единый navigation/layout контракт `WorldField` для raw travel;
+- смысл compatibility-ветки `WORLD_SCROLL`;
+- единый canonical Hero address и один `ProductionFocus` для placement и
+  streaming consumers;
+- границу между direct placement и raw travel: placement не должен возвращаться
+  в `HeroDebugTravelQueue` или `MorphMesh.applyScroll`.
 
 ## 5. Правила для карт среды
 

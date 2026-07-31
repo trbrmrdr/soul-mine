@@ -107,6 +107,13 @@ export class EditableTransformHost {
         if (this._controls.camera !== camera) {
             this._controls.camera = camera;
         }
+        // A preview pass is allowed to reuse the same TransformControls with
+        // another camera. Reassigning `controls.camera` alone leaves the root,
+        // gizmo and invisible picker matrices from the last rendered pass
+        // until the next scene render. Recompute them now so pointer input
+        // immediately after a preview is raycast against the restored main
+        // frame camera rather than the preview camera.
+        this._controls.getHelper().updateMatrixWorld(true);
     }
 
     activate(id: string, camera: Camera) {
@@ -228,7 +235,7 @@ export class EditableTransformHost {
         this._clearHoverAxis();
     };
 
-    // Видимость гизмо управляется только Tweakpane (⌖ / D Off / dispose):
+    // Requested visibility управляется UI-проекциями одного owner-state;
     // cancel/blur/lost-capture завершают только активный drag, не снимая attach.
     private readonly _onWindowPointerCancel = () => {
         this._finishControlsPointer(true);

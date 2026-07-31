@@ -76,6 +76,12 @@ export type DebugMapDockAttachOptions = {
     maps?: readonly DebugMapDockActive[];
 };
 export type DebugMapTravelMode = "HERO_MOVE" | "WORLD_SCROLL";
+export type DebugMapHeroPlacementControl = {
+    isActive: () => boolean;
+    setActive: (active: boolean) => void;
+    isAvailable?: () => boolean;
+    subscribe?: (sync: () => void) => () => void;
+};
 export type { DebugMapDockActive, DebugMapWorldOverlayChannel } from "./DebugMapCatalog";
 
 export type DebugMapDockConfig = {
@@ -277,6 +283,9 @@ function ensureStyle() {
 .sun-fly-debug-map-travel-rail button.is-active { border-color:#7fd8ff; background:rgba(13,52,74,.96); color:#fff; }
 .sun-fly-debug-map-travel-rail button.is-map-active { border-color:#44e59a; background:rgba(12,70,48,.96); color:#effff7; box-shadow:inset 3px 0 0 #44e59a; }
 .sun-fly-debug-map-travel-rail .is-reset { margin-top:3px; border-color:rgba(255,190,115,.5); }
+.sun-fly-debug-map-legacy-travel { width:100%; border:1px solid rgba(180,205,235,.22); box-sizing:border-box; }
+.sun-fly-debug-map-legacy-travel summary { padding:4px 2px; color:rgba(222,234,247,.58); cursor:pointer; font-size:8px; text-align:center; user-select:none; }
+.sun-fly-debug-map-legacy-travel[open] { display:flex; flex-direction:column; gap:3px; padding:0 2px 2px; }
 .sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:28px minmax(56px,1fr) 28px; align-items:center; gap:3px; box-sizing:border-box; min-height:74px; margin-left:56px; padding:3px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
 .sun-fly-debug-map-viewport-controls button { width:100%; height:28px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; touch-action:manipulation; }
 .sun-fly-debug-map-viewport-controls button:hover { border-color:#7fd8ff; }
@@ -312,7 +321,10 @@ export class DebugMapDock {
     private _viewportLabel: HTMLSpanElement | null = null;
     private _mapToolButton: HTMLButtonElement | null = null;
     private _heroTravelButton: HTMLButtonElement | null = null;
+    private _rawHeroTravelButton: HTMLButtonElement | null = null;
     private _worldTravelButton: HTMLButtonElement | null = null;
+    private _heroPlacementControl: DebugMapHeroPlacementControl | null = null;
+    private _releaseHeroPlacementControl: (() => void) | null = null;
     private _interactionController: DebugMapInteractionController | null = null;
     private readonly _panels = new Map<DebugMapDockActive, DebugMapPanelRecord>();
     private readonly _mapStates = new Map<DebugMapDockActive, DebugMapRuntimeState>();
@@ -379,6 +391,19 @@ export class DebugMapDock {
     subscribeConfig(listener: () => void) {
         this._listeners.add(listener);
         return () => this._listeners.delete(listener);
+    }
+
+    /** Main Hero command projects the app's one shared placement owner. */
+    setHeroPlacementControl(control: DebugMapHeroPlacementControl | null) {
+        this._releaseHeroPlacementControl?.();
+        this._releaseHeroPlacementControl = null;
+        this._heroPlacementControl = control;
+        if (control?.subscribe) {
+            this._releaseHeroPlacementControl = control.subscribe(
+                () => this._syncViewportControls(),
+            );
+        }
+        this._syncViewportControls();
     }
 
     registerWorldOverlayProvider(provider: DebugMapWorldOverlayProvider) {
@@ -460,8 +485,9 @@ export class DebugMapDock {
 
         const createModeButton = (
             label: string,
-            mode: "map" | "hero" | "world",
+            mode: "map" | "hero" | "raw-hero" | "world",
             title: string,
+            parent: HTMLElement = rail,
         ) => {
             const button = document.createElement("button");
             button.type = "button";
@@ -470,13 +496,16 @@ export class DebugMapDock {
             button.setAttribute("aria-label", title);
             button.dataset.debugMapMode = mode;
             this._bindControlButton(button, () => this._setNavigationMode(mode));
-            rail.appendChild(button);
+            parent.appendChild(button);
             return button;
         };
 
         const mapTool = createModeButton("Map", "map", "Move map viewport (Двигать только карту)");
-        const heroTravel = createModeButton("Hero", "hero", "Move Hero through world (Двигать персонажа)");
-        const worldTravel = createModeButton("World", "world", "Scroll world around fixed Hero (Двигать мир вокруг персонажа)");
+        const heroTravel = createModeButton(
+            "⌖ HERO",
+            "hero",
+            "Move Hero in World · XYZ scene / XZ Map",
+        );
 
         const resetView = document.createElement("button");
         resetView.type = "button";
@@ -486,6 +515,24 @@ export class DebugMapDock {
         resetView.dataset.debugMapAction = "reset-view";
         this._bindControlButton(resetView, () => this._resetViewport());
 
+        const legacyTravel = document.createElement("details");
+        legacyTravel.className = "sun-fly-debug-map-legacy-travel";
+        const legacySummary = document.createElement("summary");
+        legacySummary.textContent = "Legacy Travel Modes";
+        legacySummary.title = "Legacy Travel Modes";
+        legacyTravel.appendChild(legacySummary);
+        const rawHeroTravel = createModeButton(
+            "Raw H",
+            "raw-hero",
+            "Legacy raw HERO_MOVE drag",
+            legacyTravel,
+        );
+        const worldTravel = createModeButton(
+            "World",
+            "world",
+            "Legacy WORLD_SCROLL drag",
+            legacyTravel,
+        );
         const resetTravel = document.createElement("button");
         resetTravel.type = "button";
         resetTravel.className = "is-reset";
@@ -494,10 +541,12 @@ export class DebugMapDock {
         resetTravel.setAttribute("aria-label", resetTravel.title);
         resetTravel.dataset.debugMapAction = "reset-travel";
         this._bindControlButton(resetTravel, () => this.requestTravelReset());
+        legacyTravel.appendChild(resetTravel);
 
-        rail.append(resetView, resetTravel);
+        rail.append(resetView, legacyTravel);
         this._mapToolButton = mapTool;
         this._heroTravelButton = heroTravel;
+        this._rawHeroTravelButton = rawHeroTravel;
         this._worldTravelButton = worldTravel;
         return rail;
     }
@@ -717,9 +766,16 @@ export class DebugMapDock {
             this._setFollowTarget(this.config.follow_target, false);
             onChange();
         });
-        folder.addInput(this.config, "interaction_tool", {
-            label: "map gesture",
-            options: { "Map viewport": "map", "Travel Mode": "travel" },
+        const legacyTravelFolder = folder.addFolder({
+            title: "Legacy Travel Modes",
+            expanded: false,
+        });
+        legacyTravelFolder.addInput(this.config, "interaction_tool", {
+            label: "dock gesture",
+            options: {
+                "Map viewport (primary)": "map",
+                "Raw travel drag (legacy)": "travel",
+            },
         }).on("change", onChange);
         const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "default opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
@@ -795,13 +851,29 @@ export class DebugMapDock {
         this._commitViewport();
     }
 
-    private _setNavigationMode(mode: "map" | "hero" | "world") {
+    private _setNavigationMode(mode: "map" | "hero" | "raw-hero" | "world") {
         if (mode === "map") {
             this._setInteractionTool("map");
             return;
         }
+        if (mode === "hero") {
+            const placement = this._heroPlacementControl;
+            if (!placement || placement.isAvailable?.() === false) {
+                this._syncViewportControls();
+                return;
+            }
+            this._interactionController?.cancel();
+            if (this.config.interaction_tool !== "map") {
+                this.config.interaction_tool = "map";
+                this._commitViewport();
+            }
+            placement.setActive(!placement.isActive());
+            this._syncLayout();
+            this._syncViewportControls();
+            return;
+        }
 
-        const travelMode: DebugMapTravelMode = mode === "hero" ? "HERO_MOVE" : "WORLD_SCROLL";
+        const travelMode: DebugMapTravelMode = mode === "raw-hero" ? "HERO_MOVE" : "WORLD_SCROLL";
         this._interactionController?.cancel();
         this._travelMode = travelMode;
         this._travelModeRequested = travelMode;
@@ -1424,14 +1496,22 @@ export class DebugMapDock {
             button.setAttribute("aria-pressed", active ? "true" : "false");
         });
         const mapActive = this.config.interaction_tool === "map";
-        const heroActive = this.config.interaction_tool === "travel" && this._travelMode === "HERO_MOVE";
+        const placementAvailable = this._heroPlacementControl != null
+            && this._heroPlacementControl.isAvailable?.() !== false;
+        const heroActive = placementAvailable
+            && this._heroPlacementControl?.isActive() === true;
+        const rawHeroActive = this.config.interaction_tool === "travel"
+            && this._travelMode === "HERO_MOVE";
         const worldActive = this.config.interaction_tool === "travel" && this._travelMode === "WORLD_SCROLL";
         this._mapToolButton?.classList.toggle("is-active", mapActive);
         this._mapToolButton?.classList.toggle("is-map-active", mapActive);
         this._heroTravelButton?.classList.toggle("is-active", heroActive);
+        this._rawHeroTravelButton?.classList.toggle("is-active", rawHeroActive);
         this._worldTravelButton?.classList.toggle("is-active", worldActive);
         this._mapToolButton?.setAttribute("aria-pressed", mapActive ? "true" : "false");
         this._heroTravelButton?.setAttribute("aria-pressed", heroActive ? "true" : "false");
+        this._heroTravelButton && (this._heroTravelButton.disabled = !placementAvailable);
+        this._rawHeroTravelButton?.setAttribute("aria-pressed", rawHeroActive ? "true" : "false");
         this._worldTravelButton?.setAttribute("aria-pressed", worldActive ? "true" : "false");
         if (!this._viewportLabel) return;
         const safeChunkSize = this._viewportChunkSize;
@@ -2164,6 +2244,9 @@ export class DebugMapDock {
 
     dispose() {
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+        this._releaseHeroPlacementControl?.();
+        this._releaseHeroPlacementControl = null;
+        this._heroPlacementControl = null;
         this._interactionController?.dispose();
         this._interactionController = null;
         this._root?.remove();
@@ -2180,6 +2263,7 @@ export class DebugMapDock {
         this._viewportLabel = null;
         this._mapToolButton = null;
         this._heroTravelButton = null;
+        this._rawHeroTravelButton = null;
         this._worldTravelButton = null;
         this._panels.clear();
         this._visibleMapIds = null;

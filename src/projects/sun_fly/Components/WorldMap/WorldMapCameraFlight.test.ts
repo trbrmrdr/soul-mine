@@ -154,6 +154,42 @@ function testRapidRetargetUsesInterpolatedPose() {
     assertQuaternion(camera.quaternion, exitMidQuaternion, "Off→On quaternion continuity");
 }
 
+function testEnterCanFocusCanonicalHeroWithoutMovingMapDocument() {
+    const returnPosition = new Vector3(0, 2, 8);
+    const returnTarget = new Vector3(0, 1, 0);
+    const mapPosition = new Vector3(24, 32, 18);
+    const mapTarget = new Vector3(4, 0, -3);
+    const canonicalHero = new Vector3(1002, 3, -746);
+    const camera = createCamera(returnPosition, returnTarget);
+    const orbitTarget = returnTarget.clone();
+    const map = createMap(mapPosition, mapTarget);
+    const mapPoseBefore = { ...map.config.editor.map_camera! };
+    const expectedPosition = mapPosition.clone().add(
+        canonicalHero.clone().sub(mapTarget),
+    );
+    const flight = new WorldMapCameraFlight();
+
+    flight.requestEnter(canonicalHero);
+    const firstFrame = flight.prepareFrame(map, camera, orbitTarget, 0.1);
+    assert(firstFrame.updated, "focused enter starts as a flight");
+    assert(
+        camera.position.distanceTo(expectedPosition) > EPSILON,
+        "focused enter does not teleport on its first frame",
+    );
+    const result = runToCompletion(flight, map, camera, orbitTarget);
+
+    assert(result.completed === "entering", "focused enter completes");
+    assertVector(camera.position, expectedPosition, "Map framing offset follows canonical Hero");
+    assertVector(orbitTarget, canonicalHero, "Map camera targets canonical Hero proxy");
+    const mapPoseAfter = map.config.editor.map_camera!;
+    assertNear(mapPoseAfter.x, mapPoseBefore.x, "focused enter keeps persisted camera x");
+    assertNear(mapPoseAfter.y, mapPoseBefore.y, "focused enter keeps persisted camera y");
+    assertNear(mapPoseAfter.z, mapPoseBefore.z, "focused enter keeps persisted camera z");
+    assertNear(mapPoseAfter.tx, mapPoseBefore.tx, "focused enter keeps persisted target x");
+    assertNear(mapPoseAfter.ty, mapPoseBefore.ty, "focused enter keeps persisted target y");
+    assertNear(mapPoseAfter.tz, mapPoseBefore.tz, "focused enter keeps persisted target z");
+}
+
 function testDynamicHeroReturnRetargetsUntilCompletion() {
     const returnPosition = new Vector3(0, 2, 8);
     const returnTarget = new Vector3(0, 1, 0);
@@ -207,6 +243,7 @@ function testLargeResumeDeltaCannotTeleport() {
 
 testSymmetricEnterExit();
 testRapidRetargetUsesInterpolatedPose();
+testEnterCanFocusCanonicalHeroWithoutMovingMapDocument();
 testDynamicHeroReturnRetargetsUntilCompletion();
 testLargeResumeDeltaCannotTeleport();
 

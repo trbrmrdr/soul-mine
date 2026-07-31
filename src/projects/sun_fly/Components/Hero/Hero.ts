@@ -886,7 +886,7 @@ export class Hero extends BaseHero {
         this._syncLegacyContactOffsetAvailability();
         this.initCharacterMotionGUI(motionGui);
         if (layout.onResetTravel) {
-            worldModeFolder.addButton({
+            motionGui.legacyTravelFolder.addButton({
                 title: "Reset position (Сбросить позицию)",
             }).on("click", layout.onResetTravel);
         }
@@ -1417,7 +1417,10 @@ export class Hero extends BaseHero {
         state.pressure = this._actorDebugRuntime.resolvedPressure;
         state.softness = this._actorDebugRuntime.resolvedSoftness;
         state.mass = Math.max(0.01, Number(this.confHero.body?.mass) || 1);
-        state.speed = this._heroMotion.getTotalVelocity(this._tmpActorVelocity).length();
+        this._heroMotion.getTotalVelocity(this._tmpActorVelocity);
+        state.velocity?.copy(this._tmpActorVelocity);
+        state.speed = this._tmpActorVelocity.length();
+        state.placementActive = this._heroMotion.placementConstraintActive;
         state.boundsHeight = this._actorProfile.bounds.height;
         state.boundsWidth = this._actorProfile.bounds.width;
         state.boundsDepth = this._actorProfile.bounds.depth;
@@ -1566,11 +1569,34 @@ export class Hero extends BaseHero {
     }
 
     /**
-     * Hero Placement (⌖ drag): positional constraint при Live-симуляции.
-     * `null` завершает drag и передаёт ограниченную drag velocity движению.
+     * Direct app-owned placement in the current local/render frame. Position is
+     * updated synchronously for TransformControls and then pinned by HeroMotion
+     * through every Live/Paused solver tick.
      */
-    setPlacementConstraintTarget(target: Vector3 | null, constrainY = true) {
-        this._heroMotion.setPlacementConstraintTarget(target, constrainY);
+    applyWorldPlacementTarget(
+        target: Readonly<Vector3>,
+        editorDelta: number,
+        sampleVelocity: boolean,
+    ) {
+        this.posHero.set(target.x, target.y, target.z);
+        this.helperBox.to.position.copy(this.posHero);
+        this._heroMotion.setWorldPlacementTarget(
+            this.posHero,
+            editorDelta,
+            sampleVelocity,
+        );
+    }
+
+    finishWorldPlacement() {
+        this._heroMotion.finishWorldPlacement();
+    }
+
+    get worldPlacementActive() {
+        return this._heroMotion.placementConstraintActive;
+    }
+
+    getWorldPlacementDragVelocity(out = new Vector3()) {
+        return this._heroMotion.getPlacementDragVelocity(out);
     }
 
     resetToSpawn() {

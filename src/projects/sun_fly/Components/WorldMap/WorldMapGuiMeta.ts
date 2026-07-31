@@ -326,7 +326,8 @@ export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
         desc: "Документ-рецепт: seeds и параметры детерминированных функций мира плюс старт героя. Хранит параметры, а не пиксели; применяется только через публичные патчи владельцев.",
         bullets: [
             "Capture from world — считывает текущие значения владельцев в рецепт.",
-            "Apply to world — v1 применяет IslandField (seed/density/spacing/type); seeds Morph/Grass/Trees подключаются owner-патчами их паспортов, hero start применит live-режим (W2.5).",
+            "Apply to world — применяет owner-патчи рецепта; Move Hero to start размещает Hero напрямую в canonical XYZ без legacy travel queue.",
+            "hero_start — одна XYZ-точка. ⌖, Quick HERO и Debug Map включают один placement owner; drag сохраняет финальную XYZ ровно один раз после release.",
             "Рецепт сохраняется (world_recipe) и входит в Project Save.",
         ],
         fieldHelp: false,

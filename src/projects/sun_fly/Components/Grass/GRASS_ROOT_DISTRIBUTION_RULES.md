@@ -87,7 +87,12 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 4. Камера, время, wind и движение WorldField не входят в layout key и не вызывают rebuild.
 5. Позиция root берётся из `(field chunk x/z, root index)` и стабильного hash-jitter. Density Map только принимает или отбрасывает эту identity и не создаёт второй layout.
 6. Near/Mid/Far не выделяют скрытый Near-pool. GPU buffer каждого tile содержит только фактический budget его зоны.
-7. На LOD-границе общий редкий набор остаётся на месте и полного размера. Только добавочные roots проявляются через alpha coverage по стабильному birth threshold; менять их высоту запрещено.
+7. На LOD-границе общий редкий набор остаётся на месте и полного размера.
+   Добавочные roots используют стабильный birth threshold, рождаются
+   схлопнутыми у ближайшего принятого root общего prefix и по общей LOD curve
+   одновременно растут и расходятся к своей canonical позиции. Финальная
+   identity не меняется; двигать или масштабировать общий редкий prefix
+   запрещено.
 8. Нельзя снова смешивать всю полосу одинаковым height scale: это создаёт квадратную траншею.
 9. Второй root-layout, fallback geometry и скрытый runtime-переключатель запрещены.
 10. Density Map компактизируется на CPU до создания geometry. Shader-only discard не считается оптимизацией instances.
@@ -183,6 +188,14 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
     `ch_size/resolution` сохраняли semantic Folder-контекст в UI/clipboard.
     Fake Grass Representation selector, второй renderer и второй debug
     lifecycle запрещены.
+44. Ground shader разделяет два координатных frame. Абсолютный `rootOffset`
+    остаётся единственным входом terrain height, Density/Ground Mask, Wind и
+    Interaction sampling. Near/Mid/Far Handoff и Outer Edge Fade используют
+    только `tileLocalRoot + localTileCenter`, где `localTileCenter` передаётся
+    per draw из фактической позиции retained tile относительно production
+    focus. Перенос Hero/окна в другую мировую координату не меняет LOD band,
+    handoff progress или edge alpha того же локального root. Island Surface
+    path этот ground-only uniform не читает.
 
 ## Read-only Energy target port
 
@@ -222,7 +235,10 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
 - Изменение density/window выполняет один отложенный rebuild и не превышает общий safety cap.
 - На повторном проходе через уже покрытую кромкой границу Density noise не пересчитывается для всех candidate roots.
 - Проверить `Low / Balanced / High / Ultra`: границы чанков не видны, а переключение качества создаёт ровно одну новую карту.
-- На внутренней Near↔Mid/Far границе существующие травинки не меняют высоту и позицию; только новые roots постепенно набирают alpha coverage.
+- На внутренней Near↔Mid/Far границе существующие травинки общего prefix не
+  меняют высоту и позицию. Новые roots без chunk-pop вырастают у ближайшего
+  общего root, расходятся к canonical позиции и одновременно набирают alpha
+  coverage; обратный переход проигрывает тот же morph назад.
 - На внешнем краю отдельно проверить `Time`, `Depth` и `Hybrid`: входящий ряд начинает с `edge k = 0`, а `Depth` завершается после прохождения настроенного числа чанков.
 - Включить только `Grass LOD Transition`: карта показывает N/M/F и streamed edge, но не включает Grass Density и 3D chunk trace.
 - Сравнить `Off / Height / Height × Density`: `Height` совпадает с видимыми островами Morph Terrain Alpha, а Multiply сохраняет внутри них рисунок Grass Density.

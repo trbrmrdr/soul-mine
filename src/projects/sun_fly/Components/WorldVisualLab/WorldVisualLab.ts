@@ -1282,6 +1282,11 @@ export class WorldVisualLab extends Group {
         return folder;
     }
 
+    /** Bounds outgoing ground-tree generations during direct Hero placement. */
+    markHeroPlacementDiscontinuity() {
+        this._treeChunkLod.markHeroPlacementDiscontinuity();
+    }
+
     /**
      * Разрешает canonical ProductionFocus наземных деревьев. Единый внешний snapshot
      * (ProductionFocus Sun-FlayApp) имеет приоритет и объединяет их residency с

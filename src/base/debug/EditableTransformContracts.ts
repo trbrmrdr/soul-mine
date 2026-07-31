@@ -24,6 +24,10 @@ export type EditableTransformMetadata = Readonly<{
     live: true;
     commit: "drag-end";
     debugGate: string;
+    /** Optional owner-specific activation wording instead of the default `D: <debugGate>`. */
+    activationHint?: string;
+    /** Optional owner-specific UI wording when visibility has several projections. */
+    visibilityHint?: string;
     color: string;
 }>;
 
@@ -42,4 +46,3 @@ export type EditableTransformInteractionState = Readonly<{
     dragging: boolean;
     interacting: boolean;
 }>;
-

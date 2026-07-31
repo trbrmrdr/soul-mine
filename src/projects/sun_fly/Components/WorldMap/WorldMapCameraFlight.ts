@@ -58,6 +58,9 @@ export class WorldMapCameraFlight {
     private readonly _forward = new Vector3();
     private readonly _fallbackTarget = new Vector3();
     private readonly _interpolatedUp = new Vector3(0, 1, 0);
+    private readonly _enterFocusTarget = new Vector3();
+    private readonly _enterFocusDelta = new Vector3();
+    private _hasEnterFocusTarget = false;
     private readonly _returnPose: CameraReturnPose = {
         position: new Vector3(),
         quaternion: new Quaternion(),
@@ -74,11 +77,19 @@ export class WorldMapCameraFlight {
     get phase() { return this._phase; }
     get hasEstablishedMapPose() { return this._mapPoseEstablished; }
 
-    requestEnter() {
+    /**
+     * `focusTarget` сдвигает только transient camera destination, сохраняя
+     * authored Map framing (offset/zoom). Document и persisted map_camera при
+     * этом не меняются.
+     */
+    requestEnter(focusTarget: Readonly<Vector3> | null = null) {
+        this._hasEnterFocusTarget = focusTarget !== null;
+        if (focusTarget) this._enterFocusTarget.copy(focusTarget);
         this._request("entering");
     }
 
     requestExit() {
+        this._hasEnterFocusTarget = false;
         this._request("exiting");
     }
 
@@ -86,6 +97,7 @@ export class WorldMapCameraFlight {
         this._phase = "idle";
         this._pending = false;
         this._time = 0;
+        this._hasEnterFocusTarget = false;
     }
 
     captureReturnPose(camera: Camera, orbitTarget: Vector3 | null) {
@@ -193,6 +205,7 @@ export class WorldMapCameraFlight {
         this._pending = false;
         this._time = 0;
         this._mapPoseEstablished = completed === "entering";
+        if (completed === "entering") this._hasEnterFocusTarget = false;
         frame.completed = completed;
         return frame;
     }
@@ -247,6 +260,12 @@ export class WorldMapCameraFlight {
             this._toTarget.set(page.centerX, page.centerY, page.centerZ);
         }
 
+        if (this._hasEnterFocusTarget) {
+            this._toPosition.add(this._enterFocusDelta
+                .copy(this._enterFocusTarget)
+                .sub(this._toTarget));
+            this._toTarget.copy(this._enterFocusTarget);
+        }
         this._toUp.copy(camera.up);
         this._toZoom = this._readZoom(camera);
         this._resolveLookQuaternion(camera);

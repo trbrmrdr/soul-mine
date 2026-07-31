@@ -152,27 +152,24 @@ function testPlacementCommitCanonicalRoundTrip() {
     assertNear(target.x, heroScene.x, "constraint target X back to scene");
     assertNear(target.z, heroScene.z, "constraint target Z back to scene");
 
-    // Телепорт: delta = start − canonical(hero); применение travel в ОБОИХ
-    // режимах приводит canonical-адрес ровно в start.
-    const start = { x: 100, z: -60 };
-    const canonical = markerPoint(focus);
-    const delta = { x: start.x - canonical.x, z: start.z - canonical.z };
-    // HERO_MOVE: hero сдвигается на delta при том же scroll.
-    const afterMove = new ProductionFocus().sample(world, {
-        worldPosition: { x: heroScene.x + delta.x, y: heroScene.y, z: heroScene.z + delta.z },
-    });
-    assertNear(markerPoint(afterMove).x, start.x, "teleport HERO_MOVE lands X");
-    assertNear(markerPoint(afterMove).z, start.z, "teleport HERO_MOVE lands Z");
-    // WORLD_SCROLL: мир уезжает на −delta, сцена героя неподвижна.
-    const scrollWorld = makeWorld(
-        placementOrigin.x, placementOrigin.y, placementOrigin.z,
-        scroll.x - delta.x,
-        scroll.z - delta.z,
-        CELL,
+    // Direct Move Hero in World projects absolute canonical target back into the
+    // existing local/render frame. Layout scroll/R stays unchanged: placement
+    // never fabricates WORLD_SCROLL or enters either raw travel mode.
+    const start = { x: 100, y: 13, z: -60 };
+    const layoutBefore = focus.layoutScrollOffset.clone();
+    const localTarget = new Vector3(
+        start.x + layoutBefore.x,
+        start.y,
+        start.z + layoutBefore.z,
     );
-    const afterScroll = new ProductionFocus().sample(scrollWorld, { worldPosition: heroScene });
-    assertNear(markerPoint(afterScroll).x, start.x, "teleport WORLD_SCROLL lands X");
-    assertNear(markerPoint(afterScroll).z, start.z, "teleport WORLD_SCROLL lands Z");
+    const afterPlacement = new ProductionFocus().sample(world, {
+        worldPosition: localTarget,
+    });
+    assertNear(markerPoint(afterPlacement).x, start.x, "direct placement lands X");
+    assertNear(afterPlacement.canonicalWorldPosition.y, start.y, "direct placement lands Y");
+    assertNear(markerPoint(afterPlacement).z, start.z, "direct placement lands Z");
+    assertNear(afterPlacement.layoutScrollOffset.x, layoutBefore.x, "placement keeps layout scroll X");
+    assertNear(afterPlacement.layoutScrollOffset.z, layoutBefore.z, "placement keeps layout scroll Z");
 }
 
 testMarkerMovesOnFixedDocumentWhileSceneHeroIdle();

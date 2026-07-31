@@ -63,11 +63,16 @@ Main frame может быть Perspective либо Orthographic. Дополни
 
 Завершение редактора детерминировано: window-level `pointerup` очищает также
 внутренний `TransformControls.dragging/axis`, затем делает не более одного commit.
-Видимость гизмо управляется только Tweakpane: повторный `⌖`, локальный `D Off`
-или dispose. Click по свободному canvas не выключает editor и не снимает attach;
-`Escape`, `pointercancel`, lost capture и blur завершают только активный drag и
-освобождают visual-pose lock, не меняя видимость (контракт
-`DEBUG_GIZMO_RULES.ru.md`, 2026-07-25).
+Requested visibility меняется только явными UI-проекциями одного owner-state:
+обычно это Tweakpane `⌖`/локальный `D`; для SunFly Hero Placement World Recipe,
+Quick `⌖ HERO` и Debug Map переключают тот же adapter. Click по свободному
+canvas не выключает editor и не снимает attach; `Escape`, `pointercancel`, lost
+capture и blur завершают только активный drag и освобождают visual-pose lock, не
+меняя visibility state (контракт `DEBUG_GIZMO_RULES.ru.md`).
+`Move Hero in World` не меняет view-camera, flight/transition или глобальную
+Hero Lattice, но при begin/release обязан обнулить camera-derived locomotion
+intent (включая LEGACY/DIRECTIONAL Y), чтобы camera rig не стал источником
+post-placement физической инерции.
 
 ## 2. Пользовательские режимы
 
@@ -185,10 +190,19 @@ Shift сохраняет remote-control Hero Camera и не ускоряет в�
 | Персист runtime-режима в `confCamera` | снят 2026-07-20: capability и SunFly Quick CAM идут через координатор с `save:false`; Shift-перехват героя гейтится resolved input-owner (в inspect Shift ускоряет камеру) | — |
 | Мини-машина владения редактора карты | снята 2026-07-20: Map editor работает через `CameraCoordinator.pushContext/popContext("map_editor")` | — |
 
-Legacy `TransformControls` scene selector, World Map recipe start и Hero Lab
-studio lights пока остаются за compatibility boundary
-`DEBUG_GIZMO_RULES.ru.md` §8.2. Они не являются camera owner-ами и не входят в
-новый editable contract; второй `EditableTransformHost` для них запрещён.
+Hero Placement больше не является compatibility-исключением: World Recipe,
+Quick `⌖ HERO` и Debug Map используют один adapter общего
+`BaseApp.editableTransformHost`; в обычной сцене и в `Production`-виде Map он
+даёт scene-local XYZ, а только при видимой authored Map projection
+(`Schematic`/`Mixed`) через Development Camera — canonical XZ-проекцию того же
+target. Hero Camera и локально скрытая Map projection не меняют scene-local
+frame. Development actor anchor, `Focus actor`, `Reset to actor`, double-click
+и proxy используют один frame-gate. При активном `⌖ HERO` разрешён camera-only
+retarget существующего Map flight к canonical Hero; он не создаёт camera owner,
+не двигает Map Document и не создаёт второй TransformControls-host.
+
+Только Hero Lab studio lights остаются за лабораторной compatibility boundary
+`DEBUG_GIZMO_RULES.ru.md`; второй `EditableTransformHost` для них запрещён.
 
 ## 6. Фазы миграции
 

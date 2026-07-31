@@ -2972,6 +2972,11 @@ export default class Grass extends Group {
 		}
 	}
 
+	/** Placement warp must stamp only the new contact, never an old→new bridge. */
+	markHeroPlacementDiscontinuity() {
+		this._interactionField.markHeroPlacementDiscontinuity();
+	}
+
 	update(
 		renderer: WebGLRenderer,
 		delta: number,

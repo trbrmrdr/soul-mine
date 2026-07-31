@@ -165,7 +165,8 @@ export function captureWorldRecipe(
 /**
  * Применяет рецепт к миру через публичные патчи владельцев. v1 применяет
  * IslandField (applyQuickPatch); seeds Morph/Grass/Trees ждут owner-патчей
- * своих паспортов, hero_start применяется live-режимом карты (W2.5).
+ * своих паспортов. hero_start не является live-патчем Apply: его применяет
+ * только явная canonical-команда Move Hero to start / Move Hero in World.
  */
 export function applyWorldRecipe(
     config: WorldRecipeConfig,
@@ -187,6 +188,6 @@ export function applyWorldRecipe(
         applied.push("island");
     } else skipped.push("island (owner patch недоступен)");
     skipped.push("grass/tree seeds (owner seed-патчи появятся их паспортами)");
-    skipped.push("hero start (применяет live-режим W2.5)");
+    skipped.push("hero start (только явная Move Hero to start)");
     return { applied, skipped };
 }

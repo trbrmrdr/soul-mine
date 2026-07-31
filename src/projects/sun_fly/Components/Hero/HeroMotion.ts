@@ -98,6 +98,7 @@ import {
     HeroDebugTravelQueue,
     type HeroDebugTravelQueueSnapshot,
 } from "./HeroDebugTravelQueue";
+import { HeroWorldPlacementState } from "./HeroWorldPlacementState";
 import { HeroProceduralPose } from "./HeroProceduralPose";
 import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
 import { planHeroMotionSubsteps } from "./HeroMotionSubsteps";
@@ -237,20 +238,17 @@ export class HeroMotion {
     private readonly _preContactPosition = new Vector3();
     private readonly _contactPositionCorrection = new Vector3();
     private readonly _debugTravelQueue = new HeroDebugTravelQueue();
-    // Hero Placement (⌖ drag): positional constraint при Live-симуляции.
-    private readonly _placementTargetWorld = new Vector3();
-    private readonly _placementDragVelocity = new Vector3();
-    private readonly _placementPrevPos = new Vector3();
-    private _placementActive = false;
-    private _placementConstrainY = true;
-    private _placementHasPrev = false;
-    private _placementSpeedCap = 0;
+    // Canonical Hero Placement: physical motion is zero while the bounded
+    // drag velocity remains an observation for production environment owners.
+    private readonly _worldPlacement = new HeroWorldPlacementState();
     private readonly _interactionState: GrassInteractionState = {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
         up: new Vector3(0, 1, 0),
         heroWorldPosition: new Vector3(),
         heightAboveSurface: 0,
+        velocity: new Vector3(),
+        placementActive: false,
     };
     private readonly _interactionRight = new Vector3();
 
@@ -887,6 +885,13 @@ export class HeroMotion {
     }
 
     setDebugTravelFrame(delta: Vector3, pointerActive: boolean) {
+        if (this._worldPlacement.pinActive) {
+            // Release keeps one terminal exact-target frame. Legacy input is
+            // rejected for that whole constraint lifetime, otherwise it can
+            // refill a remainder that starts moving Hero on the next frame.
+            this._debugTravelQueue.cancel();
+            return;
+        }
         this._debugTravelQueue.setFrame(delta, pointerActive);
     }
 
@@ -903,36 +908,54 @@ export class HeroMotion {
     }
 
     /**
-     * Hero Placement (⌖ drag), вертикальный assist. Горизонталь placement живёт
-     * ТОЛЬКО в каноническом travel-канале (`setDebugTravelFrame`): в
-     * WORLD_SCROLL мир скроллится под героем, в HERO_MOVE герой движется —
-     * residency/окна следуют штатно, прямое присваивание scene-позиции
-     * запрещено. Здесь удерживается только Y (scene-режим гизмо): пин к target.y
-     * без накопления импульса; `null` завершает и передаёт ограниченную
-     * вертикальную drag velocity (в воздухе — падение без reset).
+     * Direct placement target in the current local/render frame. This is not a
+     * travel command: queue/remainder, cruise limiter and WORLD_SCROLL are
+     * bypassed. `sampleVelocity=false` is the paused/editor hold tick; it keeps
+     * the exact target and decays only the environment-facing observation.
      */
-    setPlacementConstraintTarget(target: Vector3 | null, constrainY = true) {
-        if (target) {
-            this._placementTargetWorld.copy(target);
-            this._placementConstrainY = constrainY;
-            if (!this._placementActive) {
-                this._placementDragVelocity.set(0, 0, 0);
-                this._placementHasPrev = false;
-            }
-            this._placementActive = true;
+    setWorldPlacementTarget(
+        target: Readonly<Vector3>,
+        editorDelta: number,
+        sampleVelocity: boolean,
+    ) {
+        this._debugTravelQueue.cancel();
+        const began = this._worldPlacement.update({
+            target,
+            editorDelta,
+            sampleVelocity,
+            cruiseSpeed: this.conf.motion.cruise.max_speed,
+            boostMultiplier: this.conf.boost.speed_mul,
+        });
+        if (began) {
+            this._stopPhysicalMotionForPlacement();
+        }
+        this._zeroPlacementPhysicalVelocities();
+    }
+
+    /**
+     * Release is a hard placement stop, not a handoff to physics inertia.
+     * Contact state is preserved; the next normal frame may apply gravity.
+     */
+    finishWorldPlacement() {
+        this._debugTravelQueue.cancel();
+        if (!this._worldPlacement.finish()) {
+            this._totalVelocity.set(0, 0, 0);
             return;
         }
-        if (!this._placementActive) return;
-        this._placementActive = false;
-        this._placementHasPrev = false;
-        if (this._placementConstrainY) {
-            this._verticalVelocity = this._placementDragVelocity.y;
-        }
-        this._placementDragVelocity.set(0, 0, 0);
+        this._stopPhysicalMotionForPlacement();
+        this._hasPrevResolvedVelocity = false;
+        this._prevResolvedVelocity.set(0, 0, 0);
+        this._cameraMotionState.resolvedVelocity.set(0, 0, 0);
+        this._cameraMotionState.resolvedAcceleration.set(0, 0, 0);
+        this._totalVelocity.set(0, 0, 0);
     }
 
     get placementConstraintActive() {
-        return this._placementActive;
+        return this._worldPlacement.pinActive;
+    }
+
+    getPlacementDragVelocity(out: Vector3 = new Vector3()) {
+        return out.copy(this._worldPlacement.dragVelocity);
     }
 
     subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
@@ -1182,6 +1205,11 @@ export class HeroMotion {
     }
 
     getSelfVelocity(out: Vector3 = new Vector3()) {
+        if (this._worldPlacement.pinActive) {
+            // Placement velocity is an environment observation only. It must
+            // never leak back into self/physics, including the editable Y axis.
+            return out.set(0, 0, 0);
+        }
         out.copy(this._appliedMoveVelocity);
         out.y = this._totalVelocity.y;
         return out;
@@ -1355,19 +1383,19 @@ export class HeroMotion {
         // edge-команды в этом кадре: Keyboard хранит pulse id, поэтому на следующем
         // кадре тот же Space корректно станет наземным Start, а не Air Lift.
         const inputReady = this._inputContactReady;
-        const frameInputDir = inputReady
+        const placementActive = this._worldPlacement.pinActive;
+        const frameInputDir = inputReady && !placementActive
             ? inputDir
             : this._startupNeutralInput.set(0, 0, 0);
-        const frameHasShift = inputReady && hasShift;
+        const frameHasShift = inputReady && !placementActive && hasShift;
         this.surfaceAvailability.available = hasHeroSurface(world);
         this.surfaceAvailability.reason = this.surfaceAvailability.available
             ? null
             : world.surface.unavailableReason;
         this._fieldInfoRuntime.surface_available = this.surfaceAvailability.available ? 1 : 0;
         this._prepareDebugTravelFrame(delta, world);
-        this._preparePlacementFrame(heroPos, delta);
-        this._manualDiveHeld = inputReady && manualDiveHeld;
-        this._inputSource = inputReady ? inputSource : "NONE";
+        this._manualDiveHeld = inputReady && !placementActive && manualDiveHeld;
+        this._inputSource = inputReady && !placementActive ? inputSource : "NONE";
         const reverseBrakeInput = this._isFlightReverseBrakeInput(frameInputDir, frameHasShift);
         // Ctrl/down — общий airborne Dive без обязательного Shift. Только
         // Landing Assist и остальные landing/capture-системы powered-only.
@@ -1383,21 +1411,24 @@ export class HeroMotion {
             && this.conf.landing.assist_enabled !== false
             && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= this.conf.landing.height_range.max;
         this._airLiftHeld = this._canPoweredFlight() && frameInputDir.y > 0.001;
-        if (inputReady) {
+        if (inputReady && !placementActive) {
             this._handleJumpInput(inputPulse);
             this._consumeBoostInput(inputPulse, heroPos, reverseBrakeInput);
             this._prepareMovementFrame(frameInputDir, frameHasShift);
         }
         this._animationInputDir.copy(frameInputDir);
         this._animationHasShift = frameHasShift;
-        if (this._debugTravelQueue.frameActive) {
-            const localX = this._debugTravelQueue.frameVelocity.dot(controlFrame.right);
-            const localZ = this._debugTravelQueue.frameVelocity.dot(controlFrame.forward);
+        const editorVelocity = placementActive
+            ? this._worldPlacement.dragVelocity
+            : this._debugTravelQueue.frameActive
+                ? this._debugTravelQueue.frameVelocity
+                : null;
+        if (editorVelocity) {
+            const localX = editorVelocity.dot(controlFrame.right);
+            const localZ = editorVelocity.dot(controlFrame.forward);
             const inputScale = Math.max(0.000001, Math.abs(localX), Math.abs(localZ));
             this._animationInputDir.set(localX / inputScale, 0, localZ / inputScale);
-            this._animationHasShift = (
-                this._debugTravelQueue.frameVelocity.lengthSq() > 0.000001
-            );
+            this._animationHasShift = editorVelocity.lengthSq() > 0.000001;
         }
         this._updateCameraControlIntent(controlFrame, frameInputDir, frameHasShift, delta);
         this._takeoffAnimTime = Math.max(0, this._takeoffAnimTime - Math.max(0, delta));
@@ -1455,6 +1486,7 @@ export class HeroMotion {
         this._updateProceduralPose(delta);
         this._updateDebugVectors();
         this._updateAnimationState(delta);
+        this._worldPlacement.completeFrame(delta);
 
         return {
             intersection,
@@ -1463,6 +1495,42 @@ export class HeroMotion {
     }
 
     private _stepSimulation({ heroPos, world, controlFrame, inputDir, hasShift, delta }: HeroMotionStepArgs) {
+        if (this._worldPlacement.pinActive) {
+            // Placement owns XYZ absolutely. Solvers still sample the target so
+            // contact/pressure stay current, but no physical/world-scroll step
+            // can be derived from the placement delta.
+            this._zeroPlacementPhysicalVelocities();
+            heroPos.copy(this._worldPlacement.target);
+            if (!this.surfaceAvailability.available) {
+                this._stepUnavailableSurface(heroPos, delta);
+                this._applyPlacementPin(heroPos);
+                return;
+            }
+            let placementFieldSample = this._sampleSurfaceField(heroPos, world);
+            const placementGrounded = this._resolveCurrentStepGrounded(
+                placementFieldSample,
+                delta,
+            );
+            this._isGrounded = placementGrounded;
+            this._updateVerticalMotion(
+                heroPos,
+                delta,
+                placementGrounded,
+                this._stepSurfaceVerticalSpeed,
+            );
+            if (
+                this._closedSolidFieldSource
+                && this._closedSolidFieldSource.isSolidFieldActive?.() !== false
+            ) {
+                placementFieldSample = this._sampleSurfaceField(heroPos, world);
+            } else {
+                refreshSurfaceFieldDistance(placementFieldSample, heroPos.y);
+            }
+            this._resolveFieldContact(heroPos, world, placementFieldSample, delta);
+            this._applyPlacementPin(heroPos);
+            return;
+        }
+
         this._advanceBoost(delta);
         this._updateMovementVelocity(world, controlFrame, inputDir, hasShift, delta);
         this._composeRuntimeMovement(world);
@@ -1503,38 +1571,59 @@ export class HeroMotion {
         this._applyPlacementPin(heroPos);
     }
 
-    /**
-     * Вертикальный пин substep-а (только scene-режим гизмо): Y удерживается у
-     * target, солвер не копит скрытый вертикальный импульс. XZ не трогаем —
-     * горизонталь принадлежит каноническому travel-каналу.
-     */
+    /** XYZ pin after every solver substep; placement never accumulates motion. */
     private _applyPlacementPin(heroPos: Vector3) {
-        if (!this._placementActive || !this._placementConstrainY) return;
-        heroPos.y = this._placementTargetWorld.y;
-        const cap = this._placementSpeedCap;
-        this._verticalVelocity = Math.max(
-            -cap,
-            Math.min(cap, this._placementDragVelocity.y),
-        );
+        if (!this._worldPlacement.pin(heroPos)) return;
+        this._zeroPlacementPhysicalVelocities();
     }
 
-    private _preparePlacementFrame(heroPos: Vector3, delta: number) {
-        if (!this._placementActive || !this._placementConstrainY) return;
-        const dt = Math.max(0.0001, Math.min(0.1, Number(delta) || 0));
-        this._placementSpeedCap = Math.max(
-            1,
-            this.conf.motion.cruise.max_speed * Math.max(1, this.conf.boost.speed_mul),
-        ) * 2;
-        if (!this._placementHasPrev) {
-            this._placementPrevPos.copy(heroPos);
-            this._placementHasPrev = true;
-        }
-        heroPos.y = this._placementTargetWorld.y;
-        const cap = this._placementSpeedCap;
-        const vy = Math.max(-cap, Math.min(cap, (heroPos.y - this._placementPrevPos.y) / dt));
-        const smooth = 1 - Math.exp(-dt * 10);
-        this._placementDragVelocity.y += (vy - this._placementDragVelocity.y) * smooth;
-        this._placementPrevPos.copy(heroPos);
+    private _zeroPlacementPhysicalVelocities() {
+        this._desiredMoveVelocity.set(0, 0, 0);
+        this._directionalDesiredVelocity.set(0, 0, 0);
+        this._moveVelocity.set(0, 0, 0);
+        this._inertiaVelocity.set(0, 0, 0);
+        this._appliedMoveVelocity.set(0, 0, 0);
+        this._effectiveMoveVelocity.set(0, 0, 0);
+        this._verticalVelocity = 0;
+        this._preContactVerticalVelocity = 0;
+        this._lastJumpLiftV = 0;
+    }
+
+    private _stopPhysicalMotionForPlacement() {
+        this._zeroPlacementPhysicalVelocities();
+        this._flightImpulses.length = 0;
+        this._clearAirLiftJump();
+        this._lastAirLiftV = 0;
+        this._lastAirLiftTotalV = 0;
+        this._jumpMotionK = 0;
+        this._jumpPhaseK = 0;
+        this._doubleJumpPhaseK = 0;
+        this._divePhaseK = 0;
+        this._fallPhaseK = 0;
+        this._diveHeld = false;
+        this._manualDiveHeld = false;
+        this._landingCommand = false;
+        this._landAssistActive = false;
+        this._cameraControlViewY = 0;
+        this._cameraControlInputY = 0;
+        this._cameraControlInputZ = 0;
+        this._cameraControlTargetVertical = 0;
+        this._cameraControlFallGuardK = 0;
+        this._cameraPitchIntent = 0;
+        this._verticalIntent = 0;
+        this._resetDirectionalCamera3DRuntime();
+        this._takeoffCruiseActive = false;
+        this._startTime = Infinity;
+        this._cruiseT = 0;
+        this._cruiseHasInput = false;
+        this._boostElapsed = Infinity;
+        this._boostCurveK = 0;
+        this._boostReleaseElapsed = Infinity;
+        this._boostReleaseStartK = 0;
+        this._terrainApproachPlanner.reset();
+        this._terrainApproachPlanPending = false;
+        this._terrainApproachFrameDelta = 0;
+        this._terrainApproachEnergyError = 0;
     }
 
     private _sampleSurfaceField(heroPos: Vector3, world: HeroWorldMotionContext) {
@@ -2887,6 +2976,7 @@ export class HeroMotion {
         if (
             fieldSample.distance_mode === "euclidean"
             && this.conf.move.world_motion === "WORLD_SCROLL"
+            && !this._worldPlacement.pinActive
         ) {
             this._contactPositionCorrection.copy(heroPos).sub(this._preContactPosition);
             if (
@@ -3811,8 +3901,14 @@ export class HeroMotion {
 
     private _updateDebugVectors() {
         // Рабочая часть: totalVelocity и camera/phase state нужны камере всегда.
-        this._totalVelocity.copy(this._effectiveMoveVelocity);
-        this._totalVelocity.y = this._verticalVelocity + this._lastJumpLiftV;
+        if (this._worldPlacement.pinActive) {
+            // Environment owners observe bounded editor motion, while
+            // getSelfVelocity/physics remain exactly zero.
+            this._totalVelocity.copy(this._worldPlacement.dragVelocity);
+        } else {
+            this._totalVelocity.copy(this._effectiveMoveVelocity);
+            this._totalVelocity.y = this._verticalVelocity + this._lastJumpLiftV;
+        }
         this._updateMotionPhaseState();
         this._updateCameraMotionState();
 
@@ -4358,9 +4454,7 @@ export class HeroMotion {
         this._effectiveMoveVelocity.set(0, 0, 0);
         this._totalVelocity.set(0, 0, 0);
         this._debugTravelQueue.clear();
-        this._placementActive = false;
-        this._placementHasPrev = false;
-        this._placementDragVelocity.set(0, 0, 0);
+        this._worldPlacement.reset();
         this._terrainApproachPlanner.reset();
         this._terrainApproachPlanPending = false;
         this._terrainApproachFrameDelta = 0;

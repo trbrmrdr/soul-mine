@@ -239,6 +239,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
     };
 
     private readonly _records = new Map<string, TreeChunkRecord>();
+    private _placementDiscontinuityPending = false;
     // Минимальный record-frustum гейт submitted (optimizationCamera): меняет
     // только record.group.visible и счётчики visible/submitted. Residency,
     // retained records, fade, seed и география записей не читают камеру
@@ -570,6 +571,14 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         this._cleared = true;
     }
 
+    /**
+     * Direct placement preserves overlap but drops the outgoing generation on
+     * the next residency sync, bounding records across multi-window drags.
+     */
+    markHeroPlacementDiscontinuity() {
+        this._placementDiscontinuityPending = true;
+    }
+
     private _clearProductionRecords() {
         // Немедленное снятие ещё видимой записи - forced release (owner Off,
         // смена palette/topology, dispose); обычный выход из окна сюда не попадает.
@@ -578,6 +587,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         });
         this._records.forEach(record => this._disposeRecord(record));
         this._records.clear();
+        this._placementDiscontinuityPending = false;
         this._densityEmptyRecordIds.clear();
         this._budgetDeferredRecordIds.clear();
         this._budgetDeferredEntries.clear();
@@ -880,6 +890,23 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 record.targetFade = 1;
             }
         });
+        if (this._placementDiscontinuityPending) {
+            const outgoing: string[] = [];
+            this._records.forEach((record, id) => {
+                if (!record.retained) outgoing.push(id);
+            });
+            outgoing.forEach((id) => {
+                const record = this._records.get(id);
+                if (!record) return;
+                if (record.fade > 0.0001) this.forcedReleaseRecords++;
+                this._disposeRecord(record);
+                this._records.delete(id);
+                this._budgetDeferredRecordIds.delete(id);
+                this._budgetDeferredEntries.delete(id);
+                this._densityEmptyRecordIds.delete(id);
+            });
+            this._placementDiscontinuityPending = false;
+        }
 
         let retainedEntryCount = 0;
         this._records.forEach(record => {

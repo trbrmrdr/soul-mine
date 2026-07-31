@@ -50,8 +50,9 @@ Organic Roots он намеренно отключён. Возвращать е�
 
 - границы LOD, chunk и camera window двигаются вместе с камерой;
 - height taper на них рисует квадратную траншею и раскрывает streaming;
-- общий prefix Near/Mid/Far обязан сохранять полную высоту, а дополнительная плотность
-  переходить только через coverage/alpha.
+- общий prefix Near/Mid/Far обязан сохранять полную высоту, а дополнительная
+  плотность рождается clone-morph от общего root и завершает переход через
+  coverage/alpha.
 
 Желаемый низкий край строится по world-stable экологической границе поляны: effective
 `Density × Ground/Biome Mask`. Значение уже вычисляется при allocation roots, но после

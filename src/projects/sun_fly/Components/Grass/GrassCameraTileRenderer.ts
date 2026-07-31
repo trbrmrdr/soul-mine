@@ -47,8 +47,9 @@ import {
     type GrassEnergyTargetRequest,
 } from "./GrassEnergyPorts";
 import { GRASS_ROOT_DENSITY_ATTRIBUTE } from "./GrassBladeMaterial";
+import { getGrassTileLodHandoff, type GrassLodBand } from "./GrassLodHandoff";
 
-type GrassTileBand = "near" | "mid" | "far";
+type GrassTileBand = GrassLodBand;
 type MutableWorldLayerRecordSnapshot = {
     -readonly [Key in keyof WorldLayerRecordSnapshot]: WorldLayerRecordSnapshot[Key];
 };
@@ -94,6 +95,8 @@ type GrassTileEntry = {
     geometry: InstancedBufferGeometry;
     band: GrassTileBand;
     candidateInstances: number;
+    lodMorph: number;
+    lodSparseCandidateInstances: number;
     rootTopologyRevision: number;
     instances: number;
     fade: number;
@@ -114,6 +117,7 @@ type GrassCanonicalRootBucket = {
     cursor: number;
     offsets: Float32Array;
     seeds: Uint32Array;
+    candidateIndices: Uint32Array;
     ranks: Float32Array;
     densities: Uint8Array;
 };
@@ -353,6 +357,11 @@ export class GrassCameraTileRenderer extends Group {
         this._uniforms.uLodPerChunk = this._uniforms.uLodPerChunk ?? { value: this._lodPerChunk };
         this._uniforms.uGrassChunkFade = this._uniforms.uGrassChunkFade ?? { value: 1 };
         this._uniforms.uGrassSourcePerChunk = this._uniforms.uGrassSourcePerChunk ?? { value: 1 };
+        this._uniforms.uGroundLodMorph = this._uniforms.uGroundLodMorph ?? { value: 1 };
+        this._uniforms.uGroundLodSparsePerChunk = this._uniforms.uGroundLodSparsePerChunk ?? { value: 1 };
+        this._uniforms.uGrassLocalTileCenter = this._uniforms.uGrassLocalTileCenter ?? {
+            value: new Vector2(),
+        };
         this._material = new RawShaderMaterial({
             side: DoubleSide,
             uniforms: this._uniforms,
@@ -592,6 +601,14 @@ export class GrassCameraTileRenderer extends Group {
             fieldCenterX: fieldCenter.x,
             fieldCenterZ: fieldCenter.z,
         };
+        // Candidate prefixes are needed while geometry is created: every dense
+        // root stores the nearby sparse root it grows from during N/M/F handoff.
+        this._lodPerChunk.set(
+            getStablePerTileCount(input.nearInstances, nearTileCount),
+            getStablePerTileCount(input.midInstances, midTileCount),
+            getStablePerTileCount(input.farInstances, farTileCount),
+        );
+        this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
         if (normalizedInput.densityMap.enabled) {
             this._densityField.syncWindow({
                 centerChunkX: Math.round(normalizedInput.fieldCenterX / tileSize),
@@ -620,18 +637,9 @@ export class GrassCameraTileRenderer extends Group {
             this.monitors.stream_updates++;
         }
         this._syncEntryPositions(normalizedInput);
+        this._updateEntryLodHandoffs(normalizedInput);
         this._updateEntryTransitions(normalizedInput, Math.max(0, Math.min(0.1, Number(input.delta) || 0)));
         this._syncMonitors();
-
-        // LOD thresholds follow candidate prefixes, not accepted density totals.
-        // Тогда Far ⊂ Mid ⊂ Near: карта может вырезать roots, но не меняет
-        // момент рождения общего canonical prefix.
-        this._lodPerChunk.set(
-            getStablePerTileCount(input.nearInstances, nearTileCount),
-            getStablePerTileCount(input.midInstances, midTileCount),
-            getStablePerTileCount(input.farInstances, farTileCount),
-        );
-        this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
         this._debugTileSize = tileSize;
         this._debugWindowTiles = windowTiles;
         this._debugNearTiles = nearTiles;
@@ -927,6 +935,8 @@ export class GrassCameraTileRenderer extends Group {
             geometry,
             band,
             candidateInstances,
+            lodMorph: 1,
+            lodSparseCandidateInstances: candidateInstances,
             rootTopologyRevision: ++this._rootTopologySequence,
             instances: count,
             fade: immediateNew ? 1 : 0,
@@ -949,6 +959,12 @@ export class GrassCameraTileRenderer extends Group {
         mesh.onBeforeRender = () => {
             this._uniforms.uGrassChunkFade.value = entry.fade;
             this._uniforms.uGrassSourcePerChunk.value = entry.candidateInstances;
+            this._uniforms.uGroundLodMorph.value = entry.lodMorph;
+            this._uniforms.uGroundLodSparsePerChunk.value = entry.lodSparseCandidateInstances;
+            this._uniforms.uGrassLocalTileCenter.value.set(
+                entry.mesh.position.x,
+                entry.mesh.position.z,
+            );
             // Эти uniforms относятся к конкретному draw одного tile.
             this._material.uniformsNeedUpdate = true;
         };
@@ -996,6 +1012,7 @@ export class GrassCameraTileRenderer extends Group {
             cursor: 0,
             offsets: new Float32Array(count * 2),
             seeds: new Uint32Array(count),
+            candidateIndices: new Uint32Array(count),
             ranks: new Float32Array(count),
             densities: new Uint8Array(count),
         };
@@ -1006,6 +1023,7 @@ export class GrassCameraTileRenderer extends Group {
             bucket.offsets[cursor * 2] = root.x;
             bucket.offsets[cursor * 2 + 1] = root.z;
             bucket.seeds[cursor] = root.seed;
+            bucket.candidateIndices[cursor] = index;
             bucket.ranks[cursor] = (index + 0.5) / Math.max(1, candidateInstances);
             bucket.densities[cursor] = accepted[index];
         }
@@ -1128,6 +1146,31 @@ export class GrassCameraTileRenderer extends Group {
                 0,
                 wrappedFieldZ - this._rawFieldCenterZ,
             );
+        });
+    }
+
+    private _updateEntryLodHandoffs(input: GrassCameraTileUpdateInput) {
+        this._entries.forEach((entry) => {
+            const sparseCount = entry.band === "near"
+                ? this._lodPerChunk.y
+                : entry.band === "mid"
+                    ? this._lodPerChunk.z
+                    : entry.candidateInstances;
+            entry.lodSparseCandidateInstances = Math.max(
+                0,
+                Math.min(entry.candidateInstances, Math.floor(sparseCount)),
+            );
+            entry.lodMorph = getGrassTileLodHandoff({
+                band: entry.band,
+                chunkX: entry.chunkX,
+                chunkZ: entry.chunkZ,
+                fieldCenterX: input.fieldCenterX,
+                fieldCenterZ: input.fieldCenterZ,
+                tileSize: input.tileSize,
+                nearTiles: input.nearTiles,
+                midTiles: input.midTiles,
+                blendWorld: input.lodTransitionBlendWorld,
+            });
         });
     }
 
@@ -1366,6 +1409,12 @@ export class GrassCameraTileRenderer extends Group {
         const coss = new Float32Array(count);
         const rootRanks = new Float32Array(count);
         const rootDensities = new Uint8Array(count);
+        const sparseCandidateInstances = band === "near"
+            ? Math.floor(this._lodPerChunk.y)
+            : band === "mid"
+                ? Math.floor(this._lodPerChunk.z)
+                : Math.floor(this._lodPerChunk.z);
+        const cloneOrigins = this._createCloneOrigins(roots, sparseCandidateInstances);
         const min = -0.35;
         const max = 0.35;
 
@@ -1420,12 +1469,74 @@ export class GrassCameraTileRenderer extends Group {
         geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
         geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(coss, 1));
         geometry.setAttribute("rootRank", new InstancedBufferAttribute(rootRanks, 1));
+        geometry.setAttribute("lodCloneOrigin", new InstancedBufferAttribute(cloneOrigins, 2));
         geometry.setAttribute(
             GRASS_ROOT_DENSITY_ATTRIBUTE,
             new InstancedBufferAttribute(rootDensities, 1, true),
         );
         geometry.instanceCount = count;
         return geometry;
+    }
+
+    private _createCloneOrigins(
+        roots: GrassCanonicalRootBucket,
+        sparseCandidateInstances: number,
+    ) {
+        const origins = new Float32Array(roots.offsets);
+        const sparseCount = Math.max(0, Math.floor(sparseCandidateInstances));
+        if (sparseCount <= 0 || roots.count <= 1) return origins;
+
+        // One representative common root per local cell is enough to make the
+        // split read as a nearby clone without an O(N²) nearest-neighbour pass.
+        const gridSize = 8;
+        const representatives = new Int32Array(gridSize * gridSize);
+        representatives.fill(-1);
+        let extent = 0.0001;
+        for (let index = 0; index < roots.count; index++) {
+            extent = Math.max(
+                extent,
+                Math.abs(roots.offsets[index * 2]),
+                Math.abs(roots.offsets[index * 2 + 1]),
+            );
+        }
+        const toCell = (value: number) => Math.max(
+            0,
+            Math.min(gridSize - 1, Math.floor(((value / extent) * 0.5 + 0.5) * gridSize)),
+        );
+
+        let commonRoots = 0;
+        for (let index = 0; index < roots.count; index++) {
+            if (roots.candidateIndices[index] >= sparseCount) continue;
+            commonRoots++;
+            const cellX = toCell(roots.offsets[index * 2]);
+            const cellZ = toCell(roots.offsets[index * 2 + 1]);
+            const cell = cellZ * gridSize + cellX;
+            if (representatives[cell] < 0) representatives[cell] = index;
+        }
+        if (commonRoots === 0) return origins;
+
+        for (let index = 0; index < roots.count; index++) {
+            if (roots.candidateIndices[index] < sparseCount) continue;
+            const x = roots.offsets[index * 2];
+            const z = roots.offsets[index * 2 + 1];
+            let best = -1;
+            let bestDistanceSq = Number.POSITIVE_INFINITY;
+            for (let cell = 0; cell < representatives.length; cell++) {
+                const candidate = representatives[cell];
+                if (candidate < 0) continue;
+                const dx = roots.offsets[candidate * 2] - x;
+                const dz = roots.offsets[candidate * 2 + 1] - z;
+                const distanceSq = dx * dx + dz * dz;
+                if (distanceSq < bestDistanceSq) {
+                    best = candidate;
+                    bestDistanceSq = distanceSq;
+                }
+            }
+            if (best < 0) continue;
+            origins[index * 2] = roots.offsets[best * 2];
+            origins[index * 2 + 1] = roots.offsets[best * 2 + 1];
+        }
+        return origins;
     }
 
     private _syncBounds(tileSize: number, amplitude: number, bladeH: number) {

@@ -149,18 +149,23 @@ owner-флаг означает выключенную карту, а не ош�
   ограничено динамическим span размера текущего персонажа, а не константой Bird.
 - В режиме `Map` drag меняет только field-space center и автоматически переводит follow в
   `Free`; drag не пишет в WorldField и Hero.
-- Активный `Map` выделяется зелёным как безопасный свободный режим. Левая кнопка мыши
-  выполняет выбранный `Map / Hero / World`, а правая кнопка над world-xz картой всегда
-  временно панорамирует только viewport и не открывает browser context menu.
-- Левая панель выбирает действие одним нажатием: `Map` двигает viewport, `Hero` включает
-  канонический `HERO_MOVE`, `World` включает канонический `WORLD_SCROLL`. В двух последних
-  режимах Dock выдаёт однокадровую XZ-дельту, но не меняет transform. `SunFlyApp`
-  передаёт её в `HeroMotion`, а тот исполняет команду через обычную симуляцию. Большая
-  drag-дельта остаётся целью и расходуется с лимитом
-  скорости текущего персонажа и бюджетом physics-substeps, поэтому не телепортируется сквозь рельеф.
-- `1:1` возвращает zoom и follow к Hero. `↺` гасит активный pointer/pending input,
-  сбрасывает Hero в config spawn и обнуляет travel-offset WorldField, но сохраняет
-  текущие Zoom и Center и не сбрасывает автономную фазу среды.
+- Активный `Map` выделяется зелёным как безопасный свободный режим и двигает
+  только viewport. Основная соседняя команда `⌖ HERO` включает один
+  `HeroPlacementEditor` общего `BaseApp.editableTransformHost`; drag общего
+  TransformControls-гизмо в карте редактирует XZ того же canonical target,
+  который в сцене редактируется по XYZ. Обычный Map drag остаётся viewport pan.
+  Правая кнопка над world-xz картой всегда временно панорамирует только viewport
+  и не открывает browser context menu.
+- `⌖ HERO` вызывает `SunFlyApp.moveHeroInWorld(...)` напрямую: placement минует
+  `HeroDebugTravelQueue`, speed limiter/remainder и не создаёт `WORLD_SCROLL`.
+  Paused использует editor tick при simulation delta `0`; release оставляет
+  Hero точно в target без placement-derived inertia.
+- Raw `HERO_MOVE` / `WORLD_SCROLL` и `↺` reset находятся только в collapsed
+  `Legacy Travel Modes`. Там Dock по-прежнему выдаёт однокадровую XZ-дельту,
+  `HeroMotion` расходует её по speed/substep budget, а reset гасит
+  pointer/pending input, возвращает Hero в spawn и обнуляет travel-offset.
+  Legacy-команды не являются основным перемещением.
+- `1:1` возвращает zoom и follow к Hero, не меняя Hero/World runtime.
 - Центр viewport обновляется каждый кадр с небольшой dead zone и плавным follow.
   Тяжёлые samplers продолжают работать на `update_hz`: CPU-карта рисуется в overscan
   cache, а видимое окно между sampling-шагами только дешёво сдвигает/crop-ит cache.

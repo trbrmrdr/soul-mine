@@ -134,6 +134,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
 
     private readonly _loader = new THREE.TextureLoader();
     private readonly _records = new Map<string, ChunkRecord>();
+    private _placementDiscontinuityPending = false;
     private _traceChunks: MorphScatterDebugChunk[] = [];
     private readonly _textures: THREE.Texture[] = [];
     private readonly _materials = new Map<string, ScatterMaterial>();
@@ -326,6 +327,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         morphEnabled: boolean,
         worldWind: MorphScatterWindRuntime | null = null,
         camera: THREE.Camera | null = null,
+        transitionDelta?: number,
     ) {
         this._forcedReleaseRecords = 0;
         this._worldLayerWorldField = worldField;
@@ -336,7 +338,11 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
         const traceDataEnabled = traceEnabled || config.map_debug_enabled === true;
-        const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
+        const dt = Number.isFinite(transitionDelta)
+            ? Math.min(0.1, Math.max(0, Number(transitionDelta)))
+            : this._lastElapsed < 0
+                ? 1 / 60
+                : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
         this._lastElapsed = elapsed;
         if (this._syncVerticalLod(worldField, environment, dt)) {
             this._syncRecordGeometryForVerticalTier();
@@ -610,6 +616,15 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         (this._debugPoints.material as THREE.Material).dispose();
     }
 
+    /**
+     * Placement may cross several windows in one editor sample. Retained
+     * overlap is preserved, but the next residency sync releases every
+     * non-overlapping generation immediately instead of accumulating fades.
+     */
+    markHeroPlacementDiscontinuity() {
+        this._placementDiscontinuityPending = true;
+    }
+
     private _getDistributionKey(environment: MorphMeshEnvironmentConfig) {
         return getMorphMeshEnvironmentScatterCellSamplerKey(environment);
     }
@@ -669,6 +684,14 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             }
             record.retained = true;
         });
+        if (this._placementDiscontinuityPending) {
+            const outgoing: string[] = [];
+            this._records.forEach((record, id) => {
+                if (!record.retained) outgoing.push(id);
+            });
+            outgoing.forEach((id) => this._removeRecord(id));
+            this._placementDiscontinuityPending = false;
+        }
     }
 
     private _createChunkRecord(
@@ -1201,6 +1224,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (reason && this._records.size > 0) this._forcedReleaseRecords += this._records.size;
         for (const id of this._records.keys()) this._removeRecord(id);
         this._records.clear();
+        this._placementDiscontinuityPending = false;
         this._syncRuntime();
     }
 

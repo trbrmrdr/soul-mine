@@ -394,6 +394,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _chunkResolution = 0;
     private _chunkSize = 1;
     private _prevHeroField: Vector2 | null = null;
+    private _placementDiscontinuityPending = false;
     private _windowCenterField: Vector2 | null = null;
     private _windowCenterChunkX: number | null = null;
     private _windowCenterChunkZ: number | null = null;
@@ -710,9 +711,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.atlas_compose_ms = 0;
     }
 
+    /**
+     * Direct placement is a discontinuity, not a travelled segment. The next
+     * update stamps pressure at the new Hero position without allocating the
+     * chunk rectangle between the old and new canonical addresses.
+     */
+    markHeroPlacementDiscontinuity() {
+        this._placementDiscontinuityPending = true;
+        this._prevHeroField = null;
+    }
+
     reset() {
         this._clearResolvedEnergyContact("Grass Interaction is inactive");
         this._prevHeroField = null;
+        this._placementDiscontinuityPending = false;
         this._windowCenterField = null;
         this._windowCenterChunkX = null;
         this._windowCenterChunkZ = null;
@@ -812,6 +824,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._chunkResolution = chunkResolution;
             this._chunkSize = chunkSize;
             this._prevHeroField = null;
+            this._placementDiscontinuityPending = false;
             this._windowCenterField = null;
             this._windowCenterChunkX = null;
             this._windowCenterChunkZ = null;
@@ -857,6 +870,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const contactRuntime = this._resolveContactRuntime(interactionState, interactionConfig, grassHeight);
             worldField.worldToDataFieldPosition(interactionState.position, this._tmpCurrent);
             this._updateWindowCenter(worldField, this._tmpCurrent);
+            const placementDiscontinuity = this._placementDiscontinuityPending;
+            this._placementDiscontinuityPending = false;
 
             if (!this._prevHeroField) {
                 this._prevHeroField = this._tmpCurrent.clone();
@@ -864,8 +879,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
             this._tmpPrev.copy(this._prevHeroField);
             const motionLen = this._tmpCurrent.distanceTo(this._tmpPrev);
-            const hasMotion = motionLen > 0.0001;
-            const motionSpeed = hasMotion && delta > EPS ? motionLen / delta : 0.0;
+            const positionMoved = motionLen > 0.0001;
+            const measuredMotionSpeed = positionMoved && delta > EPS ? motionLen / delta : 0.0;
+            // Canonical placement publishes an already capped observation. Use
+            // it instead of reconstructing an unbounded warp speed from the
+            // discontinuous old/new field positions.
+            const motionSpeed = interactionState.placementActive
+                ? Math.max(0, Number(interactionState.speed) || 0)
+                : measuredMotionSpeed;
+            const hasMotion = positionMoved || motionSpeed > 0.0001;
             const speedBlend = smoothstep01(
                 interactionConfig.speed_range.min,
                 Math.max(interactionConfig.speed_range.min + EPS, interactionConfig.speed_range.max),
@@ -876,6 +898,29 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this.debugState.height_above = contactRuntime.actorBottomHeight;
             this.debugState.static_hold = hasMotion ? 0 : 1;
 
+            const placementVelocity = interactionState.placementActive
+                ? interactionState.velocity
+                : null;
+            if (
+                placementVelocity
+                && placementVelocity.x * placementVelocity.x
+                    + placementVelocity.z * placementVelocity.z > EPS
+            ) {
+                this._tmpSegmentDir.set(placementVelocity.x, placementVelocity.z).normalize();
+            } else {
+                this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
+                if (this._tmpSegmentDir.lengthSq() > EPS) {
+                    this._tmpSegmentDir.normalize();
+                } else if (positionMoved) {
+                    this._tmpSegmentDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
+                } else {
+                    this._tmpSegmentDir.copy(this._lastContactDir);
+                    if (this._tmpSegmentDir.lengthSq() <= EPS) {
+                        this._tmpSegmentDir.set(0, 1);
+                    }
+                }
+            }
+
             // Упреждающий фронт: зона speed * front_fade перед героем разгорается
             // заранее, поэтому длительность разгорания края не зависит от скорости.
             // Абсолютный предел ограничивает CPU-стоимость на warp-скоростях.
@@ -884,21 +929,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 : 0.0;
             this.debugState.front_len = frontLength;
             if (frontLength > EPS) {
-                this._tmpMixedDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
+                if (placementVelocity && this._tmpSegmentDir.lengthSq() > EPS) {
+                    this._tmpMixedDir.copy(this._tmpSegmentDir);
+                } else if (positionMoved) {
+                    this._tmpMixedDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
+                } else {
+                    this._tmpMixedDir.copy(this._tmpSegmentDir);
+                }
                 this.debugState.front_dir_x = this._tmpMixedDir.x;
                 this.debugState.front_dir_z = this._tmpMixedDir.y;
-            }
-
-            this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
-            if (this._tmpSegmentDir.lengthSq() > EPS) {
-                this._tmpSegmentDir.normalize();
-            } else if (hasMotion) {
-                this._tmpSegmentDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
-            } else {
-                this._tmpSegmentDir.copy(this._lastContactDir);
-                if (this._tmpSegmentDir.lengthSq() <= EPS) {
-                    this._tmpSegmentDir.set(0, 1);
-                }
             }
 
             if (hasMotion) {
@@ -918,7 +957,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             }
             this._tmpSegmentDir.copy(this._lastContactDir);
 
-            if (hasMotion) {
+            if (positionMoved && !placementDiscontinuity) {
                 this._tmpSegmentStart.copy(this._tmpPrev);
                 this._tmpSegmentEnd.copy(this._tmpCurrent);
             } else {
@@ -967,6 +1006,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._prevHeroField.copy(this._tmpCurrent);
         } else {
             this._prevHeroField = null;
+            this._placementDiscontinuityPending = false;
         }
 
         const closeDuration = effectiveCloseDuration(interactionConfig.close);

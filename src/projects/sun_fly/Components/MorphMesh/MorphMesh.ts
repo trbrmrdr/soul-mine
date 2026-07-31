@@ -2105,7 +2105,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         return runtime;
     }
 
-    prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
+    prepareFrameState(
+        elapsed: number,
+        hero: MorphMeshHeroLike,
+        camera: Camera,
+        renderer: THREE.WebGLRenderer = this._prevRenderer,
+        transitionDelta?: number,
+    ) {
         this._prevRenderer = renderer;
         // Fallback hero-якоря Grid Anchor до подключения setProductionFocus:
         // читаем ту же scene-позицию, что и остальные consumers этого кадра.
@@ -2138,6 +2144,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 false,
                 this._resolveSurfaceWind((hero as any)?.posHero ?? null),
                 camera,
+                transitionDelta,
             );
             this._scaleReference.visible = false;
             this._surfaceChunkLayerControl?.refreshRepresentation();
@@ -2162,6 +2169,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             true,
             this._resolveSurfaceWind((hero as any)?.posHero ?? null),
             camera,
+            transitionDelta,
         );
         this._scaleReference.update(
             this.config.environment,
@@ -2203,8 +2211,14 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._boundsStateKey = nextKey;
     }
 
-    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: MorphMeshHeroLike, camera: Camera) {
-        this.prepareFrameState(elapsed, hero, camera, renderer);
+    draw(
+        renderer: THREE.WebGLRenderer,
+        elapsed: number,
+        hero: MorphMeshHeroLike,
+        camera: Camera,
+        transitionDelta?: number,
+    ) {
+        this.prepareFrameState(elapsed, hero, camera, renderer, transitionDelta);
     }
 
     /**
@@ -2240,6 +2254,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
         this._environmentScatter.setProductionFocus(focus);
         void camera;
+    }
+
+    /** Bounded streaming handoff for direct multi-window Hero placement. */
+    markHeroPlacementDiscontinuity() {
+        this._environmentScatter.markHeroPlacementDiscontinuity();
     }
 
     update_uniform() {
