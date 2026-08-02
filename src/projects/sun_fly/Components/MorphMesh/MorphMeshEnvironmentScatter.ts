@@ -20,7 +20,7 @@ import {
     surfaceVerticalLodTraceLevelId,
     type SurfaceVerticalLod,
 } from "../WorldField/SurfaceVerticalLodPolicy";
-import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceGridAnchor";
+import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceDebugFields";
 import { smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import {
@@ -171,7 +171,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _productionFocusValid = false;
     private readonly _traceWorldCenter = new THREE.Vector3();
     private readonly _traceFieldCenter = new THREE.Vector2();
-    // Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
+    // Canonical Hero для additive Hero Probe, Focus Cell и Effective.
     private readonly _traceHeroWorld = new THREE.Vector3();
     private _traceHeroWorldValid = false;
     /** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
@@ -290,9 +290,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
         if (!focus || !focus.valid) {
-            // Ревью 1.3: невалидный снапшот не липнет — vertical tier и hero-якорь
+            // Ревью 1.3: невалидный снапшот не липнет — vertical tier и Hero Probe
             // не должны зависать на последнем валидном герое. Fallback-якорь снова
-            // приходит через setTraceHeroAnchor (posHero) из Morph.
+            // приходит через setHeroProbeAnchor (posHero) из Morph.
             this._productionFocusValid = false;
             this._traceHeroWorldValid = false;
             return;
@@ -307,11 +307,11 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     /**
-     * Hero-якорь презентационного Grid Anchor trace (только transform корня).
+     * Fallback canonical Hero для additive Hero Probe/Effective.
      * MorphMesh передаёт ту же scene-позицию Hero, что видят другие consumers;
      * residency, records и seed её не читают.
      */
-    setTraceHeroAnchor(position: { x: number; y: number; z: number } | null) {
+    setHeroProbeAnchor(position: { x: number; y: number; z: number } | null) {
         if (position) {
             this._traceHeroWorld.set(position.x, position.y, position.z);
             this._traceHeroWorldValid = true;
@@ -1102,21 +1102,19 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             centerX = focusCellX * cellSize;
             centerZ = focusCellZ * cellSize;
         }
-        // Центр focus-клетки (world-anchor) в field-space: нужен подсветке
-        // клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+        // Основной trace остаётся на canonical world/content focus-cell.
         focusCellCenterX = centerX;
         focusCellCenterZ = centerZ;
-        // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
-        // квантования; меняется только transform trace-root, geometry и
-        // residency records не затрагиваются.
-        if (scatter.debug_grid_anchor === "hero" && this._traceHeroWorldValid) {
+        let heroProbeCenterX = 0;
+        let heroProbeCenterZ = 0;
+        if (scatter.debug_hero_probe === true && this._traceHeroWorldValid) {
             worldField.worldToFieldXZ(
                 this._traceHeroWorld.x,
                 this._traceHeroWorld.z,
-                this._traceFieldCenter,
+                this._traceHeroFieldXZ,
             );
-            centerX = this._traceFieldCenter.x;
-            centerZ = this._traceFieldCenter.y;
+            heroProbeCenterX = this._traceHeroFieldXZ.x;
+            heroProbeCenterZ = this._traceHeroFieldXZ.y;
         }
         const yOffset = 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
             + scatter.debug_height_offset;
@@ -1168,7 +1166,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 enabled: scatter.debug_effective_zones === true,
                 verticalZone: this._resolveEffectiveVerticalZone(worldField, scatter, cellSize),
             },
-            gridAnchorMode: scatter.debug_grid_anchor,
+            heroProbe: {
+                enabled: scatter.debug_hero_probe === true,
+                valid: this._traceHeroWorldValid,
+                centerX: heroProbeCenterX,
+                centerY: this._traceHeroWorld.y - this.position.y,
+                centerZ: heroProbeCenterZ,
+            },
         });
     }
 

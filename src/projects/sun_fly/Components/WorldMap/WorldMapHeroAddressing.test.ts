@@ -121,7 +121,7 @@ function testMarkerParityBetweenTravelModes() {
     }
 }
 
-// ─── Placement commit: scene(XYZ) и map(XZ) пишут один canonical hero_start ──
+// ─── Placement frame: scene-local и Map canonical дают один XYZ target ──────
 function testPlacementCommitCanonicalRoundTrip() {
     const placementOrigin = { x: 1.5, y: -2.25, z: 7 };
     const scroll = { x: -44, z: 31 };

@@ -1,6 +1,8 @@
 import {
     BufferAttribute,
     BufferGeometry,
+    Group,
+    LineBasicMaterial,
     LineSegments,
 } from "three";
 
@@ -43,6 +45,14 @@ function getPosition(lines: LineSegments) {
         throw new Error(`Missing position attribute on ${lines.name}`);
     }
     return position;
+}
+
+function getHeroProbe(view: ChunkLayerTraceView) {
+    const group = view.children.find((candidate) => candidate.name.endsWith(":HeroProbe"));
+    if (!(group instanceof Group)) throw new Error("Missing Hero Probe group");
+    const lines = group.children.find((candidate) => candidate instanceof LineSegments);
+    if (!(lines instanceof LineSegments)) throw new Error("Missing Hero Probe lines");
+    return { group, lines };
 }
 
 function getAxisExtent(
@@ -383,8 +393,8 @@ function testFocusHeroColumnTransformOnly() {
     view.dispose();
 }
 
-// ── 1.3 C: латч бокса в hero + клеточно-стабильные призмы + ключ якоря ───────
-function testFocusLatchAndPrismOffsetUnderHeroAnchor() {
+// ── 1.3 C: латч бокса + клеточно-стабильные призмы при continuous center ─────
+function testFocusLatchAndPrismOffsetUnderContinuousCenter() {
     const view = new ChunkLayerTraceView("SurfaceFocusLatchTest");
     const focusCell = { enabled: true, centerX: 22.5, centerZ: -17.5, heroOffsetY: 0 };
     // Hero-якорь: сетка стоит на герое; герой в 0.4 клетки от центра raw-клетки.
@@ -392,7 +402,6 @@ function testFocusLatchAndPrismOffsetUnderHeroAnchor() {
         centerX: 24.5,
         centerZ: -17.5,
         focusCell,
-        gridAnchorMode: "hero",
     }));
     const box = getLines(view, ":FocusCell");
     const policy = getLines(view, ":SurfacePolicy");
@@ -405,38 +414,97 @@ function testFocusLatchAndPrismOffsetUnderHeroAnchor() {
         centerX: 25.2, // continuous 4.54 клетки — внутри полосы гистерезиса
         focusCellX: 5,
         focusCell: { ...focusCell, centerX: 27.5 },
-        gridAnchorMode: "hero",
     }));
     assertNear(box.position.x, 22.5 - 25.2, "box keeps the latched cell inside the band");
     view.updateSurface(makeInput({
         centerX: 25.8, // continuous 5.16 — за полосой: ровно один шаг
         focusCellX: 5,
         focusCell: { ...focusCell, centerX: 27.5 },
-        gridAnchorMode: "hero",
     }));
     assertNear(box.position.x, 27.5 - 25.8, "box steps exactly one cell with margin");
-    view.updateSurface(makeInput({ activeVerticalLevelId: "near", gridAnchorMode: "hero", centerX: 25.8, focusCellX: 5, focusCell: { ...focusCell, centerX: 27.5 } }));
+    view.updateSurface(makeInput({ activeVerticalLevelId: "near", centerX: 25.8, focusCellX: 5, focusCell: { ...focusCell, centerX: 27.5 } }));
     assertNear(active.position.x, 27.5 - 25.8, "active prism shares the latched offset");
     view.dispose();
 }
 
-// ── 1.3 D: переключение Grid Anchor/Effective инвалидирует state key ─────────
-function testAnchorModeInvalidatesStateKey() {
-    const view = new ChunkLayerTraceView("SurfaceAnchorKeyTest");
-    view.updateSurface(makeInput({ gridAnchorMode: "world" }));
+// ── 1.3 D: Effective инвалидирует state key, transform — нет ─────────────────
+function testEffectiveInvalidatesStateKey() {
+    const view = new ChunkLayerTraceView("SurfaceEffectiveKeyTest");
+    view.updateSurface(makeInput());
     const uploads = view.getMetrics().surfaceGeometryUploads;
-    view.updateSurface(makeInput({ gridAnchorMode: "hero" }));
-    assertEqual(view.getMetrics().surfaceGeometryUploads, uploads + 1,
-        "anchor switch repaints immediately (state key)");
-    view.updateSurface(makeInput({ gridAnchorMode: "hero" }));
-    assertEqual(view.getMetrics().surfaceGeometryUploads, uploads + 1,
-        "same mode does not repaint again");
+    view.updateSurface(makeInput({ centerX: 123.5, centerZ: -77.25 }));
+    assertEqual(view.getMetrics().surfaceGeometryUploads, uploads,
+        "continuous primary transform does not upload geometry");
     view.updateSurface(makeInput({
-        gridAnchorMode: "hero",
         effective: { enabled: true, verticalZone: "near" },
     }));
-    assertEqual(view.getMetrics().surfaceGeometryUploads, uploads + 2,
+    assertEqual(view.getMetrics().surfaceGeometryUploads, uploads + 1,
         "Effective toggle repaints immediately (state key)");
+    view.dispose();
+}
+
+function testHeroProbeSharesSurfaceGeometryAndMovesByTransform() {
+    const view = new ChunkLayerTraceView("SurfaceHeroProbeTest");
+    view.updateSurface(makeInput({
+        verticalDebugEnabled: false,
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 101.25,
+            centerY: 44,
+            centerZ: -55.5,
+        },
+    }));
+
+    const surface = getLines(view, ":SurfaceXZ");
+    const { group: probe, lines: probeLines } = getHeroProbe(view);
+    assertEqual(probe.visible, true, "Hero Probe is independent from Vertical D");
+    assertEqual(probeLines.geometry, surface.geometry, "Hero Probe shares Surface XZ geometry");
+    assertNear(view.position.x + probe.position.x, 101.25, "probe absolute Hero X");
+    assertNear(view.position.y + probe.position.y, 44, "probe absolute Hero Y");
+    assertNear(view.position.z + probe.position.z, -55.5, "probe absolute Hero Z");
+
+    const metrics = { ...view.getMetrics() };
+    const positionVersion = getPosition(surface).version;
+    view.updateSurface(makeInput({
+        verticalDebugEnabled: false,
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 103,
+            centerY: 47.5,
+            centerZ: -51,
+            opacityScale: 0.5,
+        },
+    }));
+    assertNear(view.position.x + probe.position.x, 103, "probe moves by transform X");
+    assertNear(view.position.y + probe.position.y, 47.5, "probe moves by transform Y");
+    assertNear(view.position.z + probe.position.z, -51, "probe moves by transform Z");
+    assertEqual(view.getMetrics().surfaceGeometryUploads, metrics.surfaceGeometryUploads,
+        "probe motion does not rebuild Surface XZ");
+    assertEqual(view.getMetrics().policyGeometryUploads, metrics.policyGeometryUploads,
+        "probe motion does not rebuild vertical policy");
+    assertEqual(getPosition(surface).version, positionVersion,
+        "probe motion does not upload the shared position buffer");
+    const probeMaterial = probeLines.material;
+    if (!(probeMaterial instanceof LineBasicMaterial)) throw new Error("Probe material is not LineBasicMaterial");
+    const surfaceMaterial = surface.material;
+    if (!(surfaceMaterial instanceof LineBasicMaterial)) throw new Error("Surface material is not LineBasicMaterial");
+    assertNear(probeMaterial.opacity, surfaceMaterial.opacity * 0.5,
+        "probe opacity is an independent source multiplier");
+
+    view.updateSurface(makeInput({
+        verticalDebugEnabled: false,
+        heroProbe: {
+            enabled: true,
+            valid: false,
+            centerX: 0,
+            centerY: 0,
+            centerZ: 0,
+        },
+    }));
+    assertEqual(probe.visible, false, "invalid ProductionFocus hides only Hero Probe");
+    assertEqual(view.visible, true, "invalid Hero Probe does not hide primary trace");
     view.dispose();
 }
 
@@ -448,7 +516,8 @@ testActivePrismTransformOnly();
 testInertBandAlphaInSurfaceGrid();
 testEffectiveZoneRecolorByStateKey();
 testFocusHeroColumnTransformOnly();
-testFocusLatchAndPrismOffsetUnderHeroAnchor();
-testAnchorModeInvalidatesStateKey();
+testFocusLatchAndPrismOffsetUnderContinuousCenter();
+testEffectiveInvalidatesStateKey();
+testHeroProbeSharesSurfaceGeometryAndMovesByTransform();
 
 console.log("Surface Chunk Trace v2 tests passed");

@@ -64,13 +64,14 @@ Main frame может быть Perspective либо Orthographic. Дополни
 Завершение редактора детерминировано: window-level `pointerup` очищает также
 внутренний `TransformControls.dragging/axis`, затем делает не более одного commit.
 Requested visibility меняется только явными UI-проекциями одного owner-state:
-обычно это Tweakpane `⌖`/локальный `D`; для SunFly Hero Placement World Recipe,
-Quick `⌖ HERO` и Debug Map переключают тот же adapter. Click по свободному
+обычно это Tweakpane `⌖`/локальный `D`; для SunFly Current Hero World Recipe,
+Quick `⌖ HERO` и Debug Map переключают тот же runtime adapter, а `⌖ START`
+эксклюзивно переключает authored Start adapter того же host-а. Click по свободному
 canvas не выключает editor и не снимает attach; `Escape`, `pointercancel`, lost
 capture и blur завершают только активный drag и освобождают visual-pose lock, не
 меняя visibility state (контракт `DEBUG_GIZMO_RULES.ru.md`).
-`Move Hero in World` не меняет view-camera, flight/transition или глобальную
-Hero Lattice, но при begin/release обязан обнулить camera-derived locomotion
+`Move Hero in World` не меняет view-camera, flight/transition или owner-scoped
+chunk Hero Probe, но при begin/release обязан обнулить camera-derived locomotion
 intent (включая LEGACY/DIRECTIONAL Y), чтобы camera rig не стал источником
 post-placement физической инерции.
 
@@ -191,15 +192,16 @@ Shift сохраняет remote-control Hero Camera и не ускоряет в�
 | Мини-машина владения редактора карты | снята 2026-07-20: Map editor работает через `CameraCoordinator.pushContext/popContext("map_editor")` | — |
 
 Hero Placement больше не является compatibility-исключением: World Recipe,
-Quick `⌖ HERO` и Debug Map используют один adapter общего
-`BaseApp.editableTransformHost`; в обычной сцене и в `Production`-виде Map он
-даёт scene-local XYZ, а только при видимой authored Map projection
-(`Schematic`/`Mixed`) через Development Camera — canonical XZ-проекцию того же
-target. Hero Camera и локально скрытая Map projection не меняют scene-local
-frame. Development actor anchor, `Focus actor`, `Reset to actor`, double-click
-и proxy используют один frame-gate. При активном `⌖ HERO` разрешён camera-only
-retarget существующего Map flight к canonical Hero; он не создаёт camera owner,
-не двигает Map Document и не создаёт второй TransformControls-host.
+Quick `⌖ HERO` и Debug Map используют один Current Hero adapter общего
+`BaseApp.editableTransformHost`; `⌖ START` использует отдельный
+mutually-exclusive authored adapter того же host-а. В обычной сцене, в
+`Production`-виде Map и при видимой authored Map projection
+(`Schematic`/`Mixed`) через Development Camera выбранная точка редактируется по
+XYZ. Hero Camera и локально скрытая Map projection не меняют scene-local frame.
+Development actor anchor, `Focus actor`, `Reset to actor`, double-click и proxy
+используют один frame-gate. При активном `⌖ HERO` разрешён camera-only retarget
+существующего Map flight к canonical Hero; он не создаёт camera owner, не
+двигает Map Document и не создаёт второй TransformControls-host.
 
 Только Hero Lab studio lights остаются за лабораторной compatibility boundary
 `DEBUG_GIZMO_RULES.ru.md`; второй `EditableTransformHost` для них запрещён.

@@ -6,74 +6,6 @@ import {
 } from "./ChunkTierColors";
 
 /**
- * Общий презентационный режим привязки debug chunk-trace (одна реализация для
- * всех owners, правило Grid Anchor в CHUNK_SYSTEM.md):
- *
- * - `world` — корень trace приклеен к canonical focus cell в layout-пространстве:
- *   линии совпадают с границами клеток контента, едут с миром при WORLD_SCROLL и
- *   re-snap-аются на одну клетку при смене focus cell;
- * - `hero` — корень trace держится на канонической scene-позиции Hero из
- *   `ProductionFocus` (`origin + heroLayout + layoutScrollOffset`, без
- *   квантования в клетку): линии неподвижны вокруг героя, контент течёт сквозь
- *   них; смысл линий — структура residency-окна.
- *
- * Режим НЕ читают residency, retained records, seeds, lifecycle и frustum:
- * это presentation-слой trace, меняющий только transform корня. Geometry
- * rebuild policy от режима не зависит.
- */
-export type ChunkTraceGridAnchorMode = "world" | "hero";
-
-export const CHUNK_TRACE_GRID_ANCHOR_DEFAULT: ChunkTraceGridAnchorMode = "world";
-
-export const normalizeChunkTraceGridAnchor = (
-    value: unknown,
-): ChunkTraceGridAnchorMode => (value === "hero" ? "hero" : CHUNK_TRACE_GRID_ANCHOR_DEFAULT);
-
-/**
- * Единственная реализация поля «Grid Anchor» секции Debug Display: владелец
- * передаёт только свой config-объект, ключ и save-callback. Два коротких
- * варианта автоматически получают общий segmented-control.
- */
-export const createChunkTraceGridAnchorField = (args: {
-    model: Record<string, any>;
-    key: string;
-    onChange: (event?: { last?: boolean }) => void;
-    /** Owner-availability (например, Wind Legacy Slab): disabled с причиной. */
-    disabled?: () => boolean;
-    disabledReason?: () => string;
-}): ChunkLayerField => ({
-    id: "debug_grid_anchor",
-    label: "Grid Anchor (Якорь сетки)",
-    model: args.model,
-    key: args.key,
-    kind: "select",
-    options: { world: "world", hero: "hero" },
-    disabled: args.disabled,
-    disabledReason: args.disabledReason,
-    onChange: args.onChange,
-});
-
-/**
- * Общее описание поля для ⓘ/Field Help; `ChunkLayerControl` добавляет его
- * автоматически, когда владелец объявил gridAnchor. Второй текст в owner
- * GuiMeta не дублируется.
- */
-export const CHUNK_TRACE_GRID_ANCHOR_INFO: ConfigDescriptionItem = {
-    name: "Grid Anchor",
-    label: "Якорь сетки",
-    desc: "Презентационная привязка debug-trace: world приклеивает линии к каноническим клеткам контента (при WORLD_SCROLL едут с миром, re-snap на клетку), hero держит корень trace на канонической scene-позиции Hero без квантования — линии неподвижны вокруг героя, контент течёт сквозь них.",
-    bullets: [
-        "world — линии показывают границы канонических клеток контента.",
-        "hero — линии показывают структуру residency-окна вокруг героя (как решётка MorphMesh).",
-        "Оси hero: volume-владелец (IslandField) следует за героем по XYZ; surface-владельцы (Morph terrain, Grass, Trees, Surface Objects) и Wind Region Grid — только по XZ.",
-        "Y trace всегда отсчитывается от поверхности: вертикальные призмы — пороги |Y-дистанции| ГЕРОЯ до поверхности (амендмент §3.1), поднимать сетку за героем нельзя — пороги стали бы ложными.",
-        "Режим меняет только transform корня trace: residency, records, seeds, lifecycle и frustum его не читают; geometry rebuild policy не меняется.",
-        "Без валидного Hero/Production Focus режим hero временно ведёт себя как world.",
-    ],
-    showInInfo: false,
-};
-
-/**
  * Единственная реализация поля «Focus Cell» (подсветка клетки героя) секции
  * Debug Display. Прецедент — Wind `show_focus_cell`; Wind сохраняет своё поле,
  * остальные владельцы используют эту фабрику. Default on (внутри D).
@@ -207,8 +139,8 @@ export const resolveEffectiveZonePresentation = (
 
 /**
  * Единственная реализация поля «Effective» секции Debug Display: дебаг-зоны
- * считаются от ГЕРОЯ (canonical residency-адрес), а не от камеры. Независим
- * от Grid Anchor: якорь — где стоит сетка, Effective — как её красить.
+ * считаются от ГЕРОЯ (canonical residency-адрес), а не от камеры. Независимы
+ * от additive Hero Probe: основной trace остаётся на world/content topology.
  * У volume-владельцев поле disabled с причиной (окна уже объёмные).
  */
 export const createChunkTraceEffectiveField = (args: {
@@ -235,7 +167,7 @@ export const CHUNK_TRACE_EFFECTIVE_INFO: ConfigDescriptionItem = {
     desc: "Красит полосы трейса итоговой зоной от canonical Hero: Chebyshev-дистанция в клетках по всем осям — горизонталь по окнам полос, вертикаль по порогам vertical-LOD владельца; итог = max. За последней границей — стадия Out: Far-цвет с пониженной альфой (в релизе объект там не рисуется).",
     bullets: [
         "Считается от героя (ProductionFocus), не от камеры — с этапа 1.3 и production vertical LOD hero-driven (амендмент §3.1), поэтому дебаг-зоны и фактическое упрощение согласованы.",
-        "Независим от Grid Anchor: якорь — где стоит сетка, Effective — как красить.",
+        "Независим от Hero Probe: основной trace остаётся world/content, Probe лишь копирует его topology у Hero.",
         "Перекраска — по state key (смена клетки героя), не per-frame; Y-клетка героя латчится общим Schmitt-латчем 0.15 против дёргания на границе; residency/IDs/seed режим не читают.",
         "Если всё окно владельца в Out — весь трейс уходит в призрачную альфу.",
     ],
@@ -269,62 +201,4 @@ export const resolveChunkTraceLatchedCell = (
         return Math.floor(continuous + hysteresis + 0.5);
     }
     return previousCell;
-};
-
-export type ChunkTraceGridAnchorFocusLike = {
-    /** Canonical focus cell по осям, в клетках. */
-    readonly focusCellX: number;
-    readonly focusCellY: number;
-    readonly focusCellZ: number;
-    /** Размер базового куба, world units. */
-    readonly cellSize: number;
-    /** Canonical layout-позиция Hero (без квантования); та же система координат,
-     * что `focusCell * cellSize`. */
-    readonly heroLayoutX: number;
-    readonly heroLayoutY: number;
-    readonly heroLayoutZ: number;
-    /** `false`, когда Hero/Production Focus недоступен — hero падает в world. */
-    readonly heroValid: boolean;
-};
-
-export type ChunkTraceGridAnchorAxes = {
-    x: boolean;
-    y: boolean;
-    z: boolean;
-};
-
-/** Полный hero-follow всех осей (volume_3d владельцы, например IslandField). */
-export const CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ: Readonly<ChunkTraceGridAnchorAxes> = {
-    x: true,
-    y: true,
-    z: true,
-};
-
-/** Только XZ: surface-owners и WorldWind (fixed region Y сохраняется). */
-export const CHUNK_TRACE_GRID_ANCHOR_AXES_XZ: Readonly<ChunkTraceGridAnchorAxes> = {
-    x: true,
-    y: false,
-    z: true,
-};
-
-/**
- * Разрешает якорь trace-корня в layout-координатах владельца. `world` (или
- * недоступный Hero) — центр canonical focus cell; `hero` — canonical позиция
- * Hero без квантования по осям из `axes`, остальные оси остаются world.
- */
-export const resolveChunkTraceGridAnchor = (
-    mode: ChunkTraceGridAnchorMode,
-    focus: ChunkTraceGridAnchorFocusLike,
-    axes: Readonly<ChunkTraceGridAnchorAxes>,
-    out: { x: number; y: number; z: number },
-) => {
-    const cellSize = Number(focus.cellSize) || 0;
-    out.x = (Number(focus.focusCellX) || 0) * cellSize;
-    out.y = (Number(focus.focusCellY) || 0) * cellSize;
-    out.z = (Number(focus.focusCellZ) || 0) * cellSize;
-    if (mode !== "hero" || focus.heroValid !== true) return out;
-    if (axes.x) out.x = Number(focus.heroLayoutX) || 0;
-    if (axes.y) out.y = Number(focus.heroLayoutY) || 0;
-    if (axes.z) out.z = Number(focus.heroLayoutZ) || 0;
-    return out;
 };

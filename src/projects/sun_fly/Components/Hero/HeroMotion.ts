@@ -1959,7 +1959,7 @@ export class HeroMotion {
         }
 
         // Canonical позиция — до наложения contact-offset (dpos/contactOffset):
-        // презентационный Grid Anchor не должен вращаться вместе с yaw героя.
+        // owner-scoped Hero Probe не должен вращаться вместе с yaw героя.
         this._interactionState.heroWorldPosition?.copy(heroPos);
         this._interactionState.position.copy(heroPos)
             .addScaledVector(this._interactionRight, dpos.x)

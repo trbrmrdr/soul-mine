@@ -46,7 +46,7 @@ import {
     surfaceVerticalDistanceCells,
     surfaceVerticalLodTraceLevelId,
 } from "../WorldField/SurfaceVerticalLodPolicy";
-import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceGridAnchor";
+import { resolveEffectiveVerticalZoneFromWorld } from "../WorldField/ChunkTraceDebugFields";
 import type { TreeGroundLayerSource, TreeGroundRecordSource } from "./TreeWorldLayerAdapter";
 import type {
     TreesChunkWindowState,
@@ -803,8 +803,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
             {
                 focusCellX: this._frameFocusCellX,
                 focusCellZ: this._frameFocusCellZ,
-                // Непрерывный residency-центр для Grid Anchor hero (без
-                // квантования); в world-режиме не используется.
+                // Continuous Hero center drives only the additive probe.
                 centerFieldX: this._frameCenterFieldX,
                 centerFieldZ: this._frameCenterFieldZ,
             },
@@ -818,7 +817,8 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
                 verticalLod: config.vertical_lod,
                 verticalDebugEnabled: config.vertical_lod_debug === true,
                 heightOffset: config.lod_debug_height_offset,
-                gridAnchor: config.lod_debug_grid_anchor,
+                heroProbe: config.lod_debug_hero_probe,
+                heroValid: this._frameHeroValid,
                 showFocusCell: config.lod_debug_show_focus_cell === true,
                 heroOffsetY: this._frameHeroValid ? heroLocalY - baseY : 0,
                 // Фактический production-tier вертикали (не пересчёт в debug).

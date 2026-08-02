@@ -27,7 +27,7 @@ export type WorldWindVolumeTraceLayerStyle = {
  * Legacy Slab · Migration, comparison-only: запланированная XYZ-сетка старого
  * slab-режима одним кешированным LineSegments draw. Рисуется только при
  * `layout_mode = legacy_slab`, на общий `ChunkVolumeTraceView` намеренно НЕ
- * мигрирован и Grid Anchor не поддерживает — сравнение со старым поведением
+ * мигрирован и Hero Probe не поддерживает — сравнение со старым поведением
  * должно оставаться неизменным.
  */
 export class WorldWindVolumeTraceView extends Group {

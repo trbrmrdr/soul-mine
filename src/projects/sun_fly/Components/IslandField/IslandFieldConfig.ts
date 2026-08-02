@@ -1,10 +1,5 @@
 import { normalizeWorldVolumeWindow } from "../WorldWind/WorldVolumeGrid";
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
-import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
 
 export type IslandFieldIslandType = "balanced" | "plateau" | "spire";
 export type IslandFieldFadeMode = "scale" | "dither_scale";
@@ -75,8 +70,8 @@ export type IslandFieldInnerLatticeMode = "off" | "near" | "all";
 export interface IslandFieldDebugConfig {
     enabled: boolean;
     trace_height_offset: number;
-    /** Презентационный якорь trace: world | hero (Grid Anchor, CHUNK_SYSTEM.md). */
-    grid_anchor: ChunkTraceGridAnchorMode;
+    /** Additive low-alpha copy of the exact Island residency topology at Hero. */
+    hero_probe: boolean;
     /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
     show_focus_cell: boolean;
     /** «Зонирование от героя»: у volume-владельца поле disabled (residency). */
@@ -198,7 +193,7 @@ export function createIslandFieldConfig(): IslandFieldConfig {
         debug: {
             enabled: false,
             trace_height_offset: 0,
-            grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            hero_probe: false,
             show_focus_cell: true,
             effective_zones: false,
             inner_lattice: "off",
@@ -433,7 +428,15 @@ export function normalizeIslandFieldConfig(
         -20,
         20,
     );
-    debug.grid_anchor = normalizeChunkTraceGridAnchor(sourceDebug.grid_anchor);
+    const sourceDebugWithLegacy = sourceDebug as typeof sourceDebug & {
+        grid_anchor?: unknown;
+    };
+    debug.hero_probe = sourceDebug.hero_probe === true
+        || (
+            sourceDebug.hero_probe == null
+            && sourceDebugWithLegacy.grid_anchor === "hero"
+        );
+    delete (debug as IslandFieldDebugConfig & { grid_anchor?: unknown }).grid_anchor;
     debug.show_focus_cell = boolOr(sourceDebug.show_focus_cell, defaults.debug.show_focus_cell);
     debug.effective_zones = sourceDebug.effective_zones === true;
     debug.inner_lattice = sourceDebug.inner_lattice === "near" || sourceDebug.inner_lattice === "all"

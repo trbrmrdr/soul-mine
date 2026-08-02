@@ -33,9 +33,7 @@ export const CHUNK_TRACE_INERT_BAND_ALPHA = 0.35;
 export const CHUNK_TRACE_OUT_ALPHA = 0.25;
 
 /**
- * Альфа общей бледной решётки героя (Hero Lattice, «Единая презентация
- * чанков»): подложка читается ПОД насыщенными highlight-слоями владельцев,
- * поэтому вся решётка — рамки, разлиновка, Y-уровни — рисуется этой альфой.
- * Цвета зон — те же `CHUNK_TIER_COLORS`.
+ * Базовый множитель прозрачности additive Hero Probe. Probe переиспользует
+ * геометрию конкретного владельца и не имеет собственной палитры/окон.
  */
-export const CHUNK_TRACE_LATTICE_ALPHA = 0.18;
+export const CHUNK_TRACE_HERO_PROBE_ALPHA = 0.18;

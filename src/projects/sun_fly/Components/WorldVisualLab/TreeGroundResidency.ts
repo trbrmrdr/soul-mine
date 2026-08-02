@@ -6,10 +6,7 @@ import type {
 } from "../WorldField/ChunkLayerTraceView";
 import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type { SurfaceVerticalLodConfig } from "../WorldField/SurfaceVerticalLodPolicy";
-import type {
-    ChunkTraceEffectiveVerticalZone,
-    ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
+import type { ChunkTraceEffectiveVerticalZone } from "../WorldField/ChunkTraceDebugFields";
 
 /**
  * Каноническая residency и Surface Chunk Debug Contract v2 для НАЗЕМНЫХ деревьев.
@@ -112,8 +109,10 @@ export type TreeSurfaceTraceConfig = {
     verticalDebugEnabled: boolean;
     /** Сохранённое смещение Y trace-сетки. */
     heightOffset: number;
-    /** Презентационный якорь trace: world | hero (Grid Anchor, XZ); default world. */
-    gridAnchor?: ChunkTraceGridAnchorMode;
+    /** Additive low-alpha copy of the exact owner topology at Hero. */
+    heroProbe?: boolean;
+    /** Invalid ProductionFocus keeps the requested probe hidden. */
+    heroValid?: boolean;
     /** Подсветка focus-клетки героя (общий debug-контракт); default off. */
     showFocusCell?: boolean;
     /** Вертикальное смещение canonical Hero над плоскостью сетки (local Y). */
@@ -183,15 +182,10 @@ export function buildTreeSurfaceTraceInput(
         Number(config.heightOffset || 0).toFixed(3),
     ].join("|");
 
-    // Grid Anchor hero: непрерывный residency-центр (Hero, спроецированный в
-    // sampling field, без квантования) вместо центра focus-клетки. Меняется
-    // только transform trace-root; residency/records/seed режим не читают.
-    // Без переданного continuous-центра hero честно ведёт себя как world.
-    const heroAnchored = config.gridAnchor === "hero"
-        && Number.isFinite(Number(focus.centerFieldX))
-        && Number.isFinite(Number(focus.centerFieldZ));
-    const centerX = heroAnchored ? Number(focus.centerFieldX) : focus.focusCellX * safeCell;
-    const centerZ = heroAnchored ? Number(focus.centerFieldZ) : focus.focusCellZ * safeCell;
+    const centerX = focus.focusCellX * safeCell;
+    const centerZ = focus.focusCellZ * safeCell;
+    const heroCenterX = Number(focus.centerFieldX);
+    const heroCenterZ = Number(focus.centerFieldZ);
 
     return {
         enabled: true,
@@ -200,8 +194,7 @@ export function buildTreeSurfaceTraceInput(
         focusCellX: focus.focusCellX,
         focusCellZ: focus.focusCellZ,
         configRevision,
-        // Центр канонической focus-клетки (или Hero-якорь) в локальном
-        // (sampling field) кадре группы.
+        // Primary trace stays on the canonical owner/content cell.
         centerX,
         centerZ,
         baseY,
@@ -218,6 +211,14 @@ export function buildTreeSurfaceTraceInput(
             heroOffsetY: Number(config.heroOffsetY) || 0,
         },
         effective: config.effective,
-        gridAnchorMode: config.gridAnchor ?? "world",
+        heroProbe: {
+            enabled: config.heroProbe === true,
+            valid: config.heroValid === true
+                && Number.isFinite(heroCenterX)
+                && Number.isFinite(heroCenterZ),
+            centerX: heroCenterX,
+            centerY: baseY + (Number(config.heroOffsetY) || 0),
+            centerZ: heroCenterZ,
+        },
     };
 }

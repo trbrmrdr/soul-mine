@@ -53,9 +53,13 @@ import {
 } from "./WorldWindGui";
 import {
     createChunkTraceEffectiveField,
-    createChunkTraceGridAnchorField,
-} from "../WorldField/ChunkTraceGridAnchor";
-import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
+} from "../WorldField/ChunkTraceDebugFields";
+import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
+import { ChunkVolumeTraceView } from "../WorldField/ChunkVolumeTraceView";
+import {
+    CHUNK_TIER_COLORS,
+    CHUNK_TRACE_HERO_PROBE_ALPHA,
+} from "../WorldField/ChunkTierColors";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
@@ -200,13 +204,19 @@ export class WorldWind extends Group {
     // adapter-ом setProductionFocus и потребляется ровно один раз за кадр в update.
     private readonly _residencyFocusWorld = new Vector3();
     private _hasResidencyFocus = false;
-    // Hero-якорь этого кадра для Grid Anchor региона (только презентация trace).
+    // Canonical Hero focus for the owner-scoped Region Grid Hero Probe.
     private readonly _frameResidencyFocusWorld = new Vector3();
     private _frameResidencyFocusValid = false;
     private readonly _particleTraceAnchorWorld = new Vector3();
     private readonly _particleTraceLayout = new WorldWindVolumeLayout();
     private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
     private readonly _particleRegionTrace = new WorldWindRegionTraceView();
+    /** Actual N/M/F/P residency search window around Hero; regions stay authored. */
+    private readonly _particleRegionHeroProbeTrace = new ChunkVolumeTraceView({
+        name: "WorldWindRegionHeroProbe",
+        opacity: 1,
+        renderOrder: 38,
+    });
     private readonly _particleTraceLayerStyle = {
         surfaceColor: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
         airColor: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
@@ -299,6 +309,7 @@ export class WorldWind extends Group {
             this.debugRenderer,
             this._particleChunkTrace,
             this._particleRegionTrace,
+            this._particleRegionHeroProbeTrace,
         );
 
         // Persist migration once. Existing saves keep their values, while a new
@@ -375,8 +386,6 @@ export class WorldWind extends Group {
      * `hero.posHero`). Один вызов действует ровно на один следующий кадр.
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
-        // Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
-        publishChunkTraceFrameFocus(focus ?? null);
         if (focus && focus.valid) {
             this._residencyFocusWorld.copy(focus.heroWorldPosition);
             this._hasResidencyFocus = true;
@@ -401,7 +410,7 @@ export class WorldWind extends Group {
         const residencyFocusWorld = this._hasResidencyFocus
             ? this._residencyFocusWorld
             : this._anchorWorld;
-        // Копия для презентационного Grid Anchor trace: residency её не читает.
+        // Copy for the owner-scoped debug Hero Probe; residency does not read it.
         this._frameResidencyFocusWorld.copy(residencyFocusWorld);
         this._frameResidencyFocusValid = this._hasResidencyFocus || anchorWorld != null;
         this.particleRenderer.update(
@@ -877,12 +886,12 @@ export class WorldWind extends Group {
                     step: 0.05,
                     onChange: apply,
                 },
-                gridAnchor: createChunkTraceGridAnchorField({
+                heroProbe: createChunkTraceHeroProbeField({
                     model: visualization as unknown as Record<string, any>,
-                    key: "chunk_debug_grid_anchor",
-                    // Legacy Slab — comparison-only и Grid Anchor не читает.
+                    key: "chunk_debug_hero_probe",
+                    // Legacy Slab remains comparison-only.
                     disabled: () => visualization.layout_mode !== "world_regions_v1",
-                    disabledReason: () => "Grid Anchor действует только в Region Grid; Legacy Slab остаётся comparison-only",
+                    disabledReason: () => "Hero Probe действует только в Region Grid; Legacy Slab остаётся comparison-only",
                     onChange: apply,
                 }),
                 effective: createChunkTraceEffectiveField({
@@ -912,7 +921,7 @@ export class WorldWind extends Group {
                             count: defaults.visualization.count,
                             chunk_debug_enabled: defaults.visualization.chunk_debug_enabled,
                             chunk_debug_height_offset: defaults.visualization.chunk_debug_height_offset,
-                            chunk_debug_grid_anchor: defaults.visualization.chunk_debug_grid_anchor,
+                            chunk_debug_hero_probe: defaults.visualization.chunk_debug_hero_probe,
                             chunk_debug_effective_zones: defaults.visualization.chunk_debug_effective_zones,
                             presentation: defaults.visualization.presentation,
                             indicator_share: defaults.visualization.indicator_share,
@@ -1271,6 +1280,7 @@ export class WorldWind extends Group {
         this.debugRenderer.dispose();
         this._particleChunkTrace.dispose();
         this._particleRegionTrace.dispose();
+        this._particleRegionHeroProbeTrace.dispose();
         this._particleChunkLayerControl = null;
         this._mapFlowClocks.clear();
         this._listeners.clear();
@@ -1287,27 +1297,50 @@ export class WorldWind extends Group {
         if (!visualization.chunk_debug_enabled) {
             this._particleChunkTrace.hide();
             this._particleRegionTrace.hide();
+            this._particleRegionHeroProbeTrace.hide();
             return;
         }
         if (visualization.layout_mode === "world_regions_v1") {
             this._particleChunkTrace.hide();
-            // Grid Anchor hero: только XZ transform корня по canonical Hero;
-            // fixed region Y и rebase geometry не меняются.
-            const heroAnchor = visualization.chunk_debug_grid_anchor === "hero"
-                && this._frameResidencyFocusValid
-                ? this._frameResidencyFocusWorld
-                : null;
             this._particleRegionTrace.update(
                 true,
                 this.particleRenderer.regionLayout,
                 this.config.region_grid.debug,
                 visualization.chunk_debug_height_offset,
                 this.config.region_grid.debug.depth_mode,
-                heroAnchor,
             );
+            const regionLayout = this.particleRenderer.regionLayout;
+            const residency = this.config.region_grid.residency;
+            this._particleRegionHeroProbeTrace.updateVolume({
+                enabled: visualization.chunk_debug_hero_probe === true
+                    && this._frameResidencyFocusValid,
+                cellSize: regionLayout.cellSize,
+                bands: [
+                    { id: "preload", window: residency.preload_window, color: CHUNK_TIER_COLORS.preload, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
+                    { id: "far", window: residency.far_window, color: CHUNK_TIER_COLORS.far, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
+                    { id: "mid", window: residency.mid_window, color: CHUNK_TIER_COLORS.mid, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
+                    { id: "near", window: residency.near_window, color: CHUNK_TIER_COLORS.near, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA, lattice: "faces" },
+                ],
+                focusCellX: regionLayout.residencyFocusCell.x,
+                focusCellY: regionLayout.residencyFocusCell.y,
+                focusCellZ: regionLayout.residencyFocusCell.z,
+                configRevision: [
+                    regionLayout.topologyRevision,
+                    residency.near_window,
+                    residency.mid_window,
+                    residency.far_window,
+                    residency.preload_window,
+                ].join("|"),
+                centerX: this._frameResidencyFocusWorld.x,
+                centerY: this._frameResidencyFocusWorld.y,
+                centerZ: this._frameResidencyFocusWorld.z,
+                heightOffset: visualization.chunk_debug_height_offset,
+                focusCellHighlightEnabled: false,
+            });
             return;
         }
         this._particleRegionTrace.hide();
+        this._particleRegionHeroProbeTrace.hide();
         const anchor = this._particleTraceAnchorWorld.copy(this._anchorWorld);
         if (visualization.anchor === "camera" && camera) camera.getWorldPosition(anchor);
         const layout = this._particleTraceLayout.update(

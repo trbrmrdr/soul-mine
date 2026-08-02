@@ -61,6 +61,7 @@ import {
 	shouldUseHeroPlacementMapFrame,
 	type HeroPlacementEditorEvent,
 } from './Components/WorldMap/HeroPlacementEditor';
+import { WorldRecipeHeroStartEditor } from './Components/WorldMap/WorldRecipeHeroStartEditor';
 import {
 	createSunFlyWorldMapSchematicLayers,
 	setSunFlyWorldMapSchematicHostAvailability,
@@ -179,6 +180,9 @@ export default class SunFlyApp extends BaseApp {
 	private _heroPlacementMapFrameWasActive = false;
 	private _heroPlacementWasRequested = false;
 	private readonly _heroPlacementMapFocusTarget = new Vector3();
+	private _heroStartMapFrameWasActive = false;
+	private _heroStartWasRequested = false;
+	private readonly _heroStartMapFocusTarget = new Vector3();
 	private readonly _worldMapHeroReturnDestination = {
 		position: new Vector3(),
 		target: new Vector3(),
@@ -552,6 +556,34 @@ export default class SunFlyApp extends BaseApp {
 				moveHeroInWorld: (canonical, event) => {
 					this.moveHeroInWorld(canonical, event);
 				},
+			});
+			this._worldRecipeHeroStartEditor = new WorldRecipeHeroStartEditor({
+				owner: this.mainGroup,
+				host: this.editableTransformHost,
+				getCanonicalPosition: (out) => {
+					const start = this._worldRecipe?.hero_start;
+					if (!start) return false;
+					out.set(start.x, start.y, start.z);
+					return true;
+				},
+				onInput: (canonical) => {
+					this._setWorldRecipeHeroStart(canonical, false);
+				},
+				onCommit: (canonical) => {
+					this._setWorldRecipeHeroStart(canonical, true);
+					this._worldRecipeStatus.last_action = `start → ${canonical.x.toFixed(1)}, ${canonical.y.toFixed(1)}, ${canonical.z.toFixed(1)}`;
+				},
+				localRenderToCanonicalWorldPosition: (local, out) => (
+					this.worldField?.navigationDiagnostics
+						.localRenderToCanonicalWorldPosition(local, out)
+					?? out.copy(local)
+				),
+				canonicalWorldToLocalRenderPosition: (canonical, out) => (
+					this.worldField?.navigationDiagnostics
+						.canonicalWorldToLocalRenderPosition(canonical, out)
+					?? out.copy(canonical)
+				),
+				isMapMode: () => this._usesHeroPlacementMapFrame(),
 			});
 			this.debugMapDock.setHeroPlacementControl({
 				isActive: () => this._heroPlacementEditor?.requested === true,
@@ -1331,6 +1363,21 @@ export default class SunFlyApp extends BaseApp {
 		}
 	}
 
+	private _syncHeroStartMapCameraFocus() {
+		const requested = this._worldRecipeHeroStartEditor?.requested === true;
+		const mapFrameActive = this._usesHeroPlacementMapFrame();
+		const shouldFocus = requested
+			&& mapFrameActive
+			&& (!this._heroStartWasRequested || !this._heroStartMapFrameWasActive);
+		this._heroStartWasRequested = requested;
+		this._heroStartMapFrameWasActive = mapFrameActive;
+		const start = this._worldRecipe?.hero_start;
+		if (shouldFocus && start) {
+			this._heroStartMapFocusTarget.set(start.x, start.y, start.z);
+			this._worldMapCameraFlight.requestEnter(this._heroStartMapFocusTarget);
+		}
+	}
+
 	private _syncWorldMapEditorContext() {
 		const map = this._worldMap;
 		const editor = map?.config.editor;
@@ -1609,6 +1656,8 @@ export default class SunFlyApp extends BaseApp {
 
 	/** Hero Placement adapter (⌖) поверх единственного editableTransformHost. */
 	private _heroPlacementEditor: HeroPlacementEditor | null = null;
+	/** Authored hero_start editor; делит тот же host с Current Hero. */
+	private _worldRecipeHeroStartEditor: WorldRecipeHeroStartEditor | null = null;
 	/** Один owner-transition tick после input/release, даже если simulation paused. */
 	private _placementOwnerTickPending = false;
 	private readonly _recipeTeleportTarget = new Vector3();
@@ -1658,15 +1707,8 @@ export default class SunFlyApp extends BaseApp {
 			this._notifyPlacementDiscontinuity();
 		}
 		if (event.phase === "commit") {
-			const recipe = this._worldRecipe;
-			if (recipe) {
-				// Map changes only XZ, so target.y already equals the unchanged
-				// canonical Hero Y. One drag-end transaction persists XYZ once.
-				recipe.hero_start.x = target.x;
-				recipe.hero_start.y = target.y;
-				recipe.hero_start.z = target.z;
-				this._commitWorldRecipe();
-			}
+			// Current Hero placement и authored start — разные identity.
+			// Recipe меняется только ⌖ START / explicit copy action.
 			this.worldField.markTeleported();
 		} else if (event.phase === "teleport") {
 			this.worldField.markTeleported();
@@ -1726,7 +1768,28 @@ export default class SunFlyApp extends BaseApp {
 			mapMode: false,
 			editorDelta: 0,
 		});
-		this._worldRecipeStatus.last_action = `hero → ${start.x.toFixed(1)}, ${start.z.toFixed(1)}`;
+		this._worldRecipeStatus.last_action = `hero → ${start.x.toFixed(1)}, ${start.y.toFixed(1)}, ${start.z.toFixed(1)}`;
+	}
+
+	private _setWorldRecipeHeroStart(
+		target: { readonly x: number; readonly y: number; readonly z: number },
+		commit: boolean,
+	) {
+		const start = this._worldRecipe?.hero_start;
+		if (!start) return false;
+		start.x = target.x;
+		start.y = target.y;
+		start.z = target.z;
+		if (commit) this._commitWorldRecipe();
+		else this._syncWorldRecipeHeroMarker();
+		return true;
+	}
+
+	/** Явная копия runtime Hero → authored start; один recipe save. */
+	private _setRecipeStartFromCurrentHero() {
+		if (!this._readHeroCanonicalPosition(this._canonicalHeroReadback)) return;
+		this._setWorldRecipeHeroStart(this._canonicalHeroReadback, true);
+		this._worldRecipeStatus.last_action = `start ← hero ${this._canonicalHeroReadback.x.toFixed(1)}, ${this._canonicalHeroReadback.y.toFixed(1)}, ${this._canonicalHeroReadback.z.toFixed(1)}`;
 	}
 
 	private _syncWorldRecipeHeroMarker() {
@@ -1877,6 +1940,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
+		this._worldRecipeHeroStartEditor?.dispose();
+		this._worldRecipeHeroStartEditor = null;
 		this._heroPlacementEditor?.dispose();
 		this._heroPlacementEditor = null;
 		this._restoreWorldMapProductionVisibility();
@@ -2300,12 +2365,20 @@ export default class SunFlyApp extends BaseApp {
 				onCapture: () => this._captureWorldRecipe(),
 				onApply: () => this._applyWorldRecipe(),
 				onMoveHero: () => this._moveHeroToRecipeStart(),
+				onSetStartFromHero: () => this._setRecipeStartFromCurrentHero(),
 				placementGizmo: this._heroPlacementEditor ? {
 					metadata: this._heroPlacementEditor.guiMetadata,
 					isActive: () => this._heroPlacementEditor?.requested === true,
 					setActive: (active) => this._heroPlacementEditor?.setRequested(active),
 					isAvailable: () => this.hero != null,
 					subscribe: (sync) => this._heroPlacementEditor?.subscribeState(sync) ?? (() => {}),
+				} : undefined,
+				startGizmo: this._worldRecipeHeroStartEditor ? {
+					metadata: this._worldRecipeHeroStartEditor.guiMetadata,
+					isActive: () => this._worldRecipeHeroStartEditor?.requested === true,
+					setActive: (active) => this._worldRecipeHeroStartEditor?.setRequested(active),
+					isAvailable: () => this._worldRecipe != null,
+					subscribe: (sync) => this._worldRecipeHeroStartEditor?.subscribeState(sync) ?? (() => {}),
 				} : undefined,
 				ownerLinks: {
 					morph: morphFolder
@@ -2763,6 +2836,7 @@ export default class SunFlyApp extends BaseApp {
 		const xrActive = xrInput?.active === true;
 		this._syncXrHeroCameraMode(xrActive);
 		this._syncHeroPlacementMapCameraFocus();
+		this._syncHeroStartMapCameraFocus();
 		// XR context должен быть известен до map-pause: MAP, включённый внутри
 		// XR, откладывает все host-effects и не замораживает игровой кадр.
 		const simulationFrame = this._resolveWorldMapSimulationFrame(elapsed, rawFrameDelta);
@@ -2891,6 +2965,8 @@ export default class SunFlyApp extends BaseApp {
 		// Placement proxy следует за завершённой Hero-симуляцией кадра; во время
 		// drag гизмо владеет proxy, а constraint уже подан до prepareFrame.
 		this._heroPlacementEditor?.update(frameCamera);
+		this._worldRecipeHeroStartEditor?.update(frameCamera);
+		this._syncWorldRecipeHeroMarker();
 		this.cloudField?.applyMorphEnvironment(
 			this.morph_mesh?.config.environment ?? null,
 			false,

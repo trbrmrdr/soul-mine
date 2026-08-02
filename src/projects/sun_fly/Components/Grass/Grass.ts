@@ -44,6 +44,7 @@ import {
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import {
 	createGrassConfigDefaults,
+	applyGrassChunkDebugConfigInPlace,
 	GRASS_ENERGY_TRANSFER_LIMITS,
 	GRASS_PER_CHUNK_MAX,
 	GRASS_TOTAL_INSTANCE_MAX,
@@ -137,10 +138,9 @@ import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
 	createChunkTraceEffectiveField,
 	createChunkTraceFocusCellField,
-	createChunkTraceGridAnchorField,
 	resolveEffectiveVerticalZoneFromWorld,
-} from "../WorldField/ChunkTraceGridAnchor";
-import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
+} from "../WorldField/ChunkTraceDebugFields";
+import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
 import { CHUNK_WINDOW_INERT_BAND_REASON } from "../WorldField/ChunkWindowGui";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
@@ -444,7 +444,7 @@ export default class Grass extends Group {
 		Object.assign(wind, nextTree.wind);
 		wind.loaded_pose = windLoadedPose;
 		tree.wind = wind;
-		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
+		applyGrassChunkDebugConfigInPlace(cameraTilesDebug, nextTree.camera_tiles.debug);
 		Object.assign(streamFade, nextTree.camera_tiles.stream_fade);
 		Object.assign(lodTransition, nextTree.camera_tiles.lod_transition);
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
@@ -616,7 +616,7 @@ export default class Grass extends Group {
 	private _verticalDetail = 1;
 	private readonly _chunkTraceLayoutFieldCenter = new Vector2();
 	private readonly _chunkTraceWorldCenter = new Vector3();
-	// Hero-якорь презентационного Grid Anchor trace (world|hero), только view.
+	// Canonical Hero для additive Hero Probe, Focus Cell и Effective.
 	private readonly _traceHeroWorld = new Vector3();
 	private _traceHeroWorldValid = false;
 	// Canonical Production Focus (Hero-адрес): приоритетный источник hero-якоря
@@ -1126,9 +1126,9 @@ export default class Grass extends Group {
 					step: 0.05,
 					onChange: () => this.saveConfig(),
 				},
-				gridAnchor: createChunkTraceGridAnchorField({
+				heroProbe: createChunkTraceHeroProbeField({
 					model: tiles.debug as unknown as Record<string, any>,
-					key: "grid_anchor",
+					key: "hero_probe",
 					onChange: () => this.saveConfig(),
 				}),
 				focusCell: createChunkTraceFocusCellField({
@@ -2954,16 +2954,14 @@ export default class Grass extends Group {
 	}
 
 	/**
-	 * Canonical Production Focus (Hero-адрес) — приоритетный источник hero-якоря
-	 * vertical tier, Grid Anchor trace и Effective-зон. Вызывается каждый кадр до
+	 * Canonical Production Focus (Hero-адрес) — приоритетный источник Hero Probe,
+	 * vertical tier и Effective-зон. Вызывается каждый кадр до
 	 * `update(...)` и действует ровно один кадр (эталон WorldWind); невалидный
 	 * снапшот не липнет — fallback остаётся у contact producer (та же scene-позиция
 	 * `posHero`). Residency тайлов остаётся field-domain окном общего мира и focus
 	 * НЕ пересеивается (эталон MorphMesh); камера — только frustum/visible.
 	 */
 	setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
-		// Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
-		publishChunkTraceFrameFocus(focus ?? null);
 		if (focus && focus.valid) {
 			this._productionFocusHeroWorld.copy(focus.heroWorldPosition);
 			this._productionFocusValid = true;
@@ -3356,17 +3354,9 @@ export default class Grass extends Group {
 			baseY += this._chunkTraceWorldCenter.y - this.position.y;
 		}
 
-		// Центр focus-клетки в local-space (world-anchor): нужен подсветке
-		// клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+		// Основной trace остаётся на canonical world/content focus-cell.
 		const focusCellCenterX = centerX;
 		const focusCellCenterZ = centerZ;
-		// Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
-		// квантования (contact producer этого кадра). Меняется только transform
-		// trace-root; roots, density и residency режим не читают.
-		if (tiles.debug.grid_anchor === "hero" && this._traceHeroWorldValid) {
-			centerX = this._traceHeroWorld.x - this.position.x;
-			centerZ = this._traceHeroWorld.z - this.position.z;
-		}
 
 		const effectiveMidWindow = zoneBudget.midTiles;
 		this._chunkTraceBands[0].outerWindow = zoneBudget.nearTiles;
@@ -3432,7 +3422,13 @@ export default class Grass extends Group {
 				enabled: effectiveEnabled,
 				verticalZone: effectiveVerticalZone,
 			},
-			gridAnchorMode: tiles.debug.grid_anchor,
+			heroProbe: {
+				enabled: tiles.debug.hero_probe === true,
+				valid: this._traceHeroWorldValid,
+				centerX: this._traceHeroWorld.x - this.position.x,
+				centerY: this._traceHeroWorld.y - this.position.y,
+				centerZ: this._traceHeroWorld.z - this.position.z,
+			},
 		});
 	}
 

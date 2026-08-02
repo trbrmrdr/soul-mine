@@ -108,8 +108,8 @@ import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
     createChunkTraceEffectiveField,
     createChunkTraceFocusCellField,
-    createChunkTraceGridAnchorField,
-} from "../WorldField/ChunkTraceGridAnchor";
+} from "../WorldField/ChunkTraceDebugFields";
+import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
 import { createSurfaceVerticalLodSection } from "../WorldField/SurfaceVerticalLodGui";
 import { ProductionFocus, type ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import { TreeWorldLayerAdapter } from "./TreeWorldLayerAdapter";
@@ -601,9 +601,9 @@ export class WorldVisualLab extends Group {
                     step: 0.05,
                     onChange: apply,
                 },
-                gridAnchor: createChunkTraceGridAnchorField({
+                heroProbe: createChunkTraceHeroProbeField({
                     model: trees as unknown as Record<string, any>,
-                    key: "lod_debug_grid_anchor",
+                    key: "lod_debug_hero_probe",
                     onChange: apply,
                 }),
                 focusCell: createChunkTraceFocusCellField({
@@ -636,7 +636,7 @@ export class WorldVisualLab extends Group {
                         vertical_lod: { ...defaults.vertical_lod },
                         lod_debug: defaults.lod_debug,
                         lod_debug_height_offset: defaults.lod_debug_height_offset,
-                        lod_debug_grid_anchor: defaults.lod_debug_grid_anchor,
+                        lod_debug_hero_probe: defaults.lod_debug_hero_probe,
                         lod_debug_show_focus_cell: defaults.lod_debug_show_focus_cell,
                         lod_debug_effective_zones: defaults.lod_debug_effective_zones,
                         count: defaults.count,

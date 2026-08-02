@@ -1,9 +1,7 @@
 import { normalizeChSize } from "../../config";
 import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
+    normalizeChunkTraceHeroProbe,
+} from "../WorldField/ChunkTraceHeroProbe";
 import {
     cloneCurve,
     CURVE_PRESETS,
@@ -192,8 +190,8 @@ export type GrassCameraTilesConfig = {
         enabled: boolean;
         vertical_lod_enabled: boolean;
         height_offset: number;
-        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
-        grid_anchor: ChunkTraceGridAnchorMode;
+        /** Аддитивная бледная копия точной Grass topology возле Hero. */
+        hero_probe: boolean;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         show_focus_cell: boolean;
         /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
@@ -346,7 +344,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         enabled: false,
         vertical_lod_enabled: false,
         height_offset: 0,
-        grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+        hero_probe: false,
         show_focus_cell: true,
         effective_zones: false,
     },
@@ -470,6 +468,17 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             interaction: GrassTrailConfigModel.createDefaults(),
         },
     };
+}
+
+export function applyGrassChunkDebugConfigInPlace(
+    target: GrassCameraTilesConfig["debug"],
+    source: GrassCameraTilesConfig["debug"],
+) {
+    delete (
+        target as GrassCameraTilesConfig["debug"] & { grid_anchor?: unknown }
+    ).grid_anchor;
+    Object.assign(target, source);
+    return target;
 }
 
 export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
@@ -703,7 +712,11 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     ? Number(cameraTilesDebugRaw.height_offset)
                     : DEFAULT_CAMERA_TILES.debug.height_offset,
             )),
-            grid_anchor: normalizeChunkTraceGridAnchor(cameraTilesDebugRaw.grid_anchor),
+            hero_probe: normalizeChunkTraceHeroProbe(
+                cameraTilesDebugRaw.hero_probe,
+                cameraTilesDebugRaw.grid_anchor,
+                DEFAULT_CAMERA_TILES.debug.hero_probe,
+            ),
             show_focus_cell: cameraTilesDebugRaw.show_focus_cell !== false,
             effective_zones: cameraTilesDebugRaw.effective_zones === true,
         },

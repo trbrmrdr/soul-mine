@@ -1,10 +1,4 @@
-import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
-
-export const WORLD_WIND_SCHEMA_VERSION = 9 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 10 as const;
 const WORLD_WIND_REGION_GRID_MIGRATION_SCHEMA_VERSION = 8;
 
 export const WORLD_WIND_CONSUMER_IDS = [
@@ -203,8 +197,8 @@ export type WorldWindConfig = {
         /** Lightweight fixed-region/residency trace; never creates more particles. */
         chunk_debug_enabled: boolean;
         chunk_debug_height_offset: number;
-        /** Презентационный якорь Region Grid trace: world | hero (только XZ). */
-        chunk_debug_grid_anchor: ChunkTraceGridAnchorMode;
+        /** Additive residency-window probe at Hero; fixed Ground/Mid/Sky stay authored. */
+        chunk_debug_hero_probe: boolean;
         /** «Зонирование от героя»: у volume-владельца поле disabled (residency). */
         chunk_debug_effective_zones: boolean;
         window_chunks: number;
@@ -616,7 +610,7 @@ function createRawDefaults(): WorldWindConfig {
             anchor: "hero",
             chunk_debug_enabled: false,
             chunk_debug_height_offset: 0.08,
-            chunk_debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            chunk_debug_hero_probe: false,
             chunk_debug_effective_zones: false,
             window_chunks: 5,
             min_height: -0.2,
@@ -1178,9 +1172,15 @@ export function normalizeWorldWindConfig(
                 -20,
                 20,
             ),
-            chunk_debug_grid_anchor: normalizeChunkTraceGridAnchor(
-                visualization.chunk_debug_grid_anchor,
-            ),
+            chunk_debug_hero_probe: visualization.chunk_debug_hero_probe === true
+                || (
+                    visualization.chunk_debug_hero_probe == null
+                    && (
+                        visualization as typeof visualization & {
+                            chunk_debug_grid_anchor?: unknown;
+                        }
+                    ).chunk_debug_grid_anchor === "hero"
+                ),
             chunk_debug_effective_zones: visualization.chunk_debug_effective_zones === true,
             window_chunks: normalizeOddInt(
                 visualization.window_chunks,

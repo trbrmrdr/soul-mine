@@ -154,19 +154,11 @@ function testRawFocusFlipDoesNotJumpOrRebuild() {
         "raw focus flips must not rebuild geometry",
     );
 
-    // В hero тот же флип сырой клетки не двигает корень (он на позиции Hero).
-    const heroXZ = { x: 3.7, z: -1.2 };
-    for (let step = 0; step < 4; step++) {
-        layout.focusCell.set(step % 2 === 0 ? 1 : 0, 0, 0);
-        view.update(true, layout, debug, 0, "scene", heroXZ);
-        assertNear(view.position.x, 3.7, `hero root is flip-free (step ${step})`);
-        assertNear(view.position.z, -1.2, `hero root Z is flip-free (step ${step})`);
-    }
     view.dispose();
 }
 
-// ─── Grid Anchor hero: только XZ transform, fixed Y и rebase сохраняются ─────
-function testHeroAnchorOverridesOnlyXZ() {
+// ─── Fixed authored regions never move to the unquantized Hero ───────────────
+function testAuthoredRegionsStayOnWorldGrid() {
     const view = new WorldWindRegionTraceView();
     const layout = makeLayout();
     layout.focusCell.set(0, 3, 0);
@@ -176,16 +168,15 @@ function testHeroAnchorOverridesOnlyXZ() {
     view.update(true, layout, debug, 0.08, "scene");
     const lines = getLines(view);
     const positionAttribute = lines.geometry.getAttribute("position");
-    assertNear(view.position.y, 3 * CELL + 0.08, "world anchor Y = focus cell Y + offset");
+    assertNear(view.position.x, 0, "authored region root X stays on world grid");
+    assertNear(view.position.z, 0, "authored region root Z stays on world grid");
+    assertNear(view.position.y, 3 * CELL + 0.08, "authored region Y stays fixed");
 
-    view.update(true, layout, debug, 0.08, "scene", { x: 7.3, z: -2.2 });
-    assertNear(view.position.x, 7.3, "hero anchor drives root X (unquantized)");
-    assertNear(view.position.z, -2.2, "hero anchor drives root Z (unquantized)");
-    assertNear(view.position.y, 3 * CELL + 0.08, "hero mode keeps the fixed region Y");
+    view.update(true, layout, debug, 0.08, "scene");
     assertEqual(
         lines.geometry.getAttribute("position"),
         positionAttribute,
-        "hero anchor is transform-only: no geometry rebuild",
+        "same fixed region state reuses geometry",
     );
     view.dispose();
 }
@@ -216,7 +207,7 @@ function testDefaultColorByIsResidency() {
 
 testPlannedLatticeAndStableRebuild();
 testRawFocusFlipDoesNotJumpOrRebuild();
-testHeroAnchorOverridesOnlyXZ();
+testAuthoredRegionsStayOnWorldGrid();
 testOffHidesWithoutWork();
 testDefaultColorByIsResidency();
 

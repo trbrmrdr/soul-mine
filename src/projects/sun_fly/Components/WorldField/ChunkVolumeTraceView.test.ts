@@ -1,6 +1,12 @@
-import { LineSegments } from "three";
+import {
+    BufferAttribute,
+    Group,
+    LineBasicMaterial,
+    LineSegments,
+} from "three";
 
 import { CHUNK_TIER_COLORS } from "./ChunkTierColors";
+import { normalizeChunkTraceHeroProbe } from "./ChunkTraceHeroProbe";
 import {
     ChunkVolumeTraceView,
     type ChunkVolumeTraceInput,
@@ -28,6 +34,14 @@ function getLines(view: ChunkVolumeTraceView): LineSegments {
     const child = view.children.find(candidate => candidate instanceof LineSegments);
     if (!(child instanceof LineSegments)) throw new Error("Missing LineSegments child");
     return child;
+}
+
+function getHeroProbe(view: ChunkVolumeTraceView) {
+    const group = view.children.find(candidate => candidate.name.endsWith(":HeroProbe"));
+    if (!(group instanceof Group)) throw new Error("Missing Hero Probe group");
+    const lines = group.children.find(candidate => candidate instanceof LineSegments);
+    if (!(lines instanceof LineSegments)) throw new Error("Missing Hero Probe lines");
+    return { group, lines };
 }
 
 function makeInput(patch: Partial<ChunkVolumeTraceInput> = {}): ChunkVolumeTraceInput {
@@ -73,7 +87,7 @@ function testNestedFramesAndTransformOnlyMotion() {
     const uploadsAfterFirst = view.getMetrics().geometryUploads;
     const allocationsAfterFirst = view.getMetrics().bufferAllocations;
 
-    // Непрерывное движение (WORLD_SCROLL/Grid Anchor) — только transform.
+    // Непрерывное движение WORLD_SCROLL — только transform.
     for (let step = 0; step < 50; step++) {
         view.updateVolume(makeInput({ centerX: step * 0.37, centerZ: -step * 0.21 }));
     }
@@ -200,7 +214,7 @@ function testInnerLattice() {
     assertEqual(lines.geometry.drawRange.count, 96 + 16 * 4,
         "near face-lattice adds 16×(W+1) vertices");
 
-    // 2.5 A: полная XYZ-решётка (Hero Lattice near-окно) — 3 семейства ×
+    // Полная XYZ-разлиновка owner-window — 3 семейства ×
     // (W+1)² линий × 2 вершины; W=3 → 96. Смена режима — один rebuild.
     view.updateVolume(makeInput({
         bands: [
@@ -245,11 +259,91 @@ function testInertBandAlpha() {
     view.dispose();
 }
 
+function testHeroProbeSharesVolumeGeometryAndMovesByTransform() {
+    const view = new ChunkVolumeTraceView({ name: "VolumeHeroProbe" });
+    view.updateVolume(makeInput({
+        heightOffset: 4,
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 80,
+            centerY: 120,
+            centerZ: -35,
+        },
+    }));
+
+    const primary = getLines(view);
+    const { group: probe, lines: probeLines } = getHeroProbe(view);
+    assertEqual(probe.visible, true, "valid Hero Probe is visible");
+    assertEqual(probeLines.geometry, primary.geometry, "Hero Probe shares full XYZ geometry");
+    assertNear(view.position.x + probe.position.x, 80, "probe absolute Hero X");
+    assertNear(view.position.y + probe.position.y, 124,
+        "probe keeps owner height offset above Hero Y");
+    assertNear(view.position.z + probe.position.z, -35, "probe absolute Hero Z");
+
+    const metrics = { ...view.getMetrics() };
+    const position = primary.geometry.getAttribute("position");
+    if (!(position instanceof BufferAttribute)) throw new Error("Primary position is not BufferAttribute");
+    const positionVersion = position.version;
+    view.updateVolume(makeInput({
+        heightOffset: 4,
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 82.5,
+            centerY: 123,
+            centerZ: -31,
+            opacityScale: 0.4,
+        },
+    }));
+    assertNear(view.position.x + probe.position.x, 82.5, "volume probe transform X");
+    assertNear(view.position.y + probe.position.y, 127, "volume probe transform Y");
+    assertNear(view.position.z + probe.position.z, -31, "volume probe transform Z");
+    assertEqual(view.getMetrics().geometryUploads, metrics.geometryUploads,
+        "probe motion does not rebuild the volume geometry");
+    assertEqual(view.getMetrics().bufferAllocations, metrics.bufferAllocations,
+        "probe motion does not allocate volume buffers");
+    assertEqual(position.version, positionVersion,
+        "probe motion does not upload the shared position buffer");
+    const probeMaterial = probeLines.material;
+    if (!(probeMaterial instanceof LineBasicMaterial)) throw new Error("Probe material is not LineBasicMaterial");
+    const primaryMaterial = primary.material;
+    if (!(primaryMaterial instanceof LineBasicMaterial)) throw new Error("Primary material is not LineBasicMaterial");
+    assertNear(probeMaterial.opacity, primaryMaterial.opacity * 0.4,
+        "volume probe opacity is an independent source multiplier");
+
+    view.updateVolume(makeInput({
+        heroProbe: {
+            enabled: false,
+            valid: true,
+            centerX: 0,
+            centerY: 0,
+            centerZ: 0,
+        },
+    }));
+    assertEqual(probe.visible, false, "Hero Probe request Off hides only probe");
+    assertEqual(view.visible, true, "Hero Probe request Off keeps primary volume");
+    view.dispose();
+}
+
+function testHeroProbeConfigMigration() {
+    assertEqual(normalizeChunkTraceHeroProbe(true, "world"), true,
+        "explicit Hero Probe On wins over legacy anchor");
+    assertEqual(normalizeChunkTraceHeroProbe(false, "hero"), false,
+        "explicit Hero Probe Off wins over legacy anchor");
+    assertEqual(normalizeChunkTraceHeroProbe(undefined, "hero"), true,
+        "legacy hero anchor migrates to Hero Probe On");
+    assertEqual(normalizeChunkTraceHeroProbe(undefined, "world", true), true,
+        "fallback is preserved without legacy hero anchor");
+}
+
 testNestedFramesAndTransformOnlyMotion();
 testWindowNormalization();
 testDebugOffZeroCost();
 testFocusCellHighlightTransformOnly();
 testInnerLattice();
 testInertBandAlpha();
+testHeroProbeSharesVolumeGeometryAndMovesByTransform();
+testHeroProbeConfigMigration();
 
 console.log("ChunkVolumeTraceView tests passed");

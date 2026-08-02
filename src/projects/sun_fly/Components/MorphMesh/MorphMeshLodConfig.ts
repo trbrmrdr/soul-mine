@@ -5,17 +5,17 @@ import {
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
+    normalizeChunkTraceHeroProbe,
+} from "../WorldField/ChunkTraceHeroProbe";
 
 export type MorphMeshLodBand = "near" | "mid" | "far";
 export type MorphMeshLodWindowKey = MorphMeshLodBand;
 export type MorphMeshLodResolutionKey = MorphMeshLodBand;
 
+export const MORPH_MESH_LOD_CONFIG_SCHEMA_VERSION = 8 as const;
+
 export type MorphMeshLodConfig = {
-    schema_version: 7;
+    schema_version: typeof MORPH_MESH_LOD_CONFIG_SCHEMA_VERSION;
     frustum_visibility: boolean;
     near_window: number;
     mid_window: number;
@@ -31,8 +31,8 @@ export type MorphMeshLodConfig = {
         /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
         vertical_lod_enabled: boolean;
         height_offset: number;
-        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
-        grid_anchor: ChunkTraceGridAnchorMode;
+        /** Аддитивная бледная копия точной Morph topology возле Hero. */
+        hero_probe: boolean;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         show_focus_cell: boolean;
         /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
@@ -98,7 +98,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
     const farResolution = 96;
 
     return {
-        schema_version: 7,
+        schema_version: MORPH_MESH_LOD_CONFIG_SCHEMA_VERSION,
         frustum_visibility: true,
         near_window: nearWindow,
         mid_window: getMorphMeshMidWindowDefault(nearWindow, farWindow),
@@ -111,7 +111,7 @@ export function createMorphMeshLodConfig(): MorphMeshLodConfig {
             enabled: false,
             vertical_lod_enabled: false,
             height_offset: 0,
-            grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            hero_probe: false,
             show_focus_cell: true,
             effective_zones: false,
         },
@@ -131,6 +131,7 @@ export function applyMorphMeshLodConfigInPlace(
     const debug = target.debug;
     const verticalLod = target.vertical_lod;
     Object.assign(target, source);
+    delete (debug as MorphMeshLodConfig["debug"] & { grid_anchor?: unknown }).grid_anchor;
     Object.assign(debug, source.debug);
     Object.assign(verticalLod, source.vertical_lod);
     target.debug = debug;
@@ -143,7 +144,9 @@ export function normalizeMorphMeshLodConfig(
 ): MorphMeshLodConfig {
     const defaults = createMorphMeshLodConfig();
     const raw = source ?? {};
-    const rawDebug = raw.debug && typeof raw.debug === "object" ? raw.debug : defaults.debug;
+    const rawDebug = (
+        raw.debug && typeof raw.debug === "object" ? raw.debug : defaults.debug
+    ) as Partial<MorphMeshLodConfig["debug"]> & { grid_anchor?: unknown };
     // Три зоны должны иметь ненулевую толщину: нечётные полные окна идут
     // минимум через два чанка — Near < Mid < Far.
     const nearWindow = Math.min(WINDOW_MAX - 4, normalizeOddWindow(raw.near_window, defaults.near_window));
@@ -158,7 +161,7 @@ export function normalizeMorphMeshLodConfig(
     const nearResolution = clampInt(raw.near_resolution, defaults.near_resolution, RESOLUTION_MIN, RESOLUTION_MAX);
     const farResolution = clampInt(raw.far_resolution, defaults.far_resolution, RESOLUTION_MIN, nearResolution);
     return {
-        schema_version: 7,
+        schema_version: MORPH_MESH_LOD_CONFIG_SCHEMA_VERSION,
         frustum_visibility: raw.frustum_visibility !== false,
         near_window: nearWindow,
         mid_window: midWindow,
@@ -181,7 +184,11 @@ export function normalizeMorphMeshLodConfig(
                     ? Number(rawDebug.height_offset)
                     : defaults.debug.height_offset,
             )),
-            grid_anchor: normalizeChunkTraceGridAnchor(rawDebug.grid_anchor),
+            hero_probe: normalizeChunkTraceHeroProbe(
+                rawDebug.hero_probe,
+                rawDebug.grid_anchor,
+                defaults.debug.hero_probe,
+            ),
             show_focus_cell: rawDebug.show_focus_cell !== false,
             effective_zones: rawDebug.effective_zones === true,
         },

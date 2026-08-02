@@ -432,14 +432,14 @@ addConfigResetButton({
 - правило применяется автором owner GUI автоматически при создании нового подходящего параметра: каноническая точка, offset, rotation, radius/extents или редактируемый конец отрезка обязаны получить adapter и `⌖`. Вычисленные direction/velocity/force/normal, runtime snapshot и стрелка только для наблюдения остаются read-only; attach `TransformControls` к самой debug-геометрии запрещён;
 - для обычного config-helper source bone, skin, mesh и simulation transform не изменяются: helper двигает proxy, а owner переводит его world-позицию обратно в канонический local offset. SunFly `Move Hero in World` — отдельное документированное placement-исключение: proxy задаёт absolute canonical runtime target Hero, а physics только samples/contact и pin-ит тот же target;
 - для bone socket канонический offset измеряется от origin в локальных осях фактического bone world-frame; helper показывает world-позицию `boneFrame * localOffset`, а commit применяет обратный quaternion, поэтому global/local значения не смешиваются;
-- обычно numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён. У SunFly Hero Placement live source of truth — canonical runtime target Hero; существующий `world_recipe.hero_start` получает финальную XYZ только одним drag-end commit, поэтому recipe не является live mirror;
+- обычно numeric/vector binding Tweakpane и helper читают один config object; drag обновляет binding локальным `refresh()`, полный `Pane.refresh()` на каждом тике запрещён. У SunFly `Current Hero` live source of truth — canonical runtime target Hero и его drag никогда не пишет recipe/storage. Отдельный `Hero Start` adapter того же host-а читает `world_recipe.hero_start`, меняет recipe live и сохраняет его одним drag-end commit; оба adapter-а mutually exclusive и не являются mirror-ами друг друга;
 - если выбор source выполняется custom picker-ом без list/input binding, единственный persistent id регистрируется у Folder Clipboard через `registerTweakpaneSerializableValue(...)`; второй mirror-input запрещён, но Folder JSON обязан переносить source id вместе с offset;
 - live-фаза применяет значение в памяти без storage, commit-фаза нормализует и сохраняет ровно один раз на `pointerup`/завершении drag;
-- `pointerup` обязан немедленно снять drag/gameplay/camera gate даже при потере pointer capture. Requested visibility меняется только явными проекциями одного owner-state: обычно это повторный Tweakpane `⌖`, локальный `D Off` владельца или dispose. Единственное production-исключение — SunFly `Move Hero in World`: World Recipe `⌖`, Quick `⌖ HERO` и основная Hero-команда Debug Map переключают тот же `HeroPlacementEditor.requested`, не создавая второй mechanism/config/adapter. Клик по свободному canvas НЕ выключает editor и НЕ снимает attach; `Escape`, `pointercancel`, `lostpointercapture` и потеря фокуса окна идемпотентно завершают только активный drag (один commit) и освобождают visual pose, не меняя requested visibility; зависший `dragging/axis` до следующего двойного клика запрещён;
+- `pointerup` обязан немедленно снять drag/gameplay/camera gate даже при потере pointer capture. Requested visibility меняется только явными проекциями одного owner-state: обычно это повторный Tweakpane `⌖`, локальный `D Off` владельца или dispose. Production-команда SunFly `Move Hero in World`: World Recipe `⌖ HERO`, Quick `⌖ HERO` и основная Hero-команда Debug Map переключают тот же `HeroPlacementEditor.requested`. World Recipe `⌖ START` переключает отдельный `WorldRecipeHeroStartEditor` через тот же host; включение одного всегда выключает другой. Клик по свободному canvas НЕ выключает editor и НЕ снимает attach; `Escape`, `pointercancel`, `lostpointercapture` и потеря фокуса окна идемпотентно завершают только активный drag (один commit только у config-owning Start adapter-а) и освобождают visual pose, не меняя requested visibility; зависший `dragging/axis` до следующего двойного клика запрещён;
 - используется фактическая frame-camera текущего render-pass; отдельная editor-camera и новый input-owner запрещены;
 - активные `dragging` или hover `axis` блокируют gameplay/development camera input, camera follow и double-click reset. Мир, physics и simulation продолжают работать. Render-camera и, для bone socket, полная визуальная pose фиксируются только на время drag, после чего штатные пружины продолжают движение из прежнего runtime-state без snap;
 - `D` сам по себе не ставит мир или анимацию на паузу. Camera guard начинается только при фактическом hover оси или drag, а фиксация visual pose — только при drag; при `D Off` нет создания, sampling и per-frame update helper-а;
-- Обычная editable Folder обязана иметь `D`, общие color tokens/легенду, локальный `↺` и `ⓘ`; состояние editor-а не хранится отдельным mirror-config. SunFly Hero Placement является command-level owner без второго debug renderer: его canonical binding живёт в root `World Recipe`, а Quick/Debug Map только проецируют тот же requested-state.
+- Обычная editable Folder обязана иметь `D`, общие color tokens/легенду, локальный `↺` и `ⓘ`; состояние editor-а не хранится отдельным mirror-config. SunFly Current Hero является command-level owner без второго debug renderer: его canonical binding живёт в root `World Recipe`, а Quick/Debug Map только проецируют тот же requested-state. Hero Start остаётся отдельной authored XYZ-точкой в этой же Folder и использует второй adapter, но не второй host.
 
 ### 6.1.4 Header Enable Contract
 
@@ -790,29 +790,36 @@ mirror-config.
   `ChunkLayerTraceView`; active bands обновляются только при смене focus cell
   либо config/topology revision. При неподвижной cell запрещены per-frame
   geometry recreation и GPU upload, а `D Off` не выполняет sampling/rebuild/update;
-- «Grid Anchor: world | hero» — общее поле секции Debug Display каждого
+- `Hero Probe` — общее additive-поле секции Debug Display каждого настоящего
   chunk-aware владельца (Grass, Trees, Morph terrain, Surface Objects,
-  IslandField, Wind Region Grid; CloudField и Map поле не получают). Строится
-  единственным helper-ом `createChunkTraceGridAnchorField(...)`; описание в ⓘ
-  добавляет общий `CHUNK_TRACE_GRID_ANCHOR_INFO` — owner не копирует тексты и
-  не создаёт локальный select. Это презентационный режим trace: он меняет
-  только transform trace-корня (`world` — canonical focus cell, `hero` —
-  canonical scene-позиция Hero без квантования) и не читает residency,
-  retained records, seeds, lifecycle или frustum; geometry rebuild policy не
-  меняется. Значение хранится в debug-config владельца в его обычном storage
-  key (`island_field_config → debug.grid_anchor`,
-  `world_wind_config → visualization.chunk_debug_grid_anchor`,
-  `morphMesh_config → lod.debug.grid_anchor` и
-  `environment.scatter.debug_grid_anchor`,
-  `gras_config → tree.camera_tiles.debug.grid_anchor`,
-  `world_visual_lab_config → trees.lod_debug_grid_anchor`), default `world`.
-  Поле входит в scope локального chunk `↺` вместе с остальными полями Debug
-  Display. Оно НЕ является D-флагом: в D-иерархию, каскад и root `D` не
-  входит; видимость/стоимость trace по-прежнему гейтит owner `D`. Оси hero
-  фиксированы: volume-владелец (IslandField) — XYZ; surface-владельцы и Wind
-  Region Grid — только XZ (Y trace всегда от поверхности: вертикальные призмы
-  — пороги |Y-дистанции| героя до поверхности, амендмент §3.1; поднимать сетку
-  за героем нельзя);
+  IslandField, Wind Region Grid; CloudField и Map поле не получают). Поле
+  создаётся только `createChunkTraceHeroProbeField(...)`; описание в ⓘ
+  добавляет общий `CHUNK_TRACE_HERO_PROBE_INFO`. Owner не копирует текст и не
+  создаёт локальный select;
+- основной trace всегда остаётся на canonical world/content topology владельца.
+  `Hero Probe = On` добавляет бледную копию ТОЙ ЖЕ topology около canonical
+  Hero и не заменяет основной trace. Probe меняет только transform/opacity,
+  переиспользует BufferGeometry владельца и не читает residency, retained
+  records, seeds, lifecycle, Camera или frustum. Включение и движение Probe не
+  входят в geometry state key и не вызывают GPU upload;
+- boolean хранится в обычном debug-config владельца:
+  `island_field_config → debug.hero_probe`,
+  `world_wind_config → visualization.chunk_debug_hero_probe`,
+  `morphMesh_config → lod.debug.hero_probe` и
+  `environment.scatter.debug_hero_probe`,
+  `gras_config → tree.camera_tiles.debug.hero_probe`,
+  `world_visual_lab_config → trees.lod_debug_hero_probe`; default `false`.
+  При migration старое значение
+  `grid_anchor/debug_grid_anchor/lod_debug_grid_anchor/
+  chunk_debug_grid_anchor === "hero"` становится `true`, но явно сохранённый
+  новый boolean всегда имеет приоритет; legacy key после normalize/apply/save
+  удаляется;
+- поле входит в scope локального chunk `↺`, но НЕ является D-флагом и не входит
+  в D-иерархию. Owner `D Off` скрывает и основной trace, и Probe. Оси:
+  surface-owner копирует XZ-grid на Hero XYZ, но vertical policy/Focus Cell
+  остаются на world trace; IslandField копирует полный XYZ trace; Wind
+  сохраняет неподвижные authored Ground/Mid/Sky regions и добавляет отдельный
+  low-alpha residency-window Probe около Hero;
 - «Focus Cell» — общее поле Debug Display (подсветка клетки героя,
   `createChunkTraceFocusCellField(...)` + общий `CHUNK_TRACE_FOCUS_CELL_INFO`),
   default on, работает внутри owner `D` и не является D-флагом. Хранится в
@@ -833,10 +840,10 @@ mirror-config.
   Far-цвет с `CHUNK_TRACE_OUT_ALPHA`); перекраска — по state key. Хранится в
   debug-config владельца (`effective_zones` / `debug_effective_zones` /
   `lod_debug_effective_zones` / `chunk_debug_effective_zones`), входит в
-  chunk `↺`. Независим от Grid Anchor. У volume-владельцев (Island/Wind)
+  chunk `↺`. Независим от Hero Probe. У volume-владельцев (Island/Wind)
   поле disabled с причиной «окна уже объёмные — зонирование в residency»;
 - канонический порядок полей Debug Display:
-  `Trace Height Offset → Grid Anchor → Focus Cell → Effective`, затем
+  `Trace Height Offset → Hero Probe → Focus Cell → Effective`, затем
   уникальные owner-поля;
 - Focus Cell у surface-владельцев дополнительно рисует вертикальную колонну
   до canonical-высоты героя и полупрозрачный дубль бокса на этой высоте
@@ -853,14 +860,10 @@ mirror-config.
   объявляются через `debug.extraFields`
   того же `ChunkLayerControl` и рендерятся после общих полей; локальные копии
   секции запрещены;
-- standalone-хосты БЕЗ полного `ChunkLayerControl` (секция «Hero Lattice» в
-  `WorldField.initGUI`, корневой Chunks) рендерят поля ЕДИНСТВЕННОЙ общей
-  реализацией `addChunkLayerFieldInput(folder, field)` из того же файла —
-  декларации по-прежнему только фабриками (`createChunkTraceGridAnchorField`
-  / `...FocusCellField` / `...EffectiveField`); порядок полей тот же
-  (heightOffset → Grid Anchor → Focus Cell → Effective), storage-ключ
-  решётки — `hero_lattice_config`, у Effective — disabled с причиной (окна
-  решётки уже объёмные и строятся от героя);
+- глобальная owner-less `Hero Lattice`, отдельный `hero_lattice_config` и
+  standalone chunk-grid Folder запрещены. Hero не владеет topology: Probe
+  доступен только внутри `Chunks · <Owner>` и наследует реальные окна,
+  размеры, оси, цвета и reset этого владельца;
 - Vertical D рисует XY/ZY cross-section реальных near/fit/far thresholds и
   `Policy Bounds`: отдельную 12-рёберную призму каждого tier с его собственным
   XZ footprint. Грани, диагональная паутина и fake XYZ cells запрещены;

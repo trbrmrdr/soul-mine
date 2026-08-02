@@ -71,7 +71,8 @@ const SHELL_COUNT = RESIDENCY_TIER_COUNT * REGION_COUNT;
  * Geometry is rebased to the current focus cell while the group follows the
  * matching WorldField cell center. Fixed region Y never follows Hero/Camera;
  * rebasing only preserves float precision during long WORLD_SCROLL runs.
- * Grid Anchor `hero` меняет только XZ transform корня (fixed Y сохраняется).
+ * The additive Hero Probe is a separate owner trace and never translates these
+ * authored Ground/Mid/Sky regions.
  */
 export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
     private readonly _residencyGeometry = new BufferGeometry();
@@ -136,12 +137,6 @@ export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
         debug: WorldWindRegionTraceDebugConfig,
         heightOffset: number,
         fallbackDepthMode: WorldWindRegionDepthMode = "scene",
-        /**
-         * Grid Anchor `hero`: canonical scene-позиция Hero (без квантования).
-         * Меняет только XZ transform корня; geometry остаётся rebased к focus
-         * cell, а fixed region Y не следует за Hero.
-         */
-        heroAnchorWorld: { x: number; z: number } | null = null,
     ) {
         this.visible = enabled;
         if (!enabled) return;
@@ -165,10 +160,6 @@ export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
             this._gridReferenceWorld,
         );
         this.position.copy(this._gridReferenceWorld);
-        if (heroAnchorWorld) {
-            this.position.x = Number(heroAnchorWorld.x) || 0;
-            this.position.z = Number(heroAnchorWorld.z) || 0;
-        }
         this.position.y += Number(heightOffset) || 0;
         this._residencyMaterial.size = Math.max(0.05, Math.min(0.6, layout.cellSize * 0.08));
         this._residencyPoints.visible = showResidencyCells && this._residencyPointCount > 0;

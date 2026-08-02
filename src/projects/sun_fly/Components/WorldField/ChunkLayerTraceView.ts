@@ -15,7 +15,11 @@ import {
     resolveEffectiveZonePresentation,
     type ChunkTraceEffectiveVerticalZone,
     type ChunkTraceEffectiveZone,
-} from "./ChunkTraceGridAnchor";
+} from "./ChunkTraceDebugFields";
+import {
+    ChunkTraceHeroProbeProjection,
+    type ChunkTraceHeroProbeInput,
+} from "./ChunkTraceHeroProbe";
 
 /** 12 рёбер unit-бокса `x/z ∈ [-0.5, 0.5]`, `y ∈ [0, 1]` (стоит на плоскости). */
 const UNIT_PRISM_EDGE_POSITIONS = new Float32Array([
@@ -138,10 +142,11 @@ export type SurfaceChunkTraceInput = {
     /** Раскраска полос зонами от героя (контракт «Зонирование от героя»). */
     effective?: ChunkLayerTraceEffectiveInput;
     /**
-     * Режим Grid Anchor владельца: входит в geometry state key, чтобы
-     * переключение якоря немедленно инвалидировало пересветку (1.3 D).
+     * Additive owner-window projection at canonical Hero. Surface trace shares
+     * only its XZ geometry; centerY places that plane at Hero altitude while
+     * the primary focus/vertical policy remains on the content surface.
      */
-    gridAnchorMode?: "world" | "hero";
+    heroProbe?: ChunkTraceHeroProbeInput;
 };
 
 export type ChunkLayerTraceMetrics = {
@@ -191,6 +196,7 @@ export class ChunkLayerTraceView extends Group {
         depthWrite: false,
     });
     private readonly _lines = new LineSegments(this._geometry, this._material);
+    private readonly _heroProbe: ChunkTraceHeroProbeProjection;
     private readonly _verticalGeometry = new BufferGeometry();
     private readonly _verticalMaterial = new LineBasicMaterial({
         vertexColors: true,
@@ -287,6 +293,11 @@ export class ChunkLayerTraceView extends Group {
         this._lines.frustumCulled = false;
         this._lines.renderOrder = 1000;
         this.add(this._lines);
+        this._heroProbe = new ChunkTraceHeroProbeProjection(
+            this._lines,
+            `${name}:HeroProbe`,
+        );
+        this.add(this._heroProbe);
         this._verticalLines.name = `${name}:SurfacePolicy`;
         this._verticalLines.frustumCulled = false;
         this._verticalLines.renderOrder = 1000;
@@ -338,12 +349,11 @@ export class ChunkLayerTraceView extends Group {
         }
 
         const cellSize = Math.max(0.01, Number(input.cellSize) || 1);
-        // Effective и режим якоря входят в state key: перекраска — редкое
-        // событие (смена клетки героя / переключение режима), не per-frame.
+        // Effective входит в state key: перекраска — редкое событие
+        // (смена клетки героя / переключение режима), не per-frame.
         const effective = input.effective?.enabled === true ? input.effective : null;
         const surfaceKey = this._getSurfaceGeometryKey(cellSize, input.bands)
-            + `|eff:${effective ? effective.verticalZone : "off"}`
-            + `|anchor:${input.gridAnchorMode ?? "world"}`;
+            + `|eff:${effective ? effective.verticalZone : "off"}`;
         if (surfaceKey !== this._stateKey) {
             this._stateKey = surfaceKey;
             this._writeSurfaceGrid(cellSize, input.bands, effective);
@@ -378,19 +388,20 @@ export class ChunkLayerTraceView extends Group {
         if (!input.verticalDebugEnabled || verticalLevels.length === 0) {
             this._verticalLines.visible = false;
             this._activePrism.visible = false;
-            return;
+        } else {
+            this._verticalLines.visible = true;
+            const policyKey = this._getSurfacePolicyKey(cellSize, verticalLevels);
+            if (policyKey !== this._verticalStateKey) {
+                this._verticalStateKey = policyKey;
+                this._writeSurfacePolicy(cellSize, verticalLevels);
+            }
+            // Зоны строятся от КЛЕТКИ героя: под hero-якорем призмы получают тот
+            // же латченный локальный офсет, что focus-бокс (transform-only).
+            this._verticalLines.position.set(this._focusLatchLocalX, 0, this._focusLatchLocalZ);
+            this._syncActivePrism(cellSize, verticalLevels, input.activeVerticalLevelId ?? null);
         }
 
-        this._verticalLines.visible = true;
-        const policyKey = this._getSurfacePolicyKey(cellSize, verticalLevels);
-        if (policyKey !== this._verticalStateKey) {
-            this._verticalStateKey = policyKey;
-            this._writeSurfacePolicy(cellSize, verticalLevels);
-        }
-        // Зоны строятся от КЛЕТКИ героя: под hero-якорем призмы получают тот
-        // же латченный локальный офсет, что focus-бокс (transform-only).
-        this._verticalLines.position.set(this._focusLatchLocalX, 0, this._focusLatchLocalZ);
-        this._syncActivePrism(cellSize, verticalLevels, input.activeVerticalLevelId ?? null);
+        this._heroProbe.update(input.heroProbe, centerX, baseY, centerZ);
     }
 
     /**
@@ -646,6 +657,7 @@ export class ChunkLayerTraceView extends Group {
     }
 
     hide() {
+        this._heroProbe.hide();
         if (!this.visible) return;
         this.visible = false;
         // Debug Off — нулевая стоимость и чистый повторный старт латча.
@@ -655,6 +667,7 @@ export class ChunkLayerTraceView extends Group {
     }
 
     dispose() {
+        this._heroProbe.dispose();
         this._geometry.dispose();
         this._material.dispose();
         this._verticalGeometry.dispose();

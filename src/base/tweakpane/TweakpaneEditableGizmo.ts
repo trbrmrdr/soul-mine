@@ -5,6 +5,8 @@ import "./TweakpaneEditableGizmo.scss";
 export type TweakpaneEditableGizmoRegistration = {
     input: { element?: HTMLElement; disabled?: boolean };
     metadata: EditableTransformMetadata;
+    /** Короткая явная подпись для нескольких смыслов рядом с одним owner-блоком. */
+    buttonText?: string;
     isActive: () => boolean;
     setActive: (active: boolean) => void;
     isAvailable?: () => boolean;
@@ -35,9 +37,18 @@ export function registerTweakpaneEditableGizmo(
     }
 
     const button = document.createElement("button");
+    const previousValueHostPaddingRight = valueHost.style.paddingRight;
     button.type = "button";
     button.className = "tp-editable-gizmo-trigger";
-    button.textContent = "⌖";
+    const buttonText = registration.buttonText?.trim() || "⌖";
+    button.textContent = buttonText;
+    if (buttonText !== "⌖") {
+        button.classList.add("tp-editable-gizmo-trigger-labeled");
+        const width = Math.max(13, Math.min(72, 9 + buttonText.length * 6));
+        button.style.width = `${width}px`;
+        button.style.minWidth = `${width}px`;
+        valueHost.style.paddingRight = `${width + 4}px`;
+    }
     button.dataset.editableGizmoId = registration.metadata.id;
     button.dataset.editableGizmoOperation = registration.metadata.operation;
     button.dataset.editableGizmoValueKind = registration.metadata.valueKind;
@@ -88,6 +99,9 @@ export function registerTweakpaneEditableGizmo(
             button.removeEventListener("pointerdown", onPointerDown);
             button.removeEventListener("click", onClick);
             button.remove();
+            if (buttonText !== "⌖") {
+                valueHost.style.paddingRight = previousValueHostPaddingRight;
+            }
             row.classList.remove(
                 "tp-editable-gizmo-row",
                 "tp-editable-gizmo-with-number-editor",

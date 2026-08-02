@@ -95,6 +95,7 @@ function testSceneAndMapUseOneAbsoluteCanonicalTarget() {
         isMapMode: () => mapMode,
         moveHeroInWorld: (target, event) => {
             events.push({ target: new Vector3().copy(target), event: { ...event } });
+            navigation.canonicalWorldToLocalRenderPosition(target, localHero);
         },
     });
 
@@ -120,24 +121,37 @@ function testSceneAndMapUseOneAbsoluteCanonicalTarget() {
     events.length = 0;
     mapMode = true;
     editor.update(camera);
-    assert(host.adapter?.metadata.axes.join("") === "xz", "Map exposes XZ axes");
+    assert(editor.requested, "requested survives scene → Map frame switch");
+    assert(host.adapter?.metadata.axes.join("") === "xyz", "Map exposes canonical XYZ axes");
     assertVector(
         host.adapter!.object.position,
-        new Vector3(12, 3, -1),
-        "Map proxy uses canonical target",
+        new Vector3(60, 8, 65),
+        "Map proxy keeps the canonical target after frame switch",
     );
     host.adapter!.onBegin?.();
     host.dragging = true;
     host.adapter!.object.position.x = 120;
+    host.adapter!.object.position.y = 42;
     host.adapter!.object.position.z = -90;
-    host.adapter!.onInput?.("z");
+    host.adapter!.onInput?.("y");
     host.adapter!.onCommit?.();
     host.dragging = false;
     host.adapter!.onEnd?.();
 
-    assertVector(events[1].target, new Vector3(120, 3, -90), "Map input is canonical XZ");
-    assert(events[1].event.mapMode, "Map event identifies XZ projection");
+    assertVector(events[1].target, new Vector3(120, 42, -90), "Map input is canonical XYZ");
+    assert(events[1].event.mapMode, "Map event identifies canonical projection");
     assert(events.filter(({ event }) => event.phase === "commit").length === 1, "Map saves once");
+
+    mapMode = false;
+    editor.update(camera);
+    assert(editor.requested, "requested survives Map → scene frame switch");
+    assert(host.activeId === HERO_PLACEMENT_TRANSFORM_ID, "same adapter reactivates after frame switch");
+    assert(host.adapter?.metadata.axes.join("") === "xyz", "scene remains XYZ after Map Off");
+    assertVector(
+        host.adapter!.object.position,
+        new Vector3(110, 42, -85),
+        "scene proxy keeps the same canonical target after Map Off",
+    );
     editor.dispose();
 }
 
@@ -149,7 +163,7 @@ function testMapFrameRequiresVisibleAuthoredProjection() {
             view: "schematic",
             viewCamera: "development",
         }),
-        "Schematic Map uses canonical XZ",
+        "Schematic Map uses canonical frame",
     );
     assert(
         shouldUseHeroPlacementMapFrame({
@@ -158,7 +172,7 @@ function testMapFrameRequiresVisibleAuthoredProjection() {
             view: "mixed",
             viewCamera: "development",
         }),
-        "Mixed Map uses canonical XZ",
+        "Mixed Map uses canonical frame",
     );
     assert(
         !shouldUseHeroPlacementMapFrame({

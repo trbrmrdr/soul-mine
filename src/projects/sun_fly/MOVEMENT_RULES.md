@@ -144,10 +144,9 @@ Debug Map.
 Жёсткий контракт placement:
 
 - один `HeroPlacementEditor` использует только `BaseApp.editableTransformHost`;
-  в обычной сцене и `Production`-виде Map доступны scene-local XYZ; только
-  видимая через Development Camera authored Map projection
-  (`Schematic`/`Mixed`) использует XZ того же owner/target с сохранением
-  текущего canonical Y; Hero Camera всегда остаётся scene-local XYZ;
+  в обычной сцене, `Production`-виде Map и видимой через Development Camera
+  authored Map projection (`Schematic`/`Mixed`) доступны XYZ того же
+  canonical runtime Hero target; Hero Camera всегда остаётся scene-local XYZ;
 - proxy, `Focus actor`, `Reset to actor`, double-click и transient Map flight
   используют один frame-gate. При активном `⌖ HERO` вход в authored Map плавно
   кадрирует canonical Hero/gizmo без перемещения Map Document или создания
@@ -168,9 +167,14 @@ Debug Map.
   Terminal pin держит точный target один live-кадр, а при simulation delta `0` —
   до реального возобновления симуляции; camera-derived vertical intent также
   обнуляется и не может стать post-release Y-инерцией;
-- commit происходит ровно один раз после завершения drag: финальная canonical XYZ
-  записывается в существующий `world_recipe.hero_start` и сохраняется одной
-  транзакцией. Live input не пишет storage;
+- Current Hero и authored `world_recipe.hero_start` — две разные точки.
+  Current Hero drag не изменяет recipe и storage. `Hero Start` редактируется
+  отдельным mutually-exclusive adapter-ом того же
+  `BaseApp.editableTransformHost`: live-фаза меняет только recipe в памяти,
+  drag-end сохраняет его одной транзакцией. Два adapter-а никогда не attach-ятся
+  одновременно;
+- явные команды `Move Hero to start` и `Set start from current Hero` являются
+  единственными путями копирования между runtime Hero и authored Start;
 - после финального Hero solve приложение один раз строит `ProductionFocus` из
   canonical позиции Hero и передаёт его Morph, Grass, Objects, Trees, Islands и
   Wind. Observer-camera остаётся только источником frustum/visibility;

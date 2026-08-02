@@ -19,6 +19,7 @@ export const WORLD_MAP_COLORS = {
     pageRing: CHUNK_TIER_COLORS.mid,
     baseCells: "#31556a",
     hero: "#58d9ff",
+    heroStart: "#ffcf5a",
     velocity: "#ff7bd5",
     heading: "#fff27a",
     origin: "#d7e4ef",
@@ -327,7 +328,8 @@ export const WORLD_RECIPE_INFO: ConfigDescriptionItem[] = [
         bullets: [
             "Capture from world — считывает текущие значения владельцев в рецепт.",
             "Apply to world — применяет owner-патчи рецепта; Move Hero to start размещает Hero напрямую в canonical XYZ без legacy travel queue.",
-            "hero_start — одна XYZ-точка. ⌖, Quick HERO и Debug Map включают один placement owner; drag сохраняет финальную XYZ ровно один раз после release.",
+            "⌖ HERO, Quick HERO и Debug Map двигают только текущего Hero; ⌖ START редактирует только authored hero_start XYZ.",
+            "Move Hero to start и Set start from current Hero явно копируют позицию в выбранном направлении; обычный Hero drag рецепт не изменяет.",
             "Рецепт сохраняется (world_recipe) и входит в Project Save.",
         ],
         fieldHelp: false,

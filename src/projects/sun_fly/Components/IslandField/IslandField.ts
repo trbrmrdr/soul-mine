@@ -77,12 +77,10 @@ import {
 } from "./IslandFieldGuiMeta";
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
 import {
-    CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
     createChunkTraceEffectiveField,
     createChunkTraceFocusCellField,
-    createChunkTraceGridAnchorField,
-    resolveChunkTraceGridAnchor,
-} from "../WorldField/ChunkTraceGridAnchor";
+} from "../WorldField/ChunkTraceDebugFields";
+import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
 
 export const ISLAND_FIELD_CHUNK_LAYER_ID = "islands" as const;
 export const ISLAND_FIELD_CONFIG_KEY = ISLAND_FIELD_CONFIG_STORAGE_KEY;
@@ -272,8 +270,6 @@ export class IslandField extends Group implements IslandFieldSolidSource {
     private readonly _configListeners = new Set<IslandFieldConfigListener>();
     private readonly _focusCell = new Vector3(Number.NaN, Number.NaN, Number.NaN);
     private readonly _nextFocusCell = new Vector3();
-    /** Scratch якоря trace-корня (Grid Anchor), без аллокаций на кадр. */
-    private readonly _traceAnchorLayout = { x: 0, y: 0, z: 0 };
     private readonly _rootWorld = new Vector3();
     private readonly _frustum = new Frustum();
     private readonly _viewProjection = new Matrix4();
@@ -775,10 +771,10 @@ export class IslandField extends Group implements IslandFieldSolidSource {
                     step: 0.05,
                     onChange: apply("debug.trace_height_offset"),
                 },
-                gridAnchor: createChunkTraceGridAnchorField({
+                heroProbe: createChunkTraceHeroProbeField({
                     model: config.debug as unknown as Record<string, any>,
-                    key: "grid_anchor",
-                    onChange: apply("debug.grid_anchor"),
+                    key: "hero_probe",
+                    onChange: apply("debug.hero_probe"),
                 }),
                 focusCell: createChunkTraceFocusCellField({
                     model: config.debug as unknown as Record<string, any>,
@@ -1551,31 +1547,14 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             this.add(this._debugTrace);
         }
         const residency = this.config.residency;
-        // Grid Anchor — только transform корня trace: world — центр canonical
-        // focus cell, hero — canonical layout-позиция Hero без квантования
-        // (местный space родителя уже layout). Residency режим не читает.
-        const anchor = resolveChunkTraceGridAnchor(
-            this.config.debug.grid_anchor,
-            {
-                focusCellX: this._focusCell.x,
-                focusCellY: this._focusCell.y,
-                focusCellZ: this._focusCell.z,
-                cellSize: this._grid.cellSize,
-                heroLayoutX: focus?.canonicalLayoutPosition.x ?? 0,
-                heroLayoutY: focus?.canonicalLayoutPosition.y ?? 0,
-                heroLayoutZ: focus?.canonicalLayoutPosition.z ?? 0,
-                heroValid: focus?.valid === true,
-            },
-            CHUNK_TRACE_GRID_ANCHOR_AXES_XYZ,
-            this._traceAnchorLayout,
-        );
+        const cellSize = this._grid.cellSize;
         // inner_lattice — читаемость кубов: off = 4 рамки; near/all — клеточная
         // разлиновка ГРАНЕЙ окон (верх/низ XZ + вертикали боков, без внутренних
         // сечений; общий cap делений в writer-е).
         const lattice = this.config.debug.inner_lattice;
         this._debugTrace.updateVolume({
             enabled: true,
-            cellSize: this._grid.cellSize,
+            cellSize,
             bands: [
                 { id: "preload", window: residency.preload_window, color: ISLAND_FIELD_RESIDENCY_COLORS.preload, lattice: lattice === "all" },
                 { id: "far", window: residency.far_window, color: ISLAND_FIELD_RESIDENCY_COLORS.far, lattice: lattice === "all" },
@@ -1586,12 +1565,18 @@ export class IslandField extends Group implements IslandFieldSolidSource {
             focusCellY: this._focusCell.y,
             focusCellZ: this._focusCell.z,
             configRevision: islandFieldGenerationStateKey(this.config),
-            centerX: anchor.x,
-            centerY: anchor.y,
-            centerZ: anchor.z,
+            centerX: this._focusCell.x * cellSize,
+            centerY: this._focusCell.y * cellSize,
+            centerZ: this._focusCell.z * cellSize,
             heightOffset: this.config.debug.trace_height_offset,
             focusCellHighlightEnabled: this.config.debug.show_focus_cell,
-            gridAnchorMode: this.config.debug.grid_anchor,
+            heroProbe: {
+                enabled: this.config.debug.hero_probe,
+                valid: focus?.valid === true,
+                centerX: focus?.canonicalLayoutPosition.x ?? 0,
+                centerY: focus?.canonicalLayoutPosition.y ?? 0,
+                centerZ: focus?.canonicalLayoutPosition.z ?? 0,
+            },
         });
     }
 

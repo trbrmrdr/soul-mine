@@ -83,7 +83,7 @@ function createTreesConfig(): WorldVisualLabConfig["trees"] {
         lod_debug: false,
         vertical_lod_debug: false,
         lod_debug_height_offset: 0,
-        lod_debug_grid_anchor: "world",
+        lod_debug_hero_probe: false,
         lod_debug_show_focus_cell: true,
         lod_debug_effective_zones: false,
         density_debug: false,

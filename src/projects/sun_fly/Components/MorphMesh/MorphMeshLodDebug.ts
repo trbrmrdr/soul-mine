@@ -7,6 +7,7 @@ import {
     type ChunkLayerTraceFocusCellInput,
     type ChunkLayerTraceVerticalLevel,
 } from "../WorldField/ChunkLayerTraceView";
+import type { ChunkTraceHeroProbeInput } from "../WorldField/ChunkTraceHeroProbe";
 import {
     CHUNK_TIER_COLORS,
     CHUNK_TRACE_INERT_BAND_ALPHA,
@@ -41,8 +42,8 @@ export type MorphMeshLodDebugInput = {
     focusCell?: ChunkLayerTraceFocusCellInput;
     /** «Зонирование от героя» (контракт CHUNK_SYSTEM). */
     effective?: ChunkLayerTraceEffectiveInput;
-    /** Режим Grid Anchor владельца (входит в state key пересветки). */
-    gridAnchorMode?: "world" | "hero";
+    /** Additive copy of the same surface window at canonical Hero XYZ. */
+    heroProbe?: ChunkTraceHeroProbeInput;
 };
 
 /**
@@ -111,7 +112,7 @@ export class MorphMeshLodDebug extends Group {
             activeVerticalLevelId: input.activeVerticalLevelId ?? null,
             focusCell: input.focusCell,
             effective: input.effective,
-            gridAnchorMode: input.gridAnchorMode,
+            heroProbe: input.heroProbe,
         });
     }
 

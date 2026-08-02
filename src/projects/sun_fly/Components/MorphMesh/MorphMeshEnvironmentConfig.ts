@@ -9,10 +9,8 @@ import {
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
+    normalizeChunkTraceHeroProbe,
+} from "../WorldField/ChunkTraceHeroProbe";
 
 export type MorphMeshEnvironmentBiome = "temperate" | "desert";
 export type MorphMeshEnvironmentPreset = "legacy_off" | "temperate_balanced" | "desert_balanced";
@@ -20,6 +18,8 @@ export type MorphMeshTerrainDebugView = "final" | "weights" | "ground" | "transi
 export type MorphMeshTerrainAlphaMode = "masked" | "soft";
 export type MorphMeshTerrainAlphaSource = "ground" | "transition" | "rock" | "height";
 export type MorphMeshTerrainOpacityComposite = "blend" | "dither";
+
+export const MORPH_MESH_ENVIRONMENT_CONFIG_SCHEMA_VERSION = 8 as const;
 
 export type MorphMeshTerrainHeightConfig = {
     enabled: boolean;
@@ -38,7 +38,7 @@ export type MorphMeshTerrainHeightConfig = {
 };
 
 export type MorphMeshEnvironmentConfig = {
-    schema_version: 7;
+    schema_version: typeof MORPH_MESH_ENVIRONMENT_CONFIG_SCHEMA_VERSION;
     enabled: boolean;
     biome: MorphMeshEnvironmentBiome;
     scale: {
@@ -124,8 +124,8 @@ export type MorphMeshEnvironmentConfig = {
         /** Дочерний Vertical D: XY/ZY thresholds + 12-рёберные призмы tier-ов. */
         debug_vertical_lod_enabled: boolean;
         debug_height_offset: number;
-        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
-        debug_grid_anchor: ChunkTraceGridAnchorMode;
+        /** Аддитивная бледная копия точной Objects topology возле Hero. */
+        debug_hero_probe: boolean;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         debug_show_focus_cell: boolean;
         /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
@@ -169,7 +169,7 @@ const bool = (value: unknown, fallback = false) => value == null ? fallback : va
 
 export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
     return {
-        schema_version: 7,
+        schema_version: MORPH_MESH_ENVIRONMENT_CONFIG_SCHEMA_VERSION,
         enabled: false,
         biome: "temperate",
         scale: {
@@ -261,7 +261,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             debug_enabled: false,
             debug_vertical_lod_enabled: false,
             debug_height_offset: 0,
-            debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            debug_hero_probe: false,
             debug_show_focus_cell: true,
             debug_effective_zones: false,
         },
@@ -337,7 +337,9 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
     const terrain = raw?.terrain ?? {} as MorphMeshTerrainHeightConfig;
     const material = raw?.material ?? {} as MorphMeshEnvironmentConfig["material"];
     const wind = raw?.wind ?? {} as MorphMeshEnvironmentConfig["wind"];
-    const scatter = raw?.scatter ?? {} as MorphMeshEnvironmentConfig["scatter"];
+    const scatter = (raw?.scatter ?? {}) as Partial<MorphMeshEnvironmentConfig["scatter"]> & {
+        debug_grid_anchor?: unknown;
+    };
     const sun = raw?.sun ?? {} as MorphMeshEnvironmentConfig["sun"];
     const shadows = sun.shadows ?? {} as MorphMeshEnvironmentConfig["sun"]["shadows"];
     const scatterNearChunks = Math.round(clamp(scatter.near_chunks, defaults.scatter.near_chunks, 1, 31));
@@ -358,7 +360,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         ? "environment"
         : "legacy";
     return {
-        schema_version: 7,
+        schema_version: MORPH_MESH_ENVIRONMENT_CONFIG_SCHEMA_VERSION,
         enabled: bool(raw?.enabled),
         biome,
         scale: {
@@ -470,7 +472,11 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
                 -20,
                 20,
             ),
-            debug_grid_anchor: normalizeChunkTraceGridAnchor(scatter.debug_grid_anchor),
+            debug_hero_probe: normalizeChunkTraceHeroProbe(
+                scatter.debug_hero_probe,
+                scatter.debug_grid_anchor,
+                defaults.scatter.debug_hero_probe,
+            ),
             debug_show_focus_cell: scatter.debug_show_focus_cell !== false,
             debug_effective_zones: scatter.debug_effective_zones === true,
         },
@@ -514,6 +520,9 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     Object.assign(terrain, next.terrain);
     Object.assign(material, next.material);
     Object.assign(wind, next.wind);
+    delete (
+        scatter as MorphMeshEnvironmentConfig["scatter"] & { debug_grid_anchor?: unknown }
+    ).debug_grid_anchor;
     Object.assign(scatter, next.scatter);
     Object.assign(scatterVerticalLod, next.scatter.vertical_lod);
     Object.assign(sun, next.sun);

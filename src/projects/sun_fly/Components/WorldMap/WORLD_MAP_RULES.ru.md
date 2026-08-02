@@ -244,33 +244,39 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 Прямое размещение Hero гизмо — единственный разрешённый путь записи позиции Hero
 из режима карты. Полный контракт:
 
-- **Один host и owner.** Placement работает только через единственный
-  `BaseApp.editableTransformHost`, один `HeroPlacementEditor`, один adapter и
-  один target. Второй `TransformControls`, локальный host или второй
-  camera/input owner запрещены. Старый `_recipeGizmo`/scene selector не входит
-  в обычный runtime-путь.
+- **Один host, две разные точки.** Current Hero и authored Hero Start используют
+  единственный `BaseApp.editableTransformHost`, но два явных mutually-exclusive
+  adapter-а: `HeroPlacementEditor` для canonical runtime Hero и
+  `WorldRecipeHeroStartEditor` для `world_recipe.hero_start`. Только один adapter
+  может быть requested/attached одновременно. Второй `TransformControls`,
+  локальный host, mirror-state или второй camera/input owner запрещены. Старый
+  `_recipeGizmo`/scene selector не входит в обычный runtime-путь.
 - **Одна команда.** `SunFlyApp.moveHeroInWorld(...)` получает абсолютный
   canonical-world XYZ target. World Recipe, Quick `⌖ HERO` и основная
   Hero-команда Debug Map переключают тот же requested-state этого owner-а, а не
   собственные режимы движения.
-- **Одна authored-точка.** `world_recipe.hero_start` показывается одним
-  XYZ-binding без XZ mirror и отдельного Y. Во время drag source of truth —
-  текущий canonical target Hero; ровно один drag-end commit копирует финальную
-  XYZ-точку в существующий `hero_start` и один раз сохраняет recipe. Live input
-  storage не трогает.
-- **Проекции.** В обычной сцене / Hero view / Observer / Free используются XYZ
-  `TransformControls`. Видимая через **Development Camera** authored Map
-  projection (`Schematic`/`Mixed`) использует XZ-проекцию того же owner/target и
-  сохраняет canonical Y. `view_camera = hero` всегда остаётся scene-local XYZ:
+- **Разделённые identity.** `Current Hero` показывает runtime canonical XYZ и
+  никогда не пишет `world_recipe.hero_start`. `Hero Start` показывает authored
+  XYZ без XZ mirror и отдельного Y; его live drag меняет только recipe в памяти,
+  а drag-end сохраняет recipe ровно один раз. Явные команды
+  `Move Hero to start` и `Set start from current Hero` — единственные пути
+  копирования между точками.
+- **Проекции.** В обычной сцене / Hero view / Observer / Free и видимой через
+  **Development Camera** authored Map projection (`Schematic`/`Mixed`)
+  используются XYZ `TransformControls` выбранной точки. `view_camera = hero`
+  всегда остаётся scene-local XYZ:
   игровую камеру нельзя смешивать с canonical-frame карты.
   `Production` либо локально выключенная Map projection оставляет scene-local
-  XYZ над реальным Hero: скрытая карта не имеет права переводить gizmo в
-  canonical XZ. Переключение проекции не создаёт второй adapter или mirror-state.
+  XYZ над реальным Hero. Переключение проекции не создаёт третий adapter или
+  mirror-state.
 - **Видимость гизмо** следует owner-state контракту
-  `DEBUG_GIZMO_RULES.ru.md`: World Recipe `⌖`, Quick `⌖ HERO` и Debug Map
-  переключают один `HeroPlacementEditor.requested`. Клик в пустое место сцены
+  `DEBUG_GIZMO_RULES.ru.md`: World Recipe `⌖ HERO`, Quick `⌖ HERO` и Debug Map
+  переключают один `HeroPlacementEditor.requested`; World Recipe `⌖ START`
+  эксклюзивно переключает `WorldRecipeHeroStartEditor.requested`. Клик в пустое
+  место сцены
   НЕ скрывает гизмо и НЕ снимает attach. `Escape`/blur/`pointercancel`
-  завершают только активный drag с одним commit и не меняют requested visibility.
+  завершают только активный drag и не меняют requested visibility. Requested
+  Current Hero/Start сохраняется при Map On↔Off и возвращается к той же точке.
 - **Absolute placement, не travel.** Target напрямую проецируется canonical→local
   существующим `WorldNavigationRuntime`. Placement не проходит через
   `HeroDebugTravelQueue`, speed limiter, physics-substep spatial budget или

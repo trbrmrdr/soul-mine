@@ -20,13 +20,13 @@ import {
     type ChunkWindowDimensions,
 } from "./ChunkWindowGui";
 import { CHUNK_TIER_COLORS, type ChunkTierColorKey } from "./ChunkTierColors";
-// Только value-import в эту сторону: ChunkTraceGridAnchor берёт из этого файла
+// Только value-import в эту сторону: ChunkTraceDebugFields берёт из этого файла
 // исключительно типы, поэтому runtime-цикла нет.
 import {
     CHUNK_TRACE_EFFECTIVE_INFO,
     CHUNK_TRACE_FOCUS_CELL_INFO,
-    CHUNK_TRACE_GRID_ANCHOR_INFO,
-} from "./ChunkTraceGridAnchor";
+} from "./ChunkTraceDebugFields";
+import { CHUNK_TRACE_HERO_PROBE_INFO } from "./ChunkTraceHeroProbe";
 import type { ChunkRepresentationSnapshot } from "./ChunkRepresentation";
 
 export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind" | "islands";
@@ -108,11 +108,10 @@ export type ChunkLayerDebug = {
     onChange: (enabled: boolean) => void;
     heightOffset?: ChunkLayerField;
     /**
-     * Общее поле «Grid Anchor: world | hero» секции Debug Display. Создаётся
-     * только через `createChunkTraceGridAnchorField(...)`; описание поля
-     * добавляется в ⓘ автоматически (CHUNK_TRACE_GRID_ANCHOR_INFO).
+     * Additive owner-window projection around Hero. Created only through
+     * `createChunkTraceHeroProbeField(...)`; it reuses owner trace geometry.
      */
-    gridAnchor?: ChunkLayerField;
+    heroProbe?: ChunkLayerField;
     /**
      * Общее поле «Focus Cell» (подсветка клетки героя) — только через
      * `createChunkTraceFocusCellField(...)`; описание добавляется автоматически.
@@ -121,7 +120,7 @@ export type ChunkLayerDebug = {
     /**
      * Общее поле «Effective» (зоны от героя) — только через
      * `createChunkTraceEffectiveField(...)`; у volume-владельцев disabled с
-     * причиной. Независим от Grid Anchor.
+     * причиной. Независим от Hero Probe.
      */
     effective?: ChunkLayerField;
     /**
@@ -210,9 +209,8 @@ export type ChunkLayerSnapshot = {
 };
 
 /**
- * ЕДИНСТВЕННАЯ реализация рендера одного поля Debug Display/секции (§6.4):
- * её использует и `ChunkLayerControl`, и standalone-хосты (Hero Lattice в
- * `WorldField.initGUI`). Локальные копии рендера полей запрещены.
+ * ЕДИНСТВЕННАЯ реализация рендера одного поля Debug Display/секции (§6.4).
+ * Локальные копии рендера полей запрещены.
  * `registerRefresher` — куда подписать live-обновление disabled/monitor
  * (у контролов — `_refreshers`); disabled-состояние применяется сразу.
  */
@@ -293,7 +291,7 @@ export class ChunkLayerControl {
         // корневой runtime Folder владельца.
         suppressConfigEnableAggregation(folder);
         const debugDisplayInfo: ConfigDescriptionItem[] = [];
-        if (definition.debug.gridAnchor) debugDisplayInfo.push(CHUNK_TRACE_GRID_ANCHOR_INFO);
+        if (definition.debug.heroProbe) debugDisplayInfo.push(CHUNK_TRACE_HERO_PROBE_INFO);
         if (definition.debug.focusCell) debugDisplayInfo.push(CHUNK_TRACE_FOCUS_CELL_INFO);
         if (definition.debug.effective) debugDisplayInfo.push(CHUNK_TRACE_EFFECTIVE_INFO);
         addConfigDescriptionList({
@@ -372,7 +370,7 @@ export class ChunkLayerControl {
         });
 
         if (definition.debug.heightOffset
-            || definition.debug.gridAnchor
+            || definition.debug.heroProbe
             || definition.debug.focusCell
             || definition.debug.effective
             || (definition.debug.extraFields?.length ?? 0) > 0) {
@@ -382,12 +380,13 @@ export class ChunkLayerControl {
                 accent: definition.accent,
             });
             // Канонический порядок полей Debug Display (§6.4):
-            // heightOffset → Grid Anchor → Focus Cell → Effective → owner extra.
+            // heightOffset → Hero Probe →
+            // Focus Cell → Effective → owner extra.
             if (definition.debug.heightOffset) {
                 this._addField(folder, definition.debug.heightOffset, folder, []);
             }
-            if (definition.debug.gridAnchor) {
-                this._addField(folder, definition.debug.gridAnchor, folder, []);
+            if (definition.debug.heroProbe) {
+                this._addField(folder, definition.debug.heroProbe, folder, []);
             }
             if (definition.debug.focusCell) {
                 this._addField(folder, definition.debug.focusCell, folder, []);

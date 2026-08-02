@@ -9,7 +9,11 @@ import {
 
 import { ChunkTraceGeometryBuilder } from "./ChunkTraceGeometry";
 import { CHUNK_TRACE_FOCUS_COLOR } from "./ChunkTierColors";
-import { resolveChunkTraceLatchedCell } from "./ChunkTraceGridAnchor";
+import { resolveChunkTraceLatchedCell } from "./ChunkTraceDebugFields";
+import {
+    ChunkTraceHeroProbeProjection,
+    type ChunkTraceHeroProbeInput,
+} from "./ChunkTraceHeroProbe";
 
 export type ChunkVolumeTraceBand = {
     id: string;
@@ -24,8 +28,8 @@ export type ChunkVolumeTraceBand = {
     alpha?: number;
     /**
      * Клеточная разлиновка окна: `faces` (≡ legacy `true`, Island
-     * inner_lattice — только грани окна) или `volume` (полная XYZ-решётка,
-     * Hero Lattice near-окно). Default off.
+     * inner_lattice — только грани окна) или `volume` (полная XYZ-решётка
+     * owner-window). Default off.
      */
     lattice?: boolean | "faces" | "volume";
 };
@@ -56,10 +60,7 @@ export type ChunkVolumeTraceInput = {
     focusCellZ: number;
     /** Owner topology/config revision; непрерывное движение в неё не входит. */
     configRevision: string | number;
-    /**
-     * Якорь корня в local-space родителя (Grid Anchor уже применён владельцем):
-     * world — центр canonical focus cell, hero — canonical позиция Hero.
-     */
+    /** Canonical world/content anchor in the local space of the parent. */
     centerX: number;
     centerY: number;
     centerZ: number;
@@ -70,8 +71,8 @@ export type ChunkVolumeTraceInput = {
      * только transform — позиция = (центр focus-клетки − якорь).
      */
     focusCellHighlightEnabled?: boolean;
-    /** Режим Grid Anchor владельца — входит в geometry state key (1.3 D). */
-    gridAnchorMode?: "world" | "hero";
+    /** Additive XYZ copy of this exact owner window at canonical Hero. */
+    heroProbe?: ChunkTraceHeroProbeInput;
 };
 
 export type ChunkVolumeTraceMetrics = {
@@ -90,13 +91,15 @@ export type ChunkVolumeTraceViewOptions = {
  * Общий volume trace объёмных владельцев: вложенные Near/Mid/Far/Preload
  * XYZ-рамки по 12 рёбер одним LineSegments draw. Геометрия локальна к якорю и
  * пересобирается только по state key (cellSize/bands/config revision);
- * непрерывное движение (включая WORLD_SCROLL) и Grid Anchor меняют только
- * transform корня. Общий depth-режим trace: depthTest on, depthWrite off.
+ * непрерывное движение (включая WORLD_SCROLL) меняет только transform корня.
+ * Additive Hero Probe имеет собственный transform. Общий depth-режим trace:
+ * depthTest on, depthWrite off.
  */
 export class ChunkVolumeTraceView extends Group {
     protected readonly _geometry = new BufferGeometry();
     protected readonly _material: LineBasicMaterial;
     protected readonly _lines: LineSegments;
+    protected readonly _heroProbe: ChunkTraceHeroProbeProjection;
     protected readonly _builder = new ChunkTraceGeometryBuilder();
     private readonly _bandColor = new Color();
     private readonly _focusMaterial = new LineBasicMaterial({
@@ -137,6 +140,11 @@ export class ChunkVolumeTraceView extends Group {
         this._lines.renderOrder = options.renderOrder ?? 1000;
         this._lines.userData.bloom = false;
         this.add(this._lines);
+        this._heroProbe = new ChunkTraceHeroProbeProjection(
+            this._lines,
+            `${options.name}:HeroProbe`,
+        );
+        this.add(this._heroProbe);
         const focusGeometry = new BufferGeometry();
         focusGeometry.setAttribute(
             "position",
@@ -159,7 +167,7 @@ export class ChunkVolumeTraceView extends Group {
         }
         this.visible = true;
 
-        // Grid Anchor / WORLD_SCROLL / re-snap focus cell — только transform.
+        // WORLD_SCROLL / re-snap focus cell — только transform.
         const centerX = Number.isFinite(Number(input.centerX)) ? Number(input.centerX) : 0;
         const centerY = Number.isFinite(Number(input.centerY)) ? Number(input.centerY) : 0;
         const centerZ = Number.isFinite(Number(input.centerZ)) ? Number(input.centerZ) : 0;
@@ -196,11 +204,31 @@ export class ChunkVolumeTraceView extends Group {
             this._focusLines.visible = false;
         }
 
-        const geometryKey = this._getGeometryKey(cellSize, input.bands)
-            + `|anchor:${input.gridAnchorMode ?? "world"}`;
-        if (geometryKey === this._geometryKey) return;
-        this._geometryKey = geometryKey;
-        this._writeBands(cellSize, input.bands);
+        const geometryKey = this._getGeometryKey(cellSize, input.bands);
+        if (geometryKey !== this._geometryKey) {
+            this._geometryKey = geometryKey;
+            this._writeBands(cellSize, input.bands);
+        }
+        this.updateHeroProbe(input.heroProbe, centerX, centerY, centerZ);
+    }
+
+    /**
+     * Presentation-only extension seam for custom volume owners. Standard
+     * owners use `ChunkVolumeTraceInput.heroProbe`; Wind can call this with a
+     * separate N/M/F/P residency-window trace while keeping fixed region Y.
+     */
+    updateHeroProbe(
+        input: ChunkTraceHeroProbeInput | null | undefined,
+        primaryCenterX = this.position.x,
+        primaryCenterY = this.position.y,
+        primaryCenterZ = this.position.z,
+    ) {
+        this._heroProbe.update(
+            input,
+            primaryCenterX,
+            primaryCenterY,
+            primaryCenterZ,
+        );
     }
 
     getMetrics(): Readonly<ChunkVolumeTraceMetrics> {
@@ -209,12 +237,14 @@ export class ChunkVolumeTraceView extends Group {
 
     hide() {
         this.visible = false;
+        this._heroProbe.hide();
         this._focusLatchCellX = Number.NaN;
         this._focusLatchCellY = Number.NaN;
         this._focusLatchCellZ = Number.NaN;
     }
 
     dispose() {
+        this._heroProbe.dispose();
         this._geometry.dispose();
         this._material.dispose();
         this._focusLines.geometry.dispose();
@@ -262,7 +292,7 @@ export class ChunkVolumeTraceView extends Group {
                     minZ: -radius, maxZ: radius,
                 };
                 if (band.lattice === "volume") {
-                    // Полная внутренняя XYZ-решётка (Hero Lattice near-окно):
+                    // Полная внутренняя XYZ-разлиновка owner-window:
                     // Y-уровни — её XZ-срезы; общий cap делений на ось.
                     this._builder.latticeXYZ(bounds, 0, 0, 0, cellSize, this._bandColor, alpha);
                 } else if (band.lattice === true || band.lattice === "faces") {

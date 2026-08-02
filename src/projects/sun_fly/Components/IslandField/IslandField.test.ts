@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Vector2, Vector3 } from "three";
+import { Group, LineSegments, PerspectiveCamera, Vector2, Vector3 } from "three";
 
 import { IslandField, type IslandFieldRecordView } from "./IslandField";
 import { IslandFieldVolumeTraceView } from "./IslandFieldVolumeTraceView";
@@ -572,8 +572,8 @@ function testPerMeshMaterialsIsolateDitherState() {
     island.dispose();
 }
 
-// ─── Acceptance: Grid Anchor (world | hero) — только презентация trace ───────
-function testGridAnchorIsPresentationOnly() {
+// ─── Acceptance: additive owner-scoped Hero Probe ───────────────────────────
+function testHeroProbeIsAdditivePresentationOnly() {
     const world = makeWorld();
     const config = makeConfig();
     config.debug.enabled = true;
@@ -591,10 +591,15 @@ function testGridAnchorIsPresentationOnly() {
     ) as IslandFieldVolumeTraceView | undefined;
     assert(!!trace, "debug on must attach the volume trace");
 
-    // world (default): якорь = центр canonical focus cell.
-    assertNear(trace!.position.x, 0, "world anchor X snaps to the focus cell center");
-    assertNear(trace!.position.y, BAND_Y, "world anchor Y snaps to the focus cell center");
-    assertNear(trace!.position.z, 0, "world anchor Z snaps to the focus cell center");
+    // Primary trace always stays on the canonical owner/content cell.
+    assertNear(trace!.position.x, 0, "primary X snaps to the focus cell center");
+    assertNear(trace!.position.y, BAND_Y, "primary Y snaps to the focus cell center");
+    assertNear(trace!.position.z, 0, "primary Z snaps to the focus cell center");
+    const probe = trace!.children.find(
+        child => child.name === "IslandField:XYZTrace:HeroProbe",
+    ) as Group | undefined;
+    assert(!!probe, "volume trace owns one additive Hero Probe projection");
+    assert(probe!.visible === false, "Hero Probe is off by default");
 
     const uploads = trace!.getMetrics().geometryUploads;
     const revision = island.metrics.residencyRevision;
@@ -603,41 +608,52 @@ function testGridAnchorIsPresentationOnly() {
     const focusCellX = island.metrics.focusCellX;
     const keys0 = recordKeySet(island);
 
-    // Переключение в hero: линии держатся на canonical scene-позиции Hero
-    // (без квантования), контент течёт сквозь них.
-    config.debug.grid_anchor = "hero";
+    // Enabling the probe keeps primary content trace in place and adds a
+    // second shared-geometry projection at canonical Hero XYZ.
+    config.debug.hero_probe = true;
     island.update(focus, null, 1 / 60);
-    assertNear(trace!.position.x, heroX, "hero anchor X is the unquantized hero position");
-    assertNear(trace!.position.y, heroY, "hero anchor Y is the unquantized hero position");
-    assertNear(trace!.position.z, heroZ, "hero anchor Z is the unquantized hero position");
+    assertNear(trace!.position.x, 0, "probe must not move primary X");
+    assertNear(trace!.position.y, BAND_Y, "probe must not move primary Y");
+    assertNear(trace!.position.z, 0, "probe must not move primary Z");
+    assert(probe!.visible, "requested valid Hero Probe is visible");
+    assertNear(probe!.position.x, heroX, "probe local X reaches unquantized Hero");
+    assertNear(probe!.position.y, heroY - BAND_Y, "probe local Y reaches unquantized Hero");
+    assertNear(probe!.position.z, heroZ, "probe local Z reaches unquantized Hero");
+    const primaryLines = trace!.children.find(
+        child => child.name === "IslandField:XYZTrace:Lines",
+    ) as LineSegments | undefined;
+    const probeLines = probe!.children.find(
+        child => child.name === "IslandField:XYZTrace:HeroProbe:Lines",
+    ) as LineSegments | undefined;
+    assert(primaryLines?.geometry === probeLines?.geometry,
+        "Hero Probe reuses primary BufferGeometry");
 
-    // Суб-клеточное движение Hero в hero-режиме: только transform, без rebuild.
+    // Sub-cell Hero motion updates only the additive transform.
     for (let step = 0; step < 30; step++) {
         const wobble = sampleFocus(pf, world, heroX + step * 0.02, heroY, heroZ - step * 0.01);
         island.update(wobble, null, 1 / 60);
     }
     assert(island.metrics.residencyRevision === revision,
-        "grid anchor switch must not bump residency revision");
+        "Hero Probe switch must not bump residency revision");
     assert(island.metrics.createdRecords === created,
-        "grid anchor switch must not create records");
+        "Hero Probe switch must not create records");
     assert(island.metrics.releasedRecords === released,
-        "grid anchor switch must not release records");
+        "Hero Probe switch must not release records");
     assert(island.metrics.focusCellX === focusCellX,
-        "grid anchor switch must not move the focus cell");
+        "Hero Probe switch must not move the focus cell");
     const keys1 = recordKeySet(island);
     assert(keys0.size === keys1.size && [...keys0].every(k => keys1.has(k)),
-        "grid anchor switch must keep the retained record identity set");
-    // 1.3 D: режим якоря входит в state key — переключение даёт РОВНО один
-    // rebuild (мгновенная пересветка), суб-клеточное движение — ноль.
-    assert(trace!.getMetrics().geometryUploads === uploads + 1,
-        "anchor switch repaints exactly once; sub-cell motion adds nothing");
+        "Hero Probe switch must keep the retained record identity set");
+    assert(trace!.getMetrics().geometryUploads === uploads,
+        "probe toggle/motion must not upload geometry");
 
-    // Возврат в world: re-snap к клетке + ровно один repaint state key.
-    config.debug.grid_anchor = "world";
+    // Turning the probe off hides only the copy.
+    config.debug.hero_probe = false;
     island.update(sampleFocus(pf, world, heroX, heroY, heroZ), null, 1 / 60);
-    assertNear(trace!.position.x, 0, "world anchor X re-snaps to the cell");
-    assert(trace!.getMetrics().geometryUploads === uploads + 2,
-        "mode switch back repaints exactly once more");
+    assertNear(trace!.position.x, 0, "primary trace remains snapped");
+    assert(probe!.visible === false, "probe toggle off hides the projection");
+    assert(trace!.getMetrics().geometryUploads === uploads,
+        "probe toggle off adds no upload");
 
     // Debug Off — трейс освобождается, нулевая стоимость.
     config.debug.enabled = false;
@@ -714,7 +730,7 @@ testLeaveToPreloadAndReturnKeepsIdentityAndScale();
 testLodChangeDoesNotRestartAppearance();
 testDeterministicIdentityIndependentOfCamera();
 testPresenceReversibleAtFullScale();
-testGridAnchorIsPresentationOnly();
+testHeroProbeIsAdditivePresentationOnly();
 testInnerLatticeIsTraceOnly();
 
 void ISLAND_CONFIG_HAS_NO_FOCUS_SELECTOR;

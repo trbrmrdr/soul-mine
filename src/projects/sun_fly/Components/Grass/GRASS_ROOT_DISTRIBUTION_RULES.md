@@ -24,7 +24,7 @@ streaming. Trail-memory описан в `../../GRASS_TRAIL_RULES.md`, а Blade R
   неподвижна.
 - Canonical Production Focus (этап 2, 2026-07-25): `Grass.setProductionFocus(focus)`
   вызывается `Sun-FlayApp` каждый кадр до `update(...)` и действует ровно один кадр.
-  Валидный снапшот — приоритетный источник hero-якоря vertical tier, Grid Anchor
+  Валидный снапшот — приоритетный источник hero-якоря vertical tier, Hero Probe
   trace и Effective-зон; fallback — contact producer (та же scene-позиция `posHero`).
   Residency тайлов остаётся field-domain окном общего мира (эталон MorphMesh
   carrier/scatter) и focus её НЕ пересеивает; камера в tile renderer выполняет

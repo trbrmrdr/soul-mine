@@ -334,9 +334,12 @@ tests/dev audit, но никогда не входит в update/render loop.
 - Map camera не пишет transform Hero. Hero получает команды через общий input
   router и обычную симуляцию, поэтому результат совпадает с игрой.
   Документированное исключение: canonical Hero Placement через единственный
-  `BaseApp.editableTransformHost`. Один `HeroPlacementEditor` вызывает
-  `SunFlyApp.moveHeroInWorld(...)` с абсолютным canonical XYZ target; в сцене
-  доступны XYZ, в Map — XZ того же owner-а с сохранением Y. Placement напрямую
+  `BaseApp.editableTransformHost`. `HeroPlacementEditor` вызывает
+  `SunFlyApp.moveHeroInWorld(...)` с абсолютным canonical XYZ target; и в сцене,
+  и в Map доступны XYZ того же runtime Hero owner-а. Отдельный mutually-exclusive
+  `WorldRecipeHeroStartEditor` того же host-а редактирует только authored
+  `world_recipe.hero_start`: Current Hero не пишет recipe, Start не двигает Hero,
+  кроме двух явных copy-команд. Placement напрямую
   проецируется canonical→local, минует Debug Travel queue/speed/remainder, не
   меняет `Travel Mode`/`R` и не создаёт `WORLD_SCROLL` ни из drag delta, ни из
   contact-correction под active/terminal pin. Paused использует

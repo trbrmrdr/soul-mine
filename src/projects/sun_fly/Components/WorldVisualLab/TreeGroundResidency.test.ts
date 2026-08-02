@@ -273,29 +273,43 @@ function testTraceVerticalDebugGate() {
     assert(on.verticalDebugEnabled, "vertical debug on gate");
 }
 
-function testTraceGridAnchorPresentationOnly() {
+function testTraceHeroProbeIsAdditivePresentationOnly() {
     const focus = { focusCellX: 3, focusCellZ: -2, centerFieldX: 16.4, centerFieldZ: -8.7 };
     const world = buildTreeSurfaceTraceInput(focus, 5, 0, makeTraceConfig());
-    assertNear(world.centerX, 15, "world anchor snaps to the focus cell center X");
-    assertNear(world.centerZ, -10, "world anchor snaps to the focus cell center Z");
+    assertNear(world.centerX, 15, "primary trace snaps to the focus cell center X");
+    assertNear(world.centerZ, -10, "primary trace snaps to the focus cell center Z");
 
-    const hero = buildTreeSurfaceTraceInput(focus, 5, 0, makeTraceConfig({ gridAnchor: "hero" }));
-    assertNear(hero.centerX, 16.4, "hero anchor keeps the unquantized residency center X");
-    assertNear(hero.centerZ, -8.7, "hero anchor keeps the unquantized residency center Z");
-    // Режим — только transform: адресация и rebuild-политика не меняются.
-    assertEqual(hero.focusCellX, world.focusCellX, "grid anchor must not move the focus cell");
-    assertEqual(hero.focusCellZ, world.focusCellZ, "grid anchor must not move the focus cell Z");
+    const hero = buildTreeSurfaceTraceInput(
+        focus,
+        5,
+        0,
+        makeTraceConfig({ heroProbe: true, heroValid: true, heroOffsetY: 7 }),
+    );
+    assertNear(hero.centerX, 15, "Hero Probe must not move the primary trace X");
+    assertNear(hero.centerZ, -10, "Hero Probe must not move the primary trace Z");
+    assertNear(hero.heroProbe?.centerX ?? Number.NaN, 16.4,
+        "Hero Probe keeps the unquantized residency center X");
+    assertNear(hero.heroProbe?.centerY ?? Number.NaN, 7,
+        "Hero Probe keeps the actual Hero Y");
+    assertNear(hero.heroProbe?.centerZ ?? Number.NaN, -8.7,
+        "Hero Probe keeps the unquantized residency center Z");
+    assert(hero.heroProbe?.valid === true, "valid ProductionFocus shows the probe");
+    // Probe is only a second transform: addressing/rebuild policy remain identical.
+    assertEqual(hero.focusCellX, world.focusCellX, "Hero Probe must not move the focus cell");
+    assertEqual(hero.focusCellZ, world.focusCellZ, "Hero Probe must not move the focus cell Z");
     assertEqual(hero.configRevision, world.configRevision,
-        "grid anchor must not enter the geometry rebuild key");
+        "Hero Probe must not enter the geometry rebuild key");
 
-    // Без continuous-центра hero честно деградирует в world.
+    // Without a valid Hero snapshot the requested state remains, but projection is hidden.
     const fallback = buildTreeSurfaceTraceInput(
         { focusCellX: 3, focusCellZ: -2 },
         5,
         0,
-        makeTraceConfig({ gridAnchor: "hero" }),
+        makeTraceConfig({ heroProbe: true, heroValid: false }),
     );
-    assertNear(fallback.centerX, 15, "hero without continuous center behaves as world");
+    assertNear(fallback.centerX, 15, "invalid probe leaves primary trace on world");
+    assert(fallback.heroProbe?.enabled === true && fallback.heroProbe.valid === false,
+        "invalid focus hides only the probe without clearing requested state");
 
     // 1.2 C: Effective — только презентация. Адресация и rebuild-ключ не меняются.
     const effectiveOn = buildTreeSurfaceTraceInput(
@@ -310,12 +324,12 @@ function testTraceGridAnchorPresentationOnly() {
     assertEqual(effectiveOn.effective?.verticalZone, "far", "vertical zone passes to the view");
 }
 
-// A2: continuous data-центр F=C+A делает hero-режим scene-стационарным под
+// A2: continuous data-центр F=C+A делает Hero Probe scene-стационарным под
 // flow. Инвариант мира: centerField = canonical Hero + autonomous phase
 // (комментарий TreeChunkLodRenderer), корень группы = origin + flowOffset.
 // До фикса centerField обновлялся только при rebuild (ступенькой раз в клетку),
 // и hero-scene дрейфовал с flow ровно как world.
-function testHeroAnchorSceneStationaryUnderFlow() {
+function testHeroProbeSceneStationaryUnderFlow() {
     const chunkSize = 5;
     const hero = makeFocus(7.3, 0, -4.1);
     const originX = 0;
@@ -332,15 +346,18 @@ function testHeroAnchorSceneStationaryUnderFlow() {
         });
         const focus = resolveTreeResidencyFocus(hero, window, originX, 0);
         const heroInput = buildTreeSurfaceTraceInput(
-            focus, chunkSize, 0, makeTraceConfig({ gridAnchor: "hero" }),
+            focus,
+            chunkSize,
+            0,
+            makeTraceConfig({ heroProbe: true, heroValid: true }),
         );
         const worldInput = buildTreeSurfaceTraceInput(focus, chunkSize, 0, makeTraceConfig());
-        // Scene-позиция якоря = корень группы (origin + flowOffset) + local center.
-        heroSceneXs.push(originX + flowOffsetX + heroInput.centerX);
+        // Scene-позиция probe = корень группы (origin + flowOffset) + local center.
+        heroSceneXs.push(originX + flowOffsetX + (heroInput.heroProbe?.centerX ?? 0));
         worldSceneXs.push(originX + flowOffsetX + worldInput.centerX);
     }
     heroSceneXs.forEach((x, index) => {
-        assertNear(x, 7.3, `hero anchor is scene-stationary under flow (frame ${index})`);
+        assertNear(x, 7.3, `Hero Probe is scene-stationary under flow (frame ${index})`);
     });
     // world без изменений: локальный центр — снап клетки, сцена едет с миром
     // между ре-снапами (кадры 0 и 1 дают разные scene-позиции).
@@ -367,8 +384,8 @@ const tests: Array<[string, () => void]> = [
     ["trace configRevision independent of focus", testTraceConfigRevisionIndependentOfFocus],
     ["trace vertical levels", testTraceVerticalLevels],
     ["trace vertical debug gate", testTraceVerticalDebugGate],
-    ["trace grid anchor is presentation-only", testTraceGridAnchorPresentationOnly],
-    ["hero anchor scene-stationary under flow (A2)", testHeroAnchorSceneStationaryUnderFlow],
+    ["trace Hero Probe is additive presentation-only", testTraceHeroProbeIsAdditivePresentationOnly],
+    ["Hero Probe scene-stationary under flow (A2)", testHeroProbeSceneStationaryUnderFlow],
 ];
 
 let failures = 0;

@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, LineSegments } from "three";
+import { BufferAttribute, BufferGeometry, Group, LineSegments } from "three";
 
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import { MorphMeshLodDebug, type MorphMeshLodDebugInput } from "./MorphMeshLodDebug";
@@ -46,6 +46,14 @@ function getLines(debug: MorphMeshLodDebug, suffix: string): LineSegments {
     const found = getTrace(debug).children.find((child) => child.name.endsWith(suffix));
     if (!(found instanceof LineSegments)) throw new Error(`Missing LineSegments ${suffix}`);
     return found;
+}
+
+function getHeroProbe(debug: MorphMeshLodDebug) {
+    const probe = getTrace(debug).children.find((child) => child.name.endsWith(":HeroProbe"));
+    if (!(probe instanceof Group)) throw new Error("Missing Hero Probe group");
+    const lines = probe.children.find((child) => child.name.endsWith(":Lines"));
+    if (!(lines instanceof LineSegments)) throw new Error("Missing Hero Probe lines");
+    return { probe, lines };
 }
 
 function drawCount(lines: LineSegments) {
@@ -126,9 +134,59 @@ function testHide() {
     debug.dispose();
 }
 
+// ── Hero Probe additive: same topology, continuous independent XYZ transform ─
+function testHeroProbeIsAdditiveAndTransformOnly() {
+    const debug = new MorphMeshLodDebug();
+    debug.sync(makeInput({
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 30.25,
+            centerY: 17.5,
+            centerZ: -4.75,
+        },
+    }));
+    const surface = getLines(debug, ":SurfaceXZ");
+    const surfaceVersion = positionVersion(surface);
+    const { probe, lines } = getHeroProbe(debug);
+    assertEqual(probe.visible, true, "Hero Probe visible when requested and valid");
+    assertEqual(lines.geometry, surface.geometry, "Hero Probe shares owner topology geometry");
+    assertNear(probe.position.x, 30.25 - 22.5, "Hero Probe local X");
+    assertNear(probe.position.y, 17.5 - 3, "Hero Probe local Y");
+    assertNear(probe.position.z, -4.75 - (-17.5), "Hero Probe local Z");
+
+    debug.sync(makeInput({
+        heroProbe: {
+            enabled: true,
+            valid: true,
+            centerX: 31.5,
+            centerY: 19,
+            centerZ: -3.25,
+        },
+    }));
+    assertEqual(positionVersion(surface), surfaceVersion, "Hero movement does not upload owner geometry");
+    assertNear(probe.position.x, 31.5 - 22.5, "Hero Probe follows continuous X");
+    assertNear(probe.position.y, 19 - 3, "Hero Probe follows continuous Y");
+    assertNear(probe.position.z, -3.25 - (-17.5), "Hero Probe follows continuous Z");
+
+    debug.sync(makeInput({
+        heroProbe: {
+            enabled: false,
+            valid: true,
+            centerX: 31.5,
+            centerY: 19,
+            centerZ: -3.25,
+        },
+    }));
+    assertEqual(probe.visible, false, "Hero Probe hides without changing primary trace");
+    assertEqual(debug.visible, true, "Primary Morph trace remains visible");
+    debug.dispose();
+}
+
 testControlGeometryAndTransform();
 testTransformOnlyScrollAndCrossing();
 testVerticalDebugGate();
 testHide();
+testHeroProbeIsAdditiveAndTransformOnly();
 
 console.log("MorphMeshLodDebug v2 trace tests passed");

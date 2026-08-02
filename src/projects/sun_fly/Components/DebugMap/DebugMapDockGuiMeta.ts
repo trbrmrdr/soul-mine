@@ -11,7 +11,7 @@ export const DEBUG_MAP_DOCK_INFO: ConfigDescriptionItem[] = [
             "Overlay совмещает только карты world-xz. Cloud State может быть GPU-базой, а Hero Camera остаётся отдельным screen-preview в Tabs/Stack.",
             "Семнадцать карт сгруппированы по MorphMesh, Surface Objects, Grass, Trees, World Wind, Cloud и Hero Camera.",
             "Нижний viewport-контрол пропорционально меняет общий world zoom; отдельная группа C мгновенно выбирает центр Hero / Camera / World / Free для всех world-карт.",
-            "Основная левая панель: Map двигает только viewport, ⌖ HERO включает общий Move Hero in World (XZ в Map, XYZ в сцене).",
+            "Основная левая панель: Map двигает только viewport, ⌖ HERO включает общий Move Hero in World по XYZ и в Map, и в сцене.",
             "Raw HERO_MOVE, WORLD_SCROLL и ↺ reset находятся в collapsed Legacy Travel Modes. 1:1 меняет только масштаб и слежение.",
             "Owner Links ведёт к точному canonical input владельца; Dock не хранит копию его enable-флага.",
             "Surface Object Records и Tree LOD читают реальные retained records; их 2D-флаги не включают 3D chunk trace.",

@@ -19,7 +19,7 @@ import { WORLD_MAP_COLORS } from "./WorldMapGuiMeta";
 export const HERO_PLACEMENT_TRANSFORM_ID = "sunfly.hero.placement";
 
 const SCENE_AXES: readonly EditableTransformAxis[] = ["x", "y", "z"];
-const MAP_AXES: readonly EditableTransformAxis[] = ["x", "z"];
+const MAP_AXES: readonly EditableTransformAxis[] = ["x", "y", "z"];
 
 function createPlacementMetadata(axes: readonly EditableTransformAxis[]): EditableTransformMetadata {
     return {
@@ -30,7 +30,7 @@ function createPlacementMetadata(axes: readonly EditableTransformAxis[]): Editab
         space: "world",
         axes,
         frame: "world (canonical hero address)",
-        anchor: "hero.posHero → world_recipe.hero_start",
+        anchor: "hero.posHero canonical runtime target",
         live: true,
         commit: "drag-end",
         debugGate: "World Recipe / Debug Map / Quick ⌖ HERO",
@@ -64,7 +64,7 @@ export type HeroPlacementMapView = "schematic" | "mixed" | "production";
 export type HeroPlacementMapViewCamera = "development" | "hero";
 
 /**
- * XZ/canonical frame нужен только когда authored Map projection действительно
+ * Canonical frame нужен только когда authored Map projection действительно
  * видима через Development Camera. Production-only и Hero Camera оставляют
  * реального Hero в local/render XYZ frame.
  */
@@ -120,12 +120,12 @@ export type HeroPlacementEditorOptions = {
         canonical: Readonly<Vector3>,
         out: Vector3,
     ) => Vector3;
-    /** Видимая authored Map projection: оси XZ, proxy в canonical координатах. */
+    /** Видимая authored Map projection: оси XYZ, proxy в canonical координатах. */
     isMapMode: () => boolean;
     /**
      * Единая canonical-команда placement. Она не проходит через Debug Travel,
-     * speed limiter или travel remainder. В Map proxy даёт XZ-проекцию того же
-     * target; в сцене — XYZ.
+     * speed limiter или travel remainder. В Map proxy даёт canonical XYZ того
+     * же target; в сцене — local/render XYZ.
      */
     moveHeroInWorld: (
         canonical: Readonly<Vector3>,
@@ -137,8 +137,8 @@ export type HeroPlacementEditorOptions = {
  * Единственный Hero Placement adapter поверх общего `BaseApp.editableTransformHost`
  * (документированное исключение WORLD_MAP_RULES «Hero Placement»). Гизмо двигает
  * proxy; живой Hero удерживается в canonical target и при Live, и при Paused
- * editor tick. Ровно один drag-end commit сохраняет существующий
- * `world_recipe.hero_start`.
+ * editor tick. Recipe start является отдельной authored-точкой и этим adapter-ом
+ * не изменяется.
  */
 export class HeroPlacementEditor {
     private _proxy: Group | null = null;
@@ -273,8 +273,8 @@ export class HeroPlacementEditor {
         const proxy = this._ensureProxy();
         const mapMode = this._options.isMapMode();
         if (mapMode !== this._mapMode) {
-            // Оси гизмо следуют контексту (map: XZ, сцена: XYZ) — переактивация
-            // тем же adapter-ом; attach и canonical value не меняются.
+            // Frame гизмо следует контексту (Map canonical / scene local) —
+            // переактивация тем же adapter-ом; target и requested не меняются.
             if (host.activeId === HERO_PLACEMENT_TRANSFORM_ID) {
                 host.deactivate(HERO_PLACEMENT_TRANSFORM_ID, true);
             }

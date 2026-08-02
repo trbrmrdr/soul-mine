@@ -227,6 +227,11 @@ export class WorldMapRuntime extends Group {
         this._heroCellBox.visible = false;
         this._axes.name = "WorldMapOrigin";
         this._heroStartMarker.name = "WorldMapHeroStartMarker";
+        this._heroStartMarker.setColors(
+            WORLD_MAP_COLORS.heroStart,
+            WORLD_MAP_COLORS.heroStart,
+            WORLD_MAP_COLORS.heroStart,
+        );
         this._heroStartMarker.visible = false;
         this._schematicLayers = new WorldMapSchematicLayers(this._sources.schematicLayers ?? []);
         this._landmarkMesh.name = "WorldMapCanonicalLandmarks";
@@ -1055,23 +1060,13 @@ export class WorldMapRuntime extends Group {
         this._heroVectorPositionAttribute.needsUpdate = true;
     }
 
-    /** Крест старта как attach-цель TransformControls хоста; позицией владеет sync. */
-    get heroStartMarkerObject() {
-        return this._heroStartMarker;
-    }
-
     /** Перекрестие стартовой позиции героя (WorldRecipe); зовёт host. */
     setHeroStartMarker(x: number, y: number, z: number, visible: boolean) {
         this._heroStartMarker.visible = visible;
         if (!visible) return;
-        const pivotY = this._documentLayout?.reference.originWorld.y ?? 0;
         const cell = Number(this.monitors.base_cell_size) || 5;
         this._heroStartMarker.scale.setScalar(Math.max(1.5, cell * 1.5));
-        this._heroStartMarker.position.set(
-            x,
-            pivotY + (y - pivotY) * this.config.height_exaggeration + 0.02,
-            z,
-        );
+        this._heroStartMarker.position.set(x, y + 0.02, z);
     }
 
     getRepresentationLayerGuiEntries(): readonly WorldMapRepresentationLayerGuiEntry[] {

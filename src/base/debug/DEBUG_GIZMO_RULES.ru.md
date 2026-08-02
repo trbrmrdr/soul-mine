@@ -108,9 +108,11 @@ coverage ledger. Ключи не переименовываются; новый 
   host. Обычный владелец регистрирует adapter с frame-математикой и изменяет
   только канонический config через live/commit contract. SunFly
   `Move Hero in World` — документированное production placement-исключение:
-  adapter задаёт absolute canonical runtime target Hero, HeroMotion samples
-  contact и pin-ит его, а `world_recipe.hero_start` сохраняется один раз в
-  commit. Release оставляет terminal pin на один advancing frame (и до resume
+  Current Hero adapter задаёт absolute canonical runtime target Hero, HeroMotion
+  samples contact и pin-ит его; он никогда не пишет `world_recipe.hero_start`.
+  Отдельный mutually-exclusive Start adapter того же host-а редактирует только
+  authored recipe и сохраняет его одним drag-end commit. Release Current Hero
+  оставляет terminal pin на один advancing frame (и до resume
   при paused delta `0`), обнуляет camera-derived/self velocity и не разрешает
   contact-correction породить `WORLD_SCROLL`. Eligible
   numeric/Point2D/Point3D binding регистрируется явно и получает `⌖` с metadata
@@ -127,7 +129,8 @@ coverage ledger. Ключи не переименовываются; новый 
   выключением локального D владельца или dispose хоста. Единственное production-
   исключение — SunFly `Move Hero in World`: World Recipe, Quick `⌖ HERO` и
   Debug Map переключают один `HeroPlacementEditor.requested`; это три UI-проекции
-  одного state/adapter, а не второй механизм. Клик в пустое место сцены или по
+  одного state/adapter, а `⌖ START` эксклюзивно включает authored Start adapter
+  того же host-а. Клик в пустое место сцены или по
   любому другому объекту НЕ скрывает гизмо и НЕ снимает attach; Escape/blur/cancel
   завершают только активный drag (с одним commit по общему правилу), не меняя
   visibility state. (Зафиксировано 2026-07-25; реализация
@@ -379,9 +382,11 @@ world frame плюс локальный `D`, агент обязан явно з
 adapter и `⌖` через `registerTweakpaneEditableGizmo(...)`. Поиск по имени, label
 или форме объекта запрещён. Read-only debug vectors, derived values, physics
 output и значения без однозначного обратного преобразования не регистрируются.
-SunFly Hero Placement — явно документированный command-level owner: его один
-Point3d binding находится в root `World Recipe`, а Quick/Debug Map только
-переключают тот же зарегистрированный adapter.
+SunFly Current Hero — явно документированный command-level owner: его Point3d
+binding находится в root `World Recipe`, а Quick/Debug Map только переключают
+тот же зарегистрированный adapter. В той же Folder находится отдельный authored
+Point3d `Hero Start`; он использует mutually-exclusive adapter общего host-а и
+не является mirror current Hero.
 
 Host централизованно блокирует development camera input/follow/reset при hover
 оси или drag. Только drag включает app-level gameplay input gate; simulation и
@@ -409,9 +414,10 @@ axis/visual pose без ожидания double-click, не меняя requested
 
 Hero Placement мигрирован полностью: World Recipe, Quick `⌖ HERO` и основная
 Hero-команда Debug Map включают один `HeroPlacementEditor`, зарегистрированный в
-`BaseApp.editableTransformHost`. В сцене и production-only Map он использует
-scene-local XYZ, а при видимой через Development Camera authored Map projection —
-canonical XZ-проекцию того же owner/target. Hero Camera остаётся scene-local.
+`BaseApp.editableTransformHost`; World Recipe `⌖ START` включает отдельный
+mutually-exclusive `WorldRecipeHeroStartEditor` того же host-а. В сцене,
+production-only Map и видимой через Development Camera authored Map projection
+выбранная точка использует XYZ. Hero Camera остаётся scene-local.
 Development Camera anchor/Focus/Reset/double-click обязаны использовать ровно
 тот же frame-gate, что proxy; активный `⌖ HERO` может retarget-ить только
 существующий Map camera flight, но не Document и не host. Старые

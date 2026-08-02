@@ -97,7 +97,7 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
         // Continuous production data center F = canonical Hero + autonomous
         // sampling phase. centerChunk остаётся snapped реально собранным окном.
         // chunkDebug.centerFieldX/Z обновляется только при rebuild (ступенькой
-        // раз в клетку) и делал Grid Anchor hero ≡ world; кусочно-постоянный
+        // раз в клетку) и делал старый Grid Anchor hero ≡ world; кусочно-постоянный
         // центр также смещал до целого чанка Center Exclusion, edge fade и
         // baseY-сэмплинг. centerChunkX/Z намеренно остаются из chunkDebug: они
         // обязаны совпадать с реально собранным окном.

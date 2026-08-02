@@ -133,10 +133,9 @@ import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
     createChunkTraceEffectiveField,
     createChunkTraceFocusCellField,
-    createChunkTraceGridAnchorField,
     resolveEffectiveVerticalZoneFromWorld,
-} from "../WorldField/ChunkTraceGridAnchor";
-import { publishChunkTraceFrameFocus } from "../WorldField/ChunkTraceFrameFocus";
+} from "../WorldField/ChunkTraceDebugFields";
+import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
 import {
     MorphWorldLayerAdapter,
     type MorphWorldLayerAggregateState,
@@ -332,8 +331,8 @@ export class MorphMesh extends THREE.Group {
     private readonly _productionFocusScroll = new Vector3();
     private _productionFocusCellSize = 1;
     private _productionFocusValid = false;
-    // Canonical scene-позиция Hero для презентационного Grid Anchor trace:
-    // из ProductionFocus (если подключён) либо из hero кадра prepareFrameState.
+    // Canonical scene-позиция Hero для additive Hero Probe, Focus Cell и
+    // Effective: из ProductionFocus либо из hero кадра prepareFrameState.
     private readonly _traceHeroWorld = new Vector3();
     private _traceHeroWorldValid = false;
     /** Латч Y-клетки героя для Effective-зоны (state key без дёргания). */
@@ -1455,26 +1454,20 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         // Центр canonical focus-cell в мировых координатах → в MorphMesh-local.
         // Непрерывное движение уходит только в transform trace-root (updateSurface),
         // геометрия остаётся локальной к focus-cell.
-        let worldCenterX = this._productionFocusValid
+        const worldCenterX = this._productionFocusValid
             ? this._productionFocusOrigin.x
                 + this._productionFocusCell.x * cellSize
                 + this._productionFocusScroll.x
             : this.position.x;
-        let worldCenterZ = this._productionFocusValid
+        const worldCenterZ = this._productionFocusValid
             ? this._productionFocusOrigin.z
                 + this._productionFocusCell.z * cellSize
                 + this._productionFocusScroll.z
             : this.position.z;
-        // Центр focus-клетки (world-anchor) в MorphMesh-local: нужен подсветке
-        // клетки героя и в hero-режиме, где сам якорь уезжает на героя.
+        // Центр основной focus-клетки в MorphMesh-local остаётся world/content
+        // trace. Hero Probe добавляется отдельно и не переносит эту сетку.
         const focusCellCenterX = worldCenterX - this.position.x;
         const focusCellCenterZ = worldCenterZ - this.position.z;
-        // Grid Anchor hero: XZ-якорь — canonical scene-позиция Hero без
-        // квантования (только transform trace-root; residency/layout не читают).
-        if (debug.grid_anchor === "hero" && this._traceHeroWorldValid) {
-            worldCenterX = this._traceHeroWorld.x;
-            worldCenterZ = this._traceHeroWorld.z;
-        }
         const baseY = Math.abs(Number(this.config.shaderMat.amplitude) || 0)
             + 0.12 + debug.height_offset - this.position.y;
         this._lodDebug.sync({
@@ -1516,7 +1509,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     ? (this._traceHeroWorld.y - this.position.y) - baseY
                     : 0,
             },
-            gridAnchorMode: debug.grid_anchor,
+            heroProbe: {
+                enabled: debug.hero_probe === true,
+                valid: this._traceHeroWorldValid,
+                centerX: this._traceHeroWorld.x - this.position.x,
+                centerY: this._traceHeroWorld.y - this.position.y,
+                centerZ: this._traceHeroWorld.z - this.position.z,
+            },
             effective: {
                 enabled: debug.effective_zones === true,
                 // Вертикальная стадия от canonical Hero (не камеры): один семпл
@@ -2113,7 +2112,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         transitionDelta?: number,
     ) {
         this._prevRenderer = renderer;
-        // Fallback hero-якоря Grid Anchor до подключения setProductionFocus:
+        // Fallback Hero Probe/Effective до подключения setProductionFocus:
         // читаем ту же scene-позицию, что и остальные consumers этого кадра.
         const heroTracePos = (hero as any)?.posHero ?? null;
         if (!this._productionFocusValid) {
@@ -2124,7 +2123,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 this._traceHeroWorldValid = false;
             }
         }
-        this._environmentScatter.setTraceHeroAnchor(
+        this._environmentScatter.setHeroProbeAnchor(
             this._traceHeroWorldValid ? this._traceHeroWorld : null,
         );
         const fixedTime = this.config.shaderMat.dTime >= 0;
@@ -2229,8 +2228,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
      * принят ради симметрии с owner-контрактом IslandField.
      */
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined, camera: Camera | null = null) {
-        // Презентационный канал кадра для debug-хостов вне fan-out (Hero Lattice).
-        publishChunkTraceFrameFocus(focus ?? null);
         // Authoritative relocation/revision WorldField уже завершён в
         // SunFlyApp до fan-out владельцев. Morph только потребляет итоговый
         // snapshot; повторная запись здесь перемещала бы WorldField дважды.
@@ -2247,7 +2244,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._traceHeroWorldValid = true;
         } else {
             // Ревью 1.3: невалидный снапшот не липнет — иначе vertical tier и
-            // hero-якорь зависают на последнем валидном герое. Сброс возвращает
+            // Hero Probe/vertical tier зависают на последнем валидном герое. Сброс возвращает
             // fallback posHero в prepareFrameState; «No hero» — только без него.
             this._productionFocusValid = false;
             this._traceHeroWorldValid = false;
@@ -2666,9 +2663,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     step: 0.05,
                     onChange: () => this.applySurfaceLayoutRuntimeChange(),
                 },
-                gridAnchor: createChunkTraceGridAnchorField({
+                heroProbe: createChunkTraceHeroProbeField({
                     model: lod.debug,
-                    key: "grid_anchor",
+                    key: "hero_probe",
                     onChange: () => this.applySurfaceLayoutRuntimeChange(),
                 }),
                 focusCell: createChunkTraceFocusCellField({
@@ -2807,9 +2804,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     step: 0.05,
                     onChange: () => this.saveConfig(),
                 },
-                gridAnchor: createChunkTraceGridAnchorField({
+                heroProbe: createChunkTraceHeroProbeField({
                     model: scatter as unknown as Record<string, any>,
-                    key: "debug_grid_anchor",
+                    key: "debug_hero_probe",
                     onChange: () => this.saveConfig(),
                 }),
                 focusCell: createChunkTraceFocusCellField({
@@ -2839,7 +2836,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         debug_enabled: defaults.debug_enabled,
                         debug_vertical_lod_enabled: defaults.debug_vertical_lod_enabled,
                         debug_height_offset: defaults.debug_height_offset,
-                        debug_grid_anchor: defaults.debug_grid_anchor,
+                        debug_hero_probe: defaults.debug_hero_probe,
                         debug_show_focus_cell: defaults.debug_show_focus_cell,
                         debug_effective_zones: defaults.debug_effective_zones,
                     };

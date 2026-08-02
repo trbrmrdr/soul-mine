@@ -33,9 +33,14 @@
   Общий геометрический слой всех chunk-trace: писатель 12-рёберного бокса,
   писатели клеточной решётки XZ/XYZ с cap на число делений и пул Float32-буферов.
   BoxGeometry wireframe и диагональные рёбра запрещены.
-- `src/projects/sun_fly/Components/WorldField/ChunkTraceGridAnchor.ts`
-  Общий презентационный режим «Grid Anchor: world | hero» секции Debug Display:
-  единственная реализация поля, нормализация и resolve якоря trace-корня.
+- `src/projects/sun_fly/Components/WorldField/ChunkTraceHeroProbe.ts`
+  Общий owner-scoped `Hero Probe`: boolean-поле Debug Display и additive
+  low-alpha проекция точной topology владельца у canonical Hero без второго
+  residency/runtime/geometry owner.
+- `src/projects/sun_fly/Components/WorldField/ChunkTraceDebugFields.ts`
+  Общие Focus Cell, Effective-зоны и Schmitt-латч. Старый взаимоисключающий
+  `Grid Anchor: world | hero` больше не является пользовательским контрактом;
+  его save-ключи читаются только однократной миграцией в `Hero Probe`.
 - `src/projects/sun_fly/Components/WorldField/ChunkVolumeTraceView.ts`
   Общий volume trace объёмных владельцев: вложенные Near/Mid/Far/Preload
   XYZ-рамки по 12 рёбер, цвета только `CHUNK_TIER_COLORS`, rebuild только по
@@ -274,9 +279,9 @@ buffers не означают `capability unavailable`: canonical planned debug 
 останавливать, замораживать или переадресовывать ради debug. Canonical reference
 grid независима от active residency и никогда не становится вторым runtime.
 Уточнение: этот запрет — про runtime-решётку (residency, retained records,
-seeds, lifecycle). Презентационный debug-режим «Grid Anchor: world | hero»
-(см. Surface Chunk Debug Contract v2) меняет только transform trace-корня и
-runtime-решётку не читает и не трогает.
+seeds, lifecycle). Additive `Hero Probe` является только второй low-alpha
+проекцией общей trace-геометрии владельца и runtime-решётку не читает и не
+трогает.
 
 ### Реализованный общий adapter-контракт
 
@@ -893,33 +898,34 @@ Scatter-слой Surface Objects публикует отдельный descripto
   float precision) локальными расширениями поверх общего класса. Legacy
   `WorldWindVolumeTraceView` — comparison-only (`Legacy Slab · Migration`) и
   на общий класс намеренно не мигрирует.
-- Grid Anchor (`world | hero`) — общий презентационный режим привязки trace в
-  секции Debug Display (одна реализация:
-  `Components/WorldField/ChunkTraceGridAnchor.ts`; default `world`).
-  `world` — текущее поведение: trace приклеен к canonical focus cell в
-  layout-пространстве, при WORLD_SCROLL едет transform-ом вместе с контентом и
-  re-snap-ается на одну клетку при смене focus cell; смысл линий — границы
-  канонических клеток контента. `hero` — корень trace держится на канонической
-  scene-позиции Hero из `ProductionFocus`
-  (`origin + heroLayout + layoutScrollOffset`, БЕЗ квантования в клетку):
-  линии неподвижны вокруг героя, контент течёт сквозь них; смысл линий —
-  структура residency-окна (как решётка MorphMesh). Geometry rebuild policy не
-  меняется — режим меняет только transform корня trace. Режим НЕ читают
-  residency, retained records, seeds, lifecycle и frustum. Участвуют Grass,
-  Ground Trees, MorphMesh terrain, Surface Objects, IslandField (hero-follow
-  XYZ) и WorldWind Region Grid (hero влияет только на XZ: fixed region Y и
-  rebase сохраняются). CloudField не участвует (нет production chunks); Map
-  page grid не участвует (Map не production owner). Без валидного
-  Hero/ProductionFocus `hero` временно ведёт себя как `world`.
-- Оси hero-режима фиксированы семантикой владельца: volume-владелец
-  (IslandField) следует за героем по **XYZ**; surface-владельцы (Morph
-  terrain, Grass, Trees, Surface Objects) и Wind Region Grid — только по
-  **XZ**. Y trace всегда отсчитывается от поверхности: вертикальные призмы —
-  пороги высоты КАМЕРЫ над поверхностью, поэтому поднимать сетку за героем
-  нельзя — пороги стали бы ложными.
+- Основной trace владельца всегда остаётся на canonical world/content
+  focus-cell. Переключатель, который переносит единственную сетку с контента
+  на Hero, запрещён: иначе невозможно одновременно сравнить область объекта и
+  окно вокруг героя.
+- `Hero Probe` — общий additive boolean внутри `Debug Display` каждого
+  production chunk-owner-а (`createChunkTraceHeroProbeField(...)`, default
+  off). Он добавляет вторую бледную проекцию **точной topology и окон этого
+  владельца** у canonical Hero, переиспользуя BufferGeometry основного trace и
+  меняя только transform/material opacity. Probe не читает и не создаёт
+  residency, records, seeds, lifecycle, production instances или frustum.
+  Без валидного `ProductionFocus` проекция скрыта, но requested config не
+  стирается. `D Off` скрывает primary и probe и не выполняет их update.
+- Оси Probe следуют реальной семантике владельца: Morph/Grass/Trees/Objects
+  показывают XZ topology на высоте Hero, а world-bound surface trace,
+  Vertical LOD, Focus Cell и колонна остаются на поверхности; IslandField
+  показывает полное XYZ-окно. Wind не переносит authored Ground/Mid/Sky:
+  рядом с Hero отдельно рисуется только его фактическое N/M/F/P residency
+  search-window, а fixed region Y остаётся на primary trace.
+- CloudField не получает Probe (fullscreen field без production chunks), Map
+  page grid не получает Probe (Map Document не production owner), legacy
+  Field не поддерживается.
+- Миграция save: явный новый boolean имеет приоритет; иначе старое
+  `grid_anchor/debug_grid_anchor/lod_debug_grid_anchor/
+  chunk_debug_grid_anchor === "hero"` становится `Hero Probe = true`,
+  `"world"` — false. После normalize/save legacy-ключ удаляется.
 - Зонирование от героя — обязательный общий контракт дебаг-раскраски для
   текущих И БУДУЩИХ владельцев (реализация:
-  `ChunkTraceGridAnchor.ts` — `resolveEffectiveVerticalZone` /
+  `ChunkTraceDebugFields.ts` — `resolveEffectiveVerticalZone` /
   `combineEffectiveZones` / `resolveEffectiveZonePresentation`; поле
   «Effective» через `createChunkTraceEffectiveField(...)`, default off):
   - палитра стадий: Near зелёный / Mid жёлтый / Far красный / Preload
@@ -946,8 +952,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
     (`resolveChunkTraceLatchedCell`, 0.15 клетки): зона входит в geometry
     state key, и без латча герой, зависший на границе Y-клетки у
     вертикального порога, дёргал бы повторные re-upload сетки;
-  - Effective и Grid Anchor — независимые оси Debug Display: якорь — где
-    стоит сетка, Effective — как её красить;
+  - Effective и Hero Probe независимы: Effective красит основной world/content
+    trace, Probe добавляет его бледную проекцию у Hero;
   - перекраска — через geometry state key (смена клетки героя — редкое
     событие), не per-frame; residency, records, IDs и seed режим не читают;
   - у volume-владельцев (IslandField, Wind Region Grid) поле disabled с
@@ -955,10 +961,9 @@ Scatter-слой Surface Objects публикует отдельный descripto
     полосы уже красятся своими объёмными окнами.
 - Rebase-референс Wind Region trace — ЛАТЧЕННАЯ residency-клетка
   (`layout.residencyFocusCell`, Schmitt-латч с hysteresis), а не сырой
-  `focusCell`: residency-рамки центрированы на ней же, и в hero-режиме
-  transform корня не сокращает референс — на сырой клетке весь трейс прыгал
-  бы ±клетка при колебании героя у границы. `show_focus_cell` Wind помечает
-  латченную клетку; сырая отдельно не рисуется.
+  `focusCell`: residency-рамки центрированы на ней же, поэтому primary trace
+  не прыгает ±клетка при колебании героя у границы. `show_focus_cell` Wind
+  помечает латченную клетку; сырая отдельно не рисуется.
 - Единые 4 зоны: D-trace каждого владельца всегда показывает
   Near/Mid/Far/Preload. Зона, отсутствующая в runtime владельца (preload у
   Grass и Morph terrain, far у Surface Objects), рисуется **inert**:
@@ -972,16 +977,16 @@ Scatter-слой Surface Objects публикует отдельный descripto
   отдельный одноклеточный 12-рёберный бокс цветом токена
   `CHUNK_TRACE_FOCUS_COLOR` (`ChunkTierColors.ts`); per-frame меняется ТОЛЬКО
   position = (центр focus-клетки − якорь): в world это локальный ноль, в hero
-  бокс идёт ступенькой по клеткам при неподвижной сетке. Локальные HEX
-  запрещены.
+  старый режим больше не используется. Hero Probe не заменяет Focus Cell:
+  бокс помечает один production address, Probe показывает всё окно владельца.
+  Локальные HEX запрещены.
 - Focus-бокс проходит через общий презентационный Schmitt-латч
   (`resolveChunkTraceLatchedCell`, гистерезис 0.15 клетки, оба общих view):
   бокс «приклеен» к клетке и делает ровно один шаг при пересечении с
   запасом — без по-кадрового дребезга на границе. Латч ТОЛЬКО
   презентационный (residency не читает); Wind остаётся на своём родном
-  латче residencyFocusCell. Policy/active-призмы под hero-якорем получают
-  тот же латченный локальный офсет — зоны строятся от КЛЕТКИ героя, а не
-  едут с его непрерывной позицией.
+  латче residencyFocusCell. Policy/active-призмы остаются на world/content
+  trace; Probe не переносит вертикальную policy с поверхности к Hero.
 - Связка Focus Cell с высотой героя (surface owners): дубль бокса — это
   Y-КЛЕТКА героя (center-index, та же cellSize, тот же латч): шагает по
   клеткам, не скользит; колонна соединяет поверхностную клетку с центром
@@ -1021,50 +1026,30 @@ Scatter-слой Surface Objects публикует отдельный descripto
   naming, цвета токенов), но без chunk-осей: Window Bands, Representation и
   chunk-группы у них не создаются вовсе.
 
-### Единая презентация чанков: Hero Lattice + highlight-слои (этап 2.5)
+### Единая презентация чанков: owner trace + Hero Probe (этап 2.5)
 
-- **Hero Lattice — общая бледная решётка героя.** ОДИН инстанс на приложение
-  (`HeroLatticeTrace`, хост — WorldField debug-слой `WorldFieldDebugView`,
-  НЕ `Sun-FlayApp`; вью монтируется соседом в тот же parent). Состав — из
-  готовых кирпичей `ChunkTraceGeometry`/`ChunkVolumeTraceView`: 4 вложенных
-  XYZ-куба N/M/F/Preload с собственными презентационными окнами
-  (config `hero_lattice_config`, default 5/9/15/17 — окна «среднего
-  владельца» IslandField), near — полная XYZ-разлиновка (Y-уровни = её
-  XZ-срезы), mid — грани (`boxFaceLattice`), far/preload — рамки; латченный
-  белый focus-бокс — общий механизм view (`resolveChunkTraceLatchedCell`).
-  Вершинный бюджет default-окон: 96 (рамки) + 216 (near XYZ) + 160
-  (mid faces) = 472 + 24 focus-бокса.
-- **Стиль подложки.** Вся решётка рисуется НИЗКОЙ альфой — единый токен
-  `CHUNK_TRACE_LATTICE_ALPHA` (0.18); цвета зон — те же `CHUNK_TIER_COLORS`.
-  Grid Anchor world|hero применим к решётке как к volume-владельцу (XYZ);
-  Effective показан disabled с причиной — окна решётки уже строятся от героя
-  по всем осям, зонирование тождественно её полосам. Debug Off — нулевая
-  стоимость; движение героя, смена клетки и WORLD_SCROLL — transform-only,
-  rebuild только по state key (окна/якорь).
-- **Canonical focus без правки `Sun-FlayApp`.** Решётка читает
-  презентационный канал кадра `ChunkTraceFrameFocus`: уже существующие
-  `setProductionFocus(...)` владельцев (Morph, Grass, WorldWind) публикуют
-  ссылку на единый снапшот кадра (ноль аллокаций; `Sun-FlayApp` мутирует один
-  экземпляр `ProductionFocus` in-place). Канал читают ТОЛЬКО
-  presentation-слои; residency, records, seeds, lifecycle и frustum к нему не
-  подключаются. Без снапшота (лаборатории) решётка стоит на layout-нуле в
-  режиме world. Root решётки — canonical layout
-  (`layoutFieldToWorldPosition`), НЕ sampling-field shift legacy-вью.
-- **Владельцы — слои подсветки.** Все шесть владельцев сохраняют свои
-  окна/зоны/residency, но визуальная структура едина (эталон — Wind Region):
-  зонные 12-рёберные рамки + клеточная разлиновка (volume — грани) +
-  латченный focus-бокс + Y-уровни/призмы (surface) — только из общих view.
-  Различия — по осям (surface XZ + вертикальные пороги, volume XYZ) и
-  документированным исключениям (fixed Y и point cloud Wind — owner-локальны,
-  legacy `WorldWindVolumeTraceView` — comparison-only).
-- **Семантика насыщенности (задел под домены).** Слой владельца рисуется
-  насыщенно там, где владелец реально имеет контент — сейчас его
-  residency-окна целиком (band alpha 1; inert-полосы —
-  `CHUNK_TRACE_INERT_BAND_ALPHA`, Out — `CHUNK_TRACE_OUT_ALPHA`), бледная
-  подложка — Hero Lattice. Вход насыщенности — `alpha` полосы обоих общих
-  view (RGBA-буфер), НЕ хардкод: будущий Domain-слой сузит «насыщенно» до
-  пересечения окно∩домен, передавая пониженную альфу вне домена тем же
-  входом; residency при этом не меняется.
+- Глобальная owner-less `Hero Lattice`, её отдельные окна 5/9/15/17,
+  `hero_lattice_config`, `HeroLatticeTrace` и `ChunkTraceFrameFocus`
+  запрещены и удалены. У Hero нет собственной универсальной topology:
+  размеры и оси всегда принадлежат рассматриваемому владельцу.
+- Каждый из шести production chunk-owner-ов показывает одновременно:
+  насыщенный primary world/content trace с его реальными окнами и, при
+  включённом `Hero Probe`, бледную копию той же topology у Hero. Цвета —
+  `CHUNK_TIER_COLORS`, альфа Probe —
+  `CHUNK_TRACE_HERO_PROBE_ALPHA`; локальные палитры и независимые окна
+  запрещены.
+- `ChunkLayerTraceView` и `ChunkVolumeTraceView` держат одну pooled
+  BufferGeometry и добавляют только второй LineSegments projection с отдельным
+  материалом. Включение/движение Probe не входит в geometry state key и не
+  вызывает GPU upload; D Off — нулевая стоимость.
+- Surface Probe копирует только XZ owner grid на Hero XYZ; Vertical policy,
+  Focus Cell и column остаются на world trace и показывают отношение Hero к
+  поверхности. Island Probe копирует полный XYZ trace. Wind держит primary
+  Ground/Mid/Sky authored и отдельный low-alpha residency search-window у Hero.
+- Насыщение по будущему domain intersection должно использовать стабильный
+  deterministic source владельца. Retained records/Camera нельзя подменять
+  доменом: до появления такого source Probe честно показывает окно, а не
+  выдуманную маску.
 
 Дополнительные возможности объявляются самим владельцем:
 

@@ -12,8 +12,8 @@ export type IslandFieldTraceBand = ChunkVolumeTraceBand;
  * `inner_lattice (off | near | all)` добавляет клеточную разлиновку ГРАНЕЙ
  * выбранных окон (верх/низ XZ-решётки + вертикали боков, без внутренних
  * сечений; общий boxFaceLattice writer с cap делений). Geometry локальна к
- * якорю (Grid Anchor владельца), rebuild только по state key, движение —
- * transform корня.
+ * canonical world/content anchor владельца, rebuild только по state key,
+ * движение — transform корня; additive Hero Probe переиспользует geometry.
  */
 export class IslandFieldVolumeTraceView extends ChunkVolumeTraceView {
     constructor() {

@@ -5,11 +5,6 @@ import {
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
 import {
-    CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
-    normalizeChunkTraceGridAnchor,
-    type ChunkTraceGridAnchorMode,
-} from "../WorldField/ChunkTraceGridAnchor";
-import {
     DEFAULT_TREE_SPECIES_ID,
     getTreeSpeciesCatalogItem,
     TREE_SPECIES_CATALOG,
@@ -167,8 +162,8 @@ export type WorldVisualLabConfig = {
         /** Owner-owned дочерний Vertical `D`: XY/ZY сечения и tier-призмы v2 trace. */
         vertical_lod_debug: boolean;
         lod_debug_height_offset: number;
-        /** Презентационный якорь trace: world | hero (Grid Anchor, XZ). */
-        lod_debug_grid_anchor: ChunkTraceGridAnchorMode;
+        /** Additive low-alpha copy of this owner's exact chunk topology at Hero. */
+        lod_debug_hero_probe: boolean;
         /** Подсветка focus-клетки героя (общий debug-контракт, внутри D). */
         lod_debug_show_focus_cell: boolean;
         /** «Зонирование от героя»: красить полосы зонами от canonical Hero. */
@@ -349,7 +344,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             lod_debug: false,
             vertical_lod_debug: false,
             lod_debug_height_offset: 0,
-            lod_debug_grid_anchor: CHUNK_TRACE_GRID_ANCHOR_DEFAULT,
+            lod_debug_hero_probe: false,
             lod_debug_show_focus_cell: true,
             lod_debug_effective_zones: false,
             density_debug: false,
@@ -610,7 +605,12 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
                 -20,
                 20,
             ),
-            lod_debug_grid_anchor: normalizeChunkTraceGridAnchor(trees.lod_debug_grid_anchor),
+            lod_debug_hero_probe: trees.lod_debug_hero_probe === true
+                || (
+                    trees.lod_debug_hero_probe == null
+                    && (trees as typeof trees & { lod_debug_grid_anchor?: unknown })
+                        .lod_debug_grid_anchor === "hero"
+                ),
             lod_debug_show_focus_cell: trees.lod_debug_show_focus_cell !== false,
             lod_debug_effective_zones: trees.lod_debug_effective_zones === true,
             density_debug: trees.density_debug === true,
