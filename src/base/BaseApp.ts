@@ -15,7 +15,9 @@ import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
 
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
+import DevReloadGate from "./dev/DevReloadGate";
 import { ProjectRuntimeTools, type ProjectRuntimeToolsParams } from "./tweakpane/ProjectRuntimeTools";
+import LauncherRuntimeGui from "./tweakpane/LauncherRuntimeGui";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
@@ -96,6 +98,7 @@ import {
 } from "./loader/SoulmineLoaderConfig";
 import {
     getLauncherRuntimePort,
+    LauncherRuntimeSourceCapability,
     type LauncherRuntimePort,
 } from "./launcher";
 import {
@@ -2114,6 +2117,15 @@ export class BaseApp {
 
     initGUIEnd() {
         const extensions = this.getProjectRuntimeToolsExtensions();
+        const sourceControlEnabled = DevReloadGate.isEnabled();
+        const sourceCapability = sourceControlEnabled
+            ? this._launcherRuntime
+                ? new LauncherRuntimeSourceCapability(this._launcherRuntime)
+                : new DevReloadGate()
+            : null;
+        const sourceUi = sourceControlEnabled && this._launcherRuntime
+            ? new LauncherRuntimeGui(this._launcherRuntime)
+            : null;
         this._runtimeTools = new ProjectRuntimeTools(this.options);
         this._runtimeTools.initGui({
             ...extensions,
@@ -2122,7 +2134,8 @@ export class BaseApp {
             expanded: false,
             fullscreenTarget: this.div_click,
             renderer: this.webGLRenderer,
-            launcherRuntime: this._launcherRuntime,
+            sourceCapability,
+            sourceUi,
             presetTransition: {
                 request: (saveId) => this._presetTransition.request(saveId),
                 runtime: this._presetTransition.runtime,

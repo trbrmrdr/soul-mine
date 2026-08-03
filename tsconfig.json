@@ -28,6 +28,12 @@
         // "forceConsistentCasingInFileNames": true,
         // "noEmit": false,
         "paths": {
+            "@soulmine/tp-menu": [
+                "./packages/tp-menu/src/index.ts"
+            ],
+            "@soulmine/tp-menu/*": [
+                "./packages/tp-menu/src/*"
+            ],
             "three": [
                 "../../libs/three.js/src/Three"
             ]

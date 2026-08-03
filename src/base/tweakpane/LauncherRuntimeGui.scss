@@ -1,0 +1,61 @@
+:root {
+  --soulmine-site-accent: #078bb8;
+  --soulmine-site-accent-foreground: #01445e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --soulmine-site-accent: #55d6ff;
+    --soulmine-site-accent-foreground: #dff8ff;
+  }
+}
+
+.soulmine-launcher-runtime-site,
+.soulmine-site-scope {
+  --tp-folder-accent: var(--soulmine-site-accent);
+}
+
+.soulmine-launcher-runtime-site > .tp-fldv_i,
+.soulmine-site-scope > .tp-fldv_i {
+  color: var(--soulmine-site-accent) !important;
+}
+
+.soulmine-launcher-runtime-site > .tp-fldv_b,
+.soulmine-site-scope > .tp-fldv_b {
+  background: color-mix(in srgb, var(--soulmine-site-accent) 10%, var(--tp-container-background-color));
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--soulmine-site-accent) 78%, transparent);
+}
+
+.soulmine-launcher-runtime-site > .tp-fldv_b > .tp-fldv_t,
+.soulmine-site-scope > .tp-fldv_b > .tp-fldv_t {
+  color: var(--soulmine-site-accent-foreground);
+  font-weight: 750;
+}
+
+.soulmine-launcher-runtime-site > .tp-fldv_b > .tp-fldv_t::after {
+  content: "SITE";
+  display: inline-flex;
+  align-items: center;
+  height: 14px;
+  margin-left: 7px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--soulmine-site-accent) 62%, transparent);
+  border-radius: 999px;
+  color: var(--soulmine-site-accent-foreground);
+  background: color-mix(in srgb, var(--soulmine-site-accent) 16%, transparent);
+  font: 800 8px/12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  vertical-align: 1px;
+}
+
+.soulmine-launcher-runtime-site[data-project-source="new"] > .tp-fldv_b {
+  box-shadow: inset 3px 0 0 #facc15;
+}
+
+.soulmine-launcher-runtime-site[data-project-source="error"] > .tp-fldv_b {
+  box-shadow: inset 3px 0 0 #ef4444;
+}
+
+.soulmine-launcher-runtime-action-note {
+  color: var(--soulmine-site-accent-foreground);
+}

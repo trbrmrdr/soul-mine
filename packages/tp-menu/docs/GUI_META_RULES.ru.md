@@ -1,0 +1,255 @@
+# Config + GuiMeta и устройство TP-меню
+
+## 1. Ответственность документа
+
+Этот файл фиксирует общий контракт Config/GuiMeta и построения TP-меню. Он не
+задаёт структуру Hero/Map/Chunks, camera ownership или другие project-specific
+Folder. Такие дополнения остаются в правилах project owner-а.
+
+Термины: TP-меню — модуль `@soulmine/tp-menu`; Tweakpane — внешняя библиотека.
+`TwinBake`, `TwinPeek`, `TwinPaint` — только legacy aliases.
+
+## 2. Один owner и один config path
+
+- У сложной настройки есть один runtime-owner, один config, один normalize path,
+  один apply/commit path и один storage key.
+- Дополнительная UI-проекция не получает mirror-config, metadata-копию, callback
+  или storage. Все проекции вызывают builder/actions владельца.
+- Quick/HUD/editor projection может сокращать label, но сохраняет смысл, range,
+  options, formatter, availability и owner action.
+- Runtime-only control допустим только с явным `runtimeOnlyReason`; его нельзя
+  выдавать за сохраняемую canonical настройку.
+
+## 3. Когда нужны Config и GuiMeta
+
+Если у объекта растёт число параметров, появляются legacy normalization,
+info/debug-блоки, monitors или world preview, рядом с owner создаются:
+
+1. `ObjectConfig.ts`;
+2. `ObjectGuiMeta.ts`.
+
+При необходимости builder выносится в `ObjectGui.ts`, но только если это реально
+уменьшает шум runtime-класса.
+
+`ObjectConfig.ts` хранит:
+
+- типы и schema version;
+- code defaults;
+- normalize/clamp/safe ranges;
+- legacy aliases/migrations;
+- вложенные структуры, которые реально сохраняются.
+
+Config не хранит GUI labels, descriptions, DOM и debug geometry.
+
+`ObjectGuiMeta.ts` хранит:
+
+- technical/English names и optional русские labels;
+- descriptions и bullets;
+- Folder/Section composition;
+- monitor definitions;
+- debug legend metadata и общие color tokens;
+- accent owner-а, stable target IDs и control ranges/options/formatter.
+
+GuiMeta не выполняет физику, update/render, storage I/O или shader math.
+
+Runtime-класс хранит state, update/render, связывает bindings с config и подключает
+host-owned preview/debug implementation. Defaults, normalize и тексты в нём не
+дублируются.
+
+## 4. Чтение, мутация и сохранение
+
+Обычный порядок:
+
+1. создать code defaults;
+2. прочитать сохранённое значение через project storage adapter;
+3. нормализовать in-place либо сохранить identity вложенных config objects;
+4. применить owner callback;
+5. перед финальным save снова нормализовать.
+
+- Сырое ненормализованное состояние не записывается.
+- GUI не заменяет вложенный config object целиком, если на него держат ссылки
+  runtime, другие bindings или transition adapter.
+- Live preview использует `applyPatch(patch, false)` или эквивалентный owner path;
+  финальный commit — тот же path с `true`.
+- Reset восстанавливает code defaults in-place и проходит обычный apply/save path.
+
+## 5. Названия и локализация
+
+- Folder, Section и input показывают English/technical name первым.
+- Русский label добавляется как напоминание для длинного, сложного или
+  неоднозначного смысла; очевидный термин не переводится ради дублирования.
+- Stable technical title/path используется для UI state, navigation и links. Не
+  строить identity из локализованного отображаемого текста.
+- Стандартные `enabled`, `type`, `mode`, `seed`, `count`, `speed`, `color`, `min`,
+  `max` обычно остаются без русского дубля.
+- `TweakpaneCategoryLocaleRu` централизованно применяет зарегистрированные
+  категории. Project-specific vocabulary регистрирует host adapter, а не common
+  dictionary.
+
+## 6. Field Help
+
+Для каждого неочевидного editable field metadata отвечает:
+
+- что это за величина;
+- какой owner path её применяет;
+- чем она управляет;
+- от чего зависит;
+- какой видимый симптом меняется;
+- как проверить результат в debug/runtime.
+
+Рекомендуемая форма:
+
+- `name` — technical config key;
+- `label` — optional краткое русское напоминание;
+- `desc` — одно ясное предложение о функции и эффекте;
+- `bullets` — настоящий список режимов/следствий;
+- `fieldHelp: false` — только group-level информация;
+- `showInInfo: false` — только field popup без повторения в Group Info.
+
+Field Help открывается кликом по label и не должен менять значение, fold-state или
+создавать per-frame работу. Автоматический проход после сборки Pane является
+одноразовым; постоянный MutationObserver/DOM polling запрещён.
+
+## 7. Group Info
+
+- Самостоятельная смысловая Folder получает локальный `ⓘ`, если назначение не
+  очевидно.
+- Group Info объясняет назначение группы, входные/выходные данные, важные связи и
+  ограничения. Он не повторяет все Field Help.
+- Организационный Folder объясняет структуру раздела, не копируя descriptions
+  детей.
+- Info живёт непосредственно у Folder/Section owner-а, а не общим хвостом внизу.
+- Runtime monitors/graphs добавляются только когда помогают прочитать настройку.
+  Скрытый Info не поддерживает timers и не обновляет monitor.
+- `bullets` рендерятся списком, не склеенной строкой.
+
+## 8. Folder и Section Blade
+
+- 1–3 тесно связанных control без собственного lifecycle обычно образуют
+  подписанный Section Blade.
+- 4+ control, собственный fold-state, actions, режимная изоляция или вложенные
+  блоки требуют Folder.
+- Folder нельзя заменить длинной последовательностью blade ради компактности;
+  нельзя и создавать Folder для каждого соседнего параметра.
+- По умолчанию `addConfigSectionBlade(...)` содержит локальные `ⓘ`, `D`, legend и
+  `↺`. Presets/Apply/Generate/Load/Save остаются в Folder.
+- Action внутри blade допускается только по прямому product request через
+  `explicitActions`; это исключение не распространяется на соседние sections.
+- Read-only status/evidence показывается monitor-строкой с явной подписью, не
+  permanently disabled select.
+- Select существует только при двух и более реально поддержанных вариантах и
+  рабочем owner callback.
+- Режимно нерелевантный блок может быть hidden вместе с пустой оболочкой, не
+  удаляя config до отдельной migration.
+
+## 9. Header Enable
+
+- Единственный production master системы показывается как `⏻` в header; checkbox
+  `enabled` внутри содержимого не дублируется.
+- Tooltip называет конкретную включаемую runtime-систему.
+- В одном Folder не более одного `⏻`. Собственный master всегда важнее child
+  aggregation и не переписывает optional child flags.
+- Организационный родитель с одним effective master показывает только passive
+  on/mixed state без дублирующей кнопки.
+- Родитель с двумя и более ближайшими masters может получить общий aggregate.
+  Выключение запоминает активное подмножество, включение восстанавливает его.
+- Название поля `enabled` само по себе не доказывает необходимость header action;
+  UI audit только сообщает кандидата для ручной классификации.
+
+## 10. Debug Contract
+
+- Локальный `D` управляет фактической видимостью world/debug слоя и не стирает
+  выбранные channel flags.
+- Debug renderer и legend читают одну model и одни color tokens.
+- `DebugLegendItem.channel` содержит реальные `isEnabled/setEnabled`; декоративный
+  цвет без отдельного render layer не становится channel.
+- Parent `D` агрегирует зарегистрированные child debug flags средствами
+  `TweakpaneStateManager`. Feature-код не создаёт parent config field и не
+  дублирует mixed/cascade logic.
+- Root master snapshot хранит только активное подмножество в session storage
+  project namespace и не входит в Project JSON.
+- Выключенный debug не обновляет gizmo/monitor и не создаёт heavy render pass.
+- Editable world helper регистрирует semantic metadata и узкий host adapter.
+  Scene object, Three.js camera, controls и transform application остаются у
+  runtime-owner проекта.
+
+## 11. Reset Contract
+
+- Каждая самостоятельная сохраняемая owner-boundary с явными defaults получает
+  локальный `↺`.
+- Reset Section сбрасывает только поля Section. Reset Folder не подменяет
+  локальные границы соседних sections.
+- Reset использует новые code defaults, но записывает их в существующий config
+  in-place; current storage и выбранный preset не считаются defaults.
+- После reset выполняются те же normalize, runtime callback, GUI refresh и save,
+  что после обычного commit.
+- Global reset/cleanup является отдельным подтверждаемым Project Settings action,
+  не набором кликов по локальным resets.
+
+## 12. Segmented, number, interval и point
+
+- Статические 2–4 primitive options автоматически оформляются segmented control.
+  Dynamic/long options остаются dropdown; `segmented: false` и `segmented: true`
+  дают явное управление (forced compact — максимум шесть вариантов).
+- Общий угловой numeric popup применяется только к editable scalar number,
+  canonical interval и стандартным Point2D/Point3D.
+- Popup не перехватывает monitor, options/list, color, Vector4 или custom view.
+- Scalar редактирует точное значение, hard bounds, slider range и step; interval —
+  обе границы атомарно; point — X/Y[/Z] и общий step.
+- User overrides хранятся в `__tweakpane_ui_state__.numberInputs` по stable path.
+  Они не входят в owner config/Project JSON. Старое `numberSteps` мигрируется при
+  чтении.
+- Local reset удаляет только соответствующий override section.
+- Integer с исходным целым `step >= 1` не получает дробный custom step.
+- Один Pane создаёт один popup без polling/timers.
+- Adapter к внутренним controller API Tweakpane 3 изолирован внутри package.
+
+## 13. События и commit
+
+- `input` немедленно обновляет output и дешёвое runtime preview; apply
+  коалесцируется до одного вызова на animation frame.
+- `change` применяет точное последнее значение, нормализует и сохраняет.
+- `input` не пишет storage, не перестраивает тяжёлые ресурсы и не обновляет весь
+  внешний HUD.
+- Если дешёвого preview нет, число/output меняется live, а heavy owner action
+  выполняется только на commit с понятным описанием.
+- Все UI-проекции одного поля используют одинаковый apply/commit path.
+
+## 14. Связанные поля
+
+- Связь двух самостоятельных чисел хранится явно в config и попадает в save.
+- Изменение source обновляет target только при активной связи; ручное изменение
+  target отключает связь; reset может восстановить её и текущее source value.
+- Navigation `↗` раскрывает canonical ancestors и подсвечивает source binding.
+- Связь событийная: monitor, interval observer и per-frame sync запрещены.
+- Две границы одного физического окна хранятся canonical interval `{min,max}`, а
+  не двумя scalar copies.
+- Ссылка на endpoint редактирует тот же interval object и помечается `min↗` или
+  `max↗`. Reset принадлежит владельцу interval.
+- Если значения относятся к разным физическим смыслам, их нельзя объединять
+  только потому, что иногда они совпадают.
+
+## 15. Переносимый owner и project adapters
+
+Переносимый owner экспортирует Config/defaults/normalize, GuiMeta, builder/actions
+и узкие ports с neutral/no-op fallback. Он не импортирует concrete App/Lab,
+project registry, scene coordinator или launcher.
+
+Host:
+
+- предоставляет storage namespace/save adapter;
+- регистрирует project vocabulary и optional debug/editable hosts;
+- компонует дополнительные проекции тем же builder-ом;
+- хранит scene/business rules в project docs;
+- освобождает registrations/navigation handles вместе с GUI.
+
+## 16. Аудит
+
+`?tweakpaneAudit=1` запускает одноразовый package audit после построения Pane и
+показывает кандидатов на missing header Enable, local Reset и Field Help. Аудит:
+
+- не работает без query flag;
+- не меняет config;
+- не участвует в update/render loop;
+- не добавляет кнопки автоматически по имени поля;
+- остаётся списком для ручной классификации owner-а.

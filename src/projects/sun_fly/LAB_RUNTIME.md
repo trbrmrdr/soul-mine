@@ -15,8 +15,8 @@
 lab-prompt. До проектирования файлов и сцены обязательно прочитать:
 
 1. `LAB_RUNTIME.md` — состав лаборатории, `BaseApp`, lifecycle, storage, saves и targets;
-2. `CONFIG_META_RULES.md` — единственный config/apply/save owner, defaults, normalize и `GuiMeta`;
-3. `TWEAKPANE_INFO_RULES.md` — канонические Folder/Section, `ⓘ`, `D`, `↺`, monitors и связи UI-проекций.
+2. `packages/tp-menu/docs/GUI_META_RULES.ru.md` — единственный config/apply/save owner, defaults, normalize и `GuiMeta`;
+3. `packages/tp-menu/RULES.ru.md` — канонические Folder/Section, `ⓘ`, `D`, `↺`, monitors и связи UI-проекций.
 
 Затем прочитать профильные документы каждого указанного production-объекта. По
 возможностям объектов, а не по одному только названию задачи, условно подключить:
@@ -76,7 +76,8 @@ create/update/render/dispose.
 Составь целостную лабораторию SunFly из перечисленных production-объектов.
 
 Главный контракт: src/projects/sun_fly/LAB_RUNTIME.md.
-Всегда примени CONFIG_META_RULES.md и TWEAKPANE_INFO_RULES.md. Лаборатория
+Всегда примени `packages/tp-menu/RULES.ru.md` и
+`packages/tp-menu/docs/GUI_META_RULES.ru.md`. Лаборатория
 наследуется от BaseApp, имеет собственные mainKey/config/saves и использует
 production-классы, defaults, normalize, GuiMeta и owner-builders без копий.
 Общая inspect-камера всегда берётся из BaseApp: Keyboard + ControlCamera +
@@ -142,7 +143,7 @@ production-класса или параллельной лабораторной
 - Единственный владелец лабораторной камеры, Orbit и клавиатурного перемещения — встроенный `BaseApp Development Camera`.
 - Общая реализация состоит из Base `Keyboard + ControlCamera` для Orbit/движения и одного внутреннего `DevelopmentCameraController` для follow/focus/reset/handoff. Лаборатория не создаёт ни один из этих объектов повторно.
 - Базовое управление приходит из Base: `W/A/S/D`, вертикальное `Space/Ctrl`, `Shift` boost и Orbit мышью. Лаборатория не создаёт собственные `OrbitControls`, keyboard listeners, camera-drive config, FPS/runtime tools или отдельное сохранение camera view.
-- `Base → Development Camera` является канонической TwinPeek-группой `enabled / follow actor / camera input / speed / boost / focus / vertical axis`. Локальная GUI-копия этих параметров запрещена.
+- `Base → Development Camera` является канонической группой TP-меню `enabled / follow actor / camera input / speed / boost / focus / vertical axis`. Локальная GUI-копия этих параметров запрещена.
 - Если объект должен проверяться изнутри или относительно персонажа, lab публикует только тонкий `DevelopmentCameraActor`/probe adapter: anchor, up, reset distance, optional handoff и production-specific camera velocity. Adapter не владеет камерой или input.
 - Production-specific `Probe integration` может выбирать `fixed_world / follow_probe`, передавать camera/target delta в motion source и центрировать runtime-field/chunk window. Эти настройки не повторяют Base camera speed, boost или enable.
 - Gameplay/actor input и Development Camera не захватывают одни клавиши одновременно. В play-режиме `captureInput=false` либо Development Camera выключена; в inspect/debug-режиме gameplay input отключается через `onDevelopmentCameraInputCaptureChange`.

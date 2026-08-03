@@ -12,7 +12,8 @@
    цель SunFly, и техническая задача не должна незаметно менять её.
 4. `GAME_VISION_DRAFTS/` не читать автоматически: это непринятые пожелания и варианты,
    а не правила. Открывать только конкретный черновик, относящийся к задаче пользователя.
-5. Открыть только профильные документы той системы, с которой идёт работа.
+5. Для задач TP-меню прочитать `packages/tp-menu/RULES.ru.md` и профильный документ
+   из `packages/tp-menu/docs`; затем открыть только документы затрагиваемой системы.
 6. Если задача меняет архитектуру системы, обновить её профильный md.
 7. Создавать work log рядом с системой только когда без него действительно теряется состояние задачи; после завершения переносить в правила лишь устойчивый итог.
 8. Dev target id проекта — `sun-fly`; URL и runtime-поля брать из effective Dev Control manifest. Всеми процессами и пересборкой владеет пользователь, агент только подключается к уже запущенной странице по `AGENTS.md`.
@@ -59,13 +60,14 @@
 - `Components/Grass/GRASS_RENDER_EFFECTS_RULES.md` - Blade Renderer, Outline, Grass Wind и порядок цветовых надстроек.
 - `WORLD_VISUAL_LAB_RULES.md` - короткие правила экспериментального visual lab.
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
-- `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
-- `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
-- `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
+- `../../../packages/tp-menu/RULES.ru.md` - общий контракт TP-меню; Tweakpane в нём обозначает внешнюю библиотеку.
+- `../../../packages/tp-menu/docs/GUI_META_RULES.ru.md` - общая схема `Config + GuiMeta`, Folder/Section, Info/debug/reset.
+- `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TP-меню; TwinPeek здесь только legacy alias.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
 - `Components/EnergyFlow/ENERGY_FLOW_RULES.ru.md` - state machine энергии, chunk-stable identity, порты Grass/Hero, canonical timing ownership и sparse debug budget.
 - `LAB_RUNTIME.md` - обязательный главный контракт и канонический prompt создания лабораторий: `BaseApp`, composition production-объектов, storage isolation, capability-варианты debug/chunks, zero/no-op границы и visible build version.
-- `../../base/settings/PROJECT_SAVE_CATALOG_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и reload-транзакция.
+- `../../../packages/tp-menu/docs/PROJECT_SAVE_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и Project JSON transaction.
+- `../../../packages/tp-menu/docs/PRESET_TRANSITION_RULES.ru.md` - optional live-переход Project Save и capability coverage до мутации.
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `Components/Hero/HERO_MOTION_DEBUG_RULES.ru.md` - стандарт enable-гейтов и world-debug функций движения: ⏻ + D-канал + вектор с заполнением + шкала; общие примитивы `src/base/debug/DebugDrawGizmos.ts`.
@@ -108,7 +110,7 @@
 - SkyBox является владельцем Star volume/Star morph; CloudField stars остаются fallback и автоматически подавляются существующим emission-composition контрактом, не стирая сохранённые параметры.
 - `SkyBox Speed -> Warp` читает полную XYZ-скорость после `inputScale`: interval задаёт `start..full`, `rise/fall` независимо задают время реакции, а одна effect curve применяется в обоих направлениях. Quick Control показывает runtime/cruise/boost, но не дублирует motion-физику; дорогое изменение `count` фиксируется только после отпускания slider.
 
-## GUI, config и Tweakpane
+## GUI, config и TP-меню
 
 - SunFly автоматически перечисляет все top-level JSON из `saves` в default-first natural-order; фактический состав и номера shortcut вычисляются каталогом, поэтому в правилах не дублируются. Вложенные папки не входят в активный каталог. Runtime-owner использует один стабильный storage key без версии в имени; версии структуры живут только внутри config как `schema_version`, а общий сброс выполняется release `settingsRevision`. `hero_spirit_config`, `energy_flow_config`, `island_field_config` и `world_map_config` являются полноценными runtime owners Project Save; если ключ отсутствует в старом варианте, prepare подставляет его актуальный code default. Выбор физического save применяет delta через runtime-owner callbacks к уже работающей сцене и затем делает один storage commit; перезагрузка страницы запрещена. Новый сохраняемый config обязан зарегистрировать runtime adapter; в coverage входят и игровые debug-config, включая `-field_debug_config`. Legacy save накладывает только поля полной текущей схемы: новые отсутствующие поля получают default, удалённые старые поля отбрасываются с warning. Hard `unsupported` означает диагностический отказ без partial apply — нужно исправить owner/schema, а не обходить контракт reload-fallback'ом.
 
@@ -117,13 +119,13 @@
 - Debug-легенда лаборатории переключает отдельный слой только через `DebugLegendItem.channel` владельца; master `D` не стирает channel mask, а renderer читает тот же config независимо от наличия GUI.
 - Если объект разрастается, выносить его defaults/normalize в `ObjectConfig.ts`, а подписи/info/monitors в `ObjectGuiMeta.ts`.
 - Runtime-класс не должен превращаться в склад defaults, labels и описаний.
-- Tweakpane-настройки должны сохранять ссылки на вложенные config-объекты, без замены их целиком при нормализации.
+- Настройки TP-меню должны сохранять ссылки на вложенные config-объекты, без замены их целиком при нормализации.
 - Новые группы GUI должны иметь локальный `Info`, если без него настройка будет непонятна.
 
 ## Новый сложный объект: обязательный маршрут
 
-1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `CONFIG_META_RULES.md`.
-2. Построить canonical Tweakpane владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
+1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
+2. Построить canonical TP-меню владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
 3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
 4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: один owner
    builder/config → обычная вложенная `Chunks · <Owner>` без Enable → центральная

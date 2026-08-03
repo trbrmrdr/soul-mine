@@ -161,7 +161,7 @@ variables; копии project/character config и per-frame polling запрещ
   `GameHudRoot.trackRightObstacle()` читает его реальный DOM-rect через
   `ResizeObserver` и задаёт общий right inset. Per-frame измерения и списки
   device presets для этого запрещены.
-- Debug Map, Quick Controls, TwinPeek и другие панели регистрируют свои реальные
+- Debug Map, Quick Controls, TP-меню и другие панели регистрируют свои реальные
   прямоугольники через `GameHudRoot.trackTouchObstacle()`. Первый touch внутри
   blocking-области не создаёт joystick; постоянные actions и mode-закладка ищут
   ближайшее свободное место и не исчезают после окончания touch-сессии.

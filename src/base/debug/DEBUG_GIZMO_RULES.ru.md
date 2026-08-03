@@ -82,7 +82,7 @@ coverage ledger. Ключи не переименовываются; новый 
 - **Curve применяется к нормализованной фазе ровно один раз.** Либо продюсер
   публикует `eased`/`response`, либо renderer применяет объявленную `meta.curve` —
   оба сразу запрещены (двойной ease-in и визуальное залипание; то же правило, что у
-  `MotionCurve` в `TWEAKPANE_INFO_RULES.md`, раздел 6.2).
+  `MotionCurve` в `packages/tp-menu/docs/GUI_META_RULES.ru.md`, раздел 12).
 - **angle → arc.** Знаковый угол рисуется дугой в своей плоскости вращения
   (тангаж — вертикальная плоскость по курсу, крен — фронтальная), а не плоским
   сектором, не процентом и не числом. Сектор остаётся для порогов 0..1.
@@ -157,7 +157,7 @@ coverage ledger. Ключи не переименовываются; новый 
 ## 6. Связь с существующими контрактами
 
 - `D`, иерархия debug, легенда и каналы — общий Debug Contract в
-  `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md` (6.1). `meta.channelKey` — мост к
+  `packages/tp-menu/docs/GUI_META_RULES.ru.md` (раздел 10). `meta.channelKey` — мост к
   `DebugLegendItem.channel`: renderer читает ту же маску каналов из config владельца.
 - `meta.color` — общий color token владельца (`HeroDebugColors.ts` и аналоги);
   локальные HEX в metadata и renderer-е запрещены.
@@ -439,7 +439,7 @@ HeroLab studio light остаётся лабораторным compatibility-и�
   владельца и вызывающий его обычный save (`onChange`);
 - `createDebugGizmoChannelSource(channelModel)` — та же маска для stage;
   отсутствующий ключ считается включённым;
-- GUI и renderer читают один config: правило `TWEAKPANE_INFO_RULES.md` 6.1.2
+- GUI и renderer читают один config: правило `packages/tp-menu/docs/GUI_META_RULES.ru.md`, раздел 10,
   (master `D` не стирает маску, renderer не зависит от существования GUI)
   выполняется автоматически.
 

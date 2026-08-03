@@ -410,7 +410,8 @@ performance tools принадлежат framework.
 - тяжёлые структурные поля, например число линий surface grid, могут выполнить
   rebuild только на commit, но значение GUI обновляется live.
 
-Все группы следуют `TWEAKPANE_INFO_RULES.md`: локальные `ⓘ`, `D`, legend и `↺`.
+Все группы следуют `packages/tp-menu/docs/GUI_META_RULES.ru.md`: локальные `ⓘ`,
+`D`, legend и `↺`.
 Дополнительные monitors не добавляются без отдельного запроса пользователя.
 
 Tweakpane является единственной canonical config-проекцией. Inspector/Timeline

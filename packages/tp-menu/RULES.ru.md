@@ -1,0 +1,235 @@
+# Правила общего TP-меню
+
+## 1. Назначение и терминология
+
+`@soulmine/tp-menu` — общий модуль TP-меню Soulmine. Он владеет общей
+реализацией инструментов панели, состоянием UI, clipboard/context menu/toast,
+Project Settings, Project Save Catalog и Project JSON workflow.
+
+- **TP-меню** означает этот модуль и построенный им интерфейс.
+- **Tweakpane** означает только внешнюю библиотеку и её API (`Pane`, `FolderApi`,
+  bindings и plugins).
+- `TwinBake`, `TwinPeek`, `TwinPaint` являются legacy aliases. Они допустимы в
+  исторических текстах и compatibility API, но не вводятся в новый код.
+
+## 2. Единственный владелец реализации
+
+- Общая реализация живёт только в `packages/tp-menu`.
+- `src/base/tweakpane` и `src/base/settings` сохраняют старые import paths тонкими
+  re-export wrappers. Wrapper не содержит state, styles, subclass, adapter-копию
+  или собственную инициализацию.
+- Импорт через package name и старый wrapper обязан разрешаться в один физический
+  модуль и одну singleton instance.
+- Проект и лаборатория не копируют context menu, clipboard fallback, toast,
+  field-help, header actions, resize, numeric popup, state manager, runtime tools
+  или Project Settings transaction.
+- Расширение общего поведения делается через package API/capability, а не через
+  обращение к внутреннему DOM Tweakpane из project-кода.
+
+## 3. Что входит в common runtime
+
+В библиотеку входят:
+
+- полный `TweakpaneTools` и его dependency closure;
+- `TweakpaneStateManager` и browser-local UI state;
+- clipboard, Folder context menu, toast и общие styles;
+- field help, section tools, header actions, resize, segmented inputs, numeric
+  editor, debug master и editable-gizmo metadata contract;
+- `ProjectRuntimeTools`, performance overlay и timeline UI;
+- `ProjectSettingsManager`, `ProjectSaveCatalog` и storage interfaces;
+- Copy, Save, Import и Export Project JSON;
+- optional `ProjectPresetTransition` и связанные transition types;
+- нейтральный slot для source/reload capability.
+
+В common runtime не входят:
+
+- конкретные storage keys/aliases/cookies проекта;
+- Hero, Map, Chunks и другие scene owners;
+- Three.js camera, `TransformControls` и renderer ownership;
+- launcher manifest, bundle polling, relaunch и другая business logic;
+- физические project folders и `require.context` конкретного target-а.
+
+Это предоставляют host/project adapters через структурные interfaces. Neutral/no-op
+capability обязана быть корректным режимом работы библиотеки.
+
+## 4. Жизненный цикл Pane
+
+- Корневой `Pane` создаёт host через единый framework path и один раз подключает
+  `TweakpaneStateManager`.
+- Закрытие выполняется общим dispose-path, который снимает manager, resize,
+  listeners, observers, menu, popup и capability UI.
+- Проект не вызывает частичный `gui.dispose()` в обход framework lifecycle.
+- Ширина Pane, fold-state Folder, выбранные tabs и пользовательские параметры
+  numeric editor являются browser-local UI state. Они не зависят от выбранного
+  персонажа и не входят в Project JSON.
+- Resize применяется только к package-owned class, не глобальным `.tp-dfwv`.
+  Во время drag меняется visual width; storage commit выполняется по завершении.
+- DOM обход допускается только в изолированных package adapters к Tweakpane 3 и
+  никогда не выполняется per-frame.
+
+## 5. Общие действия и source/reload capability
+
+- Корневой action bar создаёт один `TweakpanePaneHeaderActions` с независимыми
+  левой и правой группами.
+- Слева располагаются физические Project Save shortcuts и Copy Project JSON;
+  справа — переданные host actions, performance toggle и общий reset.
+- `FPS` управляет единственным `ProjectPerformanceOverlay` и тем же state, что
+  соответствующий control внутри Tools.
+- `AUTO/LOCKED` и `SITE LIVE` — общие представления source-state, подключаемые
+  через host capability. Package не знает watcher, endpoint, launcher или bundle.
+- Capability передаёт snapshot/state, действия и subscription/dispose. UI
+  обновляется по событию, не polling-ом.
+- Standalone host может предоставить `AUTO/LOCKED` и pending build; multisite host
+  может предоставить `SITE LIVE` и дополнительные launcher actions. Семантика
+  сборки остаётся в host rules.
+- Release не передаёт source capability. Package в этом случае не создаёт Folder,
+  action, listener, placeholder или скрытый DOM для dev-reload UI.
+- Project/lab не создаёт параллельный reload state, performance overlay,
+  clipboard action или reset action.
+
+## 6. Folder clipboard и context menu
+
+- Правый клик по тексту header любой Folder блокирует browser context menu и
+  открывает одно общее компактное menu у курсора. Команда не выполняется сразу.
+- `Копировать для AI` доступно любой Folder. Payload сохраняет стабильный формат
+  `soulmine.tweakpane-folder.v1`, technical keys, project namespace, полный путь
+  Folder, nested Folder/tab pages и только редактируемые settings.
+- Buttons, monitors, runtime-only output и оформление в payload не входят.
+- `Копировать для Project Save` показывается у всех Folder, но включается только
+  для exact canonical owner, зарегистрированного через
+  `registerTweakpaneProjectSaveOwner(...)`.
+- Child Folder не наследует owner marker или разрешение. Owner marker пассивен,
+  отделён от disclosure chevron и показывает storage keys в tooltip.
+- Project Save fragment берётся из текущего snapshot
+  `ProjectSettingsManager`, а не реконструируется по GUI bindings.
+- Clipboard helper при отказе Async Clipboard использует синхронный fallback.
+  Успех и ошибка показываются одним неблокирующим package toast.
+- Menu, toast и global listeners существуют по одному на Pane/document scope и
+  полностью освобождаются.
+
+## 7. Folder, Info и Field Help
+
+- Каждая самостоятельная смысловая Folder получает локальный `ⓘ`, если назначение
+  не очевидно. Большой Folder делится подписанными Section Blade.
+- Group Info объясняет цель, входы, выходы и взаимодействие группы, но не повторяет
+  словарь всех полей.
+- Неочевидное поле получает Field Help: назначение, влияние, зависимости и способ
+  чтения результата.
+- English/config-key остаётся primary. Русский label — короткое напоминание только
+  для длинного, сложного или неоднозначного смысла.
+- Очевидные `enabled`, `type`, `seed`, `count`, `speed`, `color`, `min`, `max` не
+  дублируются переводом без необходимости.
+- Popup Field Help открывается кликом по label, работает локально и не создаёт
+  timers/observers. Один popup не закрывает unrelated Folder и не меняет fold-state.
+- Monitor/graph создаётся только когда он реально объясняет runtime; скрытый Info
+  не держит monitor timer.
+
+Подробная граница Config/GuiMeta определена в
+[GUI_META_RULES.ru.md](./docs/GUI_META_RULES.ru.md).
+
+## 8. Header contracts
+
+- `⏻` означает production enable реальной runtime-системы. У одного Folder не
+  бывает более одного enable action; checkbox-дубль внутри содержимого запрещён.
+- Организационный Folder не получает fictitious enable. Агрегат допустим только
+  для двух и более ближайших effective masters и восстанавливает прежнее активное
+  подмножество.
+- `D` управляет только world/debug visibility. Выключение master не стирает
+  channel masks. Parent debug state агрегируется package manager-ом без второго
+  config field.
+- Легенда использует те же color tokens и channel state, что renderer. Элемент
+  легенды кликабелен только при реальных `isEnabled/setEnabled`.
+- `↺` сбрасывает только owner-boundary по code defaults и меняет существующий
+  config in-place. Current storage не является defaults.
+- `ⓘ`, `D`, `↺`, `⏻`, navigation и owner marker независимы от disclosure chevron.
+  Action не должен случайно менять fold-state.
+- World editable helper регистрируется через структурный metadata/host contract.
+  Владение Three.js camera/control и scene object остаётся у host-а.
+
+## 9. Section Blade и controls
+
+- Блок из 1–3 тесно связанных параметров обычно оформляется Section Blade; блок
+  из 4 и более — Folder. Folder всё равно обязателен при собственном fold-state,
+  действиях, режимной изоляции или вложенной структуре.
+- Section Blade не заменяет цепочку Folder ради косметической компактности.
+  Анонимный separator используется только как малая визуальная пауза.
+- Actions/presets остаются в Folder, если пользователь явно не запросил
+  `explicitActions` в именованном blade.
+- Read-only evidence является monitor/status, не disabled selector.
+- Короткий статический choice из 2–4 primitive options автоматически получает
+  segmented control; длинный/динамический список остаётся dropdown. Явные
+  `segmented: false/true` сохраняют приоритет.
+- Scalar number, canonical interval и Point2D/Point3D получают один общий numeric
+  popup. Он редактирует точное значение, допустимые hard bounds, slider range и
+  step только в поддержанном scope.
+- Numeric UI overrides хранятся в UI state по стабильному field path и не
+  расширяют project config.
+- `input` даёт дешёвый live preview, коалесцированный до одного apply на animation
+  frame; `change` выполняет точный normalize/commit/save. Storage и тяжёлая
+  пересборка на каждом `input` запрещены.
+- Связанные controls используют событийные package helpers и явный persisted
+  link-state; monitor, timer и per-frame synchronization запрещены.
+
+## 10. Debug и стоимость
+
+- Debug показывает данные реального owner-а, а не отдельную удобную модель.
+- World preview создаётся/показывается только по явному debug condition.
+- При выключенном debug нет дополнительных render targets, heavy passes, больших
+  textures или per-frame вычислений.
+- Debug object можно создать один раз и переключать `visible`; обновлять его нужно
+  только пока канал активен.
+- Root debug snapshot хранится в session storage host namespace, не входит в
+  Project JSON и восстанавливает выбранное подмножество без изменения channel mask.
+- Конкретная геометрия, renderer и cost policy остаются в профильных rules owner-а.
+
+## 11. Project Settings и Project JSON
+
+- Storage доступен только через `StorageLike`/platform contract, чтобы package не
+  владел concrete browser globals или project namespaces.
+- Host перечисляет canonical namespaces, aliases и service-key policy. Самый
+  длинный известный namespace определяет owner; короткий prefix не очищает child.
+- Copy, Save, Import и Export используют одну portable serialization и один
+  prepare/validate path.
+- Import полностью парсится, unwrap-ится, валидируется и нормализуется до первой
+  мутации. Ошибка не оставляет частичный storage/config state.
+- Project JSON не содержит package UI state, release markers, source/reload mode,
+  performance state, active-slot service state или project-specific exclusions,
+  объявленных host policy.
+- Site-wide cleanup и global reset доступны только через явный host capability и
+  подтверждение. Package не угадывает cookies, CacheStorage или Service Worker.
+
+Полный контракт находится в
+[PROJECT_SAVE_RULES.ru.md](./docs/PROJECT_SAVE_RULES.ru.md).
+
+## 12. Optional preset transition
+
+- `ProjectPresetTransition` экспортируется как optional capability: проект без
+  live owners может использовать catalog/JSON workflow без transition runtime.
+- Transition работает только через зарегистрированные runtime adapters, не знает
+  конкретные scene systems и не вызывает page reload.
+- Coverage всех изменений проверяется до первой мутации. Commit storage выполняется
+  один раз после успешных owner commits; ошибка откатывает owners in-place.
+
+Подробности: [PRESET_TRANSITION_RULES.ru.md](./docs/PRESET_TRANSITION_RULES.ru.md).
+
+## 13. Проверка изменений библиотеки
+
+Минимальная проверка на уже запущенном подходящем target-е:
+
+1. Открывается один Pane, ширина/fold/tab/numeric UI state переживают refresh и не
+   попадают в Copy Project JSON.
+2. Folder context menu, AI payload, owner-only Project Save fragment, clipboard
+   fallback и единый toast работают без изменения fold-state.
+3. `ⓘ`, `D`, `↺`, `⏻`, segmented и numeric popup сохраняют прежнее поведение.
+4. Copy/Save/Import/Export используют один snapshot path; invalid Import не меняет
+   runtime или storage.
+5. Standalone dev host показывает `AUTO/LOCKED`, multisite host — `SITE LIVE` по
+   своей capability; release не содержит source/reload UI.
+6. Старые imports SunFly/CornFlight и imports через `@soulmine/tp-menu` используют
+   одну instance без duplicated listeners/styles/state.
+7. Dispose/recreate не оставляет menu, popup, observers, capability subscriptions
+   или второй performance overlay.
+
+Запуск dev-server/webpack не является частью package-проверки агента: агент
+подключается только к target-у, уже запущенному пользователем, по корневому
+`AGENTS.md`.

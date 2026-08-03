@@ -1,0 +1,58 @@
+.tp-menu-resizable {
+    --tp-menu-width: 420px;
+    z-index: 99999;
+    position: fixed !important;
+    box-sizing: border-box;
+    width: min(var(--tp-menu-width), calc(100vw - 16px)) !important;
+    max-height: calc(100vh - 16px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+}
+
+.tp-menu-resize-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -9px;
+    z-index: 4;
+    width: 18px;
+    height: auto;
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+.tp-menu-resize-handle::before {
+    content: "";
+    position: absolute;
+    top: 14px;
+    bottom: 14px;
+    left: 8px;
+    width: 2px;
+    border-radius: 999px;
+    background: var(--tp-label-foreground-color, rgba(60, 60, 70, 0.5));
+    opacity: 0.32;
+    transition: width 120ms ease, opacity 120ms ease;
+}
+
+.tp-menu-resize-handle:hover::before,
+.tp-menu-resize-handle:focus-visible::before,
+.tp-menu-resizing .tp-menu-resize-handle::before {
+    width: 3px;
+    opacity: 0.85;
+}
+
+.tp-menu-resize-handle:focus-visible {
+    outline: 2px solid var(--tp-label-foreground-color, rgba(60, 60, 70, 0.55));
+    outline-offset: -4px;
+}
+
+.tp-menu-resizing,
+.tp-menu-resizing * {
+    cursor: ew-resize !important;
+}
+
+body.tp-menu-resizing {
+    user-select: none;
+}

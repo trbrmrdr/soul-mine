@@ -122,7 +122,7 @@
 - Большое Tree-окно не должно создавать `Group` для пустых клеток: density-empty ids кэшируются до выхода клетки из окна или layout reset, а budget-deferred ids повторно конкурируют при освобождении capacity. Частично принятый record дозаполняет детерминированные slots без смены identity. Единый `count` остаётся фактическим бюджетом деревьев независимо от радиуса.
 - Удаление чанка сначала переводит record в fade-out; только после затухания GLTF clones и proxy material освобождаются.
 - `clear_radius_ch` является отдельной чистой центральной зоной и не подменяет Near radius.
-- Tree density вычисляется только при создании chunk record. Debug-карта вызывает тот же sampler только с частотой `DebugMapDock.update_hz` и только при `density_debug`. Пользователь управляет этим флагом стандартной TwinPeek-кнопкой `D` в заголовке `Density Map` или связанным `Quick Control / DBG / Tree density`; отдельный checkbox-дубль запрещён.
+- Tree density вычисляется только при создании chunk record. Debug-карта вызывает тот же sampler только с частотой `DebugMapDock.update_hz` и только при `density_debug`. Пользователь управляет этим флагом стандартной кнопкой `D` TP-меню в заголовке `Density Map` или связанным `Quick Control / DBG / Tree density`; отдельный checkbox-дубль запрещён.
 - Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
 - Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
 - `lod_debug` показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points только в 3D. `lod_map_debug` независимо показывает те же retained records на общей DebugMapDock-карте. Яркость означает текущий fade, серый candidate — waiting asset. 3D-флаг принадлежит `Chunks · Trees`, 2D-флаг — DebugMapDock и `Quick Control / DBG / Trees`; отдельная Folder `LOD Records Map` со вторым `D`/legend запрещена. Включение одного канала не меняет другой.
@@ -173,7 +173,7 @@
 
 ## GUI
 
-- Следовать `CONFIG_META_RULES.md` и `TWEAKPANE_INFO_RULES.md`.
+- Следовать `packages/tp-menu/RULES.ru.md` и `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
 - `~ World ~` показывает владельцев в порядке `World Scale`, `Map`, `SkyBox`, `CloudField`, `Layer`, `Content`, `World Shadows`, затем `Legacy`.

@@ -130,7 +130,7 @@ production trail-memory.
 фоном: `islandVisible = island * (1 - local)`. Материал сводит их в один bounded-слой,
 поэтому перекрытие не создаёт яркостный шов, а actual contact имеет приоритет.
 
-## 4. TwinBake
+## 4. TP-меню
 
 Корневая структура Grass:
 

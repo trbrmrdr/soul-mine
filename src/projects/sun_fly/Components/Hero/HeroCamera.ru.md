@@ -283,7 +283,7 @@ config/profile и телепорте.
 - Action-pointer никогда не становится camera-pointer. Disabled action тоже
   поглощает touch и не пропускает его к canvas.
 - Проверка интерактивного HUD выполняется через общий `InputExclusionRegistry`, а
-  геометрия Debug Map/Quick/TwinPeek — через `GameHudRoot` touch-obstacles: одного
+  геометрия Debug Map/Quick/TP-меню — через `GameHudRoot` touch-obstacles: одного
   `stopPropagation()` недостаточно для capture-listener и карты с
   `pointer-events:none`.
 - Координаты input нормализуются через фактический `canvas.getBoundingClientRect()`,
@@ -387,7 +387,7 @@ render camera point текущего кадра.
 геометрии позже нужен scene-query adapter со sphere/capsule sweep, но порядок
 pipeline не меняется.
 
-## Debug и TwinPeek
+## Debug и TP-меню
 
 Debug разделён по владельцам:
 
@@ -403,7 +403,7 @@ Debug разделён по владельцам:
 Preview` синхронизирует отдельную GPU-camera независимо от world debug; он не
 переключает runtime-mode и не получает управление внешней camera.
 
-Локальный `D` использует общие цветовые токены с легендой TwinPeek. Родительский
+Локальный `D` использует общие цветовые токены с легендой TP-меню. Родительский
 `D` агрегируется общей системой и не дублируется feature-кодом.
 
 `Socket` и `Actor Exclusion / Bone Volume` используют один transient SVG-picker

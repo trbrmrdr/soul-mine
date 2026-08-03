@@ -89,6 +89,7 @@ module.exports = {
     resolve: {
         fallback: { "os": false },
         alias: {
+            '@soulmine/tp-menu': path.resolve(__dirname, '../packages/tp-menu/src'),
             // three: path.resolve('./node_modules/three'),
             // three: path.resolve('./src/client/libs/three.js'),
             // threeCSG: path.resolve('./src/client/libs/ThreeCSG'),

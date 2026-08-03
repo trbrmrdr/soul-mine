@@ -15,6 +15,12 @@ import ProjectSettingsManager, {
     type ProjectSaveSlotStatesListener,
     type ProjectSettingsHost,
 } from "./settings/ProjectSettingsManager";
+import {
+    deleteSoulmineSiteData,
+    getSoulmineKnownStorageNamespaces,
+    getSoulmineProjectSettingsPlatform,
+    registerSoulmineProjectStorageNamespaces,
+} from "./settings/SoulmineProjectSettingsPlatform";
 import { registerAgentProfileHost } from "./settings/AgentSessionProfile";
 import type {
     ProjectSaveCatalog,
@@ -48,6 +54,7 @@ export default class BaseOptions {
     static projectSaveDirectoryPath: string | null = null;
     static projectSaveSnapshotPrepare: ProjectSaveSnapshotPrepare | null = null;
     static projectStorageNamespaces: string[] = [];
+    static siteDataDeleteTitle = "Delete all Soulmine data";
     static _projectSaveWorkingCopyCaptureEnabled = false;
     static _projectSaveWorkingCopyCaptureSuspendDepth = 0;
 
@@ -236,7 +243,10 @@ export default class BaseOptions {
         return {
             label: this.getProjectSettingsLabel(),
             namespace: String(this.mainKey || ""),
-            namespaces: this.getProjectStorageNamespaces(),
+            knownNamespaces: getSoulmineKnownStorageNamespaces(
+                this.getProjectStorageNamespaces(),
+            ),
+            platform: getSoulmineProjectSettingsPlatform(),
             getSaveCatalog: () => this.getProjectSaveCatalog(),
             prepareSnapshot: this.projectSaveSnapshotPrepare,
             releaseSettingsRevision: this.getReleaseSettingsRevision(),
@@ -249,6 +259,13 @@ export default class BaseOptions {
 
     static getProjectSaveSnapshot(saveId: string) {
         return ProjectSettingsManager.getProjectSaveSnapshot(this.getProjectSettingsHost(), saveId);
+    }
+
+    static importProjectJson(value: unknown): boolean {
+        return ProjectSettingsManager.importProjectJson(
+            this.getProjectSettingsHost(),
+            value,
+        );
     }
 
     static commitLiveProjectSave(saveId: string | null, snapshot: ProjectSaveSnapshot) {
@@ -288,14 +305,14 @@ export default class BaseOptions {
     }
 
     static deleteSiteData() {
-        return ProjectSettingsManager.deleteSiteData();
+        return deleteSoulmineSiteData();
     }
 
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
         this._projectSaveWorkingCopyCaptureEnabled = false;
         this._projectSaveWorkingCopyCaptureSuspendDepth = 0;
         this.disposeGui();
-        ProjectSettingsManager.registerNamespaces(this.getProjectStorageNamespaces());
+        registerSoulmineProjectStorageNamespaces(this.getProjectStorageNamespaces());
         const hasProjectStorage = this.Get("base", null) != null;
         const releaseSettingsRevision = this.getReleaseSettingsRevision();
         const shouldResetReleaseSettings = this.shouldResetReleaseSettings(releaseSettingsRevision);

@@ -152,7 +152,7 @@ Enable-флаги фаз: `motion.start.enabled`, `jump.enabled`, `jump.air_lift
 4. Debug-флаг: `conf.debug.motion_<name>` + `addMotionGroupDebugToggle` на папке
    функции; линейка/сектор в `Hero._syncMotionDebugRenderer`.
 5. GUI: header `⏻`, `ⓘ` с формулой в `HeroMotionGuiMeta.ts`, монитор значений,
-   локальный `↺` (правила `TWEAKPANE_INFO_RULES.md`).
+   локальный `↺` (правила `packages/tp-menu/docs/GUI_META_RULES.ru.md`).
 6. Обновить таблицу каналов в этом документе.
 
 ## 5.1 Surface availability в лабораториях
@@ -175,5 +175,5 @@ Enable-флаги фаз: `motion.start.enabled`, `jump.enabled`, `jump.air_lift
 
 - `../../MOVEMENT_RULES.md` — владение движением, air_capability, World Physics
   («космос»: без физики скорость и инерция не гасятся без input), Agility.
-- `../../TWEAKPANE_INFO_RULES.md` — общий Debug Contract (`D`, легенда, каналы, ⏻).
+- `packages/tp-menu/docs/GUI_META_RULES.ru.md` — общий Debug Contract (`D`, легенда, каналы, ⏻).
 - `HeroCamera.ru.md` — debug камеры живёт отдельно (`HeroCameraDebugRenderer`).

@@ -40,8 +40,8 @@
 - Все listeners, DOM-элементы, geometry/material и animation loop должны освобождаться через `dispose()`.
 - Production storage: `Corn-Flight`; standalone lab storage: `CornFlight-Lab`; `Corn-Flight-Lab` является только legacy alias миграции и не выдаётся за canonical key.
 - Project-level вариант хранится отдельно под `corn_flight_project_config_v1`; Classic и Planetary остаются одним `projectId`, одним bundle и одним manifest-entry `Полёт туда`.
-- Production, standalone Classic/Planetary, Corridor и World Flow Movement Lab имеют отдельные локальные папки `saves` и общий Project Save Catalog из `src/base/settings`; пустой каталог использует `00 · Code defaults`.
-- Новые GUI-группы оформлять по `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
+- Production, standalone Classic/Planetary, Corridor и World Flow Movement Lab имеют отдельные локальные папки `saves` и общий Project Save Catalog из `@soulmine/tp-menu`; пустой каталог использует `00 · Code defaults`. Общий контракт: `packages/tp-menu/docs/PROJECT_SAVE_RULES.ru.md`.
+- Новые GUI-группы оформлять по `packages/tp-menu/RULES.ru.md` и `packages/tp-menu/docs/GUI_META_RULES.ru.md`. TP-меню — модуль, Tweakpane — внешняя библиотека; TwinBake/TwinPeek/TwinPaint — только legacy aliases.
 - Standalone Classic/Planetary и Corridor получают `AUTO/LOCKED`; CornFlight внутри multisite launcher показывает общий `SITE LIVE`, отдельный `JS BUNDLE` и `APPLY/HOLD`. Во всех режимах `FPS`, Copy Project JSON, общий `↺` и иерархический Debug Contract приходят из `BaseApp`; собственные header actions, performance overlay/state, reload/clipboard state и mirror debug mask запрещены.
 - Palette содержит готовые `Default / Neon / Night / Vintage`; ручное изменение цвета переводит палитру в `Custom`.
 - Общие renderer/camera/effects инструменты остаются в `src/base`; локальная игровая логика остаётся в CornFlight.

@@ -303,7 +303,7 @@ Debug-контракт разделён:
 - В `Actor Auto` множители сначала калибруют Hero Actor Profile, после чего итоговые radius/softness/react-height берут максимум с `Contact Footprint`. Поэтому actor scale не может нарушить заявленные min-границы. Это не меняет bounds героя и не создаёт обратного влияния Grass на физику.
 - Для producer без actor-размеров автоматически используется базовый Contact Footprint. Это fallback контракта, а не выбираемый Legacy mode.
 - `scatter`, `center_back`, `spread` и `thinness` являются общей формой consumer-следа. Полей `mode`, `auto_actor` и папки `Manual Legacy` в canonical config/UI быть не должно; старые ключи читаются только миграцией.
-- Двусторонние ссылки TwinPeek соединяют source и consumer, но не создают mirror-config и не меняют владельца данных.
+- Двусторонние ссылки TP-меню соединяют source и consumer, но не создают mirror-config и не меняют владельца данных.
 - Другой персонаж обязан подключаться через тот же контракт без специальных camera/grass-параметров внутри его физики.
 
 ## 14. Pressure Pulse и Island Influence

@@ -1,5 +1,7 @@
 import type { FolderApi, Pane } from "tweakpane";
 
+import "./LauncherRuntimeGui.scss";
+
 import {
     createLauncherGlobalConfig,
     type LauncherApplyMode,
@@ -309,7 +311,7 @@ export default class LauncherRuntimeGui {
 
         this._unsubscribe = this._port.subscribe((snapshot) => this.syncSnapshot(snapshot));
         this.syncSnapshot(this._snapshot);
-        return folder;
+        return true;
     }
 
     dispose() {

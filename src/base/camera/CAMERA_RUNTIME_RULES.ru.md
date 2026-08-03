@@ -2,7 +2,8 @@
 
 Статус: фаза 0 зафиксирована 2026-07-20. Единственный источник правды о том,
 кто владеет камерой и вводом в приложениях на `BaseApp`. При конфликте с более
-старыми формулировками в `TWEAKPANE_INFO_RULES.md` / `LAB_RUNTIME.md` действует
+старыми формулировками в `packages/tp-menu/docs/GUI_META_RULES.ru.md` /
+`src/projects/sun_fly/LAB_RUNTIME.md` действует
 этот документ.
 
 ## 1. Принципы
@@ -239,7 +240,7 @@ Development actor anchor, `Focus actor`, `Reset to actor`, double-click и proxy
   Ownership Folder и держит стабильный availability-aware CAM; далее развести два
   «Free» (свободная камера vs `FREE_ORBIT`-фрейм героя), переименование папки в
   `Base → Camera`, ↗-ссылки, `HERO_LAB_RULES.ru.md`, снятие исключения из
-  `TWEAKPANE_INFO_RULES.md`.
+  `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
 
 ## 7. Критерии приёмки (сценарий карты)
 

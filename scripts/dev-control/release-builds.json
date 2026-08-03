@@ -12,6 +12,9 @@
       "src/base",
       "src/helper",
       "libs-extend"
+    ],
+    "tp-menu": [
+      "packages/tp-menu"
     ]
   },
   "bundles": [
@@ -20,7 +23,7 @@
       "name": "Главный сайт",
       "kind": "launcher",
       "output": "public/bundle.js",
-      "inputGroups": ["build-config"],
+      "inputGroups": ["build-config", "tp-menu"],
       "inputs": [
         "src/index.ts",
         "src/projects/ProjectRegistry.ts",
@@ -39,7 +42,7 @@
       "name": "SunFly release",
       "kind": "project",
       "output": "public/projects/sun-fly/sun-fly.js",
-      "inputGroups": ["build-config", "project-framework"],
+      "inputGroups": ["build-config", "project-framework", "tp-menu"],
       "inputs": [
         {
           "path": "src/projects/sun_fly",
@@ -53,7 +56,7 @@
       "name": "CornFlight release",
       "kind": "project",
       "output": "public/projects/corn-flight/corn-flight.js",
-      "inputGroups": ["build-config", "project-framework"],
+      "inputGroups": ["build-config", "project-framework", "tp-menu"],
       "inputs": [
         {
           "path": "src/projects/CornFlight",

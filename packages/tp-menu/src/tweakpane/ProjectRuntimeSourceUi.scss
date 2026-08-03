@@ -1,0 +1,27 @@
+.tp-menu-runtime-source[data-source-mode="locked"] > .tp-fldv_b,
+.tp-menu-runtime-source[data-source-mode="locked"] > .tp-fldv_i {
+  --cnt-bg: rgba(176, 36, 44, 0.78);
+  --cnt-bg-h: rgba(202, 45, 54, 0.9);
+  --cnt-bg-f: rgba(202, 45, 54, 0.9);
+  --cnt-bg-a: rgba(139, 25, 32, 0.95);
+  --cnt-fg: rgba(255, 255, 255, 0.96);
+}
+
+.tp-menu-runtime-source[data-source-mode="site-live"] > .tp-fldv_b,
+.tp-menu-runtime-source[data-source-mode="site-live"] > .tp-fldv_i {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #55d6ff 72%, transparent);
+}
+
+.tp-menu-runtime-source-mode[data-source-mode="locked"] .tp-btnv_b {
+  background: rgba(190, 39, 47, 0.9);
+  color: #fff;
+}
+
+.tp-menu-runtime-source-reload[data-source-pending="true"] .tp-btnv_b {
+  background: rgba(207, 133, 34, 0.92);
+  color: #16100a;
+}
+
+.tp-menu-runtime-source[data-source-error="true"] .tp-mllv_i {
+  color: #ffb8bd;
+}

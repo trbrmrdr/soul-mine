@@ -119,7 +119,7 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
 - World debug показывает сферу вокруг героя, толстую полную 24-часовую
   траекторию и marker текущего часа. Геометрия пути пересобирается только при
   изменении его параметров; при выключенном `D` нет per-frame rebuild.
-- Все новые controls следуют `TWEAKPANE_INFO_RULES.md`: production Enable
+- Все новые controls следуют `packages/tp-menu/docs/GUI_META_RULES.ru.md`: production Enable
   находится только в header корневого `CloudField`, а `Cloud Intervals` содержит
   `[legend][D][↺][ⓘ]` с независимым channel и Reset in-place.
 

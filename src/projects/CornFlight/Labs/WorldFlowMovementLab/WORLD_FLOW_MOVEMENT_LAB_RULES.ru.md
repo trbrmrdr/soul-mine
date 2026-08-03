@@ -13,7 +13,7 @@
   runtime-классы. Переиспользуемая математика сначала выделяется в `src/base`.
 - Лаборатория читает общий контракт `src/base/world-flow/WORLD_FLOW_RULES.ru.md`,
   правила ввода `src/base/input/INPUT_CONTROLS_RULES.ru.md` и правила GUI
-  `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
+  `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
 - Общая сборка standalone-lab, версия Pane, Project Save Catalog, runtime tools,
   loader и render lifecycle подчиняются `src/projects/sun_fly/LAB_RUNTIME.md`.
 - Первый игровой контракт, core loop и границы greybox-итерации зафиксированы в

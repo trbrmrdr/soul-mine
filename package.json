@@ -1,6 +1,9 @@
 {
   "name": "Soulimine",
   "version": "1.0.0",
+  "workspaces": [
+    "packages/*"
+  ],
   "shader grass": "https://codepen.io/mjurczyk/pen/KKLKrrR",
   "description": "",
   "scripts": {
