@@ -17,6 +17,10 @@
   Центральный менеджер поля: хранит конфиг, текущее окно чанков, surface texture, CPU sampling и общий набор uniform.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldGenerator.ts`
   Генератор окна и отдельных чанков.
+- `src/projects/sun_fly/Components/WorldField/WorldFieldGenerationConfig.ts`
+  Backward-compatible runtime-настройки bounded generation scheduler: frame budget,
+  размер sample-batch, cap завершений за кадр и лимиты in-memory LRU. Эти значения
+  не входят в identity данных чанка.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldChunk.ts`
   Носитель данных одного чанка: `heights`, размеры, resolution, sampling.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldDebugView.ts`
@@ -495,11 +499,16 @@ Physical Domain и Residency остаются независимыми клас�
    - `time`
    - `fieldOffset`
    - `origin`
-3. `WorldField.sync()` обновляет фазу мира и при необходимости перестраивает окно чанков.
-4. `WorldField.updateSurfaceTexture()` по demand production-потребителей собирает из
-   активных чанков одну общую `DataTexture`.
-5. `MorphMesh`, `Grass`, `Particle`, `Threes` получают одинаковые uniforms через `bindMaterialUniforms()`.
-6. `Hero` и другие CPU-клиенты читают ту же землю через `queryPoint1xN()` / `sampleHeightWorld()` / `sampleNormalWorld()`.
+3. `WorldField.sync()` обновляет фазу мира и при необходимости планирует новое окно;
+   тяжёлые entering-чанки в этом вызове синхронно не строятся.
+4. После финального `ProductionFocus` кадра `Sun-FlayApp` ровно один раз вызывает
+   bounded generation-step. Он продолжает resumable jobs и публикует не более одного
+   согласованного snapshot данных за кадр.
+5. Surface texture обновляется только для завершённых entering/изменённых регионов.
+   Вызовы demand от `MorphMesh` и `CloudScreenPass` читают опубликованный snapshot и
+   не являются вторыми scheduler-step.
+6. `MorphMesh`, `Grass`, `Particle`, `Threes` получают одинаковые uniforms через `bindMaterialUniforms()`.
+7. `Hero` и другие CPU-клиенты читают ту же землю через `queryPoint1xN()` / `sampleHeightWorld()` / `sampleNormalWorld()`.
 
 Morph Terrain Alpha с источником `Height` также публикуется в `WorldField` как
 общий `Ground Height Mask`. Это не новая карта: CPU-потребители получают значение
@@ -526,7 +535,9 @@ MorphMesh не управляют сроком жизни этих production-д
   - `amplitude`
   - `frequency`
   - ключ opt-in генератора рельефа MorphMesh (`seed`, слои, domain warp и blend)
-- Если поменялось только положение окна, но сами данные генерации не поменялись, старые чанки переиспользуются по ключу `chunkX:chunkZ`.
+- Если поменялось только положение окна, но сами данные генерации не поменялись,
+  пересечение окна переиспользуется немедленно, entering-чанки ищутся в LRU и только
+  misses попадают в bounded очередь.
 
 ## Как генерируется чанк
 
@@ -535,7 +546,8 @@ MorphMesh не управляют сроком жизни этих production-д
   - `amplitude`
   - `frequency`
   - `chunkConfig`
-- Дальше он:
+- Resumable generator выполняет ту же формулу, но продолжает чанк ограниченными
+  `sample_batch_size` порциями. Дальше он:
   - считает `size`, `resolution`, `px`
   - проходит сетку `(resolution + 1) x (resolution + 1)`
   - вызывает `heightValueStatic(fieldX, fieldZ, amplitude, frequency)`
@@ -544,15 +556,143 @@ MorphMesh не управляют сроком жизни этих production-д
 
 ## Как собирается surface texture
 
-- `WorldField.updateSurfaceTexture()` строит texture на всё активное окно, а не на один центральный сектор.
+- `WorldField` держит одну texture на всё активное окно, а не texture на один
+  центральный сектор.
 - Размер texture:
   - `windowSize = normalizeChSize(ch_size)`
   - `resolution = windowSize * chunkResolution`
   - `width = resolution + 1`
-- Каждый чанк копируется в общий буфер `_copyChunkIntoSurfaceTexture()`.
+- При relocation/обычном entering каждый завершённый чанк копируется только в свой
+  регион общего CPU-буфера; полный fill допустим только при смене размера/data-shape.
 - Общие границы чанков не дублируются; последняя строка и последний столбец окна копируются отдельно.
 - В texture высота сейчас пакуется в `RGBA8` как одинаковое значение в `R/G/B`, `A = 255`.
 - Параллельно хранится `_surfaceHeightValues`, где лежит уже распакованная мировая высота для CPU bilinear sampling.
+
+## Фоновая генерация мира — этап 4.1 (main thread)
+
+Этап 4.1 устраняет длинные синхронные генерационные работы из render-frame, но
+намеренно **не** вводит Worker. Единственный владелец данных остаётся `WorldField`,
+детерминированная формула рельефа не меняется, а работа раскладывается на bounded
+порции главного потока. Worker является следующим этапом 4.2 и обязан сохранить
+описанный ниже контракт без второго runtime или иной identity.
+
+### Канонический content key и инвалидация
+
+- LRU/job identity состоит из canonical `(chunkX, chunkZ)` и content fingerprint:
+  версии формата данных, `chunkSize`, `chunkResolution`, `amplitude`, `frequency` и
+  полного terrain-generation key (`seed`, layers, warp, blend). Результат не зависит
+  от порядка исполнения.
+- `ch_size`, центр окна, Hero/Camera position, velocity, presentation/debug state,
+  `frame_budget_ms`, `sample_batch_size`, completion cap и LRU capacity не входят в
+  content fingerprint. Их изменение не пересеивает и не пересчитывает готовый чанк.
+- Window topology и content fingerprint являются разными ключами. Изменение размера
+  окна только меняет desired set; изменение content fingerprint создаёт новую
+  generation revision. Инвалидация затрагивает только ключи изменившейся revision,
+  а не очищает независимые варианты без необходимости.
+- Результат resumable job и LRU-hit обязан быть бит-в-бит равен синхронному
+  `WorldFieldGenerator` для того же content key. Очередь не меняет seed, sampling
+  order внутри результата, stable IDs или world coordinates.
+
+### Единственная bounded очередь
+
+- Очередью владеет только `WorldField`. `MorphMesh`, `CloudScreenPass`, Map, debug и
+  остальные consumers могут запросить/прочитать опубликованные данные, но не имеют
+  своей очереди и не вызывают scheduler-step.
+- Окно планируется из финального canonical `ProductionFocus` Hero. Camera/frustum не
+  создаёт jobs, не меняет priority/revision и не является generation anchor.
+- На кадре выполняется ровно один scheduler-step после финализации `ProductionFocus`
+  и до fan-out production owners. Он ограничен одновременно реальным
+  `frame_budget_ms` и `max_completed_chunks_per_frame`.
+- Один чанк не является неделимой работой: sampler продолжает его по строкам/
+  `sample_batch_size`, после каждой порции проверяет elapsed budget и переносит
+  continuation на следующий кадр. Поэтому стоимость полного `buildChunk` не может
+  тайно превысить frame budget одним вызовом.
+- Pending-key уникален; повторный запрос дедуплицируется. Базовый priority идёт от
+  focus-cell Hero наружу. При равной дистанции клетки впереди по направлению
+  `ProductionFocus.velocity` получают преимущество; tie-break стабилен по canonical
+  координатам.
+- Дальний placement-drag/discontinuity немедленно перепланирует очередь вокруг новой
+  canonical позиции. Job старой generation/request revision может безопасно
+  завершить текущую bounded порцию, но stale result никогда не попадает в active
+  window, texture или LRU новой revision.
+- Пока replacement не готов, пересечение shell-reuse и прежний валидный content
+  сохраняются; leaving data удерживаются/клампятся существующим механизмом. Нулевая
+  плоскость, незаполненный texture-region и синхронный emergency-build запрещены.
+- Generation queue относится только к данным `WorldFieldChunk`. Production residency,
+  retained records, LOD/presence transitions и их revision/counters не зависят от
+  pending/completed jobs и не меняют владельца.
+
+### In-memory LRU
+
+- Завершённый чанк кэшируется по полному canonical content key. Возврат в недавно
+  посещённую клетку должен давать LRU hit и ноль вызовов sampler/`buildChunk`.
+- `lru_capacity` задаёт count-cap; его ноль полностью отключает completed-cache.
+  При включённом LRU optional `lru_capacity_bytes > 0` добавляет byte-cap, а ноль
+  отключает только byte-limit. Eviction выбирает least recently used completed
+  entry и никогда не удаляет active published chunk.
+- Hit обновляет recency, но не generation revision. Изменение budget, batch size или
+  capacity только перенастраивает scheduler/trim и не инвалидирует content.
+
+### Один опубликованный snapshot и surface texture
+
+- `WorldField` публикует максимум один согласованный data snapshot за render-frame.
+  CPU sampling, Morph, Grass, Cloud и прочие consumers в рамках snapshot читают одну
+  generation revision/readiness-карту; consumer не может увидеть полузаписанный
+  `Float32Array` текущей job.
+- Completed chunks сначала атомарно входят в следующий snapshot, затем их регионы
+  копируются в `_surfaceHeightValues` и packed texture buffer. Обычный boundary-cross
+  обновляет только entering/изменённые regions, включая принадлежащие им крайние
+  row/column; полный CPU fill разрешён лишь при смене texture resolution/data-shape.
+- GPU получает partial upload соответствующих прямоугольников (`texSubImage2D` или
+  эквивалентный поддержанный Three backend). Если текущая версия Three не допускает
+  корректный partial upload для `DataTexture`, fallback обязан быть выбран по замеру
+  bytes/ms и документирован; молчаливый full `needsUpdate` на каждом crossing запрещён.
+- Перемещение окна использует ring/region remap и не копирует неизменное пересечение.
+  Surface min/max хранятся по чанкам и агрегируются инкрементально; удаление чанка,
+  который держал глобальный экстремум, разрешает отложенный bounded recompute, но не
+  полный проход в boundary-frame.
+
+### `live_apply`, progress и lifecycle loader-а
+
+- World Recipe применяет и сохраняет owner config сразу. Смена terrain seed/параметров
+  только поднимает generation revision и ставит replacements в ту же очередь; она не
+  выполняет полный rebuild или texture fill из GUI callback/`setTimeout`/Promise.
+- Progress публикуется как `generation N/M` из фактического snapshot очереди. Новая
+  revision сбрасывает total/completed и делает старые результаты stale; UI, camera и
+  simulation продолжают обновляться.
+- При переходе очереди `empty -> non-empty` owner вызывает
+  `SoulmineLoader.backgroundStart`, при изменении прогресса —
+  `backgroundProgress`, при `empty`, disable, dispose или замене revision — ровно один
+  `backgroundDone`. Собственный loading overlay и critical loader для этой работы
+  запрещены.
+- Изменение только Island/Grass/Trees/Objects owner-параметров не считается
+  WorldField terrain job. Их тяжёлая owner-side генерация остаётся этапом 4.2; этап
+  4.1 не маскирует её обещанием общего async `WorldRecipe`.
+
+### Метрики, Debug Off и проверка
+
+- Production публикует дешёвые O(1) counters: `requested`, `built`, `reused`,
+  `pending`, `completed/total`, `staleDropped`, LRU `hits/misses/evictions`,
+  `last/maxStepMs`, partial/full texture uploads, bytes и ms. Они описывают очередь,
+  а не residency/retained records, и не объединяются с их counters.
+- `D Off` не выключает production queue и не меняет её результат. Он означает ноль
+  дополнительной debug-стоимости: никаких debug enumeration/sampling/draw calls,
+  geometry rebuild, per-frame allocations или отдельного timing pass. O(1) counters,
+  уже необходимые budget/lifecycle, могут продолжать обновляться.
+- Headless acceptance покрывает priority/velocity, budget и continuation, stale-drop,
+  discontinuity, LRU key/capacity/selective invalidation, возврат без build и
+  bit-identical sync/resumable result. Browser acceptance отдельно фиксирует max
+  generation-step, uploaded bytes/ms, плавный `live_apply` progress и отсутствие
+  полного fill на обычном boundary crossing.
+
+### Этап 4.2 (Worker)
+
+Worker переносит за main thread только pure production генераторы. Canonical key,
+priority, revision/stale protocol, budgets publication, LRU ownership, один snapshot
+и partial texture contract сохраняются. Residency, `ProductionFocus`, Map Document,
+camera/input ownership, saves и TP-menu остаются на своих текущих владельцах. Первые
+owner-кандидаты после WorldField — Island/Grass/Trees/Objects; они не включаются
+скрытно в реализацию этапа 4.1.
 
 ## Какая сейчас иерархия источников высоты
 

@@ -955,7 +955,7 @@ export type AddWorldRecipeFolderOptions = {
     title?: string;
     index?: number;
     recipe: WorldRecipeConfig;
-    status: { last_action: string };
+    status: { last_action: string; generation: string };
     onCommit: () => void;
     onCapture: () => void;
     onApply: () => void;
@@ -1037,6 +1037,7 @@ export function addWorldRecipeFolder({
     });
     (folder as any).addButton({ title: "Apply to world" }).on("click", onApply);
     (folder as any).addMonitor(status, "last_action", { label: "last action" });
+    (folder as any).addMonitor(status, "generation", { label: "generation" });
 
     // Секции по владельцам: цвет секции = accent владельца, ссылка `↗` ведёт к
     // его канонической папке — видно по цвету, чьё поле и где его дом.

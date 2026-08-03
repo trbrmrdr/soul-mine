@@ -190,7 +190,7 @@ export default class SunFlyApp extends BaseApp {
 		zoom: 1,
 	};
 	private _worldRecipe: WorldRecipeConfig | null = null;
-	private readonly _worldRecipeStatus = { last_action: "—" };
+	private readonly _worldRecipeStatus = { last_action: "—", generation: "ready" };
 	/**
 	 * Единая машина владения камерой (CAMERA_RUNTIME_RULES.ru.md).
 	 * Внешним observer-ракурсом и его input владеет только BaseApp;
@@ -2949,10 +2949,17 @@ export default class SunFlyApp extends BaseApp {
 			: null;
 		if (productionFocus && this.worldField) {
 			// WorldField может поднять revision ровно здесь, если canonical focus
-			// пересёк data cell. Fan-out получает уже итоговую revision кадра.
+			// запросил новую data cell. Публикация ниже также может завершить
+			// relocation, поэтому revision снапшота фиксируется после frame-owner.
 			this.worldField.setProductionFocus(productionFocus);
+		}
+		// Stage 4.1: единственный frame-owner генерации и partial GPU uploads.
+		// Consumers ниже только читают один уже опубликованный snapshot.
+		this.worldField?.advanceBackgroundGeneration(this.webGLRenderer);
+		if (productionFocus && this.worldField) {
 			productionFocus.setTravelRevision(this.worldField.travelRevision);
 		}
+		this._worldRecipeStatus.generation = this.worldField?.chunkDebug.generationStatus ?? "ready";
 		// Каждый кадр до draw/update владельцев: невалидный снапшот обязан
 		// сбрасывать hero-якорь (fallback posHero), поэтому вызовы не разовые.
 		// Scatter получает focus через Morph; WorldWind держит одно-кадровый латч.

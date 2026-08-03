@@ -281,6 +281,7 @@ export class SkyLayersLabApp extends BaseApp {
         this._renderPass.camera = camera;
         this._syncDevelopmentCameraVelocity(delta);
         this._syncWorldField(this._elapsed, camera);
+        this._worldField.advanceBackgroundGeneration(this.webGLRenderer);
         this._cloudField.setExternalStarsActive(this._skyBox.ownsStarField);
         this._cloudField.update(delta, camera.position);
         this._skyBox.setNightFactor(this._cloudField.getSkyNightFactor());

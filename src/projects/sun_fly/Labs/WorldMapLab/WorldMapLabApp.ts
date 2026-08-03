@@ -394,6 +394,10 @@ export class WorldMapLabApp extends BaseApp {
                 null,
             );
         }
+        // Stage 4.1 background data is not simulation: Paused freezes Hero and
+        // production animation, but an already requested generation/apply must
+        // continue to a coherent published snapshot.
+        this._worldField.advanceBackgroundGeneration(this.webGLRenderer);
         this._syncProductionVisibility();
         this._map.update(this._elapsed);
         this._refreshMapGuiLive?.();

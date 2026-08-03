@@ -53,14 +53,20 @@ assertBefore(
 assertBefore(
     appSource,
     "this.worldField.setProductionFocus(productionFocus)",
+    "this.worldField?.advanceBackgroundGeneration(this.webGLRenderer)",
+    "WorldField focus request before the sole generation frame step",
+);
+assertBefore(
+    appSource,
+    "this.worldField?.advanceBackgroundGeneration(this.webGLRenderer)",
     "productionFocus.setTravelRevision(this.worldField.travelRevision)",
-    "WorldField relocation/revision before snapshot revision",
+    "atomic generation publication before final snapshot revision",
 );
 assertBefore(
     appSource,
     "productionFocus.setTravelRevision(this.worldField.travelRevision)",
     "this.morph_mesh?.setProductionFocus(productionFocus)",
-    "snapshot revision before Morph fan-out",
+    "final snapshot revision before Morph fan-out",
 );
 assertBefore(
     appSource,

@@ -1,4 +1,5 @@
-import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Texture, UnsignedByteType, Vector2, Vector3 } from "three";
+import { Texture, Vector2, Vector3 } from "three";
+import type { WebGLRenderer } from "three";
 import { FolderApi } from "tweakpane";
 import options from "../../options";
 
@@ -27,7 +28,26 @@ import {
     WorldNavigationRuntime,
     type WorldTravelMode,
 } from "./WorldNavigationRuntime";
-import { reconcileWorldFieldWindow } from "./WorldFieldWindowReuse";
+import { planWorldFieldWindow, type WorldFieldWindowCoord } from "./WorldFieldWindowReuse";
+import {
+    createWorldFieldGenerationDefaults,
+    ensureWorldFieldGenerationConfig,
+    normalizeWorldFieldGenerationConfigInPlace,
+    WORLD_FIELD_GENERATION_LIMITS,
+} from "./WorldFieldGenerationConfig";
+import { WorldFieldGenerationQueue } from "./WorldFieldGenerationQueue";
+import { WorldFieldChunkLru } from "./WorldFieldChunkLru";
+import { createWorldFieldChunkCacheKey } from "./WorldFieldGenerationKey";
+import { WorldFieldGenerationLoader } from "./WorldFieldGenerationLoader";
+import {
+    WorldFieldSurfaceTextureAtlas,
+    WorldFieldSurfaceTexturePublication,
+    type WorldFieldSurfaceTextureChunkPatch,
+    type WorldFieldSurfaceTextureChunkPatchBuilder,
+    type WorldFieldSurfaceTexturePatchCommit,
+    type WorldFieldSurfaceTexturePublishedSnapshot,
+    type WorldFieldSurfaceTextureUploadSummary,
+} from "./WorldFieldSurfaceTextureAtlas";
 
 
 const createWorldChunkDefaults = (): WorldChunkConfig => ({
@@ -35,6 +55,7 @@ const createWorldChunkDefaults = (): WorldChunkConfig => ({
     ch_size: 1,
     chunkSize: getChunkMainSize(),
     chunkResolution: 128,
+    generation: createWorldFieldGenerationDefaults(),
     debugShowGrid: false,
     debugShowCenterChunk: false,
     debugShowLocalBounds: false,
@@ -84,6 +105,69 @@ const WORLD_CHUNK_DEBUG_INFO: ConfigDescriptionItem[] = [
     { name: "samples / starts", desc: "Samples показывает точки высот, starts — стартовые углы чанков. Тяжёлая и перекрывающая сцену texture preview вынесена в отдельную группу." },
 ];
 
+const WORLD_GENERATION_INFO: ConfigDescriptionItem[] = [
+    { name: "frame budget", desc: "Максимальное main-thread время генерации WorldField за кадр. Один чанк продолжает строиться малыми sample-batch между кадрами." },
+    { name: "completed/frame", desc: "Вторичный предел готовых чанков за кадр; временной budget остаётся главным ограничением." },
+    { name: "LRU", desc: "Хранит недавно покинутые immutable height-чанки. Возврат в клетку не вызывает повторный build при совпадении content fingerprint." },
+    { name: "generation", desc: "Live Apply, дальний placement и обычный shell-crossing проходят через одну очередь; Camera jobs не создаёт." },
+];
+
+type WorldFieldPendingWindow = {
+    readonly requestRevision: number;
+    readonly generationRevision: number;
+    readonly generationFingerprint: string;
+    readonly buildStateKey: string;
+    readonly centerChunkX: number;
+    readonly centerChunkZ: number;
+    readonly centerFieldX: number;
+    readonly centerFieldZ: number;
+    readonly windowSize: number;
+    readonly amplitude: number;
+    readonly frequency: number;
+    readonly terrain: MorphMeshTerrainHeightConfig | null;
+    readonly config: WorldChunkConfig;
+    readonly coords: readonly WorldFieldWindowCoord[];
+    readonly chunks: Map<string, WorldFieldChunk>;
+    readonly retainedKeys: Set<string>;
+    readonly changedCoords: WorldFieldWindowCoord[];
+    readonly total: number;
+    readonly retained: number;
+    readonly cacheReused: number;
+    built: number;
+};
+
+type WorldFieldSurfaceTarget = {
+    readonly requestRevision: number;
+    readonly buildStateKey: string;
+    readonly generationFingerprint: string;
+    readonly centerChunkX: number;
+    readonly centerChunkZ: number;
+    readonly windowSize: number;
+    readonly amplitude: number;
+    readonly chunkSize: number;
+    readonly chunkResolution: number;
+    readonly coords: readonly WorldFieldWindowCoord[];
+    readonly chunks: ReadonlyMap<string, WorldFieldChunk>;
+    readonly changedCoords: readonly WorldFieldWindowCoord[];
+    readonly publishesPendingWindow: boolean;
+};
+
+type WorldFieldSurfaceTransition = {
+    readonly mode: "staging" | "relocation";
+    readonly target: WorldFieldSurfaceTarget;
+    readonly atlas: WorldFieldSurfaceTextureAtlas;
+    readonly patchCoords: readonly WorldFieldWindowCoord[];
+    readonly patches: WorldFieldSurfaceTextureChunkPatch[];
+    patchIndex: number;
+    builder: WorldFieldSurfaceTextureChunkPatchBuilder | null;
+    commit: WorldFieldSurfaceTexturePatchCommit | null;
+    completedChunks: number;
+    uploadBytes: number;
+    uploadRects: number;
+    uploadMs: number;
+    fullAtlasUploads: number;
+};
+
 export class WorldField {
     readonly noisePeriod = 289;
     static guiFolder: FolderApi | null = null;
@@ -104,11 +188,17 @@ export class WorldField {
     heightTexture: Texture | null = null;
     heightTextureSize = 0;
     heightTexturePx = 0;
-    private _surfaceTextureData: Uint8Array | null = null;
-    private _surfaceHeightValues: Float32Array | null = null;
-    private _surfaceTextureResolution = 0;
-    private _surfaceTextureWidth = 0;
+    private readonly _surfaceTexturePublication = new WorldFieldSurfaceTexturePublication();
+    private _surfaceTransition: WorldFieldSurfaceTransition | null = null;
+    private readonly _surfaceTextureRingOffset = new Vector2();
+    private _surfaceTextureWindowChunks = 1;
+    private _surfaceTextureChunkResolution = 1;
     private _surfaceTextureStateKey = "";
+    private _surfaceUploadBytesTotal = 0;
+    private _surfaceUploadRectsTotal = 0;
+    private _surfaceUploadMsTotal = 0;
+    private _surfaceFullUploadCountTotal = 0;
+    private _surfaceTextureAllocationMsMax = 0;
     /** Shared GPU height texture owners; visual MorphMesh is only one consumer. */
     private readonly _surfaceTextureConsumers = new Set<string>();
     private readonly _surfaceTextureFieldCenter = new Vector2();
@@ -119,17 +209,37 @@ export class WorldField {
     private readonly _tmpProductionFocusWorld = new Vector3();
     private readonly _productionFocusCanonicalLayout = new Vector3();
     private readonly _productionFocusDataCenter = new Vector2();
+    private readonly _productionFocusVelocity = new Vector2();
+    private readonly _generationPriorityDirection = new Vector2(Number.NaN, Number.NaN);
+    private _productionFocusTravelRevision = 0;
     private _productionFocusValid = false;
 
     time = 0;
     amplitude = 0;
     frequency = 1;
+    private _publishedAmplitude = 0;
+    private _publishedFrequency = 1;
+    private _publishedTerrainConfig: MorphMeshTerrainHeightConfig | null = null;
     private _terrainConfig: MorphMeshTerrainHeightConfig | null = null;
     private _terrainConfigKey = "legacy";
     private _groundHeightMask = createDisabledGroundHeightMask();
     private _groundHeightMaskKey = "off";
     readonly generator = new WorldFieldGenerator();
     readonly activeChunks = new Map<string, WorldFieldChunk>();
+    private readonly _generationQueue = new WorldFieldGenerationQueue();
+    private readonly _chunkLru = new WorldFieldChunkLru();
+    private readonly _generationLoader = new WorldFieldGenerationLoader();
+    private _pendingWindow: WorldFieldPendingWindow | null = null;
+    private _requestRevision = 0;
+    private _generationRevision = 0;
+    private _latestGenerationFingerprint = "";
+    private _requestedChunkBuildStateKey = "";
+    private _lastRequestedTravelRevision = 0;
+    private _generationLastFrameStepMs = 0;
+    private _generationMaxFrameStepMs = 0;
+    private _lastCompletedRequestedChunks = 0;
+    private _lastCompletedBuiltChunks = 0;
+    private _lastCompletedReusedChunks = 0;
     chunkDebug = {
         activeChunkCount: 0,
         windowSize: 1,
@@ -163,13 +273,38 @@ export class WorldField {
         renderRebaseY: 0,
         renderRebaseZ: 0,
         frameInvariantError: 0,
+        requestedChunkCount: 0,
+        builtChunkCount: 0,
+        reusedChunkCount: 0,
+        pendingChunkCount: 0,
+        generationLastStepMs: 0,
+        generationMaxStepMs: 0,
+        generationStaleRejected: 0,
+        generationStatus: "ready",
+        lruHits: 0,
+        lruMisses: 0,
+        lruStatus: "0 chunks / 0 B",
+        surfacePartialUploadBytes: 0,
+        surfacePartialUploadRects: 0,
+        surfaceUploadMs: 0,
+        surfaceFullUploadCount: 0,
+        surfaceFullFillCount: 0,
+        surfaceUploadStatus: "idle",
     }
     private _chunkBuildStateKey = "";
     private _chunkDataStateKey = "";
     private _hasBuiltChunkWindow = false;
+    private _publishedWindowSize = 0;
+    private _publishedChunkSize = 0;
+    private _publishedChunkResolution = 0;
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
         this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
+        const generation = ensureWorldFieldGenerationConfig(this.chunkConfig);
+        this._chunkLru.configure({
+            capacity: generation.lru_capacity,
+            byteCapacity: generation.lru_capacity_bytes,
+        });
 
         if (input) {
             this.sync({
@@ -206,6 +341,8 @@ export class WorldField {
     setProductionFocus(focus: ProductionFocusSnapshot | null | undefined) {
         if (focus && focus.valid) {
             this._productionFocusCanonicalLayout.copy(focus.canonicalLayoutPosition);
+            this._productionFocusVelocity.set(focus.heroVelocity.x, focus.heroVelocity.z);
+            this._productionFocusTravelRevision = Number(focus.travelRevision) || 0;
             this._productionFocusValid = true;
             this.navigation.setFramePositions(
                 focus.canonicalWorldPosition
@@ -216,6 +353,7 @@ export class WorldField {
             );
         } else {
             this._productionFocusValid = false;
+            this._productionFocusVelocity.set(0, 0);
         }
 
         const revisionBefore = this.navigation.travelRevision;
@@ -251,13 +389,14 @@ export class WorldField {
     }
 
     getHeightParams(): HeightParams {
+        const hasPublishedData = this._hasBuiltChunkWindow;
         return {
-            amplitude: this.amplitude,
-            frequency: this.frequency,
+            amplitude: hasPublishedData ? this._publishedAmplitude : this.amplitude,
+            frequency: hasPublishedData ? this._publishedFrequency : this.frequency,
             speed: this.speed.clone(),
             time: this.time,
             fieldOffset: this.fieldOffset.clone(),
-            terrain: this._terrainConfig,
+            terrain: hasPublishedData ? this._publishedTerrainConfig : this._terrainConfig,
         };
     }
 
@@ -267,9 +406,7 @@ export class WorldField {
         if (nextKey === this._terrainConfigKey) return false;
         this._terrainConfig = next;
         this._terrainConfigKey = nextKey;
-        this._chunkBuildStateKey = "";
-        this._chunkDataStateKey = "";
-        this._surfaceTextureStateKey = "";
+        this._requestedChunkBuildStateKey = "";
         return true;
     }
 
@@ -287,7 +424,7 @@ export class WorldField {
         // CPU-компактизация roots зависит и от параметров mask, и от самих
         // height-data. Центр streaming-окна намеренно не входит в data key:
         // полёт обслуживается edge-stream, без полного layout rebuild.
-        return `${this._groundHeightMaskKey}|${this._getChunkDataStateKey()}`;
+        return `${this._groundHeightMaskKey}|${this._chunkDataStateKey || this._getChunkDataStateKey()}`;
     }
 
     isGroundHeightMaskEnabled() {
@@ -356,6 +493,63 @@ export class WorldField {
         folder.addInput(this.chunkConfig, "ch_size", { label: "data window", min: 1, max: WORLD_DATA_WINDOW_LIMITS.max, step: 2 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "height samples/cell", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
         folder.addButton({ title: "rebuild world data" }).on("click", () => { this.rebuildChunkWindow(); });
+
+        const generationFolder = folder.addFolder({ title: "Background Generation", expanded: false });
+        addConfigDescriptionList({
+            folder: generationFolder,
+            expanded: false,
+            items: WORLD_GENERATION_INFO,
+        });
+        const generation = ensureWorldFieldGenerationConfig(this.chunkConfig);
+        const saveGeneration = () => {
+            normalizeWorldFieldGenerationConfigInPlace(generation);
+            this.saveWorldChunkConfig();
+        };
+        addConfigResetButton({
+            folder: generationFolder,
+            target: generation as unknown as Record<string, any>,
+            getDefaults: () => createWorldFieldGenerationDefaults() as unknown as Record<string, any>,
+            onReset: saveGeneration,
+            tooltip: "Reset background generation budget and LRU",
+        });
+        generationFolder.addInput(generation, "frame_budget_ms", {
+            label: "budget, ms",
+            ...WORLD_FIELD_GENERATION_LIMITS.frame_budget_ms,
+            step: 0.1,
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "sample_batch_size", {
+            label: "samples/batch",
+            ...WORLD_FIELD_GENERATION_LIMITS.sample_batch_size,
+            step: 16,
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "max_completed_chunks_per_frame", {
+            label: "completed/frame",
+            ...WORLD_FIELD_GENERATION_LIMITS.max_completed_chunks_per_frame,
+            step: 1,
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "lru_capacity", {
+            label: "LRU chunks",
+            ...WORLD_FIELD_GENERATION_LIMITS.lru_capacity,
+            step: 1,
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "lru_capacity_bytes", {
+            label: "LRU bytes (0=off)",
+            ...WORLD_FIELD_GENERATION_LIMITS.lru_capacity_bytes,
+            step: 1024 * 1024,
+        }).on("change", saveGeneration);
+        generationFolder.addMonitor(this.chunkDebug, "generationStatus", { label: "generation" });
+        generationFolder.addMonitor(this.chunkDebug, "generationLastStepMs", {
+            label: "last step, ms",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        generationFolder.addMonitor(this.chunkDebug, "generationMaxStepMs", {
+            label: "max step, ms",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        generationFolder.addMonitor(this.chunkDebug, "lruStatus", { label: "LRU" });
+        generationFolder.addMonitor(this.chunkDebug, "surfaceUploadStatus", { label: "surface upload" });
 
         const debugFolder = folder.addFolder({ title: "Layout Trace (Трассировка)", expanded: false });
         const debugTraceState = { enabled: false };
@@ -433,186 +627,91 @@ export class WorldField {
     }
 
     rebuildChunkWindow() {
-        const prevChunkMap = new Map(this.activeChunks);
-        const previousCenterX = this.chunkDebug.centerChunkX;
-        const previousCenterZ = this.chunkDebug.centerChunkZ;
-
-        if (!this.chunkConfig.enabled) {
-            this.activeChunks.clear();
-            this.disposeSurfaceTexture();
-            this.chunkDebug.retainedChunkCount = 0;
-            this.chunkDebug.enteringChunkCount = 0;
-            this.chunkDebug.leavingChunkCount = prevChunkMap.size;
-            this.chunkDebug.enteringShellCount = 0;
-            this.chunkDebug.leavingShellCount = prevChunkMap.size > 0 ? 1 : 0;
-            this.chunkDebug.topologyRevision += 1;
-            this._hasBuiltChunkWindow = true;
-            this._syncChunkDebug();
-            return this.activeChunks;
-        }
-
-        const centerField = this._getFieldCenterPosition();
-        const layout = this.generator.getWindowLayout(centerField, this.chunkConfig);
-        const nextChunkDataKey = this._getChunkDataStateKey();
-        const canReuseChunks = this._chunkDataStateKey === nextChunkDataKey;
-        const reuse = reconcileWorldFieldWindow(
-            prevChunkMap,
-            layout.coords,
-            canReuseChunks,
-            (chunkX, chunkZ) => this.generator.getChunkKey(chunkX, chunkZ),
-            (chunkX, chunkZ) => this.generator.buildChunk(
-                chunkX,
-                chunkZ,
-                this.amplitude,
-                this.frequency,
-                this.chunkConfig,
-                this._terrainConfig,
-            ),
-        );
-        this.activeChunks.clear();
-        reuse.active.forEach((chunk, key) => this.activeChunks.set(key, chunk));
-
-        this.chunkDebug.centerChunkX = layout.centerChunkX;
-        this.chunkDebug.centerChunkZ = layout.centerChunkZ;
-        this.chunkDebug.centerFieldX = centerField.x;
-        this.chunkDebug.centerFieldZ = centerField.y;
-        this._surfaceTextureFieldCenter.set(
-            layout.centerChunkX * this.chunkConfig.chunkSize,
-            layout.centerChunkZ * this.chunkConfig.chunkSize,
-        );
-        this._chunkDataStateKey = nextChunkDataKey;
-        this._chunkBuildStateKey = this._getChunkBuildStateKey();
-        const centerChanged = this._hasBuiltChunkWindow
-            && (previousCenterX !== layout.centerChunkX || previousCenterZ !== layout.centerChunkZ);
-        this.chunkDebug.retainedChunkCount = reuse.retainedCount;
-        this.chunkDebug.enteringChunkCount = reuse.enteringCount;
-        this.chunkDebug.leavingChunkCount = reuse.leavingCount;
-        this.chunkDebug.enteringShellCount = centerChanged && reuse.enteringCount > 0 ? 1 : 0;
-        this.chunkDebug.leavingShellCount = centerChanged && reuse.leavingCount > 0 ? 1 : 0;
-        this.chunkDebug.topologyRevision += 1;
-        if (centerChanged) {
-            this.chunkDebug.dataWindowRelocationCount += 1;
-            if (this._productionFocusValid) {
-                this.navigation.markDataWindowRelocation();
-            }
-        }
-        this._hasBuiltChunkWindow = true;
-        this._syncChunkDebug();
+        this._requestChunkWindow(true);
         return this.activeChunks;
     }
 
-    updateSurfaceTexture() {
-        const windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
-        this._guardSurfaceTextureBudget(windowSize);
-        const chunkResolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
-        const resolution = Math.max(1, windowSize * chunkResolution);
-        const size = Math.max(1, windowSize * this.chunkConfig.chunkSize);
-        const stateKey = this._getSurfaceTextureStateKey(size, resolution);
-
-        if (this._surfaceTextureStateKey === stateKey && this.heightTexture) {
-            this._getSurfaceTextureOffset(this._surfaceTextureOffset);
-            return this.heightTexture;
+    /**
+     * Единственный Stage 4.1 frame-owner. Scheduling requests are cheap and may
+     * happen from sync/focus, but only this method advances samples, publishes a
+     * coherent window and submits partial texture uploads.
+     */
+    advanceBackgroundGeneration(renderer: WebGLRenderer) {
+        if (!this.chunkConfig.enabled) {
+            this._disableBackgroundGeneration();
+            return this.chunkDebug;
         }
 
-        const width = resolution + 1;
-        const dataLength = width * width * 4;
-        if (!this._surfaceTextureData || this._surfaceTextureData.length !== dataLength) {
-            this._surfaceTextureData = new Uint8Array(dataLength);
-        }
-        if (!this._surfaceHeightValues || this._surfaceHeightValues.length !== width * width) {
-            this._surfaceHeightValues = new Float32Array(width * width);
-        }
-
-        const safeAmplitude = Math.max(0.00001, Math.abs(this.amplitude));
-        let minHeight = Number.POSITIVE_INFINITY;
-        let maxHeight = Number.NEGATIVE_INFINITY;
-        const zeroHeight = this.origin.y;
-        const zeroEncoded = Math.round(0.5 * 255.0);
-        this._surfaceHeightValues.fill(zeroHeight);
-        for (let i = 0; i < width * width; i++) {
-            const stride = i * 4;
-            this._surfaceTextureData[stride] = zeroEncoded;
-            this._surfaceTextureData[stride + 1] = zeroEncoded;
-            this._surfaceTextureData[stride + 2] = zeroEncoded;
-            this._surfaceTextureData[stride + 3] = 255;
-        }
-
-        const gridRadius = Math.floor(windowSize * 0.5);
-        this.activeChunks.forEach(chunk => {
-            const gridX = chunk.chunkX - (this.chunkDebug.centerChunkX - gridRadius);
-            const gridZ = chunk.chunkZ - (this.chunkDebug.centerChunkZ - gridRadius);
-            const isLastX = gridX === windowSize - 1;
-            const isLastZ = gridZ === windowSize - 1;
-            this._copyChunkIntoSurfaceTexture(
-                chunk,
-                gridX,
-                gridZ,
-                width,
-                chunkResolution,
-                isLastX,
-                isLastZ,
-                safeAmplitude,
-            );
-
-            for (let iz = 0; iz <= chunk.resolution; iz++) {
-                const copyHeight = isLastZ ? chunk.resolution + 1 : chunk.resolution;
-                if (iz >= copyHeight) break;
-                for (let ix = 0; ix <= chunk.resolution; ix++) {
-                    const copyWidth = isLastX ? chunk.resolution + 1 : chunk.resolution;
-                    if (ix >= copyWidth) break;
-                    const worldHeight = this.origin.y + chunk.heights[iz * (chunk.resolution + 1) + ix];
-                    if (worldHeight < minHeight) minHeight = worldHeight;
-                    if (worldHeight > maxHeight) maxHeight = worldHeight;
-                }
-            }
+        this._requestChunkWindow(false);
+        const generation = ensureWorldFieldGenerationConfig(this.chunkConfig);
+        this._chunkLru.configure({
+            capacity: generation.lru_capacity,
+            byteCapacity: generation.lru_capacity_bytes,
         });
 
-        if (!(this.heightTexture instanceof DataTexture) || this._surfaceTextureResolution !== resolution) {
-            if (this.heightTexture instanceof DataTexture) {
-                this.heightTexture.dispose();
-            }
-
-            const texture = new DataTexture(
-                this._surfaceTextureData,
-                width,
-                width,
-                RGBAFormat,
-                UnsignedByteType,
-            );
-            texture.wrapS = ClampToEdgeWrapping;
-            texture.wrapT = ClampToEdgeWrapping;
-            texture.magFilter = LinearFilter;
-            texture.minFilter = LinearFilter;
-            texture.flipY = false;
-            texture.generateMipmaps = false;
-            texture.needsUpdate = true;
-
-            this.heightTexture = texture;
-            this._surfaceTextureResolution = resolution;
+        const stepStartedAt = performance.now();
+        if (this._pendingWindow && this._generationQueue.hasWork) {
+            this._generationQueue.advance({
+                budgetMs: generation.frame_budget_ms,
+                sampleBatchSize: generation.sample_batch_size,
+                maxCompletedChunks: generation.max_completed_chunks_per_frame,
+                onComplete: (chunk, context) => {
+                    const pending = this._pendingWindow;
+                    if (!pending
+                        || pending.requestRevision !== context.requestRevision
+                        || pending.generationRevision !== context.generationRevision
+                        || pending.generationFingerprint !== context.generationFingerprint) {
+                        this._chunkLru.set(
+                            createWorldFieldChunkCacheKey(context.generationFingerprint, chunk.chunkX, chunk.chunkZ),
+                            context.generationFingerprint,
+                            chunk,
+                        );
+                        return;
+                    }
+                    pending.chunks.set(chunk.key, chunk);
+                    pending.built += 1;
+                },
+            });
         } else {
-            this.heightTexture.image.data = this._surfaceTextureData;
-            this.heightTexture.needsUpdate = true;
+            this._generationQueue.advance({
+                budgetMs: 0,
+                sampleBatchSize: generation.sample_batch_size,
+                maxCompletedChunks: generation.max_completed_chunks_per_frame,
+            });
         }
 
-        this.heightTextureSize = size;
-        this.heightTexturePx = 1 / resolution;
-        this._surfaceTextureWidth = width;
-        this._surfaceTextureStateKey = stateKey;
+        const elapsed = Math.max(0, performance.now() - stepStartedAt);
+        const remainingBudget = Math.max(0, generation.frame_budget_ms - elapsed);
+        this._advanceSurfacePublication(renderer, remainingBudget);
+        this._generationLastFrameStepMs = Math.max(0, performance.now() - stepStartedAt);
+        this._generationMaxFrameStepMs = Math.max(
+            this._generationMaxFrameStepMs,
+            this._generationLastFrameStepMs,
+        );
+        this._syncGenerationDebug();
+        return this.chunkDebug;
+    }
+
+    updateSurfaceTexture() {
+        // Compatibility/read-only accessor. Stage 4.1 generation and upload are
+        // advanced only by `advanceBackgroundGeneration(renderer)`.
         this._getSurfaceTextureOffset(this._surfaceTextureOffset);
-        this.chunkDebug.surfaceMin = Number.isFinite(minHeight) ? minHeight : this.origin.y;
-        this.chunkDebug.surfaceMax = Number.isFinite(maxHeight) ? maxHeight : this.origin.y;
         return this.heightTexture;
     }
 
     // Phase 2e: размер surface texture раньше не был ограничен — GUI-max
     // (ch_size=31, chunkResolution=512) давал текстуру ~15873² ≈ 1 GB.
-    // Клампим chunkResolution так, чтобы сторона текстуры не превышала бюджет;
-    // мутация конфига консистентна с normalizeChSize при загрузке.
+    // Tiled ring хранит каждый chunk как (resolution + 1)², поэтому сторона
+    // atlas равна windowSize * (chunkResolution + 1). Кламп выполняется ДО
+    // generation fingerprint/job scheduling, а не внутри texture upload.
     private static readonly MAX_SURFACE_TEXTURE_RESOLUTION = 2048;
     private _surfaceBudgetWarnedKey = "";
     private _guardSurfaceTextureBudget(windowSize: number) {
         const requested = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
-        const maxChunkResolution = Math.max(8, Math.floor(WorldField.MAX_SURFACE_TEXTURE_RESOLUTION / Math.max(1, windowSize)));
+        const maxChunkResolution = Math.max(
+            8,
+            Math.floor(WorldField.MAX_SURFACE_TEXTURE_RESOLUTION / Math.max(1, windowSize)) - 1,
+        );
         if (requested <= maxChunkResolution) return;
 
         const warnKey = `${windowSize}|${requested}`;
@@ -623,15 +722,18 @@ export class WorldField {
                 clampedChunkResolution: maxChunkResolution,
                 windowSize,
                 maxTextureResolution: WorldField.MAX_SURFACE_TEXTURE_RESOLUTION,
-                reason: "windowSize * chunkResolution exceeds surface texture budget; chunkResolution clamped",
+                reason: "windowSize * (chunkResolution + 1) exceeds tiled surface texture budget; chunkResolution clamped",
             });
         }
         this.chunkConfig.chunkResolution = maxChunkResolution;
     }
 
     getChunkAtField(fieldX: number, fieldZ: number) {
-        const chunkX = this.generator.getChunkIndex(fieldX, this.chunkConfig.chunkSize);
-        const chunkZ = this.generator.getChunkIndex(fieldZ, this.chunkConfig.chunkSize);
+        const chunkSize = this._publishedChunkSize > 0
+            ? this._publishedChunkSize
+            : this.chunkConfig.chunkSize;
+        const chunkX = this.generator.getChunkIndex(fieldX, chunkSize);
+        const chunkZ = this.generator.getChunkIndex(fieldZ, chunkSize);
         const chunk = this.activeChunks.get(this.generator.getChunkKey(chunkX, chunkZ)) ?? null;
         if (chunk?.containsWorld(fieldX, fieldZ)) return chunk;
         return null;
@@ -811,9 +913,15 @@ export class WorldField {
     }
 
     setHeightTextureSource(texture: Texture | null, size: number, px: number) {
+        this.disposeSurfaceTexture();
         this.heightTexture = texture;
-        this.heightTextureSize = size;
-        this.heightTexturePx = px;
+        this.heightTextureSize = Math.max(0, Number(size) || 0);
+        this.heightTexturePx = Math.max(0, Number(px) || 0);
+        this._surfaceTextureRingOffset.set(0, 0);
+        this._surfaceTextureWindowChunks = 1;
+        this._surfaceTextureChunkResolution = this.heightTexturePx > 0
+            ? Math.max(1, Math.round(1 / this.heightTexturePx))
+            : 1;
     }
 
     /**
@@ -834,20 +942,19 @@ export class WorldField {
     }
 
     disposeSurfaceTexture() {
-        if (this.heightTexture instanceof DataTexture) {
-            this.heightTexture.dispose();
-        }
-
+        this._cancelSurfaceTransition();
+        const published = this._surfaceTexturePublication.clear();
+        published?.atlas.dispose();
         this.heightTexture = null;
         this.heightTextureSize = 0;
         this.heightTexturePx = 0;
-        this._surfaceTextureData = null;
-        this._surfaceHeightValues = null;
-        this._surfaceTextureResolution = 0;
-        this._surfaceTextureWidth = 0;
+        this._surfaceTextureRingOffset.set(0, 0);
+        this._surfaceTextureWindowChunks = 1;
+        this._surfaceTextureChunkResolution = 1;
         this._surfaceTextureStateKey = "";
         this._surfaceTextureFieldCenter.set(0, 0);
         this._surfaceTextureOffset.set(0, 0);
+        this.chunkDebug.surfaceUploadStatus = "idle";
     }
 
     queryHeight1xN(points: Vector3[]) {
@@ -978,6 +1085,9 @@ export class WorldField {
         this._setNumber(uniforms, "uTexture_size", this.heightTextureSize);
         this._setNumber(uniforms, "uTexture_px", this.heightTexturePx);
         this._setVector2(uniforms, "uTexture_offset", this._getSurfaceTextureOffset(this._surfaceTextureOffset));
+        this._setVector2(uniforms, "uTexture_ring_offset", this._surfaceTextureRingOffset);
+        this._setNumber(uniforms, "uTexture_window_chunks", this._surfaceTextureWindowChunks);
+        this._setNumber(uniforms, "uTexture_chunk_resolution", this._surfaceTextureChunkResolution);
         this._bindGroundHeightMaskUniforms(uniforms);
     }
 
@@ -1006,8 +1116,16 @@ export class WorldField {
         this.updatePhase();
 
         this._setNumber(uniforms, "time", this.time);
-        this._setNumber(uniforms, "amplitude", this.amplitude);
-        this._setNumber(uniforms, "frequency", this.frequency);
+        this._setNumber(
+            uniforms,
+            "amplitude",
+            this.heightTexture ? this._publishedAmplitude : this.amplitude,
+        );
+        this._setNumber(
+            uniforms,
+            "frequency",
+            this._hasBuiltChunkWindow ? this._publishedFrequency : this.frequency,
+        );
         this._setVector2(uniforms, "speed", this.speed);
         this._setVector2(uniforms, "uFieldOffset", this.fieldOffset);
         this._setVector2(uniforms, "uDPosMap_time", this.dPosMapTime);
@@ -1032,7 +1150,8 @@ export class WorldField {
     }
 
     private _sampleHeightFromSurfaceGrid(posWorld: Vector3) {
-        if (!this._surfaceHeightValues || !this._surfaceTextureWidth || this.heightTextureSize <= 0) return null;
+        const snapshot = this._surfaceTexturePublication.current;
+        if (!snapshot || this.heightTextureSize <= 0) return null;
 
         const fieldPos = this._getDataFieldPosition(posWorld.x, posWorld.z);
         const half = this.heightTextureSize * 0.5;
@@ -1041,39 +1160,712 @@ export class WorldField {
 
         if (localX < -half || localX > half || localZ < -half || localZ > half) return null;
 
-        const resolution = Math.max(1, this._surfaceTextureResolution);
+        const resolution = Math.max(1, snapshot.coreResolution);
         const gridX = ((localX + half) / this.heightTextureSize) * resolution;
         const gridZ = ((localZ + half) / this.heightTextureSize) * resolution;
+        return this.origin.y + snapshot.atlas.sampleLocalHeightBilinear(gridX, gridZ);
+    }
 
-        const x0 = Math.max(0, Math.min(resolution, Math.floor(gridX)));
-        const z0 = Math.max(0, Math.min(resolution, Math.floor(gridZ)));
-        const x1 = Math.max(0, Math.min(resolution, x0 + 1));
-        const z1 = Math.max(0, Math.min(resolution, z0 + 1));
+    private _requestChunkWindow(force: boolean) {
+        if (!this.chunkConfig.enabled) {
+            this._disableBackgroundGeneration();
+            return false;
+        }
 
-        const tx = Math.max(0, Math.min(1, gridX - x0));
-        const tz = Math.max(0, Math.min(1, gridZ - z0));
+        const windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
+        this._guardSurfaceTextureBudget(windowSize);
+        const centerField = this._getFieldCenterPosition();
+        const layout = this.generator.getWindowLayout(centerField, this.chunkConfig);
+        const buildStateKey = this._getChunkBuildStateKey();
+        if (!force && buildStateKey === this._requestedChunkBuildStateKey) {
+            this._reprioritizeGeneration(layout.centerChunkX, layout.centerChunkZ);
+            // DATA_WINDOW_RELOCATION itself increments navigation revision at
+            // atomic publish. It is not a second placement discontinuity.
+            this._lastRequestedTravelRevision = this._productionFocusTravelRevision;
+            return false;
+        }
 
-        const h00 = this._surfaceHeightValues[z0 * this._surfaceTextureWidth + x0] ?? this.origin.y;
-        const h10 = this._surfaceHeightValues[z0 * this._surfaceTextureWidth + x1] ?? h00;
-        const h01 = this._surfaceHeightValues[z1 * this._surfaceTextureWidth + x0] ?? h00;
-        const h11 = this._surfaceHeightValues[z1 * this._surfaceTextureWidth + x1] ?? h00;
+        const terrain = this._terrainConfig?.enabled ? { ...this._terrainConfig } : null;
+        const generationFingerprint = this.generator.getGenerationFingerprint(
+            this.amplitude,
+            this.frequency,
+            this.chunkConfig,
+            terrain,
+        );
+        const previousRequestedFingerprint = this._latestGenerationFingerprint;
+        if (previousRequestedFingerprint !== generationFingerprint) {
+            this._generationRevision += 1;
+            this._latestGenerationFingerprint = generationFingerprint;
+        } else if (this._generationRevision === 0) {
+            this._generationRevision = 1;
+        }
 
-        const hx0 = h00 + (h10 - h00) * tx;
-        const hx1 = h01 + (h11 - h01) * tx;
-        return hx0 + (hx1 - hx0) * tz;
+        this._cacheSupersededPendingWindow();
+        const canRetainPublished = this._chunkDataStateKey === generationFingerprint;
+        const topology = planWorldFieldWindow(
+            this.activeChunks,
+            layout.coords,
+            canRetainPublished,
+            (chunkX, chunkZ) => this.generator.getChunkKey(chunkX, chunkZ),
+        );
+        const chunks = new Map(topology.retained);
+        const retainedKeys = new Set(topology.retained.keys());
+        const missing: WorldFieldWindowCoord[] = [];
+        let cacheReused = 0;
+        topology.entering.forEach(coord => {
+            const cacheKey = createWorldFieldChunkCacheKey(
+                generationFingerprint,
+                coord.chunkX,
+                coord.chunkZ,
+            );
+            const cached = this._chunkLru.take(cacheKey);
+            if (cached) {
+                chunks.set(cached.key, cached);
+                cacheReused += 1;
+            } else {
+                missing.push(coord);
+            }
+        });
+
+        const previousCenterX = this._pendingWindow?.centerChunkX ?? this.chunkDebug.centerChunkX;
+        const previousCenterZ = this._pendingWindow?.centerChunkZ ?? this.chunkDebug.centerChunkZ;
+        const centerDelta = Math.max(
+            Math.abs(layout.centerChunkX - previousCenterX),
+            Math.abs(layout.centerChunkZ - previousCenterZ),
+        );
+        const travelChanged = this._hasBuiltChunkWindow
+            && this._productionFocusTravelRevision !== this._lastRequestedTravelRevision;
+        const discontinuity = centerDelta > 1 || travelChanged;
+        this._lastRequestedTravelRevision = this._productionFocusTravelRevision;
+        const requestRevision = ++this._requestRevision;
+        const pending: WorldFieldPendingWindow = {
+            requestRevision,
+            generationRevision: this._generationRevision,
+            generationFingerprint,
+            buildStateKey,
+            centerChunkX: layout.centerChunkX,
+            centerChunkZ: layout.centerChunkZ,
+            centerFieldX: centerField.x,
+            centerFieldZ: centerField.y,
+            windowSize: layout.windowSize,
+            amplitude: this.amplitude,
+            frequency: this.frequency,
+            terrain,
+            config: {
+                ...this.chunkConfig,
+                generation: { ...ensureWorldFieldGenerationConfig(this.chunkConfig) },
+            },
+            coords: layout.coords,
+            chunks,
+            retainedKeys,
+            changedCoords: topology.entering.slice(),
+            total: layout.coords.length,
+            retained: topology.retained.size,
+            cacheReused,
+            built: 0,
+        };
+        this._pendingWindow = pending;
+        this._requestedChunkBuildStateKey = buildStateKey;
+        this._generationQueue.replaceRequest({
+            requestRevision,
+            generationRevision: this._generationRevision,
+            generationFingerprint,
+            centerChunkX: layout.centerChunkX,
+            centerChunkZ: layout.centerChunkZ,
+            velocityX: this._productionFocusVelocity.x,
+            velocityZ: this._productionFocusVelocity.y,
+            coords: missing,
+            discontinuity,
+            createJob: (chunkX, chunkZ, context) => this.generator.createChunkBuildJob(
+                chunkX,
+                chunkZ,
+                pending.amplitude,
+                pending.frequency,
+                pending.config,
+                pending.terrain,
+                context,
+            ),
+        });
+        const priorityLength = this._productionFocusVelocity.length();
+        this._generationPriorityDirection.set(
+            priorityLength > 0.0001 ? this._productionFocusVelocity.x / priorityLength : 0,
+            priorityLength > 0.0001 ? this._productionFocusVelocity.y / priorityLength : 0,
+        );
+
+        this.chunkDebug.retainedChunkCount = pending.retained;
+        this.chunkDebug.enteringChunkCount = topology.entering.length;
+        this.chunkDebug.leavingChunkCount = topology.leaving.size;
+        this.chunkDebug.enteringShellCount = centerDelta > 0 && topology.entering.length > 0 ? 1 : 0;
+        this.chunkDebug.leavingShellCount = centerDelta > 0 && topology.leaving.size > 0 ? 1 : 0;
+        this._syncGenerationDebug();
+        return true;
+    }
+
+    private _reprioritizeGeneration(centerChunkX: number, centerChunkZ: number) {
+        const length = this._productionFocusVelocity.length();
+        const directionX = length > 0.0001 ? this._productionFocusVelocity.x / length : 0;
+        const directionZ = length > 0.0001 ? this._productionFocusVelocity.y / length : 0;
+        if (Number.isFinite(this._generationPriorityDirection.x)
+            && Math.abs(directionX - this._generationPriorityDirection.x) <= 0.05
+            && Math.abs(directionZ - this._generationPriorityDirection.y) <= 0.05) {
+            return false;
+        }
+        this._generationPriorityDirection.set(directionX, directionZ);
+        return this._generationQueue.reprioritize(
+            centerChunkX,
+            centerChunkZ,
+            directionX,
+            directionZ,
+        );
+    }
+
+    private _cacheSupersededPendingWindow() {
+        const pending = this._pendingWindow;
+        if (!pending) return;
+        pending.chunks.forEach((chunk, key) => {
+            if (pending.retainedKeys.has(key) || this.activeChunks.get(key) === chunk) return;
+            this._chunkLru.set(
+                createWorldFieldChunkCacheKey(
+                    pending.generationFingerprint,
+                    chunk.chunkX,
+                    chunk.chunkZ,
+                ),
+                pending.generationFingerprint,
+                chunk,
+            );
+        });
+        this._pendingWindow = null;
+    }
+
+    private _advanceSurfacePublication(renderer: WebGLRenderer, remainingBudgetMs: number) {
+        if (this._surfaceTextureConsumers.size === 0) {
+            this._cancelSurfaceTransition();
+            const pending = this._pendingWindow;
+            if (pending && pending.chunks.size === pending.total) {
+                return this._publishPendingWindow();
+            }
+            return false;
+        }
+
+        const target = this._resolveSurfaceTarget();
+        if (!target) {
+            this._cancelSurfaceTransition();
+            return false;
+        }
+
+        const published = this._surfaceTexturePublication.current;
+        if (published && this._surfaceSnapshotMatchesTarget(published, target)) {
+            this._cancelSurfaceTransition();
+            this._applySurfaceSnapshot(published);
+            if (target.publishesPendingWindow) return this._publishPendingWindow();
+            return false;
+        }
+
+        if (!this._surfaceTransition
+            || !this._surfaceTransitionMatchesTarget(this._surfaceTransition, target)) {
+            this._cancelSurfaceTransition();
+            if (remainingBudgetMs <= 0) return false;
+            this._surfaceTransition = this._createSurfaceTransition(target, renderer);
+        }
+
+        const transition = this._surfaceTransition;
+        if (!transition || remainingBudgetMs <= 0) return false;
+        const startedAt = performance.now();
+        const rowBatch = Math.max(
+            1,
+            Math.min(8, Math.floor(512 / Math.max(1, transition.atlas.tileStride))),
+        );
+
+        while (
+            transition.patchIndex < transition.patchCoords.length
+            && performance.now() - startedAt < remainingBudgetMs
+        ) {
+            const coord = transition.patchCoords[transition.patchIndex];
+            const chunk = transition.target.chunks.get(
+                this.generator.getChunkKey(coord.chunkX, coord.chunkZ),
+            );
+            if (!chunk) {
+                this._cancelSurfaceTransition();
+                return false;
+            }
+
+            if (!transition.builder) {
+                transition.builder = transition.atlas.createPatchBuilder({
+                    chunkX: chunk.chunkX,
+                    chunkZ: chunk.chunkZ,
+                    resolution: chunk.resolution,
+                    heights: chunk.heights,
+                    localMinHeight: chunk.minHeight,
+                    localMaxHeight: chunk.maxHeight,
+                    revision: chunk.revision,
+                });
+            }
+
+            if (!transition.builder.complete) {
+                transition.builder.stepRows(rowBatch);
+                continue;
+            }
+
+            const patch = transition.builder.patch;
+            if (transition.mode === "relocation") {
+                transition.patches.push(patch);
+                transition.builder = null;
+                transition.patchIndex += 1;
+                transition.completedChunks += 1;
+                continue;
+            }
+
+            if (!transition.commit) {
+                transition.commit = transition.atlas.beginPatchCommit(patch);
+            }
+            if (!transition.commit.complete) {
+                transition.commit.stepRows(rowBatch);
+                continue;
+            }
+
+            this._recordSurfaceUpload(transition, transition.atlas.flushDirty(renderer));
+            transition.builder = null;
+            transition.commit = null;
+            transition.patchIndex += 1;
+            transition.completedChunks += 1;
+        }
+
+        if (transition.patchIndex < transition.patchCoords.length) return false;
+        if (!this._surfaceTransitionMatchesCurrentTarget(transition)) {
+            this._cancelSurfaceTransition();
+            return false;
+        }
+
+        if (transition.mode === "relocation") {
+            const relocation = transition.atlas.relocate(
+                transition.target.centerChunkX,
+                transition.target.centerChunkZ,
+                transition.patches,
+                renderer,
+            );
+            this._recordSurfaceUpload(transition, relocation.upload);
+        } else if (!transition.atlas.readyForHandoff) {
+            return false;
+        }
+
+        const handoff = this._surfaceTexturePublication.handoffCompleted(transition.atlas);
+        this._surfaceTransition = null;
+        this._applySurfaceSnapshot(handoff.current);
+        if (handoff.previous && handoff.previous.atlas !== handoff.current.atlas) {
+            handoff.previous.atlas.dispose();
+        }
+        if (target.publishesPendingWindow) this._publishPendingWindow();
+        return true;
+    }
+
+    private _resolveSurfaceTarget(): WorldFieldSurfaceTarget | null {
+        const pending = this._pendingWindow;
+        if (pending && pending.chunks.size === pending.total) {
+            return {
+                requestRevision: pending.requestRevision,
+                buildStateKey: pending.buildStateKey,
+                generationFingerprint: pending.generationFingerprint,
+                centerChunkX: pending.centerChunkX,
+                centerChunkZ: pending.centerChunkZ,
+                windowSize: pending.windowSize,
+                amplitude: pending.amplitude,
+                chunkSize: pending.config.chunkSize,
+                chunkResolution: pending.config.chunkResolution,
+                coords: pending.coords,
+                chunks: pending.chunks,
+                changedCoords: pending.changedCoords,
+                publishesPendingWindow: true,
+            };
+        }
+        if (this.activeChunks.size === 0 || !this._chunkDataStateKey) return null;
+        const coords = Array.from(this.activeChunks.values())
+            .map(chunk => ({ chunkX: chunk.chunkX, chunkZ: chunk.chunkZ }))
+            .sort((a, b) => a.chunkZ - b.chunkZ || a.chunkX - b.chunkX);
+        return {
+            requestRevision: 0,
+            buildStateKey: this._chunkBuildStateKey,
+            generationFingerprint: this._chunkDataStateKey,
+            centerChunkX: this.chunkDebug.centerChunkX,
+            centerChunkZ: this.chunkDebug.centerChunkZ,
+            windowSize: this._publishedWindowSize,
+            amplitude: this._publishedAmplitude,
+            chunkSize: this._publishedChunkSize,
+            chunkResolution: this._publishedChunkResolution,
+            coords,
+            chunks: this.activeChunks,
+            changedCoords: coords,
+            publishesPendingWindow: false,
+        };
+    }
+
+    private _createSurfaceTransition(
+        target: WorldFieldSurfaceTarget,
+        renderer: WebGLRenderer,
+    ): WorldFieldSurfaceTransition {
+        const published = this._surfaceTexturePublication.current;
+        const compatibleRelocation = !!published
+            && published.dataKey === target.generationFingerprint
+            && published.windowSize === target.windowSize
+            && published.chunkResolution === target.chunkResolution
+            && published.chunkSize === target.chunkSize
+            && Math.abs(published.centerChunkX - target.centerChunkX) < target.windowSize
+            && Math.abs(published.centerChunkZ - target.centerChunkZ) < target.windowSize;
+        let atlas: WorldFieldSurfaceTextureAtlas;
+        let mode: WorldFieldSurfaceTransition["mode"];
+        let patchCoords: readonly WorldFieldWindowCoord[];
+
+        if (compatibleRelocation) {
+            atlas = published!.atlas;
+            mode = "relocation";
+            const minX = published!.minChunkX;
+            const minZ = published!.minChunkZ;
+            const maxX = minX + published!.windowSize - 1;
+            const maxZ = minZ + published!.windowSize - 1;
+            patchCoords = target.coords.filter(coord => (
+                coord.chunkX < minX
+                || coord.chunkX > maxX
+                || coord.chunkZ < minZ
+                || coord.chunkZ > maxZ
+            ));
+        } else {
+            atlas = new WorldFieldSurfaceTextureAtlas({
+                dataKey: target.generationFingerprint,
+                centerChunkX: target.centerChunkX,
+                centerChunkZ: target.centerChunkZ,
+                windowSize: target.windowSize,
+                chunkResolution: target.chunkResolution,
+                chunkSize: target.chunkSize,
+                amplitude: target.amplitude,
+            });
+            mode = "staging";
+            patchCoords = target.coords;
+            const allocationStartedAt = performance.now();
+            atlas.allocateGpu(renderer);
+            this._surfaceTextureAllocationMsMax = Math.max(
+                this._surfaceTextureAllocationMsMax,
+                performance.now() - allocationStartedAt,
+            );
+        }
+
+        this.chunkDebug.surfaceUploadStatus = `texture 0/${patchCoords.length}`;
+        return {
+            mode,
+            target,
+            atlas,
+            patchCoords,
+            patches: [],
+            patchIndex: 0,
+            builder: null,
+            commit: null,
+            completedChunks: 0,
+            uploadBytes: 0,
+            uploadRects: 0,
+            uploadMs: 0,
+            fullAtlasUploads: 0,
+        };
+    }
+
+    private _surfaceTargetKey(target: WorldFieldSurfaceTarget) {
+        return [
+            target.publishesPendingWindow ? target.requestRevision : "published",
+            target.buildStateKey,
+            target.generationFingerprint,
+            target.centerChunkX,
+            target.centerChunkZ,
+            target.windowSize,
+            target.chunkSize,
+            target.chunkResolution,
+        ].join("|");
+    }
+
+    private _surfaceTransitionMatchesTarget(
+        transition: WorldFieldSurfaceTransition,
+        target: WorldFieldSurfaceTarget,
+    ) {
+        return this._surfaceTargetKey(transition.target) === this._surfaceTargetKey(target);
+    }
+
+    private _surfaceTransitionMatchesCurrentTarget(transition: WorldFieldSurfaceTransition) {
+        const current = this._resolveSurfaceTarget();
+        return !!current && this._surfaceTransitionMatchesTarget(transition, current);
+    }
+
+    private _surfaceSnapshotMatchesTarget(
+        snapshot: WorldFieldSurfaceTexturePublishedSnapshot,
+        target: WorldFieldSurfaceTarget,
+    ) {
+        return snapshot.dataKey === target.generationFingerprint
+            && snapshot.centerChunkX === target.centerChunkX
+            && snapshot.centerChunkZ === target.centerChunkZ
+            && snapshot.windowSize === target.windowSize
+            && snapshot.chunkResolution === target.chunkResolution
+            && snapshot.chunkSize === target.chunkSize;
+    }
+
+    private _recordSurfaceUpload(
+        transition: WorldFieldSurfaceTransition,
+        summary: WorldFieldSurfaceTextureUploadSummary,
+    ) {
+        transition.uploadBytes += summary.bytes;
+        transition.uploadRects += summary.rectCount;
+        transition.uploadMs += summary.submitMs;
+        if (summary.fullAtlasRegion) transition.fullAtlasUploads += 1;
+        this._surfaceUploadBytesTotal += summary.bytes;
+        this._surfaceUploadRectsTotal += summary.rectCount;
+        this._surfaceUploadMsTotal += summary.submitMs;
+        if (summary.fullAtlasRegion) this._surfaceFullUploadCountTotal += 1;
+        this.chunkDebug.surfacePartialUploadBytes = this._surfaceUploadBytesTotal;
+        this.chunkDebug.surfacePartialUploadRects = this._surfaceUploadRectsTotal;
+        this.chunkDebug.surfaceUploadMs = this._surfaceUploadMsTotal;
+        this.chunkDebug.surfaceFullUploadCount = this._surfaceFullUploadCountTotal;
+    }
+
+    private _applySurfaceSnapshot(snapshot: WorldFieldSurfaceTexturePublishedSnapshot) {
+        this.heightTexture = snapshot.texture;
+        this.heightTextureSize = snapshot.worldSize;
+        this.heightTexturePx = snapshot.logicalTexturePx;
+        this._surfaceTextureFieldCenter.set(
+            snapshot.centerChunkX * snapshot.chunkSize,
+            snapshot.centerChunkZ * snapshot.chunkSize,
+        );
+        this._surfaceTextureRingOffset.set(
+            snapshot.ringOriginSlotX,
+            snapshot.ringOriginSlotZ,
+        );
+        this._surfaceTextureWindowChunks = snapshot.windowSize;
+        this._surfaceTextureChunkResolution = snapshot.chunkResolution;
+        this._surfaceTextureStateKey = [
+            snapshot.dataKey,
+            snapshot.centerChunkX,
+            snapshot.centerChunkZ,
+            snapshot.atlasRevision,
+        ].join("|");
+        this.chunkDebug.surfaceMin = this.origin.y + snapshot.localMinHeight;
+        this.chunkDebug.surfaceMax = this.origin.y + snapshot.localMaxHeight;
+        this.chunkDebug.surfaceFullFillCount = 0;
+        this.chunkDebug.surfaceUploadStatus = [
+            `partial ${this._surfaceUploadRectsTotal} rects`,
+            `${this._surfaceUploadBytesTotal} B`,
+            `${this._surfaceUploadMsTotal.toFixed(3)} ms`,
+            `alloc max ${this._surfaceTextureAllocationMsMax.toFixed(3)} ms`,
+        ].join(" · ");
+    }
+
+    private _cancelSurfaceTransition() {
+        const transition = this._surfaceTransition;
+        if (!transition) return false;
+        transition.commit?.cancel();
+        if (transition.mode === "staging" && !transition.atlas.published) {
+            transition.atlas.dispose();
+        }
+        this._surfaceTransition = null;
+        return true;
+    }
+
+    private _publishPendingWindow() {
+        const pending = this._pendingWindow;
+        if (!pending || pending.chunks.size !== pending.total) return false;
+        const previousCenterX = this.chunkDebug.centerChunkX;
+        const previousCenterZ = this.chunkDebug.centerChunkZ;
+        const centerChanged = this._hasBuiltChunkWindow
+            && (previousCenterX !== pending.centerChunkX || previousCenterZ !== pending.centerChunkZ);
+
+        const outgoingFingerprint = this._chunkDataStateKey;
+        if (outgoingFingerprint) {
+            this.activeChunks.forEach((chunk, key) => {
+                if (pending.chunks.get(key) === chunk) return;
+                this._chunkLru.set(
+                    createWorldFieldChunkCacheKey(outgoingFingerprint, chunk.chunkX, chunk.chunkZ),
+                    outgoingFingerprint,
+                    chunk,
+                );
+            });
+        }
+
+        this.activeChunks.clear();
+        pending.coords.forEach(coord => {
+            const key = this.generator.getChunkKey(coord.chunkX, coord.chunkZ);
+            const chunk = pending.chunks.get(key);
+            if (chunk) this.activeChunks.set(key, chunk);
+        });
+        this.chunkDebug.centerChunkX = pending.centerChunkX;
+        this.chunkDebug.centerChunkZ = pending.centerChunkZ;
+        this.chunkDebug.centerFieldX = pending.centerFieldX;
+        this.chunkDebug.centerFieldZ = pending.centerFieldZ;
+        this._surfaceTextureFieldCenter.set(
+            pending.centerChunkX * pending.config.chunkSize,
+            pending.centerChunkZ * pending.config.chunkSize,
+        );
+        this._publishedAmplitude = pending.amplitude;
+        this._publishedFrequency = pending.frequency;
+        this._publishedTerrainConfig = pending.terrain ? { ...pending.terrain } : null;
+        this._publishedWindowSize = pending.windowSize;
+        this._publishedChunkSize = pending.config.chunkSize;
+        this._publishedChunkResolution = pending.config.chunkResolution;
+        this._chunkDataStateKey = pending.generationFingerprint;
+        this._chunkBuildStateKey = pending.buildStateKey;
+        this._lastCompletedRequestedChunks = pending.total;
+        this._lastCompletedBuiltChunks = pending.built;
+        this._lastCompletedReusedChunks = pending.retained + pending.cacheReused;
+        this.chunkDebug.topologyRevision += 1;
+        if (centerChanged) {
+            this.chunkDebug.dataWindowRelocationCount += 1;
+            if (this._productionFocusValid) this.navigation.markDataWindowRelocation();
+        }
+        this._lastRequestedTravelRevision = this.navigation.travelRevision;
+        this._hasBuiltChunkWindow = true;
+        this._pendingWindow = null;
+        this._syncSurfaceBoundsFromChunks();
+        this._syncChunkDebug();
+        return true;
+    }
+
+    private _syncSurfaceBoundsFromChunks() {
+        let minHeight = Number.POSITIVE_INFINITY;
+        let maxHeight = Number.NEGATIVE_INFINITY;
+        this.activeChunks.forEach(chunk => {
+            minHeight = Math.min(minHeight, this.origin.y + chunk.minHeight);
+            maxHeight = Math.max(maxHeight, this.origin.y + chunk.maxHeight);
+        });
+        this.chunkDebug.surfaceMin = Number.isFinite(minHeight) ? minHeight : this.origin.y;
+        this.chunkDebug.surfaceMax = Number.isFinite(maxHeight) ? maxHeight : this.origin.y;
+    }
+
+    private _disableBackgroundGeneration() {
+        const previousCount = this.activeChunks.size;
+        this._generationQueue.clear();
+        this._pendingWindow = null;
+        this._requestedChunkBuildStateKey = "";
+        this.activeChunks.clear();
+        this._chunkBuildStateKey = "";
+        this._chunkDataStateKey = "";
+        this._publishedWindowSize = 0;
+        this._publishedChunkSize = 0;
+        this._publishedChunkResolution = 0;
+        this._hasBuiltChunkWindow = false;
+        this._publishedAmplitude = this.amplitude;
+        this._publishedFrequency = this.frequency;
+        this._publishedTerrainConfig = this._terrainConfig ? { ...this._terrainConfig } : null;
+        this.disposeSurfaceTexture();
+        this._generationLoader.disable();
+        if (previousCount > 0) this.chunkDebug.topologyRevision += 1;
+        this.chunkDebug.retainedChunkCount = 0;
+        this.chunkDebug.enteringChunkCount = 0;
+        this.chunkDebug.leavingChunkCount = previousCount;
+        this.chunkDebug.enteringShellCount = 0;
+        this.chunkDebug.leavingShellCount = previousCount > 0 ? 1 : 0;
+        this._lastCompletedRequestedChunks = 0;
+        this._lastCompletedBuiltChunks = 0;
+        this._lastCompletedReusedChunks = 0;
+        this._syncGenerationDebug();
+        this._syncChunkDebug();
+    }
+
+    private _syncGenerationDebug() {
+        const pending = this._pendingWindow;
+        const complete = pending?.chunks.size ?? 0;
+        const total = pending?.total ?? 0;
+        const transition = this._surfaceTransition;
+        const textureComplete = transition?.completedChunks ?? 0;
+        const unresolvedSurfaceTarget = !transition && this._surfaceTextureConsumers.size > 0
+            ? this._resolveSurfaceTarget()
+            : null;
+        const unresolvedSurface = unresolvedSurfaceTarget
+            && !this._surfaceTexturePublication.current
+                ? unresolvedSurfaceTarget
+                : unresolvedSurfaceTarget
+                    && !this._surfaceSnapshotMatchesTarget(
+                        this._surfaceTexturePublication.current!,
+                        unresolvedSurfaceTarget,
+                    )
+                        ? unresolvedSurfaceTarget
+                        : null;
+        const textureTotal = transition?.patchCoords.length
+            ?? (unresolvedSurface ? this._estimateSurfacePatchCount(unresolvedSurface) : 0);
+        const chunkPendingCount = Math.max(0, total - complete);
+        const texturePendingCount = Math.max(0, textureTotal - textureComplete);
+        const pendingCount = chunkPendingCount + texturePendingCount;
+        const queueMetrics = this._generationQueue.metrics;
+        const lruMetrics = this._chunkLru.metrics;
+        this.chunkDebug.requestedChunkCount = pending
+            ? total
+            : this._lastCompletedRequestedChunks;
+        this.chunkDebug.builtChunkCount = pending?.built ?? this._lastCompletedBuiltChunks;
+        this.chunkDebug.reusedChunkCount = pending
+            ? pending.retained + pending.cacheReused
+            : this._lastCompletedReusedChunks;
+        this.chunkDebug.pendingChunkCount = pendingCount;
+        this.chunkDebug.generationLastStepMs = this._generationLastFrameStepMs;
+        this.chunkDebug.generationMaxStepMs = Math.max(
+            this._generationMaxFrameStepMs,
+            queueMetrics.maxStepMs,
+        );
+        this.chunkDebug.generationStaleRejected = queueMetrics.staleRejected;
+        const hasSurfaceWork = !!transition || textureTotal > 0;
+        this.chunkDebug.generationStatus = pending
+            ? hasSurfaceWork
+                ? `generation ${complete}/${total} · texture ${textureComplete}/${textureTotal}`
+                : `generation ${complete}/${total}`
+            : hasSurfaceWork
+                ? `texture ${textureComplete}/${textureTotal}`
+                : "ready";
+        if (hasSurfaceWork) {
+            this.chunkDebug.surfaceUploadStatus = `texture ${textureComplete}/${textureTotal}`;
+        }
+        this.chunkDebug.lruHits = lruMetrics.hits;
+        this.chunkDebug.lruMisses = lruMetrics.misses;
+        this.chunkDebug.lruStatus = `${lruMetrics.entries} chunks / ${lruMetrics.bytes} B · hit ${lruMetrics.hits} / miss ${lruMetrics.misses}`;
+        this._generationLoader.update({
+            revision: pending?.requestRevision ?? this._requestRevision,
+            pending: pendingCount,
+            completed: complete + textureComplete,
+            total: total + textureTotal,
+            enabled: this.chunkConfig.enabled,
+            label: pending || hasSurfaceWork
+                ? `World generation ${complete + textureComplete}/${total + textureTotal}`
+                : "World generation",
+        });
+    }
+
+    private _estimateSurfacePatchCount(target: WorldFieldSurfaceTarget) {
+        const published = this._surfaceTexturePublication.current;
+        if (!published
+            || published.dataKey !== target.generationFingerprint
+            || published.windowSize !== target.windowSize
+            || published.chunkResolution !== target.chunkResolution
+            || published.chunkSize !== target.chunkSize
+            || Math.abs(published.centerChunkX - target.centerChunkX) >= target.windowSize
+            || Math.abs(published.centerChunkZ - target.centerChunkZ) >= target.windowSize) {
+            return target.coords.length;
+        }
+        const minX = published.minChunkX;
+        const minZ = published.minChunkZ;
+        const maxX = minX + published.windowSize - 1;
+        const maxZ = minZ + published.windowSize - 1;
+        return target.coords.reduce((count, coord) => count + (
+            coord.chunkX < minX
+            || coord.chunkX > maxX
+            || coord.chunkZ < minZ
+            || coord.chunkZ > maxZ
+                ? 1
+                : 0
+        ), 0);
     }
 
     private _rebuildChunksIfNeeded(force = false) {
         if (!this.chunkConfig.enabled) {
-            this.activeChunks.clear();
-            this.disposeSurfaceTexture();
-            this._syncChunkDebug();
+            this._disableBackgroundGeneration();
             return;
         }
 
         const nextKey = this._getChunkBuildStateKey();
-        if (!force && this._chunkBuildStateKey === nextKey) return;
-        this.rebuildChunkWindow();
+        if (!force && this._requestedChunkBuildStateKey === nextKey) {
+            const centerX = this._pendingWindow?.centerChunkX ?? this.chunkDebug.centerChunkX;
+            const centerZ = this._pendingWindow?.centerChunkZ ?? this.chunkDebug.centerChunkZ;
+            this._reprioritizeGeneration(centerX, centerZ);
+            return;
+        }
+        this._requestChunkWindow(force);
     }
 
     private _getChunkBuildStateKey() {
@@ -1100,24 +1892,31 @@ export class WorldField {
     }
 
     private _getChunkDataStateKey() {
-        return [
-            String(this.chunkConfig.ch_size),
-            String(this.chunkConfig.chunkSize),
-            String(this.chunkConfig.chunkResolution),
-            this.amplitude.toFixed(6),
-            this.frequency.toFixed(6),
-            this._terrainConfigKey,
-        ].join("|");
+        return this.generator.getGenerationFingerprint(
+            this.amplitude,
+            this.frequency,
+            this.chunkConfig,
+            this._terrainConfig,
+        );
     }
 
     private _syncChunkDebug() {
+        const publishedWindowSize = this._publishedWindowSize > 0
+            ? this._publishedWindowSize
+            : normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
+        const publishedChunkSize = this._publishedChunkSize > 0
+            ? this._publishedChunkSize
+            : this.chunkConfig.chunkSize;
+        const publishedChunkResolution = this._publishedChunkResolution > 0
+            ? this._publishedChunkResolution
+            : this.chunkConfig.chunkResolution;
         this.chunkDebug.activeChunkCount = this.activeChunks.size;
-        this.chunkDebug.windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
-        this.chunkDebug.windowWorldSize = this.chunkDebug.windowSize * this.chunkConfig.chunkSize;
-        this.chunkDebug.chunkSize = this.chunkConfig.chunkSize;
-        this.chunkDebug.chunkResolution = this.chunkConfig.chunkResolution;
-        this.chunkDebug.px = this.chunkConfig.chunkSize / Math.max(1, this.chunkConfig.chunkResolution);
-        this.chunkDebug.samplePointCount = Math.max(2, Math.floor(this.chunkConfig.chunkResolution) + 1);
+        this.chunkDebug.windowSize = publishedWindowSize;
+        this.chunkDebug.windowWorldSize = publishedWindowSize * publishedChunkSize;
+        this.chunkDebug.chunkSize = publishedChunkSize;
+        this.chunkDebug.chunkResolution = publishedChunkResolution;
+        this.chunkDebug.px = publishedChunkSize / Math.max(1, publishedChunkResolution);
+        this.chunkDebug.samplePointCount = Math.max(2, Math.floor(publishedChunkResolution) + 1);
         this.chunkDebug.hasCenterChunk = this.activeChunks.has(this.generator.getChunkKey(this.chunkDebug.centerChunkX, this.chunkDebug.centerChunkZ));
         this.chunkDebug.travelRevision = this.navigation.travelRevision;
         this.chunkDebug.canonicalX = this.navigation.canonicalWorldPosition.x;
@@ -1130,14 +1929,6 @@ export class WorldField {
         this.chunkDebug.renderRebaseY = this.navigation.renderRebaseOffset.y;
         this.chunkDebug.renderRebaseZ = this.navigation.renderRebaseOffset.z;
         this.chunkDebug.frameInvariantError = this.navigation.invariantError.length();
-    }
-
-    private _getSurfaceTextureStateKey(size: number, resolution: number) {
-        return [
-            this._chunkBuildStateKey,
-            size.toFixed(4),
-            resolution,
-        ].join("|");
     }
 
     private _getDataFieldPosition(worldX: number, worldZ: number) {
@@ -1218,47 +2009,18 @@ export class WorldField {
         uniforms[key].value = value;
     }
 
-    private _copyChunkIntoSurfaceTexture(
-        chunk: WorldFieldChunk,
-        gridX: number,
-        gridZ: number,
-        textureWidth: number,
-        chunkResolution: number,
-        copyLastColumn: boolean,
-        copyLastRow: boolean,
-        safeAmplitude: number,
-    ) {
-        const dstStartX = gridX * chunkResolution;
-        const dstStartZ = gridZ * chunkResolution;
-        const copyWidth = copyLastColumn ? chunk.resolution + 1 : chunk.resolution;
-        const copyHeight = copyLastRow ? chunk.resolution + 1 : chunk.resolution;
-
-        for (let iz = 0; iz < copyHeight; iz++) {
-            for (let ix = 0; ix < copyWidth; ix++) {
-                const srcIndex = iz * (chunk.resolution + 1) + ix;
-                const dstIndex = (dstStartZ + iz) * textureWidth + (dstStartX + ix);
-                const worldHeight = this.origin.y + chunk.heights[srcIndex];
-                const localHeight = worldHeight - this.origin.y;
-                const encoded = Math.max(0, Math.min(1, localHeight / (safeAmplitude * 2.0) + 0.5));
-                const packed = Math.round(encoded * 255.0);
-                const stride = dstIndex * 4;
-
-                this._surfaceHeightValues![dstIndex] = worldHeight;
-                this._surfaceTextureData![stride] = packed;
-                this._surfaceTextureData![stride + 1] = packed;
-                this._surfaceTextureData![stride + 2] = packed;
-                this._surfaceTextureData![stride + 3] = 255;
-            }
-        }
-    }
-
     saveWorldChunkConfig() {
         this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
+        ensureWorldFieldGenerationConfig(this.chunkConfig);
         world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
     }
 
     dispose() {
+        this._generationLoader.dispose();
+        this._generationQueue.clear();
+        this._chunkLru.clear();
+        this._pendingWindow = null;
         this._surfaceTextureConsumers.clear();
         this.disposeSurfaceTexture();
         this._chunkBuildStateKey = "";

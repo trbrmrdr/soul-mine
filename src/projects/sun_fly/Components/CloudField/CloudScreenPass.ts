@@ -177,6 +177,9 @@ const MARCH_FRAGMENT = `
     uniform float uTexture_size;
     uniform float uTexture_px;
     uniform vec2 uTexture_offset;
+    uniform vec2 uTexture_ring_offset;
+    uniform float uTexture_window_chunks;
+    uniform float uTexture_chunk_resolution;
     uniform vec3 uDpos;
     uniform float amplitude;
     uniform float uGroundHeightMaskEnabled;
@@ -947,10 +950,16 @@ const MARCH_FRAGMENT = `
             || any(greaterThan(texturePos, vec2(uTexture_size)))) {
             return false;
         }
-        float resolution = max(1.0, floor(1.0 / max(uTexture_px, 0.000001) + 0.5));
-        float textureWidth = resolution + 1.0;
-        vec2 gridPos = texturePos / max(uTexture_size, 0.000001) * resolution;
-        vec2 uv = (gridPos + vec2(0.5)) / textureWidth;
+        float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
+        float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
+        float logicalResolution = windowChunks * chunkResolution;
+        float textureWidth = windowChunks * (chunkResolution + 1.0);
+        vec2 gridPos = texturePos / max(uTexture_size, 0.000001) * logicalResolution;
+        vec2 logicalChunk = min(floor(gridPos / chunkResolution), vec2(windowChunks - 1.0));
+        vec2 localGrid = gridPos - logicalChunk * chunkResolution;
+        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(windowChunks));
+        vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
+        vec2 uv = (physicalGrid + vec2(0.5)) / textureWidth;
         float localHeight = (texture2D(uTexture_height, uv).r * 2.0 - 1.0) * abs(amplitude);
         surfaceY = uDpos.y + localHeight;
 
@@ -2309,6 +2318,9 @@ export class CloudScreenPass extends Pass {
                 uTexture_size: { value: 0 },
                 uTexture_px: { value: 0 },
                 uTexture_offset: { value: new Vector2() },
+                uTexture_ring_offset: { value: new Vector2() },
+                uTexture_window_chunks: { value: 1 },
+                uTexture_chunk_resolution: { value: 1 },
                 uDpos: { value: new Vector3() },
                 amplitude: { value: 0 },
                 uGroundHeightMaskEnabled: { value: 0 },
@@ -2553,7 +2565,6 @@ export class CloudScreenPass extends Pass {
             "cloud_field_islands",
             this.islandRequested && heightSourceEnabled,
         );
-        if (this.islandRequested && heightSourceWindowReady) worldField.updateSurfaceTexture();
         const heightTextureReady = heightSourceWindowReady
             && !!worldField.heightTexture
             && worldField.heightTextureSize > 0

@@ -230,6 +230,9 @@ const VERTEX_SHADER = `
     uniform sampler2D uTexture_height;
     uniform float uTexture_size;
     uniform float uTexture_px;
+    uniform vec2 uTexture_ring_offset;
+    uniform float uTexture_window_chunks;
+    uniform float uTexture_chunk_resolution;
     uniform vec3 uSurfaceCenterWorld;
     uniform float uHasHeightTexture;
     uniform float uSurfaceBand;
@@ -326,9 +329,16 @@ const VERTEX_SHADER = `
     vec2 surfaceUv(vec2 worldXZ) {
         vec2 normalized = (worldXZ - uSurfaceCenterWorld.xz)
             / max(0.0001, uTexture_size) + 0.5;
-        float resolution = max(1.0, floor(1.0 / max(uTexture_px, 0.000001) + 0.5));
-        vec2 gridPosition = clamp(normalized, vec2(0.0), vec2(1.0)) * resolution;
-        return (gridPosition + 0.5) / (resolution + 1.0);
+        float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
+        float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
+        float logicalResolution = windowChunks * chunkResolution;
+        float textureWidth = windowChunks * (chunkResolution + 1.0);
+        vec2 gridPosition = clamp(normalized, vec2(0.0), vec2(1.0)) * logicalResolution;
+        vec2 logicalChunk = min(floor(gridPosition / chunkResolution), vec2(windowChunks - 1.0));
+        vec2 localGrid = gridPosition - logicalChunk * chunkResolution;
+        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(windowChunks));
+        vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
+        return (physicalGrid + 0.5) / textureWidth;
     }
 
     float surfaceCoverage(vec2 worldXZ) {
@@ -1507,6 +1517,9 @@ export class WorldWindParticleRenderer extends Group {
             uTexture_size: { value: 0 },
             uTexture_px: { value: 0 },
             uTexture_offset: { value: new Vector2() },
+            uTexture_ring_offset: { value: new Vector2() },
+            uTexture_window_chunks: { value: 1 },
+            uTexture_chunk_resolution: { value: 1 },
             uMeshFieldOffset: { value: new Vector2() },
             uSurfaceCenterWorld: { value: new Vector3() },
             uHasHeightTexture: { value: 0 },

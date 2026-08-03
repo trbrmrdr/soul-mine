@@ -1152,6 +1152,9 @@ export class MorphMesh extends THREE.Group {
             uTexture_size: { value: 0 },
             uTexture_px: { value: 0 },
             uTexture_offset: { value: new THREE.Vector2() },
+            uTexture_ring_offset: { value: new THREE.Vector2() },
+            uTexture_window_chunks: { value: 1 },
+            uTexture_chunk_resolution: { value: 1 },
             uMeshFieldOffset: { value: new THREE.Vector2() },
             uTerrainFlowOffset: { value: this._terrainFlowOffset },
             cameraPos: { value: new Vector3() },
@@ -1183,6 +1186,9 @@ export class MorphMesh extends THREE.Group {
             uTexture_size: shared.uTexture_size,
             uTexture_px: shared.uTexture_px,
             uTexture_offset: shared.uTexture_offset,
+            uTexture_ring_offset: shared.uTexture_ring_offset,
+            uTexture_window_chunks: shared.uTexture_window_chunks,
+            uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
             uTerrainFlowOffset: shared.uTerrainFlowOffset,
             cameraPos: shared.cameraPos,
             // Per-sector uniforms.
@@ -1319,6 +1325,9 @@ vec2 getSurfaceNormalStep() {
             uTexture_size: shared.uTexture_size,
             uTexture_px: shared.uTexture_px,
             uTexture_offset: shared.uTexture_offset,
+            uTexture_ring_offset: shared.uTexture_ring_offset,
+            uTexture_window_chunks: shared.uTexture_window_chunks,
+            uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
             uMeshFieldOffset: { value: meshFieldOffset.clone() },
             uNormalSampleStep: { value: normalSampleStep },
         };
@@ -1815,7 +1824,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         this._ensureSurfaceLayout();
         this.worldField.setSurfaceTextureDemand("morph_mesh", true);
-        this.worldField.updateSurfaceTexture();
         if (this._surfaceMaterials.length > 0) {
             // Uniform-объекты общие для всех секторов — бинд один, а не ch_size² раз.
             this.worldField.bindMaterialUniforms(this._ensureSharedFieldUniforms());
@@ -1854,7 +1862,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         this._ensureSurfaceLayout();
         this.worldField.setSurfaceTextureDemand("morph_mesh", true);
-        this.worldField.updateSurfaceTexture();
     }
 
     beginPhysicsSamplingFrame(simulatedDelta = WORLD_FIELD_MAX_FRAME_DELTA) {
@@ -2160,7 +2167,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._syncCameraFrustumVisibility(camera);
         }
         this._syncLodDebug();
-        this.worldField.updateSurfaceTexture();
         this._environmentScatter.update(
             elapsed,
             this.worldField,

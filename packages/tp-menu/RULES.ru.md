@@ -58,6 +58,12 @@ capability обязана быть корректным режимом рабо�
 
 - Корневой `Pane` создаёт host через единый framework path и один раз подключает
   `TweakpaneStateManager`.
+- Package-owned resizable root по умолчанию закреплён справа сверху. Он имеет
+  рабочие mouse/touch/pointer events, а вне его геометрии события получает canvas
+  или другой host content. Полноэкранный прозрачный event-layer вокруг Pane запрещён.
+- Для правого dock resize-handle находится слева, использует Pointer Events и
+  pointer capture. Consumer может задавать ширину через package variables, но не
+  переопределяет position, hit-testing или глобальный `.tp-dfwv`.
 - Закрытие выполняется общим dispose-path, который снимает manager, resize,
   listeners, observers, menu, popup и capability UI.
 - Проект не вызывает частичный `gui.dispose()` в обход framework lifecycle.
@@ -231,6 +237,8 @@ capability обязана быть корректным режимом рабо�
    re-export через host-дерево и без duplicated listeners/styles/state.
 7. Dispose/recreate не оставляет menu, popup, observers, capability subscriptions
    или второй performance overlay.
+8. Pane расположен справа сверху; input получает focus/input/change, popup и
+   кнопки кликабельны, resize работает мышью и touch, а canvas кликабелен вне Pane.
 
 Запуск dev-server/webpack не является частью package-проверки агента: агент
 подключается только к target-у, уже запущенному пользователем, по корневому

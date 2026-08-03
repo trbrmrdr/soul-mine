@@ -19,7 +19,6 @@ export interface CloudFieldWorldContext {
     isGroundHeightMaskEnabled(): boolean;
     getFieldShiftWorld(mult?: number, out?: Vector3): Vector3;
     setSurfaceTextureDemand(consumerId: string, active: boolean): void;
-    updateSurfaceTexture(): Texture | null;
     bindMaterialUniforms(material: ShaderMaterial): void;
     worldToFieldXZ(worldX: number, worldZ: number, out: Vector2): Vector2;
     worldToFieldPosition(posWorld: Vector3, out: Vector2): Vector2;
@@ -44,7 +43,6 @@ export const CLOUD_FIELD_STATIC_WORLD_CONTEXT: CloudFieldWorldContext = {
     isGroundHeightMaskEnabled: () => false,
     getFieldShiftWorld: (_mult = 1, out = new Vector3()) => out.set(0, 0, 0),
     setSurfaceTextureDemand: () => undefined,
-    updateSurfaceTexture: () => null,
     bindMaterialUniforms: () => undefined,
     worldToFieldXZ: (worldX, worldZ, out) => out.set(worldX, worldZ),
     worldToFieldPosition: (posWorld, out) => out.set(posWorld.x, posWorld.z),

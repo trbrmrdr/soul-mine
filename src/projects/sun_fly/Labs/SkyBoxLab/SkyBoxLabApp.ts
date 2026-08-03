@@ -238,6 +238,7 @@ export class SkyBoxLabApp extends BaseApp {
     protected override beforeMainSceneRender(camera: THREE.Camera) {
         const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
         this._morphMesh.tmpCameraPos.copy(camera.position);
+        this._worldField.advanceBackgroundGeneration(this._renderer);
         this._morphMesh.draw(this._renderer, this._frameElapsed, null as any, this._camera);
         this._skyBox.update(delta, this._probe, this._camera, this._morphMesh);
         this._saveLabStateThrottled(this._frameElapsed);

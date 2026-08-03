@@ -288,7 +288,15 @@ Authored Map source использует только `forEachIslandFieldPreview
 - authored object/biome scatter editor и tree colliders.
 - PBR biome/height/density asset maps.
 - underside debris и полноценная 3D cloud-fluid collision.
-- Worker generation, multi-island Grass batching и authored IslandField Lab.
+- Этап 4.1 фоновой генерации `WorldField` на main thread намеренно не переносит и
+  не маскирует owner-side generation островов: `IslandField` пока сохраняет текущий
+  deterministic synchronous record/geometry path. Общий queue/key/stale/snapshot
+  контракт см. `../../CHUNK_SYSTEM.md`, раздел «Фоновая генерация мира — этап 4.1
+  (main thread)».
+- Worker generation `IslandField` относится к следующему этапу 4.2 и обязана
+  сохранить canonical XYZ identity, ProductionFocus residency, stable record IDs и
+  bit-identical deterministic result. Вместе с ней пока не входят multi-island Grass
+  batching и authored IslandField Lab.
 - Swept collision для экстремального телепорта и inverted feet attachment.
 - SDF/voxel caves, destruction, water simulation и planets.
 

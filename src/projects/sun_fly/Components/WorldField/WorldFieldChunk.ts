@@ -10,6 +10,10 @@ export class WorldFieldChunk {
     readonly resolution: number
     readonly px: number
     readonly heights: Float32Array
+    /** Минимальная локальная высота, уже округлённая тем же Float32Array. */
+    readonly minHeight: number
+    /** Максимальная локальная высота, уже округлённая тем же Float32Array. */
+    readonly maxHeight: number
     readonly revision: number
 
     constructor(data: {
@@ -22,6 +26,8 @@ export class WorldFieldChunk {
         resolution: number;
         px: number;
         heights: Float32Array;
+        minHeight: number;
+        maxHeight: number;
         revision: number;
     }) {
         this.key = data.key;
@@ -33,7 +39,13 @@ export class WorldFieldChunk {
         this.resolution = data.resolution;
         this.px = data.px;
         this.heights = data.heights;
+        this.minHeight = data.minHeight;
+        this.maxHeight = data.maxHeight;
         this.revision = data.revision;
+    }
+
+    get byteLength() {
+        return this.heights.byteLength;
     }
 
     containsWorld(x: number, z: number) {

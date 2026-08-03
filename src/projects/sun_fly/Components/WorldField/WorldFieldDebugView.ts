@@ -8,6 +8,7 @@ import {
     MeshBasicMaterial,
     Object3D,
     PlaneGeometry,
+    ShaderMaterial,
     SphereGeometry,
     Vector2,
     Vector3,
@@ -136,16 +137,50 @@ export class WorldFieldDebugView extends Group {
                 previewCenterField.y,
                 Math.abs(this.worldField.amplitude) * 2.5 + 0.35,
             );
+            const material = new ShaderMaterial({
+                uniforms: {
+                    uTexture_height: { value: this.worldField.heightTexture },
+                    uTexture_ring_offset: { value: new Vector2() },
+                    uTexture_window_chunks: { value: 1 },
+                    uTexture_chunk_resolution: { value: 1 },
+                    uOpacity: { value: 0.42 },
+                },
+                vertexShader: `
+                    varying vec2 vPreviewUv;
+                    void main() {
+                        vPreviewUv = uv;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform sampler2D uTexture_height;
+                    uniform vec2 uTexture_ring_offset;
+                    uniform float uTexture_window_chunks;
+                    uniform float uTexture_chunk_resolution;
+                    uniform float uOpacity;
+                    varying vec2 vPreviewUv;
+                    void main() {
+                        float n = max(1.0, floor(uTexture_window_chunks + 0.5));
+                        float r = max(1.0, floor(uTexture_chunk_resolution + 0.5));
+                        vec2 grid = clamp(vPreviewUv, vec2(0.0), vec2(1.0)) * n * r;
+                        vec2 logicalChunk = min(floor(grid / r), vec2(n - 1.0));
+                        vec2 localGrid = grid - logicalChunk * r;
+                        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(n));
+                        vec2 physicalGrid = physicalChunk * (r + 1.0) + localGrid;
+                        vec2 atlasUv = (physicalGrid + vec2(0.5)) / (n * (r + 1.0));
+                        float heightValue = texture2D(uTexture_height, atlasUv).r;
+                        gl_FragColor = vec4(vec3(heightValue), uOpacity);
+                    }
+                `,
+                transparent: true,
+                side: DoubleSide,
+                depthTest: true,
+                depthWrite: false,
+            });
+            this.worldField.bindMaterialUniforms(material);
             const preview = new Mesh(
                 new PlaneGeometry(textureSize, textureSize, 1, 1),
-                new MeshBasicMaterial({
-                    map: this.worldField.heightTexture,
-                    transparent: true,
-                    opacity: 0.42,
-                    side: DoubleSide,
-                    depthTest: true,
-                    depthWrite: false,
-                })
+                material,
             );
             preview.rotateX(-Math.PI * 0.5);
             preview.position.copy(previewCenter);

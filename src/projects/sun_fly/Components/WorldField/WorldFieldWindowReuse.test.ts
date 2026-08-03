@@ -1,4 +1,4 @@
-import { reconcileWorldFieldWindow } from "./WorldFieldWindowReuse";
+import { planWorldFieldWindow, reconcileWorldFieldWindow } from "./WorldFieldWindowReuse";
 
 function assert(condition: boolean, label: string) {
     if (!condition) throw new Error(label);
@@ -40,6 +40,23 @@ function reconcile(previous: ReadonlyMap<string, Cell>, centerX: number, centerZ
 
 const initial = reconcile(new Map(), 0, 0);
 assert(initial.enteringCount === 25, "initial window builds every cell");
+
+const crossedXLayout = getWindowCoords(10, 0);
+const purePlan = planWorldFieldWindow(initial.active, crossedXLayout.coords, true, getKey);
+assert(purePlan.retained.size === 20, "pure plan retains overlap without build");
+assert(purePlan.entering.length === 5, "pure plan reports one entering row");
+assert(purePlan.leaving.size === 5, "pure plan reports one leaving row");
+purePlan.retained.forEach((cell, key) => {
+    assert(initial.active.get(key) === cell, `pure plan keeps canonical identity ${key}`);
+});
+purePlan.entering.forEach(coord => {
+    assert(!initial.active.has(getKey(coord.chunkX, coord.chunkZ)), "entering cell has no relabelled previous chunk");
+});
+
+const invalidatedPlan = planWorldFieldWindow(initial.active, crossedXLayout.coords, false, getKey);
+assert(invalidatedPlan.retained.size === 0, "data revision invalidates retained chunks");
+assert(invalidatedPlan.entering.length === 25, "data revision requests every desired chunk");
+assert(invalidatedPlan.leaving.size === 25, "data revision retires every previous chunk");
 
 // Continuous movement inside the same centered cell does not change topology.
 const sameCellLayoutA = getWindowCoords(1, -2);

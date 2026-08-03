@@ -91,6 +91,9 @@ export default class Particle extends Group {
                 uTexture_size: { value: 0 },
                 uTexture_px: { value: 0 },
                 uTexture_offset: { value: new THREE.Vector2() },
+                uTexture_ring_offset: { value: new THREE.Vector2() },
+                uTexture_window_chunks: { value: 1 },
+                uTexture_chunk_resolution: { value: 1 },
                 uMeshFieldOffset: { value: new THREE.Vector2() },
             } as WorldFieldHeightTextureUniforms),
 
