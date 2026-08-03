@@ -1,7 +1,7 @@
 import type {
     ProjectRuntimeSourceCapability,
     ProjectRuntimeSourceSnapshot,
-} from "../../../packages/tp-menu/src/tweakpane/ProjectRuntimeSourceUi";
+} from "@soulmine/tp-menu/tweakpane/ProjectRuntimeSourceUi";
 
 import "./DevReloadGate.scss";
 

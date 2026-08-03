@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ButtonApi, FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { HeroModel } from "../../Components/Hero/HeroModel";
 import {
     createHeroLabScaleCalibrationDefaults,

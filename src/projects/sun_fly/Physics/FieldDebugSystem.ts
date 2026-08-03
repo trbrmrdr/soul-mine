@@ -9,7 +9,7 @@ import {
     addTweakpaneCanonicalFolderToggle,
     addTweakpaneTextRow,
     type DebugLegendItem,
-} from "../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, createFieldDebugDefaults, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
 import { computeFieldLayerOffset } from "./FieldDebugLayerMath";

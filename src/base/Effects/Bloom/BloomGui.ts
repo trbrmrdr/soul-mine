@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { BloomConfig, createBloomConfigDefaults } from "./BloomConfig";
 import { BLOOM_INFO, BLOOM_MONITORS } from "./BloomGuiMeta";
 

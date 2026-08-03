@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
-import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import {
     loadSkyLayersLabProjectSaveCatalog,
     SKY_LAYERS_LAB_SAVE_DIRECTORY,
@@ -85,7 +84,6 @@ export default class SkyLayersLabOptions extends BaseOptions {
         super.init(false, () => {
             this.clearCache(true);
         });
-        this.gui.registerPlugin({ plugins });
 
         if (Number(this.Get(CAMERA_MIGRATION_KEY, 0)) < 1) {
             const legacyConfig = this.Get(CONFIG_KEY, null) as any;

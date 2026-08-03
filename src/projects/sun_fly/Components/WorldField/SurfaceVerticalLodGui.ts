@@ -1,7 +1,7 @@
 import type {
     ConfigDescriptionItem,
     DebugLegendItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type {
     ChunkLayerField,
     ChunkLayerSection,

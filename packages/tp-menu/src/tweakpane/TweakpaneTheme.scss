@@ -1,3 +1,13 @@
+@use "./TweakpaneCollectionList";
+
+@import '../../../../node_modules/@tweakpane/core/lib/sass/plugin';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_fps.scss';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_cubic-bezier.scss';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_button-grid.scss';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_interval.scss';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_radio.scss';
+@import '../../../../libs-extend/plugin-essentials-main/src/sass/_radio-grid.scss';
+
 :root {
   --tp-base-background-color: hsla(230, 5%, 90%, 1);
   --tp-base-shadow-color: hsla(0, 0%, 0%, 0.1);
@@ -20,8 +30,10 @@
   --tp-label-foreground-color: hsla(230, 10%, 30%, 0.7);
   --tp-monitor-background-color: hsla(230, 15%, 30%, 0.1);
   --tp-monitor-foreground-color: hsla(230, 10%, 30%, 0.5);
-  --tp-menu-help-foreground-color: hsla(230, 12%, 20%, 0.92);
-  --tp-menu-project-save-accent: hsl(204, 72%, 42%);
+  --soulmine-tp-help-foreground-color: hsla(230, 12%, 20%, 0.92);
+  --soulmine-tp-project-save-accent: hsl(204, 72%, 42%);
+  --tp-menu-help-foreground-color: var(--soulmine-tp-help-foreground-color);
+  --tp-menu-project-save-accent: var(--soulmine-tp-project-save-accent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -47,12 +59,15 @@
     --tp-label-foreground-color: hsla(0, 0%, 100%, 0.5);
     --tp-monitor-background-color: hsla(0, 0%, 0%, 0.3);
     --tp-monitor-foreground-color: hsla(0, 0%, 100%, 0.3);
-    --tp-menu-help-foreground-color: hsla(0, 0%, 100%, 0.78);
-    --tp-menu-project-save-accent: hsl(198, 82%, 68%);
+    --soulmine-tp-help-foreground-color: hsla(0, 0%, 100%, 0.78);
+    --soulmine-tp-project-save-accent: hsl(198, 82%, 68%);
+    --tp-menu-help-foreground-color: var(--soulmine-tp-help-foreground-color);
+    --tp-menu-project-save-accent: var(--soulmine-tp-project-save-accent);
   }
 }
 
-.tp-menu-project-save-owner-marker {
+.tp-menu-project-save-owner-marker,
+.soulmine-tp-project-save-owner-marker {
   position: relative;
   float: right;
   width: 16px;
@@ -62,7 +77,8 @@
   pointer-events: auto;
 }
 
-.tp-menu-project-save-owner-marker::before {
+.tp-menu-project-save-owner-marker::before,
+.soulmine-tp-project-save-owner-marker::before {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -74,4 +90,58 @@
   box-shadow: 0 0 5px color-mix(in srgb, var(--tp-menu-project-save-accent) 24%, transparent);
   content: "";
   transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.tp-dfwv {
+  --soulmine-tp-width: 420px;
+  box-sizing: border-box;
+  width: min(var(--soulmine-tp-width), calc(100vw - 16px)) !important;
+}
+
+.tp-dfwv .tp-lblv_v {
+  width: clamp(190px, 46%, 420px);
+}
+
+.tp-rotv {
+  max-height: 100vh;
+  overflow-y: auto;
+}
+
+.soulmine-tp-resizable {
+  position: fixed !important;
+}
+
+.soulmine-tp-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -9px;
+  z-index: 1;
+  width: 18px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.soulmine-tp-resize-handle::before {
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 8px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--tp-label-foreground-color, rgba(60, 60, 70, 0.5));
+  content: "";
+  opacity: 0.32;
+  transition: width 120ms ease, opacity 120ms ease;
+}
+
+.soulmine-tp-resize-handle:hover::before,
+.soulmine-tp-resize-handle:focus-visible::before,
+.soulmine-tp-resizing .soulmine-tp-resize-handle::before {
+  width: 3px;
+  opacity: 0.85;
+}
+
+body.soulmine-tp-resizing {
+  user-select: none;
 }

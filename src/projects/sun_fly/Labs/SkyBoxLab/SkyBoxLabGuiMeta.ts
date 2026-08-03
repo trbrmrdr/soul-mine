@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { SKY_BOX_LAB_DEBUG_COLORS } from "./SkyBoxLabDebugColors";
 
 export const SKY_BOX_PROBE_DEBUG_LEGEND: DebugLegendItem[] = [

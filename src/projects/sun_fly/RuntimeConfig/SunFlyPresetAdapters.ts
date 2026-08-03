@@ -1,6 +1,6 @@
 import { POST_EFFECTS_STORAGE_KEY, normalizePostEffectsConfig } from "../../../base/Effects/PostEffectsConfig";
 import type { PostEffectsController } from "../../../base/Effects/PostEffectsController";
-import type { RuntimeConfigAdapter } from "../../../base/settings/transitions";
+import type { RuntimeConfigAdapter } from "@soulmine/tp-menu/transitions/RuntimeConfigRegistry";
 import { CLOUD_FIELD_CONFIG_KEY, type CloudField } from "../Components/CloudField/CloudField";
 import { normalizeCloudFieldConfig } from "../Components/CloudField/CloudFieldConfig";
 import { DEBUG_MAP_DOCK_CONFIG_KEY, type DebugMapDock } from "../Components/DebugMap/DebugMapDock";

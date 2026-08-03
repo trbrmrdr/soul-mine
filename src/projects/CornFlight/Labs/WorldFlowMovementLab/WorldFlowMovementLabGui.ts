@@ -4,8 +4,8 @@ import {
     addConfigDescriptionList,
     addConfigResetButton,
     refreshTweakpaneBindings,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import {
     createWorldFlowMovementLabDefaults,
     type WorldFlowMovementLabConfig,

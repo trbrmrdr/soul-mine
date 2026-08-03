@@ -13,7 +13,7 @@ export class CubicBezierApi extends BladeApi<
 	LabeledValueController<CubicBezier, CubicBezierController>
 > {
 	get label(): string | undefined {
-		return this.controller_.props.get('label');
+		return this.controller_.props.get('label') ?? undefined;
 	}
 
 	set label(label: string | undefined) {

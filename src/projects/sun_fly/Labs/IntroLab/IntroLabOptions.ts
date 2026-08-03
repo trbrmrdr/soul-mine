@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
-import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import {
     INTRO_LAB_SAVE_DIRECTORY,
     loadIntroLabProjectSaveCatalog,
@@ -49,7 +48,6 @@ export default class IntroLabOptions extends BaseOptions {
         super.init(false, () => {
             this.clearCache(true);
         });
-        this.gui.registerPlugin({ plugins });
         return this;
     }
 }

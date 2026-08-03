@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
-import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import {
     loadWorldMapLabProjectSaveCatalog,
     WORLD_MAP_LAB_SAVE_DIRECTORY,
@@ -80,7 +79,6 @@ export default class WorldMapLabOptions extends BaseOptions {
         this._inited = true;
         this.characterConfigId = null;
         super.init(false, () => this.clearCache(true));
-        this.gui.registerPlugin({ plugins });
         this.setDebugMode(true, true);
         this.gui.expanded = true;
         return this;

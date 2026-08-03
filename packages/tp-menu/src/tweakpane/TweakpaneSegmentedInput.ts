@@ -76,7 +76,9 @@ export function resolveTweakpaneSegmentedInputParams(
     return {
         ...baseParams,
         view: "radiogrid",
-        groupName: `tp-menu-segment:${path}`,
+        // Radio group name remains the v1 DOM contract; TP-menu is the public
+        // module name, while existing automation may still address this value.
+        groupName: `soulmine-segment:${path}`,
         size: [options.length, 1],
         cells: (x: number) => ({
             title: options[x].text,

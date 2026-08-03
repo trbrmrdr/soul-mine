@@ -6,7 +6,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     addTweakpaneCompactNavigationButton,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";

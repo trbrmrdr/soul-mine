@@ -3,7 +3,7 @@ import type { FolderApi } from "tweakpane";
 import {
     ensureTweakpaneCanonicalFoldersVisible,
     resolveConfigEnableTargetElement,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { GRASS_GUI_TARGETS } from "../Grass/GrassGuiNavigation";
 
 export const SUNFLY_QUICK_CONTROL_TARGETS = {

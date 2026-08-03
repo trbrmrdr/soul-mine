@@ -2,10 +2,12 @@
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const Module = require("node:module");
 const path = require("node:path");
 const ts = require("typescript");
 
 const repoRoot = path.resolve(__dirname, "../..");
+const tpMenuSourceRoot = path.join(repoRoot, "packages/tp-menu/src");
 const cliArgs = process.argv.slice(2);
 const checkMode = cliArgs.includes("--check");
 const positionalArgs = cliArgs.filter((argument) => !argument.startsWith("--"));
@@ -32,6 +34,20 @@ require.extensions[".ts"] = (module, filename) => {
     module._compile(output, filename);
 };
 
+// Этот CLI загружает TypeScript напрямую, вне tsconfig/Webpack resolution.
+// Сохраняем те же публичные package specifiers, но разрешаем их в workspace source
+// без обязательного npm symlink в node_modules.
+const originalResolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, parent, isMain, options) {
+    const leaf = /^@soulmine\/tp-menu\/(tweakpane|settings|transitions)\/([A-Za-z0-9_-]+)$/.exec(request);
+    if (leaf) return path.join(tpMenuSourceRoot, leaf[1], `${leaf[2]}.ts`);
+
+    const entry = /^@soulmine\/tp-menu\/(tweakpane|settings|transitions)$/.exec(request);
+    if (entry) return path.join(tpMenuSourceRoot, entry[1], "index.ts");
+
+    return originalResolveFilename.call(this, request, parent, isMain, options);
+};
+
 const {
     StaticHeightSampler,
     heightValueStatic,
@@ -54,7 +70,7 @@ const {
     repoRoot,
     "src/projects/sun_fly/Components/WorldWind/WorldVolumeGrid.ts",
 ));
-const { CURVE_PRESETS } = require(path.join(repoRoot, "src/base/tweakpane/MotionCurve.ts"));
+const { CURVE_PRESETS } = require("@soulmine/tp-menu/tweakpane/MotionCurve");
 const { prepareSunFlyProjectSaveSnapshot } = require(path.join(
     repoRoot,
     "src/projects/sun_fly/saves/ProjectSaveCatalog.ts",

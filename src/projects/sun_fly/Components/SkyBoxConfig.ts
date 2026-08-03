@@ -6,7 +6,7 @@ import {
     CURVE_PRESETS,
     type Curve4,
     type CurvePresetName,
-} from "../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 
 export type SkyBoxRenderType = "original" | "star_volume" | "star_morph";
 export type SkyBoxColorMode = "mixed" | "spectrum" | "classic";

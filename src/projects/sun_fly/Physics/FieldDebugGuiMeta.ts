@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 
 export const FIELD_DEBUG_GUI = {

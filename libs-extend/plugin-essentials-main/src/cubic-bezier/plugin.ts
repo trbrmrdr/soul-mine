@@ -1,9 +1,12 @@
 import {
 	BladePlugin,
+	BaseBladeParams,
 	Constraint,
 	createNumberFormatter,
 	createValue,
 	LabeledValueController,
+	LabelPropsObject,
+	ParamsParser,
 	ParamsParsers,
 	parseParams,
 	PickerLayout,
@@ -11,7 +14,6 @@ import {
 	RangeConstraint,
 	ValueMap,
 } from '@tweakpane/core';
-import {BaseBladeParams} from 'tweakpane';
 
 import {CubicBezierApi} from './api/cubic-bezier';
 import {CubicBezierController} from './controller/cubic-bezier';
@@ -47,8 +49,13 @@ export const CubicBezierBladePlugin: BladePlugin<CubicBezierBladeParams> = {
 
 	accept(params) {
 		const p = ParamsParsers;
-		const result = parseParams(params, {
-			value: p.required.array(p.required.number),
+		const result = parseParams<CubicBezierBladeParams>(params, {
+			value: p.required.array(p.required.number) as ParamsParser<[
+				number,
+				number,
+				number,
+				number,
+			]>,
 			view: p.required.constant('cubicbezier'),
 
 			expanded: p.optional.boolean,
@@ -80,7 +87,7 @@ export const CubicBezierBladePlugin: BladePlugin<CubicBezierBladeParams> = {
 		});
 		return new LabeledValueController(args.document, {
 			blade: args.blade,
-			props: ValueMap.fromObject({
+			props: ValueMap.fromObject<LabelPropsObject>({
 				label: args.params.label,
 			}),
 			valueController: vc,

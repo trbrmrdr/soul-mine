@@ -4,7 +4,7 @@ import { BaseApp } from "../../../../base/BaseApp";
 import BaseOptions from "../../../../base/BaseOptions";
 import { WorldFlowMotionState } from "../../../../base/world-flow";
 import type { AppInputSnapshot } from "../../../../base/input/AppInputRouter";
-import { TimelinePlayerUI } from "../../../../base/tweakpane/TimelinePlayerUI";
+import { TimelinePlayerUI } from "@soulmine/tp-menu/tweakpane/TimelinePlayerUI";
 import {
     MOVEMENT_DOMAIN,
     MovementDomain,

@@ -3,7 +3,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass";
 import { BaseApp } from "../../base/BaseApp";
 import { PostEffectsController } from "../../base/Effects/PostEffectsController";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import CornFlightOptions, { CornFlightLabOptions } from "./CornFlightOptions";
 import {
     applyCornFlightPalettePreset,

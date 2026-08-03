@@ -7,7 +7,7 @@ import {
     addConfigDescriptionList,
     addConfigResetButton,
     linkTweakpaneFolders,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { CLOUD_FIELD_CONFIG_KEY, CloudField } from "../../Components/CloudField/CloudField";
 import { createCloudFieldConfig, normalizeCloudFieldConfig } from "../../Components/CloudField/CloudFieldConfig";
 import { CloudScreenPass } from "../../Components/CloudField/CloudScreenPass";

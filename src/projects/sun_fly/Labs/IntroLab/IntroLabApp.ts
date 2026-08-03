@@ -7,7 +7,8 @@ import { PageRenderLifecycleController } from "../../../../base/render/PageRende
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { CharacterProfiles, getCharacterProfile } from "../../Components/Characters/CharacterProfiles";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { ProjectRuntimeTools } from "@soulmine/tp-menu/tweakpane/ProjectRuntimeTools";
 import { SimTimeline, SimTimelineConfig } from "../../Debug/SimTimeline";
 import {
     INTRO_EASE_OPTIONS,
@@ -49,7 +50,6 @@ import { resolveIntroCharacterMount } from "./IntroCharacterMountResolver";
 import { IntroCharacterTargetSampler, IntroTargetSet } from "./IntroCharacterTargetSampler";
 import { IntroModelReveal } from "./IntroModelReveal";
 import { IntroParticleMorphSystem } from "./IntroParticleMorphSystem";
-import { LabRuntimeFooter } from "../LabRuntimeFooter";
 
 const LAB_STORAGE_KEY = "Sun-Flye-IntroLab";
 const LAB_VERSION = "intro lab 0.1";
@@ -94,7 +94,7 @@ export class IntroLabApp {
     private readonly _sampler = new IntroCharacterTargetSampler();
     private readonly _particles = new IntroParticleMorphSystem();
     private readonly _reveal = new IntroModelReveal();
-    private readonly _runtimeFooter = new LabRuntimeFooter(options);
+    private readonly _runtimeTools = new ProjectRuntimeTools(options);
     private readonly _phaseModel = {
         phase: "origin",
         phase_t: 0,
@@ -665,7 +665,7 @@ export class IntroLabApp {
 
     private _initGui() {
         const gui = options.gui;
-        this._runtimeFooter.initGui({
+        this._runtimeTools.initGui({
             expanded: true,
             renderer: this._renderer,
             copyPayloads: [
@@ -1191,7 +1191,7 @@ export class IntroLabApp {
 
         const delta = Math.min(this._clock.getDelta(), 0.1);
         const elapsed = this._clock.elapsedTime;
-        this._runtimeFooter.beginFrame(delta);
+        this._runtimeTools.beginFrame(delta);
         this._controls.update();
 
         const frame = this._timeline.beginFrame(elapsed, delta);
@@ -1256,7 +1256,7 @@ export class IntroLabApp {
                 + ` · t ${introT.toFixed(2)}/${duration.toFixed(1)}s`
                 + ` · pts ${this._particles.pointCount}${loading}`;
         }
-        this._runtimeFooter.endFrame();
+        this._runtimeTools.endFrame();
     };
 
     private _onResize = () => {

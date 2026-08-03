@@ -1,7 +1,7 @@
 import type {
     ConfigDescriptionItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { WORLD_MAP_LEGEND } from "../../Components/WorldMap/WorldMapGuiMeta";
 
 export const WORLD_MAP_LAB_ACCENT = "#58d9ff";

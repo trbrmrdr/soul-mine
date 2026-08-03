@@ -1,5 +1,5 @@
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../base/tweakpane/TweakpaneTools";
-import { TimelinePlayerUI } from "../../../base/tweakpane/TimelinePlayerUI";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { TimelinePlayerUI } from "@soulmine/tp-menu/tweakpane/TimelinePlayerUI";
 
 export type SimTimelineConfig = {
     enable: boolean;

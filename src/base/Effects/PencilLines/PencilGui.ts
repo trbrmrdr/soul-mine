@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createPencilConfigDefaults, PencilConfig } from "./PencilConfig";
 import { PENCIL_INFO, PENCIL_MONITORS } from "./PencilGuiMeta";
 

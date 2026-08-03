@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { GRASS_DENSITY_QUALITY_OPTIONS } from "./GrassDensityMap";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";

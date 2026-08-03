@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 
 import { clamp01 } from "../../../../helper/Easing";
-import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
+import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import {
     heroCanGlide,
     heroMotionRangeT,

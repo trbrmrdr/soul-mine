@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { AquaConfig, createAquaConfigDefaults } from "./AquaConfig";
 import { AQUA_INFO, AQUA_MONITORS } from "./AquaGuiMeta";
 

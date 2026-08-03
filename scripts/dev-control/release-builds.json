@@ -30,7 +30,6 @@
         "src/launcher",
         "src/base/launcher",
         "src/base/loader",
-        "src/base/settings/transitions/PresetTransitionConfig.ts",
         "src/helper",
         "project-manifest.json",
         "styles",

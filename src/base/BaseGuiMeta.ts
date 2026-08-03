@@ -1,5 +1,5 @@
-import type { ConfigDescriptionItem } from "./tweakpane/TweakpaneTools";
-import type { ConfigFieldHelpMeta } from "./tweakpane/TweakpaneFieldHelp";
+import type { ConfigDescriptionItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import type { ConfigFieldHelpMeta } from "@soulmine/tp-menu/tweakpane/TweakpaneFieldHelp";
 import { BASE_DEBUG_COLORS } from "./BaseDebugColors";
 
 export const BASE_DEBUG_DRAW_LEGEND = [
@@ -652,8 +652,8 @@ export const BASE_PRESET_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> 
     },
     guiRefreshHz: {
         name: "guiRefreshHz",
-        label: "Частота обновления TwinPeek",
-        desc: "Ограничивает refresh GUI во время перехода. Ноль обновляет TwinPeek только после завершения.",
+        label: "Частота обновления TP-меню",
+        desc: "Ограничивает refresh GUI во время перехода. Ноль обновляет TP-меню только после завершения.",
     },
     retargetPolicy: {
         name: "retargetPolicy",

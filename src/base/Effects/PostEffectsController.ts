@@ -9,7 +9,7 @@ import {
     addConfigResetButton,
     syncConfigEnableToggles,
     type ConfigEnableState,
-} from "../tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { EffectPass as AquaPass } from "./AquaEffect/EffectPass";
 import { addAquaGui } from "./AquaEffect/AquaGui";
 import { addBloomGui } from "./Bloom/BloomGui";

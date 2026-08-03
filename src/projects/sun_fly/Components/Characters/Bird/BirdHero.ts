@@ -11,7 +11,7 @@ import {
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { BirdPerformanceDetails } from "./BirdPerformanceDetails";
 import type { HeroMotionGuiHandles } from "../../Hero/HeroMotionGui";
 

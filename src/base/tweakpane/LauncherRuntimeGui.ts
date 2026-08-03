@@ -32,9 +32,9 @@ import {
     addConfigResetButton,
     addTweakpanePaneHeaderAction,
     decorateTweakpaneFolder,
-} from "./TweakpaneTools";
-import { addConfigSectionBlade } from "./TweakpaneSectionTools";
-import type { TweakpanePaneHeaderActionHandle } from "./TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
+import type { TweakpanePaneHeaderActionHandle } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 type ListOption<T> = { text: string; value: T };
 

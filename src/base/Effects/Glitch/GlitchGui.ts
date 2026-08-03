@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createGlitchConfigDefaults, GlitchConfig } from "./GlitchConfig";
 import { GLITCH_GUI, GLITCH_INFO, GLITCH_MONITORS } from "./GlitchGuiMeta";
 import { GlitchRuntime } from "./GlitchPass";

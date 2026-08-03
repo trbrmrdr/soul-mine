@@ -14,10 +14,10 @@ import {
     refreshTweakpaneBindings,
     registerTweakpaneEditableGizmo,
     type TweakpaneTextRowControl,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { EditableTransformMetadata } from "../../../../base/debug/EditableTransformHost";
 import { CHUNK_GUI_COLORS } from "../WorldField/ChunkGuiCoordinator";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import {
     applyWorldMapConfigInPlace,
     createWorldMapConfig,

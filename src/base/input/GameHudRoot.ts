@@ -126,7 +126,7 @@ export class GameHudRoot {
 
     /**
      * Резервирует нижнюю правую часть HUD под внешнюю панель (например,
-     * раскрытый TwinPeek). Размер читается из реального DOM, без device presets.
+     * раскрытое TP-меню). Размер читается из реального DOM, без device presets.
      */
     trackRightObstacle(element: HTMLElement, options: GameHudRightObstacleOptions = {}) {
         if (this._disposed) throw new Error("GameHudRoot is disposed");

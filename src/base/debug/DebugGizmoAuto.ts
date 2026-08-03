@@ -1,4 +1,4 @@
-import type { DebugLegendItem, DebugLegendShape } from "../tweakpane/TweakpaneTools";
+import type { DebugLegendItem, DebugLegendShape } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { DebugGizmoKind, DebugGizmoMeta, DebugGizmoSetMeta } from "./DebugGizmoContracts";
 import type { DebugGizmoChannelSource } from "./DebugGizmoStage";
 
@@ -7,7 +7,7 @@ import type { DebugGizmoChannelSource } from "./DebugGizmoStage";
 // - DebugLegendItem[] для addConfigDebugToggle(...) (легенда, каналы, цвета);
 // - DebugGizmoChannelSource для DebugGizmoStage (та же маска каналов).
 // GUI и renderer читают один и тот же channelModel владельца — правило
-// TWEAKPANE_INFO_RULES.md 6.1.2: маска хранится в debug-config владельца,
+// DEBUG_GIZMO_RULES.ru.md: маска хранится в debug-config владельца,
 // renderer не зависит от существования GUI, второй state не создаётся.
 // Здесь только чистое отображение данных: без Tweakpane runtime, DOM и polling.
 

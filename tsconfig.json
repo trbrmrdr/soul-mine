@@ -31,6 +31,9 @@
             "@soulmine/tp-menu": [
                 "./packages/tp-menu/src/index.ts"
             ],
+            "@soulmine/tp-menu/styles": [
+                "./packages/tp-menu/src/tweakpane/TweakpaneTheme.scss"
+            ],
             "@soulmine/tp-menu/*": [
                 "./packages/tp-menu/src/*"
             ],

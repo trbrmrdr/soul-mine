@@ -4,7 +4,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 import type { EnergyFlowDebugGroupKey } from "./EnergyFlowConfig";
 import { ENERGY_FLOW_GIZMO_META } from "./EnergyFlowDebugGizmo";

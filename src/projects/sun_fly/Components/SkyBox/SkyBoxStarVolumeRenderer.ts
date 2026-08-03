@@ -16,7 +16,7 @@ import {
     Vector4,
 } from "three";
 
-import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
+import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import type { SkyBoxStarVolumeConfig } from "../SkyBoxConfig";
 import type { SkyBoxMotionLimits, SkyBoxMotionSource } from "./SkyBoxOriginalRenderer";
 import {

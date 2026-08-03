@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, DebugLegendItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HERO_LAB_DEBUG_COLORS } from "./HeroLabDebugColors";
 
 export const HERO_LAB_BOUNDS_DEBUG_LEGEND: DebugLegendItem[] = [

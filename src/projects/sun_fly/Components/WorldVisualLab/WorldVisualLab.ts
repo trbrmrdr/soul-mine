@@ -39,7 +39,7 @@ import {
     addLabeledSectionBlade,
     addTweakpaneCanonicalFolderToggle,
     syncConfigDebugToggles,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";

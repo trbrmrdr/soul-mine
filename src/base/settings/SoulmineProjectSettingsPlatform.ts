@@ -4,9 +4,11 @@ import SS from "../../helper/SS_localStorage";
 import S from "../../helper/S_Cookies";
 import ProjectSettingsManager, {
     clearProjectSaveSelectionSession,
-    type ProjectSettingsPlatform,
-    type StorageLike,
-} from "./ProjectSettingsManager";
+} from "@soulmine/tp-menu/settings/ProjectSettingsManager";
+import type {
+    ProjectSettingsPlatform,
+    StorageLike,
+} from "@soulmine/tp-menu/settings/StoragePlatform";
 
 const STORAGE_NAMESPACE_REGISTRY_KEY = "Soulmine-System-storage-namespaces";
 const PROJECT_SAVE_SELECTION_SESSION_PREFIX = "__soulmine_project_save_selection__:";

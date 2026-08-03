@@ -21,8 +21,8 @@ import {
     decorateTweakpaneFolder,
     registerTweakpaneProjectSaveOwner,
     type TweakpaneTextRowControl,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import options from "../../options";
 import type { MorphMeshEnvironmentConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { shouldRenderCloudFieldUpperLayer } from "./CloudFieldCameraDemand";

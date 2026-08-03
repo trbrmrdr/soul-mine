@@ -38,8 +38,8 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     syncConfigDebugToggles,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import options from "../../options";
 import type {
     CloudCompositeLayer,

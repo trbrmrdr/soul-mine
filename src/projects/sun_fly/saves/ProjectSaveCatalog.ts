@@ -1,7 +1,7 @@
 import {
     createProjectSaveCatalog,
     ProjectSaveSnapshot,
-} from "../../../base/settings/ProjectSaveCatalog";
+} from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
 import {
     createIslandFieldConfig,
     ISLAND_FIELD_CONFIG_STORAGE_KEY,

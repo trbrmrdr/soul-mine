@@ -12,8 +12,8 @@ import {
     type ConfigDescriptionItem,
     type DebugLegendItem,
     type MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import {
     addChunkWindowBandGui,
     type ChunkWindowBandDefinition,

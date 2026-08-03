@@ -15,11 +15,13 @@ Project Settings, Project Save Catalog и Project JSON workflow.
 ## 2. Единственный владелец реализации
 
 - Общая реализация живёт только в `packages/tp-menu`.
-- `src/base/tweakpane` и `src/base/settings` сохраняют старые import paths тонкими
-  re-export wrappers. Wrapper не содержит state, styles, subclass, adapter-копию
-  или собственную инициализацию.
-- Импорт через package name и старый wrapper обязан разрешаться в один физический
-  модуль и одну singleton instance.
+- Versioned-код Soulmine импортирует публичные leaf entrypoints пакета напрямую:
+  `@soulmine/tp-menu/tweakpane/*`, `@soulmine/tp-menu/settings/*` и
+  `@soulmine/tp-menu/transitions/*`. Файловая сетка старых путей в
+  `src/base/tweakpane` и `src/base/settings` не сохраняется.
+- Внешние consumers используют те же публичные package leaf entrypoints.
+  Compatibility re-export через host-дерево запрещён; host adapter допустим
+  только когда он содержит самостоятельную host-логику, а не проксирует package.
 - Проект и лаборатория не копируют context menu, clipboard fallback, toast,
   field-help, header actions, resize, numeric popup, state manager, runtime tools
   или Project Settings transaction.
@@ -225,8 +227,8 @@ capability обязана быть корректным режимом рабо�
    runtime или storage.
 5. Standalone dev host показывает `AUTO/LOCKED`, multisite host — `SITE LIVE` по
    своей capability; release не содержит source/reload UI.
-6. Старые imports SunFly/CornFlight и imports через `@soulmine/tp-menu` используют
-   одну instance без duplicated listeners/styles/state.
+6. Все consumers используют leaf imports `@soulmine/tp-menu` без compatibility
+   re-export через host-дерево и без duplicated listeners/styles/state.
 7. Dispose/recreate не оставляет menu, popup, observers, capability subscriptions
    или второй performance overlay.
 

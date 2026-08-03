@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createStreakConfigDefaults, StreakConfig } from "./StreakConfig";
 import { STREAK_BUDGET_INFO, STREAK_GUI, STREAK_INFO, STREAK_MONITORS } from "./StreakGuiMeta";
 import { StreakRuntime } from "./StreakPass";

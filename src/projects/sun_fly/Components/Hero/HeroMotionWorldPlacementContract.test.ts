@@ -52,7 +52,7 @@ try {
             if (request === "../../options") {
                 return { default: optionsStub, options: optionsStub };
             }
-            if (request === "../../../../base/tweakpane/TweakpaneTools") {
+            if (request === "@soulmine/tp-menu/tweakpane/TweakpaneTools") {
                 return { CustomBezierControl: class {} };
             }
             if (request === "./HeroMotionGui") {

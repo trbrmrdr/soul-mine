@@ -23,7 +23,7 @@ import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 import Three from "./Three";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "../ChunkHelper";
-import { addConfigEnableBinding } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigEnableBinding } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 
 

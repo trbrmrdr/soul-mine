@@ -16,7 +16,7 @@ import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader";
 import { FolderApi } from "tweakpane";
 
 import { addTexture } from "../../../../../base/TextureLoader";
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { options } from "../../../options";
 
 type BirdDetailLayer = "eye" | "lens" | "eyelid" | "feather" | "body" | "beak" | "legs" | "tongue";

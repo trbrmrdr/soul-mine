@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { INTRO_LAB_DEBUG_COLORS } from "./IntroLabDebugColors";
 
 export const INTRO_POINTS_DEBUG_LEGEND: DebugLegendItem[] = [

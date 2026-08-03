@@ -12,6 +12,8 @@ import TweakpaneColorPickerDismiss from "./TweakpaneColorPickerDismiss";
 import TweakpaneDebugMaster from "./TweakpaneDebugMaster";
 import type { TweakpaneDebugMasterStorage } from "./TweakpaneDebugMaster";
 import { resolveTweakpaneSegmentedInputParams } from "./TweakpaneSegmentedInput";
+import { retainTweakpaneContextMenu } from "./TweakpaneContextMenu";
+import { retainTweakpaneToast } from "./TweakpaneToast";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -95,6 +97,8 @@ export default class TweakpaneStateManager {
     private readonly folderClipboard: TweakpaneFolderClipboard;
     private readonly colorPickerDismiss: TweakpaneColorPickerDismiss;
     private readonly debugMaster: TweakpaneDebugMaster;
+    private contextMenuCleanup: (() => void) | null = null;
+    private toastCleanup: (() => void) | null = null;
     private paneResizeCleanup: (() => void) | null = null;
     private endedSession = false;
     private persistTimer: number | null = null;
@@ -124,6 +128,10 @@ export default class TweakpaneStateManager {
         this.debugMaster = new TweakpaneDebugMaster(pane, config.namespace, {
             storage: config.debugMasterStorage,
         });
+        const paneDocument = pane.element?.ownerDocument
+            ?? (typeof document === "undefined" ? null : document);
+        this.contextMenuCleanup = retainTweakpaneContextMenu(paneDocument);
+        this.toastCleanup = retainTweakpaneToast(paneDocument);
         this.folderClipboard.registerRoot(pane, this.rootPath);
 
         this.patchContainer(pane);
@@ -145,6 +153,10 @@ export default class TweakpaneStateManager {
         this.colorPickerDismiss.dispose();
         this.folderClipboard.dispose();
         this.numberIncrementEditor.dispose();
+        this.contextMenuCleanup?.();
+        this.contextMenuCleanup = null;
+        this.toastCleanup?.();
+        this.toastCleanup = null;
         this.paneResizeCleanup?.();
         this.paneResizeCleanup = null;
         if (this.persistTimer !== null) {
@@ -306,7 +318,7 @@ export default class TweakpaneStateManager {
         this.patchedContainers.add(container);
 
         const originalAddFolder = container.addFolder.bind(container);
-        container.addFolder = ((params) => {
+        container.addFolder = ((params: any) => {
             const folderParams = params ?? { title: "" };
             const localKey = this.makeFolderKey(folderParams.title);
             const path = this.makeChildPath(container, localKey);
@@ -318,7 +330,7 @@ export default class TweakpaneStateManager {
         }) as typeof container.addFolder;
 
         const originalAddTab = container.addTab.bind(container);
-        container.addTab = ((params) => {
+        container.addTab = ((params: any) => {
             const tabParams = params ?? { pages: [] };
             const localKey = this.makeTabKey(tabParams.pages);
             const path = this.makeChildPath(container, localKey);
@@ -353,7 +365,7 @@ export default class TweakpaneStateManager {
         this.patchedTabs.add(tab);
 
         const originalAddPage = tab.addPage.bind(tab);
-        tab.addPage = ((params) => {
+        tab.addPage = ((params: any) => {
             const page = originalAddPage(params);
             const pagePath = this.makePagePath(path, params?.title ?? page.title, tab.pages, page);
 
@@ -363,7 +375,7 @@ export default class TweakpaneStateManager {
         }) as typeof tab.addPage;
 
         const originalRemovePage = tab.removePage.bind(tab);
-        tab.removePage = ((index) => {
+        tab.removePage = ((index: number) => {
             const page = tab.pages[index];
             const pagePath = page ? this.meta.get(page)?.path : null;
             originalRemovePage(index);
@@ -412,7 +424,7 @@ export default class TweakpaneStateManager {
         }
 
         this.writeFolderState(path, folder.expanded);
-        folder.on("fold", (event) => {
+        folder.on("fold", (event: { expanded: boolean }) => {
             this.writeFolderState(path, event.expanded);
         });
     }
@@ -432,7 +444,7 @@ export default class TweakpaneStateManager {
         this.addDisposeCallback(tab, () => this.folderClipboard.unregister(path));
         this.patchTab(tab, path);
 
-        tab.pages.forEach((page, index) => {
+        tab.pages.forEach((page: TabPageApi, index: number) => {
             const pageTitle = pageParams[index]?.title ?? page.title;
             const pagePath = this.makePagePath(path, pageTitle, tab.pages, page);
             this.registerPage(page, pagePath, path);
@@ -510,7 +522,7 @@ export default class TweakpaneStateManager {
         let targetIndex = -1;
 
         if (saved.selectedTitle) {
-            targetIndex = tab.pages.findIndex((page) => page.title === saved.selectedTitle);
+            targetIndex = tab.pages.findIndex((page: TabPageApi) => page.title === saved.selectedTitle);
         }
 
         if (targetIndex < 0 && saved.selectedIndex >= 0 && saved.selectedIndex < tab.pages.length) {
@@ -532,13 +544,13 @@ export default class TweakpaneStateManager {
     }
 
     private writeTabState(path: string, tab: TabApi) {
-        const selectedIndex = tab.pages.findIndex((page) => page.selected);
+        const selectedIndex = tab.pages.findIndex((page: TabPageApi) => page.selected);
         const selectedPage = selectedIndex >= 0 ? tab.pages[selectedIndex] : null;
 
         this.seenTabs.add(path);
         this.state.tabs[path] = {
             missingCount: 0,
-            pageTitles: tab.pages.map((page) => page.title),
+            pageTitles: tab.pages.map((page: TabPageApi) => page.title),
             selectedIndex,
             selectedTitle: selectedPage?.title ?? null,
             updatedAt: Date.now(),
@@ -721,7 +733,7 @@ export default class TweakpaneStateManager {
         }
 
         let siblingIndex = 0;
-        parent.children.forEach((child) => {
+        parent.children.forEach((child: any) => {
             const childMeta = this.meta.get(child);
             if (!childMeta) return;
             if (childMeta.localKey !== localKey) return;

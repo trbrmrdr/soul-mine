@@ -15,9 +15,10 @@
 
 - `packages/tp-menu` является единственным владельцем общей реализации TP-меню,
   Project Settings, Project Save Catalog и optional preset transitions.
-- Старые пути в `src/base/tweakpane` и `src/base/settings` допустимы только как
-  тонкие compatibility wrappers/re-exports той же package instance. Копировать
-  туда реализацию, стили, singleton-state или storage-логику запрещено.
+- Versioned-код Soulmine импортирует package leaf entrypoints напрямую; создавать
+  по одному compatibility-файлу на старый путь в `src/base/tweakpane` или
+  `src/base/settings` запрещено. Внешние consumers также импортируют публичные
+  package leaf entrypoints и не получают re-export bridge через host-дерево.
 - Общий runtime принимает host capabilities и storage contracts. Он не импортирует
   конкретный App, сцену, Hero/Map/Chunks, Three.js camera/controls, launcher,
   project folders, manifest или project storage keys.

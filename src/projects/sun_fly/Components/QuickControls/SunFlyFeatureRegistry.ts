@@ -4,7 +4,7 @@ import {
     type CameraActorInputControl,
     type CameraActorInputSnapshot,
 } from "../../../../base/camera/CameraActorInputControl";
-import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "../../../../base/tweakpane/TweakpaneTools";
+import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { PostEffectsController } from "../../../../base/Effects/PostEffectsController";
 import type { CloudField } from "../CloudField/CloudField";
 import {

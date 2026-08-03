@@ -1,8 +1,8 @@
 import { Camera, Group, Quaternion, Vector3 } from "three";
 
 import { BASE_DEBUG_COLORS } from "../BaseDebugColors";
-import { CURVE_PRESETS, evalCurve } from "../tweakpane/MotionCurve";
-import type { Curve4 } from "../tweakpane/MotionCurve";
+import { CURVE_PRESETS, evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import type { Curve4 } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import {
     DebugArcGauge,
     DebugBarGauge,

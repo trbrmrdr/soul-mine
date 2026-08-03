@@ -1,4 +1,4 @@
-import type { RuntimeFieldCapabilities } from "../../../base/settings/transitions";
+import type { RuntimeFieldCapabilities } from "@soulmine/tp-menu/transitions/RuntimeConfigRegistry";
 
 export const SUNFLY_GRASS_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
     "tree.camera_tiles.far_per_chunk": { kind: "rebuild", rebuildGroup: "grass.tiles" },
@@ -61,7 +61,7 @@ export const SUNFLY_HERO_SPIRIT_PRESET_CAPABILITIES: RuntimeFieldCapabilities = 
 /**
  * Эти владельцы переключают уже существующий runtime state. Числа без отдельной
  * декларации меняются дискретно: Project Save не симулирует движение GUI-слайдера,
- * а атомарно применяет выбранный TwinBake-вариант в работающей сцене.
+ * а атомарно применяет выбранный Project Save в работающей сцене.
  */
 export const SUNFLY_HERO_MOTION_PRESET_CAPABILITIES: RuntimeFieldCapabilities = {
     "motion.start.speed_curve": "continuous",

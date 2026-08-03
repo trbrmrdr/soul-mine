@@ -5,7 +5,7 @@ import {
     addTweakpaneFolderCapabilityAction,
     addTweakpaneFolderLink,
     decorateTweakpaneFolder,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type Grass from "../Grass/Grass";
 import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { IslandField } from "../IslandField/IslandField";

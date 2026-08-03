@@ -8,13 +8,13 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     type CustomBezierControl,
-} from "../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     cloneCurve,
     CURVE_PRESETS,
     type CurvePresetName,
-} from "../../../base/tweakpane/MotionCurve";
-import { addConfigSectionBlade } from "../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import {
     createSkyBoxConfigDefaults,
     normalizeSkyBoxConfigInPlace,

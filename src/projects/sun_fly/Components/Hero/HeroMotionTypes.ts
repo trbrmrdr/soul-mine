@@ -1,6 +1,6 @@
 import { Vector3 } from "three";
 
-import { Curve4, CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
+import { Curve4, CurvePresetName } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import type { ArcadeFlowResponseConfig } from "../../Physics/ArcadeFlowResponse";
 import { FieldCurveMode } from "../../Physics/FieldSample";
 import type {

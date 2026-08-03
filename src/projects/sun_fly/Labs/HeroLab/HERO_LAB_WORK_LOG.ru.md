@@ -77,7 +77,7 @@
 
 1. Ни одного дубликата классов: Hero/HeroMotion/HeroCamera/Particle/CharacterAnimationController подключаются production-как-есть, различия — только в конфигах.
 2. Lab storage изолирован через `mainKey`; ключи production не читаются и не пишутся.
-3. Канонические GUI-контракты (RULES.txt, CONFIG_META_RULES.md) действуют: один owner, `⏻`/`D`/`ⓘ`/`↺`, без зеркальных конфигов.
+3. Канонические GUI-контракты (`RULES.txt`, `packages/tp-menu/docs/GUI_META_RULES.ru.md`) действуют: один owner, `⏻`/`D`/`ⓘ`/`↺`, без зеркальных конфигов.
 4. Dev-серверами владеет пользователь; проверка — через уже запущенный `http://127.0.0.1:3335/labs/hero/`.
 5. Camera ownership разделён на `viewCamera = development | hero` и `inputOwner = inspect | hero | none`; в каждый момент camera/input пишет только один owner.
 
@@ -154,7 +154,7 @@ motion от renderer-а. Production MorphMesh сохраняет прежний 
 
 ### Этап 3 — анимационный конфиг персонажа
 
-- [ ] Вынести тайминги ролей из hardcoded-профилей в `CharacterAnimationConfig.ts` + `CharacterAnimationGuiMeta.ts` (по `CONFIG_META_RULES.md`); ключ `character_animation_config` уже character-scoped; профиль остаётся code defaults/seed.
+- [ ] Вынести тайминги ролей из hardcoded-профилей в `CharacterAnimationConfig.ts` + `CharacterAnimationGuiMeta.ts` (по `packages/tp-menu/docs/GUI_META_RULES.ru.md`); ключ `character_animation_config` уже character-scoped; профиль остаётся code defaults/seed.
 - [ ] GUI-владелец — Animation-раздел героя; лаборатория и проект показывают одно дерево.
 - [ ] Перенос результата: штатный Copy project JSON / save; при стабилизации — значения в `configSeed` профиля.
 

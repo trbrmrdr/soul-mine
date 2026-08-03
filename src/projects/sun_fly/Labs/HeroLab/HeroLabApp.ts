@@ -13,7 +13,7 @@ import { DebugGizmoHost } from "../../../../base/debug/DebugGizmoHost";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, placeTweakpaneFoldersInOrder, registerTweakpaneProjectSaveOwner, syncConfigDebugToggles } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, placeTweakpaneFoldersInOrder, registerTweakpaneProjectSaveOwner, syncConfigDebugToggles } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";
 import { shouldLoopCharacterAnimationClip } from "../../Components/Characters/CharacterProfile";
 import { Hero } from "../../Components/Hero/Hero";

@@ -9,7 +9,7 @@ import {
     addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigResetButton,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     createFlightCorridorLabDefaults,
     createFlightCorridorPlanetaryDefaults,

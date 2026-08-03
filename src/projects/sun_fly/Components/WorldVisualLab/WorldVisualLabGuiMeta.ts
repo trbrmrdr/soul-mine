@@ -2,7 +2,7 @@ import {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     WORLD_VISUAL_LAB_DEBUG_COLORS,
     WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS,

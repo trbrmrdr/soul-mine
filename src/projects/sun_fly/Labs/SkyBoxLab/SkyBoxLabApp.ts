@@ -12,7 +12,7 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     SkyBoxLabProbe,
     SkyBoxLabProbeConfig,

@@ -9,20 +9,34 @@ export type TweakpaneContextMenuAction = {
 
 type ContextMenuState = {
     element: HTMLDivElement;
+    onElementKeyDown: (event: KeyboardEvent) => void;
+    onKeyDown: (event: KeyboardEvent) => void;
+    onPointerDown: (event: PointerEvent) => void;
+    onViewBlur: () => void;
+    onViewResize: () => void;
     previousFocus: HTMLElement | null;
+    refCount: number;
+    style: HTMLStyleElement | null;
+    view: Window | null;
 };
 
 const STYLE_ID = "tp-menu-context-menu-style";
+const LEGACY_STYLE_ID = "soulmine-tweakpane-context-menu-style";
 const MENU_CLASS = "tp-menu-context-menu";
+const LEGACY_MENU_CLASS = "soulmine-tweakpane-context-menu";
 const MENU_ITEM_LABEL_CLASS = `${MENU_CLASS}__label`;
+const LEGACY_MENU_ITEM_LABEL_CLASS = `${LEGACY_MENU_CLASS}__label`;
 const MENU_ITEM_DESCRIPTION_CLASS = `${MENU_CLASS}__description`;
+const LEGACY_MENU_ITEM_DESCRIPTION_CLASS = `${LEGACY_MENU_CLASS}__description`;
 const states = new WeakMap<Document, ContextMenuState>();
 let descriptionId = 0;
 
 function ensureStyle(doc: Document) {
-    if (doc.getElementById(STYLE_ID)) return;
+    const existing = doc.getElementById(STYLE_ID) ?? doc.getElementById(LEGACY_STYLE_ID);
+    if (existing instanceof HTMLStyleElement) return existing;
     const style = doc.createElement("style");
     style.id = STYLE_ID;
+    style.dataset.legacyStyleId = LEGACY_STYLE_ID;
     style.textContent = `
 .${MENU_CLASS} {
     position: fixed;
@@ -88,6 +102,7 @@ function ensureStyle(doc: Document) {
 }
 `;
     doc.head.appendChild(style);
+    return style;
 }
 
 function hide(state: ContextMenuState, restoreFocus = false) {
@@ -122,28 +137,32 @@ function focusRelativeItem(state: ContextMenuState, offset: number) {
 function ensureState(doc: Document) {
     const existing = states.get(doc);
     if (existing) return existing;
-    ensureStyle(doc);
+    const style = ensureStyle(doc) ?? null;
     const element = doc.createElement("div");
-    element.className = MENU_CLASS;
+    element.classList.add(MENU_CLASS, LEGACY_MENU_CLASS);
     element.hidden = true;
     element.setAttribute("role", "menu");
     element.setAttribute("aria-label", "Действия с группой");
     doc.body.appendChild(element);
-    const state: ContextMenuState = { element, previousFocus: null };
-    states.set(doc, state);
-
-    doc.addEventListener("pointerdown", (event) => {
+    const view = doc.defaultView;
+    const state = {} as ContextMenuState;
+    state.element = element;
+    state.previousFocus = null;
+    state.refCount = 0;
+    state.style = style;
+    state.view = view;
+    state.onPointerDown = (event) => {
         if (!state.element.hidden && event.target instanceof Node && !state.element.contains(event.target)) {
             hide(state);
         }
-    }, true);
-    doc.addEventListener("keydown", (event) => {
+    };
+    state.onKeyDown = (event) => {
         if (event.key !== "Escape" || state.element.hidden) return;
         event.preventDefault();
         event.stopPropagation();
         hide(state, true);
-    });
-    element.addEventListener("keydown", (event) => {
+    };
+    state.onElementKeyDown = (event) => {
         if (event.key === "ArrowDown") {
             event.preventDefault();
             event.stopPropagation();
@@ -159,27 +178,71 @@ function ensureState(doc: Document) {
             const item = event.key === "Home" ? items[0] : items[items.length - 1];
             item?.focus({ preventScroll: true });
         }
-    });
-    const view = doc.defaultView;
-    view?.addEventListener("blur", () => hide(state));
-    view?.addEventListener("resize", () => hide(state));
+    };
+    state.onViewBlur = () => hide(state);
+    state.onViewResize = () => hide(state);
+    states.set(doc, state);
+
+    doc.addEventListener("pointerdown", state.onPointerDown, true);
+    doc.addEventListener("keydown", state.onKeyDown);
+    element.addEventListener("keydown", state.onElementKeyDown);
+    view?.addEventListener("blur", state.onViewBlur);
+    view?.addEventListener("resize", state.onViewResize);
     return state;
+}
+
+function destroyState(doc: Document, state: ContextMenuState) {
+    hide(state);
+    doc.removeEventListener("pointerdown", state.onPointerDown, true);
+    doc.removeEventListener("keydown", state.onKeyDown);
+    state.element.removeEventListener("keydown", state.onElementKeyDown);
+    state.view?.removeEventListener("blur", state.onViewBlur);
+    state.view?.removeEventListener("resize", state.onViewResize);
+    state.element.remove();
+    state.style?.remove();
+    states.delete(doc);
+}
+
+/** Keeps one document-scoped menu alive while a TP-menu instance is mounted. */
+export function retainTweakpaneContextMenu(
+    doc: Document | null = typeof document === "undefined" ? null : document,
+) {
+    if (!doc) return () => { };
+    const state = ensureState(doc);
+    state.refCount += 1;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        state.refCount = Math.max(0, state.refCount - 1);
+        if (state.refCount === 0 && states.get(doc) === state) destroyState(doc, state);
+    };
+}
+
+/** Test/host escape hatch for a document that is being torn down completely. */
+export function disposeTweakpaneContextMenu(
+    doc: Document | null = typeof document === "undefined" ? null : document,
+) {
+    if (!doc) return;
+    const state = states.get(doc);
+    if (state) destroyState(doc, state);
 }
 
 export function showTweakpaneContextMenu(
     x: number,
     y: number,
     actions: readonly TweakpaneContextMenuAction[],
+    doc: Document | null = typeof document === "undefined" ? null : document,
 ) {
-    if (typeof document === "undefined" || actions.length === 0) return;
-    const state = ensureState(document);
+    if (!doc || actions.length === 0) return;
+    const state = ensureState(doc);
     hide(state);
-    state.previousFocus = document.activeElement instanceof HTMLElement
-        ? document.activeElement
+    state.previousFocus = doc.activeElement instanceof HTMLElement
+        ? doc.activeElement
         : null;
 
     actions.forEach((action) => {
-        const button = document.createElement("button");
+        const button = doc.createElement("button");
         button.type = "button";
         button.dataset.actionId = action.id;
         button.dataset.tone = action.tone ?? "default";
@@ -187,13 +250,16 @@ export function showTweakpaneContextMenu(
         button.disabled = action.disabled === true;
         button.setAttribute("aria-disabled", button.disabled ? "true" : "false");
 
-        const label = document.createElement("span");
-        label.className = MENU_ITEM_LABEL_CLASS;
+        const label = doc.createElement("span");
+        label.classList.add(MENU_ITEM_LABEL_CLASS, LEGACY_MENU_ITEM_LABEL_CLASS);
         label.textContent = action.label;
         button.appendChild(label);
         if (action.description) {
-            const description = document.createElement("span");
-            description.className = MENU_ITEM_DESCRIPTION_CLASS;
+            const description = doc.createElement("span");
+            description.classList.add(
+                MENU_ITEM_DESCRIPTION_CLASS,
+                LEGACY_MENU_ITEM_DESCRIPTION_CLASS,
+            );
             description.id = `${MENU_ITEM_DESCRIPTION_CLASS}-${++descriptionId}`;
             description.textContent = action.description;
             button.setAttribute("aria-describedby", description.id);
@@ -215,13 +281,16 @@ export function showTweakpaneContextMenu(
     state.element.style.top = "0px";
     const bounds = state.element.getBoundingClientRect();
     const margin = 8;
+    const view = doc.defaultView;
+    const viewportWidth = view?.innerWidth ?? 0;
+    const viewportHeight = view?.innerHeight ?? 0;
     const left = Math.min(
         Math.max(margin, x),
-        Math.max(margin, window.innerWidth - bounds.width - margin),
+        Math.max(margin, viewportWidth - bounds.width - margin),
     );
     const top = Math.min(
         Math.max(margin, y),
-        Math.max(margin, window.innerHeight - bounds.height - margin),
+        Math.max(margin, viewportHeight - bounds.height - margin),
     );
     state.element.style.left = `${Math.round(left)}px`;
     state.element.style.top = `${Math.round(top)}px`;

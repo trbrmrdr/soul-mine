@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
 const group = (

@@ -10,8 +10,8 @@ import {
     CustomBezierControl,
     registerTweakpaneEditableGizmo,
     type DebugLegendItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { registerTweakpaneSerializableValue } from "../../../../base/tweakpane/TweakpaneFolderClipboard";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { registerTweakpaneSerializableValue } from "@soulmine/tp-menu/tweakpane/TweakpaneFolderClipboard";
 import {
     createHeroCameraConfigDefaults,
     type HeroCameraActorExclusionConfig,

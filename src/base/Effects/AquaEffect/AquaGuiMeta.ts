@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem, MonitorListItem } from "../../tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const AQUA_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает watercolor wash pass с градиентным растеканием цвета и шумовой фактурой." },

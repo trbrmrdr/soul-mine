@@ -5,7 +5,7 @@ import {
     cloneCurve,
     curveFromUnknown,
     evalCurve,
-} from "../../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { Vector3 } from "three";
 
 import { clamp01 } from "../../../../helper/Easing";

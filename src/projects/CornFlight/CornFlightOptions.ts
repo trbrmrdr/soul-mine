@@ -1,6 +1,5 @@
 import { Vector3 } from "three";
 import BaseOptions from "../../base/BaseOptions";
-import { plugins } from "../../../libs-extend/plugin-essentials-main/src";
 import {
     CORN_FLIGHT_SAVE_DIRECTORY,
     loadCornFlightProjectSaveCatalog,
@@ -69,7 +68,6 @@ export default class CornFlightOptions extends BaseOptions {
         if (this._inited) return this;
         this._inited = true;
         super.init(false, () => this.clearCache(true));
-        this.gui.registerPlugin({ plugins });
         return this;
     }
 }
@@ -90,7 +88,6 @@ export class CornFlightLabOptions extends BaseOptions {
         this.migrateLegacyLabStorage();
         this._inited = true;
         super.init(false, () => this.clearCache(true));
-        this.gui.registerPlugin({ plugins });
         return this;
     }
 

@@ -3,7 +3,7 @@ import {
     Curve4,
     CURVE_PRESETS,
     evalCurve,
-} from "../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 
 export type FieldCurveMode = "CONSTANT" | "CURVE";
 export type FieldDistanceMode = "height" | "euclidean";

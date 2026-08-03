@@ -1,7 +1,7 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigSectionBlade } from "../../tweakpane/TweakpaneSectionTools";
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createRecolorConfigDefaults, RecolorConfig } from "./RecolorConfig";
 import {
     RECOLOR_DITHER_INFO,

@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HERO_ACTOR_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 
 export const HERO_ACTOR_PROFILE_INFO: ConfigDescriptionItem[] = [

@@ -13,8 +13,8 @@ import {
 import {
     addConfigDescriptionList,
     addConfigResetButton,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { getChunkMainSize } from "../../config";
 import { createHeroByCharacter } from "../../Components/Characters/CharacterRegistry";

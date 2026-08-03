@@ -9,8 +9,8 @@ import {
     cloneCurve,
     curveFromUnknown,
     evalCurve,
-} from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addCustomBezierControl, CustomBezierControl } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 import { HERO_AUTO_MOTION_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 import { HeroMotionConfig, HeroMotionDebugVector } from "./HeroMotionTypes";

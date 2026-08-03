@@ -5,7 +5,7 @@ import { options } from "../../options";
 import {
     CustomBezierControl,
     registerTweakpaneProjectSaveOwner,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
 import type { HeroInputMode } from "./BaseHero";

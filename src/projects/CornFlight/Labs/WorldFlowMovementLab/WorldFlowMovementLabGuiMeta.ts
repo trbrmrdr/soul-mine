@@ -1,7 +1,7 @@
 import type {
     ConfigDescriptionItem,
     DebugLegendItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { WorldFlowMovementLabDebugConfig } from "./WorldFlowMovementLabConfig";
 
 export const WORLD_FLOW_MOVEMENT_LAB_GUI_ACCENT = "#78cfff";

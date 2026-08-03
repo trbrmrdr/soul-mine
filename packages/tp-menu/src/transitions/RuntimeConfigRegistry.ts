@@ -232,14 +232,14 @@ export class RuntimeConfigRegistry {
 
     resolveCapability(adapter: RuntimeConfigAdapter, path: RuntimeConfigPath) {
         let best: { pattern: string; declaration: RuntimeFieldCapabilityDeclaration; score: number; } | null = null;
-        Object.entries(adapter.capabilities).forEach(([pattern, declaration]) => {
-            if (!patternMatches(pattern, path)) return;
+        for (const [pattern, declaration] of Object.entries(adapter.capabilities)) {
+            if (!patternMatches(pattern, path)) continue;
             const score = capabilitySpecificity(pattern);
             if (!best || score > best.score || (score === best.score && pattern.length > best.pattern.length)) {
                 best = { pattern, declaration, score };
             }
-        });
-        return normalizeCapability(best?.declaration ?? adapter.defaultCapability);
+        }
+        return normalizeCapability(best ? best.declaration : adapter.defaultCapability);
     }
 
     createPlan({

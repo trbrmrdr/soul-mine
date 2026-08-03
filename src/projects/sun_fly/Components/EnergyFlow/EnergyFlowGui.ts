@@ -13,7 +13,7 @@ import {
     addConfigResetButton,
     addTweakpaneFolderLink,
     decorateTweakpaneFolder,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 import type { EnergyFlow } from "./EnergyFlow";
 import type { EnergyFlowParticleProjection } from "./EnergyFlowParticleProjection";

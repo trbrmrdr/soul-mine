@@ -16,7 +16,7 @@ import {
     addConfigResetButton,
     addTweakpaneCanonicalFolderToggle,
     decorateTweakpaneFolder,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     ChunkLayerControl,
     type ChunkLayerId,

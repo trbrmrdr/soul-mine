@@ -1,5 +1,5 @@
-import type { Curve4, CurvePresetName } from "../tweakpane/MotionCurve";
-import type { DebugLegendShape } from "../tweakpane/TweakpaneTools";
+import type { Curve4, CurvePresetName } from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import type { DebugLegendShape } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 // Общий декларативный debug-контракт Soulmine.
 // Здесь только типы и чистые формулы нормализации: renderer-ов, пулов и привязок

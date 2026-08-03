@@ -128,7 +128,7 @@ production-класса или параллельной лабораторной
 
 ## FPS и runtime monitors
 
-- У каждой визуальной лаборатории должен быть единый общий `ProjectRuntimeTools`; `Labs/LabRuntimeFooter.ts` является только compatibility re-export.
+- У каждой визуальной лаборатории должен быть единый общий `ProjectRuntimeTools`, импортируемый из `@soulmine/tp-menu/tweakpane/ProjectRuntimeTools`; project-local aliases и compatibility re-export для него не создаются.
 - Если специальная standalone-лаборатория не передаёт `parent`, `ProjectRuntimeTools` автоматически создаёт один `Base` и размещает внутри `Dev Reload` и `Tools`. Корневой `Lab Runtime` и локальные копии этих групп запрещены.
 - `Base → Tools` по умолчанию содержит `fpsgraph`, monitors `fps`, `frame_ms`, renderer counters, Copy/Save JSON, Fullscreen и site-wide cleanup.
 - `Copy project JSON` копирует `options.getSaves()` активной лаборатории и пишет тот же payload в browser console.

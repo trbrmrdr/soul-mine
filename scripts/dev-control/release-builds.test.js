@@ -98,7 +98,7 @@ test("release manifest отслеживает launcher runtime и ясно на�
     assert.ok(inputs.includes("src/launcher"));
     assert.ok(inputs.includes("src/base/launcher"));
     assert.ok(inputs.includes("src/base/loader"));
-    assert.ok(inputs.includes("src/base/settings/transitions/PresetTransitionConfig.ts"));
+    assert.ok(launcher.inputGroups.includes("tp-menu"));
     assert.equal(manifest.actions.find((action) => action.id === "projects").name, "Собрать обе сцены");
 });
 

@@ -9,8 +9,8 @@ import {
     addTweakpaneCanonicalFolderToggle,
     decorateTweakpaneFolder,
     syncConfigDebugToggles,
-} from "../../../../base/tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import type { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
     createWorldWindConfig,
@@ -67,7 +67,7 @@ import {
     WORLD_WIND_VERTICAL_PROFILES_INFO,
 } from "./WorldWindGuiMeta";
 
-/** Stable canonical navigation targets shared by TwinPeek and compact projections. */
+/** Stable canonical navigation targets shared by TP-меню and compact projections. */
 export const WORLD_WIND_GUI_TARGETS = {
     root: "sunfly.wind.root",
     enabled: "sunfly.wind.enabled",

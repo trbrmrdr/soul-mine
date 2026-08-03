@@ -8,7 +8,7 @@ import {
     addConfigEnableBinding,
     addConfigResetButton,
     registerTweakpaneProjectSaveOwner,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { HeroLabAssetProfile } from "./HeroLabConfig";
 import type {
     HeroLabMaterialDetails,

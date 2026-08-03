@@ -1,4 +1,4 @@
-import type { DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { DebugLegendItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 
 const line = (

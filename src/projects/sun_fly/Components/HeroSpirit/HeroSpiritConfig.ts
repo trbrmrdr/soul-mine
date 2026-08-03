@@ -4,7 +4,7 @@ import {
     curveFromUnknown,
     type Curve4,
     type CurvePresetName,
-} from "../../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { SUN_FLY_STORAGE_KEYS } from "../../RuntimeConfig/SunFlyStorageKeys";
 
 export type HeroSpiritAmount = "4k" | "8k" | "16k" | "32k" | "65k" | "131k" | "252k" | "524k" | "1m" | "2m" | "4m";

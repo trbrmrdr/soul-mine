@@ -7,7 +7,7 @@ import {
     CURVE_PRESETS,
     cloneCurve,
     curveFromUnknown,
-} from "../../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { FieldCurveMode } from "../../Physics/FieldSample";
 import type { ArcadeFlowParticipation } from "../../Physics/ArcadeFlowResponse";
 import {

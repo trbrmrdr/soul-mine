@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const CORN_FLIGHT_GUI_ACCENT = "#f25346";
 

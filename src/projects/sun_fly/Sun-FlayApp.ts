@@ -118,7 +118,7 @@ import {
 	addTweakpaneFolderNavigationButton,
 	linkTweakpaneFolders,
 	placeTweakpaneFoldersInOrder,
-} from '../../base/tweakpane/TweakpaneTools';
+} from '@soulmine/tp-menu/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
 import { SunFlyFeatureRegistry } from './Components/QuickControls/SunFlyFeatureRegistry';
 import { SunFlyQuickControls } from './Components/QuickControls/SunFlyQuickControls';

@@ -1,4 +1,4 @@
-import { addConfigDescriptionList } from "../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { PROJECT_VARIANT_INFO } from "./CornFlightGuiMeta";
 import {
     normalizeCornFlightVariant,

@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND } from "./CloudFieldSolarPathDebug";
 
 export const CLOUD_FIELD_BOUNDS_DEBUG_COLORS = {

@@ -1,5 +1,4 @@
 import BaseOptions from "../../../../base/BaseOptions";
-import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import { createCornFlightBaseOptions } from "../../CornFlightOptions";
 import {
     loadWorldFlowMovementLabProjectSaveCatalog,
@@ -40,8 +39,6 @@ export class WorldFlowMovementLabOptions extends BaseOptions {
         if (this._inited) return this;
         this._inited = true;
         super.init(false, () => this.clearCache(true));
-        this.gui.registerPlugin({ plugins });
         return this;
     }
 }
-

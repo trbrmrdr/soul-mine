@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
 import BaseOptions from "../../../../base/BaseOptions";
-import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import {
     loadSkyBoxLabProjectSaveCatalog,
     SKY_BOX_LAB_SAVE_DIRECTORY,
@@ -73,7 +72,6 @@ export default class SkyBoxLabOptions extends BaseOptions {
         super.init(false, () => {
             this.clearCache(true);
         });
-        this.gui.registerPlugin({ plugins });
 
         if (Number(this.Get(CAMERA_MIGRATION_KEY, 0)) < 1) {
             const legacyView = this.Get(VIEW_STATE_KEY, null) as any;

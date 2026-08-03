@@ -1,12 +1,10 @@
 import { Camera, Euler, Light, OrthographicCamera, PointLight, Vector2, Vector3 } from 'three';
 import Cookies from 'js-cookie'
-import { Pane, TpPluginBundle } from 'tweakpane';
 
 import BaseOptions from '../../base/BaseOptions';
 import SS from '../../helper/SS_localStorage';
 import { PI_HALF } from '../../helper/Math';
 import { conf_many } from './config';
-import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
 import {
 	loadSunFlyProjectSaveCatalog,
 	prepareSunFlyProjectSaveSnapshot,
@@ -179,7 +177,6 @@ export default class options extends BaseOptions {
 		// options.shaderMat = this.Set("shaderMat", options.shaderMat);
 		options.shaderMat = this.Read("shaderMat", options.shaderMat, true);
 		// console.log('i',options.sahderMat)
-		options.gui.registerPlugin({ plugins: plugins });
 		// this.setTheme(false)
 		return this;
 	}

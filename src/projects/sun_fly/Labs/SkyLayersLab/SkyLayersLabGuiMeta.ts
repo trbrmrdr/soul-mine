@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const SKY_LAYERS_LAB_INFO: ConfigDescriptionItem[] = [
     {

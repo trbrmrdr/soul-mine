@@ -1,6 +1,6 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 
-import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
+import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { heroCameraCurveFollowT, HeroCameraConfig } from "./HeroCameraConfig";
 import type { HeroCameraMotionState } from "./HeroMotionTypes";
 import type { HeroCameraTrace } from "./HeroCameraTrace";

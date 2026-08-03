@@ -151,7 +151,7 @@ export class SunFlyQuickControls {
         }
         // Keep the original pointer target mounted. Rebuilding the toolbar during
         // capture would cancel the following click/contextmenu/long-press on a
-        // different trigger. Canvas and TwinPeek receive the same pointer event.
+        // different trigger. Canvas and TP-меню receive the same pointer event.
         this._closePanel();
     };
 
@@ -2338,7 +2338,7 @@ export class SunFlyQuickControls {
         button.className = "sunfly-quick-controls__settings-link";
         button.textContent = "↗";
         button.dataset.settingsTarget = settingsTarget;
-        button.setAttribute("aria-label", `${label}: open in TwinPeek (открыть настройку)`);
+        button.setAttribute("aria-label", `${label}: open in TP-меню (открыть настройку)`);
         button.title = "Open setting (Открыть настройку). Right click: focus this group (Правый клик: оставить только эту группу).";
         const revealSettings = (mode: "reveal" | "focus") => {
             this._registry.revealQuickControlTarget(settingsTarget, mode);

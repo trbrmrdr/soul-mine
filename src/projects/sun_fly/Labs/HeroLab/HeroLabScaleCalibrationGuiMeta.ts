@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 const groupInfo = (desc: string, bullets?: readonly string[]): ConfigDescriptionItem => ({
     name: "Назначение",

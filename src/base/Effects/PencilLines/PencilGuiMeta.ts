@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem, MonitorListItem } from "../../tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const PENCIL_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает Sobel-контуры, рассчитанные по итоговому цвету и отдельному normal surface pass." },

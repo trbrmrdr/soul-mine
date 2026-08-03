@@ -8,7 +8,7 @@ import {
     curveFromUnknown,
     type Curve4,
     type CurvePresetName,
-} from "../../../../base/tweakpane/MotionCurve";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { normalizeGrassDensitySamplesPerChunk } from "./GrassDensityMap";
 import { GrassTrailConfigModel, type GrassTrailConfig } from "./GrassTrailConfig";
 import {

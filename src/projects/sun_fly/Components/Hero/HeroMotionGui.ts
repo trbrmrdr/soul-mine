@@ -12,7 +12,7 @@ import {
     linkTweakpaneIntervalEndpointReference,
     CustomBezierControl,
     DebugLegendItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     HERO_FIELD_ARCADE_CAPTURE_INFO,
     HERO_FIELD_ARCADE_CAPTURE_MONITORS,

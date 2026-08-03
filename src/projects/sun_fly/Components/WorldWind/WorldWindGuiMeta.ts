@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { WorldWindConfig, WorldWindConsumerId } from "./WorldWindConfig";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 
@@ -1040,7 +1040,7 @@ export const WORLD_WIND_VISUALIZATION_INFO: readonly ConfigDescriptionItem[] = [
 export const WORLD_WIND_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "debug views",
-        "Scene Vectors, Wind Density Map и Wind Vectors Map имеют независимые локальные D-флаги. Родительский D агрегируется TwinPeek и не хранит отдельное состояние.",
+        "Scene Vectors, Wind Density Map и Wind Vectors Map имеют независимые локальные D-флаги. Родительский D агрегируется TP-меню и не хранит отдельное состояние.",
         [
             "base — постоянный Base Air.",
             "volume — Gust + Noise + Density.",

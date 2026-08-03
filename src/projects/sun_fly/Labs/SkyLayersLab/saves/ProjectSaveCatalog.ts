@@ -1,4 +1,4 @@
-import { createProjectSaveCatalog } from "../../../../../base/settings/ProjectSaveCatalog";
+import { createProjectSaveCatalog } from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
 
 export const SKY_LAYERS_LAB_SAVE_DIRECTORY = "src/projects/sun_fly/Labs/SkyLayersLab/saves";
 

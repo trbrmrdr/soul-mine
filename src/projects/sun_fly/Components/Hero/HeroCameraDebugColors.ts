@@ -1,4 +1,4 @@
-// Единый набор семантических цветов Camera Debug. Renderer и TwinPeek GUI
+// Единый набор семантических цветов Camera Debug. Renderer и TP-меню
 // обязаны ссылаться на эти токены, чтобы world-геометрия и легенды совпадали.
 export const HERO_CAMERA_DEBUG_COLORS = {
     focus: {

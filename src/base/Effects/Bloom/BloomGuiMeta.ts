@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem, MonitorListItem } from "../../tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const BLOOM_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает HDR bloom через штатный UnrealBloomPass до стилизующих цветовых эффектов." },

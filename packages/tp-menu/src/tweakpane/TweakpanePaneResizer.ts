@@ -15,6 +15,10 @@ const RESIZABLE_CLASS = "tp-menu-resizable";
 const RESIZING_CLASS = "tp-menu-resizing";
 const HANDLE_CLASS = "tp-menu-resize-handle";
 const WIDTH_VAR = "--tp-menu-width";
+const LEGACY_RESIZABLE_CLASS = "soulmine-tp-resizable";
+const LEGACY_RESIZING_CLASS = "soulmine-tp-resizing";
+const LEGACY_HANDLE_CLASS = "soulmine-tp-resize-handle";
+const LEGACY_WIDTH_VAR = "--soulmine-tp-width";
 const DEFAULT_WIDTH = 420;
 const MIN_WIDTH = 320;
 const VIEWPORT_MARGIN = 16;
@@ -49,7 +53,7 @@ export function attachTweakpanePaneResizer(
     ATTACHED_RESIZERS.get(wrapper)?.dispose();
 
     const handle = document.createElement("div");
-    handle.className = HANDLE_CLASS;
+    handle.classList.add(HANDLE_CLASS, LEGACY_HANDLE_CLASS);
     handle.tabIndex = 0;
     handle.setAttribute("role", "separator");
     handle.setAttribute("aria-label", "Resize settings panel");
@@ -67,7 +71,9 @@ export function attachTweakpanePaneResizer(
         preferredWidth = Number.isFinite(width) ? width : DEFAULT_WIDTH;
         currentWidth = clampWidth(preferredWidth);
         wrapper.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        wrapper.style.setProperty(LEGACY_WIDTH_VAR, `${currentWidth}px`);
         document.documentElement.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        document.documentElement.style.setProperty(LEGACY_WIDTH_VAR, `${currentWidth}px`);
         rootWidthOwner = wrapper;
         handle.setAttribute("aria-valuenow", String(currentWidth));
         handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
@@ -83,7 +89,9 @@ export function attachTweakpanePaneResizer(
         }
         dragPointerId = null;
         wrapper.classList.remove(RESIZING_CLASS);
+        wrapper.classList.remove(LEGACY_RESIZING_CLASS);
         document.body.classList.remove(RESIZING_CLASS);
+        document.body.classList.remove(LEGACY_RESIZING_CLASS);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerUp);
@@ -97,7 +105,9 @@ export function attachTweakpanePaneResizer(
         startX = event.clientX;
         startWidth = wrapper.getBoundingClientRect().width;
         wrapper.classList.add(RESIZING_CLASS);
+        wrapper.classList.add(LEGACY_RESIZING_CLASS);
         document.body.classList.add(RESIZING_CLASS);
+        document.body.classList.add(LEGACY_RESIZING_CLASS);
         handle.setPointerCapture?.(event.pointerId);
         window.addEventListener("pointermove", onPointerMove, { passive: false });
         window.addEventListener("pointerup", onPointerUp);
@@ -142,6 +152,7 @@ export function attachTweakpanePaneResizer(
     };
 
     wrapper.classList.add(RESIZABLE_CLASS);
+    wrapper.classList.add(LEGACY_RESIZABLE_CLASS);
     wrapper.appendChild(handle);
     applyWidth(preferredWidth);
     handle.addEventListener("pointerdown", onPointerDown);
@@ -158,12 +169,17 @@ export function attachTweakpanePaneResizer(
             handle.removeEventListener("keydown", onKeyDown);
             handle.remove();
             wrapper.classList.remove(RESIZABLE_CLASS);
+            wrapper.classList.remove(LEGACY_RESIZABLE_CLASS);
             wrapper.classList.remove(RESIZING_CLASS);
+            wrapper.classList.remove(LEGACY_RESIZING_CLASS);
             document.body.classList.remove(RESIZING_CLASS);
+            document.body.classList.remove(LEGACY_RESIZING_CLASS);
             wrapper.style.removeProperty(WIDTH_VAR);
+            wrapper.style.removeProperty(LEGACY_WIDTH_VAR);
             if (rootWidthOwner === wrapper) {
                 rootWidthOwner = null;
                 document.documentElement.style.removeProperty(WIDTH_VAR);
+                document.documentElement.style.removeProperty(LEGACY_WIDTH_VAR);
             }
             if (ATTACHED_RESIZERS.get(wrapper) === resizer) {
                 ATTACHED_RESIZERS.delete(wrapper);

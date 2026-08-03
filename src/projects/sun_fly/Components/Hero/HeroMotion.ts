@@ -11,8 +11,8 @@ import {
     CURVE_PRESETS,
     cloneCurve,
     evalCurve,
-} from "../../../../base/tweakpane/MotionCurve";
-import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import { CustomBezierControl } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import {
     clearNearFieldResponseState,
     createNearFieldResponseState,

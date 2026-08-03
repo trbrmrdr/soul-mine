@@ -2,7 +2,7 @@ import { Box3, Box3Helper, Camera, Euler, Group, Mesh, MeshBasicMaterial, MeshSt
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade, registerTweakpaneProjectSaveOwner } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade, registerTweakpaneProjectSaveOwner } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import type { EditableTransformHost } from "../../../../base/debug/EditableTransformHost";
 

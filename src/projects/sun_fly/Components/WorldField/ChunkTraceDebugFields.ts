@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { ChunkLayerField } from "./ChunkLayerControl";
 import {
     CHUNK_TIER_COLORS,

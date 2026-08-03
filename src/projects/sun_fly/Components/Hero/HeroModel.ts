@@ -22,7 +22,7 @@ import { FolderApi } from "tweakpane";
 import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { PI_HALF } from "../../../../helper/Math";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { HeroActorMeasuredBounds } from "./HeroActorProfileConfig";
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 import { HERO_MODEL_DEBUG_LEGEND } from "./HeroDebugGuiMeta";

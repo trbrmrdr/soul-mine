@@ -1,4 +1,4 @@
-import { TimelinePlayerUI } from "../../../../../base/tweakpane/TimelinePlayerUI";
+import { TimelinePlayerUI } from "@soulmine/tp-menu/tweakpane/TimelinePlayerUI";
 import { FlightCorridorEditorSession } from "./FlightCorridorEditorSession";
 
 export type FlightCorridorEditorTimelineOptions = {

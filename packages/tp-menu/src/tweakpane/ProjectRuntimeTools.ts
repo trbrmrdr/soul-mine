@@ -30,6 +30,7 @@ import {
     type ProjectRuntimeSourceUi,
 } from "./ProjectRuntimeSourceUi";
 import { serializeTweakpaneJson, writeTweakpaneClipboardText } from "./TweakpaneClipboard";
+import { retainTweakpaneToast, showTweakpaneToast } from "./TweakpaneToast";
 
 type FpsGraphBladeLike = {
     begin?: () => void;
@@ -49,6 +50,8 @@ export type ProjectRuntimeOptions = {
     deleteSiteData?: () => unknown;
     siteDataDeleteTitle?: string;
     getProjectSettingsLabel?: () => string;
+    /** Apply a Project Save directly when a host does not use live transitions. */
+    loadProjectSave?: (saveId: string) => boolean;
     getSaves: () => unknown;
     importProjectJson?: (value: unknown) => boolean | void | Promise<boolean | void>;
 };
@@ -74,6 +77,10 @@ export type ProjectRuntimeToolsParams = {
     fullscreenTarget?: HTMLElement | null;
     showProjectActions?: boolean;
     showSiteCleanup?: boolean;
+    /** Performance overlay, fpsgraph and frame/renderer monitors. */
+    showPerformance?: boolean;
+    /** Package-owned fullscreen action. A host may expose it elsewhere. */
+    showFullscreen?: boolean;
     renderer?: {
         info?: {
             render?: { calls?: number; triangles?: number; };
@@ -107,6 +114,10 @@ function ensureProjectSaveStatusStyle() {
     style.id = PROJECT_SAVE_STATUS_STYLE_ID;
     style.textContent = `
 .tp-menu-project-save-status {
+    border-radius: 4px;
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.soulmine-project-save-status {
     border-radius: 4px;
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -217,33 +228,16 @@ export class ProjectRuntimeTools {
     };
     private _saveCatalog: ProjectSaveCatalog | null = null;
     private _presetTransitionController: ProjectRuntimeToolsParams["presetTransition"] = null;
+    private _toastCleanup: (() => void) | null = null;
 
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
         const parent = resolveRuntimeToolsParent(this._options.gui, params.parent);
-        this._performanceHeaderAction?.dispose();
-        this._performanceHeaderAction = null;
-        this._performanceBinding = null;
-        this._copyHeaderAction?.dispose();
-        this._copyHeaderAction = null;
-        this._unsubscribeProjectSaveSlotStates?.();
-        this._unsubscribeProjectSaveSlotStates = null;
-        this._projectSaveSlotsWithLocalChanges.clear();
-        this.clearProjectSaveHeaderActions();
-        this._saveSelectionBinding = null;
-        this._saveStatusBinding = null;
-        this._appliedProjectSaveId = "";
-        this._pendingProjectSaveId = "";
-        this._failedProjectSaveId = "";
-        this._failedProjectSaveReason = "";
-        this._lastSaveHeaderVisualKey = "";
-        this._transitionSlowBase = "—";
-        this._saveCatalog = null;
-        this._presetTransitionController = null;
-        this._clearCopyHeaderFeedback();
-        this._sourceUis.forEach((sourceUi) => sourceUi.dispose());
-        this._sourceUis = [];
+        this.dispose();
+        const paneDocument = this._options.gui?.element?.ownerDocument
+            ?? (typeof document === "undefined" ? null : document);
+        this._toastCleanup = retainTweakpaneToast(paneDocument);
         if (params.sourceCapability) {
             this._sourceUis.push(createProjectRuntimeSourceUi(params.sourceCapability));
         }
@@ -256,73 +250,79 @@ export class ProjectRuntimeTools {
             expanded: params.expanded ?? false,
         });
 
-        this._performanceOverlay?.dispose();
-        this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
-        this._performanceUi.enabled = this._performanceOverlay.visible;
-        this._getRendererStats = params.getRendererStats
-            ?? (params.renderer ? () => readRendererStats(params.renderer) : null);
-        const performanceEnabled = this._performanceBinding = folder.addInput(this._performanceUi, "enabled", {
-            label: "enabled",
-        }).on("change", () => {
-            this.setPerformanceOverlayVisible(this._performanceUi.enabled);
-        });
+        if (params.showPerformance !== false) {
+            this._performanceOverlay?.dispose();
+            this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
+            this._performanceUi.enabled = this._performanceOverlay.visible;
+            this._getRendererStats = params.getRendererStats
+                ?? (params.renderer ? () => readRendererStats(params.renderer) : null);
+            const performanceEnabled = this._performanceBinding = folder.addInput(this._performanceUi, "enabled", {
+                label: "enabled",
+            }).on("change", () => {
+                this.setPerformanceOverlayVisible(this._performanceUi.enabled);
+            });
 
-        this._performanceHeaderAction = addTweakpanePaneHeaderAction({
-            pane: this._options.gui,
-            id: "performance-overlay",
-            label: "FPS",
-            tooltip: () => this._performanceUi.enabled
-                ? "Скрыть FPS и монитор производительности"
-                : "Показать FPS и монитор производительности",
-            tone: () => this._performanceUi.enabled ? "active" : "default",
-            pressed: () => this._performanceUi.enabled,
-            order: 15,
-            onClick: () => {
-                this.setPerformanceOverlayVisible(!this._performanceUi.enabled);
-            },
-        });
+            this._performanceHeaderAction = addTweakpanePaneHeaderAction({
+                pane: this._options.gui,
+                id: "performance-overlay",
+                label: "FPS",
+                tooltip: () => this._performanceUi.enabled
+                    ? "Скрыть FPS и монитор производительности"
+                    : "Показать FPS и монитор производительности",
+                tone: () => this._performanceUi.enabled ? "active" : "default",
+                pressed: () => this._performanceUi.enabled,
+                order: 15,
+                onClick: () => {
+                    this.setPerformanceOverlayVisible(!this._performanceUi.enabled);
+                },
+            });
 
-        this._fpsGraph = folder.addBlade({
-            view: "fpsgraph",
-            label: "fpsgraph",
-            lineCount: 2,
-        }) as FpsGraphBladeLike;
-        const fpsMonitor = folder.addMonitor(this.stats, "fps", {
-            label: "fps",
-            format: (value: number) => Number(value || 0).toFixed(0),
-        });
-        const frameMsMonitor = folder.addMonitor(this.stats, "frameMs", {
-            label: "frameMs",
-            format: (value: number) => Number(value || 0).toFixed(2),
-        });
-        folder.addMonitor(this.stats, "rawFrameMs", {
-            label: "raw frame",
-            format: (value: number) => Number(value || 0).toFixed(2),
-        });
-        folder.addMonitor(this.stats, "peakFrameMs", {
-            label: "peak frame",
-            format: (value: number) => Number(value || 0).toFixed(2),
-        });
+            this._fpsGraph = folder.addBlade({
+                view: "fpsgraph",
+                label: "fpsgraph",
+                lineCount: 2,
+            }) as FpsGraphBladeLike;
+            const fpsMonitor = folder.addMonitor(this.stats, "fps", {
+                label: "fps",
+                format: (value: number) => Number(value || 0).toFixed(0),
+            });
+            const frameMsMonitor = folder.addMonitor(this.stats, "frameMs", {
+                label: "frameMs",
+                format: (value: number) => Number(value || 0).toFixed(2),
+            });
+            folder.addMonitor(this.stats, "rawFrameMs", {
+                label: "raw frame",
+                format: (value: number) => Number(value || 0).toFixed(2),
+            });
+            folder.addMonitor(this.stats, "peakFrameMs", {
+                label: "peak frame",
+                format: (value: number) => Number(value || 0).toFixed(2),
+            });
 
-        params.monitors?.forEach((monitor) => {
-            const options: Record<string, any> = { label: monitor.label ?? monitor.key };
-            if (monitor.format) options.format = monitor.format;
-            folder.addMonitor(monitor.model, monitor.key, options);
-        });
+            params.monitors?.forEach((monitor) => {
+                const options: Record<string, any> = { label: monitor.label ?? monitor.key };
+                if (monitor.format) options.format = monitor.format;
+                folder.addMonitor(monitor.model, monitor.key, options);
+            });
 
-        addConfigDescriptionList({
-            folder,
-            items: BASE_TOOLS_INFO,
-        });
-        addConfigFieldHelpOverlay({
-            folder,
-            title: "Показатели инструментов проекта",
-            fields: [
-                { api: performanceEnabled, ...BASE_TOOLS_FIELDS.enabled },
-                { api: fpsMonitor, ...BASE_TOOLS_FIELDS.fps },
-                { api: frameMsMonitor, ...BASE_TOOLS_FIELDS.frameMs },
-            ],
-        });
+            addConfigDescriptionList({
+                folder,
+                items: BASE_TOOLS_INFO,
+            });
+            addConfigFieldHelpOverlay({
+                folder,
+                title: "Показатели инструментов проекта",
+                fields: [
+                    { api: performanceEnabled, ...BASE_TOOLS_FIELDS.enabled },
+                    { api: fpsMonitor, ...BASE_TOOLS_FIELDS.fps },
+                    { api: frameMsMonitor, ...BASE_TOOLS_FIELDS.frameMs },
+                ],
+            });
+        } else {
+            this._performanceOverlay?.dispose();
+            this._performanceOverlay = null;
+            this._getRendererStats = null;
+        }
 
         if (params.showProjectActions !== false) {
             this._presetTransitionController = params.presetTransition ?? null;
@@ -362,10 +362,12 @@ export class ProjectRuntimeTools {
             });
         });
 
-        const fullscreenTarget = params.fullscreenTarget ?? document.documentElement;
-        folder.addButton({ title: "Fullscreen" }).on("click", () => {
-            void this.toggleFullscreen(fullscreenTarget);
-        });
+        if (params.showFullscreen !== false) {
+            const fullscreenTarget = params.fullscreenTarget ?? document.documentElement;
+            folder.addButton({ title: "Fullscreen" }).on("click", () => {
+                void this.toggleFullscreen(fullscreenTarget);
+            });
+        }
 
         if (params.showSiteCleanup !== false && this._options.deleteSiteData) {
             folder.addButton({
@@ -490,10 +492,14 @@ export class ProjectRuntimeTools {
         this._sourceUis = [];
         this._performanceOverlay?.dispose();
         this._performanceOverlay = null;
+        const toolsFolder = this._toolsFolder;
         this._fpsGraph = null;
         this._toolsFolder = null;
         this._toolsParent = null;
         this._getRendererStats = null;
+        toolsFolder?.dispose?.();
+        this._toastCleanup?.();
+        this._toastCleanup = null;
     }
 
     setPerformanceOverlayVisible(visible: boolean) {
@@ -545,7 +551,10 @@ export class ProjectRuntimeTools {
             this._saveStatusBinding = folder.addMonitor(this._saveUi, "status", {
                 label: "SAVE STATUS",
             });
-            this._saveStatusBinding?.element?.classList?.add("tp-menu-project-save-status");
+            this._saveStatusBinding?.element?.classList?.add(
+                "tp-menu-project-save-status",
+                "soulmine-project-save-status",
+            );
             this.refreshProjectSaveStatus();
             this.addProjectSaveFileActions(folder, true);
             return folder;
@@ -577,7 +586,10 @@ export class ProjectRuntimeTools {
         this._saveStatusBinding = folder.addMonitor(this._saveUi, "status", {
             label: "SAVE STATUS",
         });
-        this._saveStatusBinding?.element?.classList?.add("tp-menu-project-save-status");
+        this._saveStatusBinding?.element?.classList?.add(
+            "tp-menu-project-save-status",
+            "soulmine-project-save-status",
+        );
         this.refreshProjectSaveStatus();
         folder.addButton({ title: "Load selected" }).on("click", () => {
             this.requestProjectSaveLoad(this._saveUi.selected);
@@ -687,13 +699,30 @@ export class ProjectRuntimeTools {
         this.refreshProjectSaveHeaderActions();
 
         if (!this._presetTransitionController) {
+            let loaded = false;
+            try {
+                loaded = this._options.loadProjectSave?.(targetId) === true;
+            } catch (error) {
+                this._failedProjectSaveReason = error instanceof Error
+                    ? error.message
+                    : String(error || "Project Save не применён");
+            }
             this._pendingProjectSaveId = "";
-            this._failedProjectSaveId = targetId;
-            this._failedProjectSaveReason = "Runtime live-transition не подключён";
-            this._saveUi.transitionState = "refused";
-            this._saveUi.transitionRoute = "refused";
-            this._saveUi.transitionCoverage = "Live unavailable";
-            this._saveUi.transitionFallback = this._failedProjectSaveReason;
+            if (loaded) {
+                const appliedId = this._options.getAppliedProjectSaveId?.() || targetId;
+                const appliedEntry = this._saveCatalog?.entries.find((entry) => entry.id === appliedId);
+                this._appliedProjectSaveId = appliedId;
+                this._saveUi.selected = appliedId;
+                this._saveUi.current = appliedEntry?.label ?? appliedId;
+                this._failedProjectSaveId = "";
+                this._failedProjectSaveReason = "";
+                this._saveSelectionBinding?.refresh?.();
+            } else {
+                this._failedProjectSaveId = targetId;
+                this._failedProjectSaveReason ||= this._options.loadProjectSave
+                    ? "Project Save пуст или не применён"
+                    : "Runtime live-transition не подключён";
+            }
             this.refreshProjectSaveStatus();
             this.refreshProjectSaveHeaderActions();
             return;
@@ -860,7 +889,12 @@ export class ProjectRuntimeTools {
         } catch (error) {
             if ((error as any)?.name === "AbortError") return false;
             console.error("[Project Tools] Cannot import project JSON", error);
-            window.alert(`Project JSON не импортирован.\n\n${error instanceof Error ? error.message : String(error)}`);
+            showTweakpaneToast(
+                `Project JSON не импортирован.\n${error instanceof Error ? error.message : String(error)}`,
+                "error",
+                4200,
+                this.getPaneDocument(),
+            );
             return false;
         }
     }
@@ -923,6 +957,12 @@ export class ProjectRuntimeTools {
             return true;
         } catch (error) {
             console.error("[Project Tools] Cannot copy JSON", error);
+            showTweakpaneToast(
+                "Не удалось скопировать Project JSON",
+                "error",
+                2600,
+                this.getPaneDocument(),
+            );
             return false;
         }
     }
@@ -967,11 +1007,16 @@ export class ProjectRuntimeTools {
         detail = "",
     ) {
         const project = this._options.getProjectSettingsLabel?.() || this._options.mainKey || "Project";
-        const detailText = detail ? `\n\n${detail}` : "";
+        const detailText = detail ? `\n${detail}` : "";
         const location = path
-            ? `\n\nПапка сохранений:\n${path}\n\nИмя файла:\n${fileName}`
-            : "\n\nПуть папки saves для этого проекта пока не настроен.";
-        window.alert(`${title}\n${project}${detailText}${location}`);
+            ? `\n${path.replace(/[\\/]$/, "")}/${fileName}`
+            : "\nПуть папки saves для этого проекта пока не настроен.";
+        showTweakpaneToast(
+            `${title}\n${project}${detailText}${location}`,
+            "success",
+            5200,
+            this.getPaneDocument(),
+        );
     }
 
     private showNewProjectSavePathMessage() {
@@ -982,12 +1027,22 @@ export class ProjectRuntimeTools {
             ? `${directoryPath.replace(/[\\/]$/, "")}/${fileName}`
             : null;
         const location = fullPath
-            ? `\n\nСоздайте новый файл сохранения и вставьте содержимое буфера:\n${fullPath}`
-            : "\n\nПуть папки saves для этого проекта пока не настроен.";
+            ? `\nНовый Project Save: ${fullPath}`
+            : "\nПуть папки saves для этого проекта пока не настроен.";
         const rebuild = fullPath
-            ? "\n\nПосле создания файла дождитесь успешного обновления host-каталога — новая кнопка появится слева."
+            ? "\nПосле создания файла дождитесь обновления host-каталога."
             : "";
-        window.alert(`Настройки скопированы.\n${project}${location}${rebuild}`);
+        showTweakpaneToast(
+            `Настройки скопированы.\n${project}${location}${rebuild}`,
+            "success",
+            5600,
+            this.getPaneDocument(),
+        );
+    }
+
+    private getPaneDocument() {
+        return this._options.gui?.element?.ownerDocument
+            ?? (typeof document === "undefined" ? null : document);
     }
 
     private async toggleFullscreen(target: HTMLElement) {

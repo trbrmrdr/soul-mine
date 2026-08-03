@@ -2163,7 +2163,7 @@ export function addTweakpaneCanonicalFolderToggle({
     const targetRootEl = getFolderRootElement(target);
     if (!ownerRootEl || !targetRootEl || !getFolderHeaderButton(folder)) return null;
     const paneScrollRoots = Array.from(new Set([
-        ownerRootEl.closest(".tp-menu-resizable") as HTMLElement | null,
+        ownerRootEl.closest(".tp-menu-resizable, .soulmine-tp-resizable") as HTMLElement | null,
         ownerRootEl.closest(".tp-rotv") as HTMLElement | null,
     ].filter((root): root is HTMLElement => root != null)));
 

@@ -1,6 +1,6 @@
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createToneMappingConfigDefaults, ToneMappingConfig } from "./ToneMappingConfig";
 import { TONE_MAPPING_GUI, TONE_MAPPING_INFO, TONE_MAPPING_MONITORS } from "./ToneMappingGuiMeta";
 import { ToneMappingRuntime } from "./ToneMappingPass";
@@ -19,7 +19,7 @@ export function addToneMappingGui({
     const folder = parent.addFolder({ title: TONE_MAPPING_GUI.folder, expanded: false });
     const changed = () => onChange();
     // enabled — только через header ⏻ (addConfigEnableToggle в PostEffectsController),
-    // без дублирующего checkbox в теле (TWEAKPANE_INFO_RULES §6.1.4).
+    // без дублирующего checkbox в теле (packages/tp-menu/docs/GUI_META_RULES.ru.md).
     folder.addInput(config, "mode", {
         label: TONE_MAPPING_GUI.labels.mode,
         options: TONE_MAPPING_GUI.modeOptions,

@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem, MonitorListItem } from "../../tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const STREAK_GUI = {
     folder: "Streak",

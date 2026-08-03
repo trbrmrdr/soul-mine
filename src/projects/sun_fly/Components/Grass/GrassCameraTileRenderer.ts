@@ -34,7 +34,7 @@ import type {
     WorldLayerRecordVisitor,
 } from "../WorldField/WorldLayerSnapshot";
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
-import { evalCurve, type Curve4 } from "../../../../base/tweakpane/MotionCurve";
+import { evalCurve, type Curve4 } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { GrassDensityField } from "./GrassDensityField";
 import type { GrassWorldFieldPort } from "./GrassWorldContext";
 import type { GrassDensityMapLike } from "./GrassDensityMap";

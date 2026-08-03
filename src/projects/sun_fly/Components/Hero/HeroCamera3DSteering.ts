@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 
-import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
-import type { Curve4 } from "../../../../base/tweakpane/MotionCurve";
+import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
+import type { Curve4 } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import type { HeroMotionRange } from "./HeroMotionTypes";
 
 const EPSILON = 0.000001;

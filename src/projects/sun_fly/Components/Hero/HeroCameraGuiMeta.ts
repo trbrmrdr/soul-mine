@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
 
 const COLORS = HERO_CAMERA_DEBUG_COLORS;

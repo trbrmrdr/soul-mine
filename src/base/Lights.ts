@@ -14,7 +14,7 @@ import S from "../helper/S_Cookies";
 import { Keyboard } from "./Keyboard";
 import BaseOptions from "./BaseOptions";
 import { AppParam } from "./BaseApp";
-import { addConfigEnableBinding, addConfigEnableToggle, addConfigResetButton } from "./tweakpane/TweakpaneTools";
+import { addConfigEnableBinding, addConfigEnableToggle, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 
 

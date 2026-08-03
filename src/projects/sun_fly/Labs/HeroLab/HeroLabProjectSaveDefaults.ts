@@ -1,7 +1,7 @@
 import type {
     ProjectSavePrepareContext,
     ProjectSaveSnapshot,
-} from "../../../../base/settings/ProjectSaveCatalog";
+} from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
 
 import { getHeroLabAsset } from "./HeroLabConfig";
 

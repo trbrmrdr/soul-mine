@@ -5,16 +5,17 @@ import S from "../helper/S_Cookies";
 import TweakpaneStateManager, {
     TWEAKPANE_PANE_WIDTH_STORAGE_KEY,
     TWEAKPANE_STATE_STORAGE_KEY,
-} from "./tweakpane/TweakpaneStateManager";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneStateManager";
 import {
     addProjectResetButton,
     registerTweakpanePane,
     unregisterTweakpanePane,
-} from "./tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { registerTPMenuEssentials } from "@soulmine/tp-menu/tweakpane/TweakpaneEssentials";
 import ProjectSettingsManager, {
     type ProjectSaveSlotStatesListener,
     type ProjectSettingsHost,
-} from "./settings/ProjectSettingsManager";
+} from "@soulmine/tp-menu/settings/ProjectSettingsManager";
 import {
     deleteSoulmineSiteData,
     getSoulmineKnownStorageNamespaces,
@@ -26,8 +27,9 @@ import type {
     ProjectSaveCatalog,
     ProjectSaveSnapshot,
     ProjectSaveSnapshotPrepare,
-} from "./settings/ProjectSaveCatalog";
-import { isProjectSaveServiceKey } from "./settings/ProjectSaveCatalog";
+    ProjectSaveSnapshotValidationPolicy,
+} from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
+import { isProjectSaveServiceKey } from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
 import inputExclusionRegistry from "./input/InputExclusionRegistry";
 import {
     normalizeTouchControlsConfig,
@@ -39,7 +41,8 @@ import {
     createSoulmineLoaderConfig,
 } from "./loader/SoulmineLoaderConfig";
 
-import "./tweakpane/TweakpaneTheme.scss";
+import "./tweakpane/SoulmineTweakpaneCategoryLocaleRu";
+import "@soulmine/tp-menu/styles";
 
 declare const __SOULMINE_BUILD_STAMP__: string;
 
@@ -53,6 +56,13 @@ export default class BaseOptions {
     static projectSaveCatalogLoader: (() => ProjectSaveCatalog) | null = null;
     static projectSaveDirectoryPath: string | null = null;
     static projectSaveSnapshotPrepare: ProjectSaveSnapshotPrepare | null = null;
+    static projectSaveValidationPolicy: ProjectSaveSnapshotValidationPolicy = {
+        requiredKeys: [{
+            key: "base",
+            label: "full base settings",
+            valueType: "json-object",
+        }],
+    };
     static projectStorageNamespaces: string[] = [];
     static siteDataDeleteTitle = "Delete all Soulmine data";
     static _projectSaveWorkingCopyCaptureEnabled = false;
@@ -223,7 +233,6 @@ export default class BaseOptions {
             this.getProjectSettingsHost(),
             loaded,
             entry.id,
-            true,
         );
         return defaults;
     }
@@ -249,6 +258,7 @@ export default class BaseOptions {
             platform: getSoulmineProjectSettingsPlatform(),
             getSaveCatalog: () => this.getProjectSaveCatalog(),
             prepareSnapshot: this.projectSaveSnapshotPrepare,
+            validationPolicy: this.projectSaveValidationPolicy,
             releaseSettingsRevision: this.getReleaseSettingsRevision(),
         };
     }
@@ -364,6 +374,7 @@ export default class BaseOptions {
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
         this.gui = new Pane({ title: this.getPaneTitle(), expanded: this.SGet("expanded", this.hasDebug) })
+        registerTPMenuEssentials(this.gui);
         registerTweakpanePane(this.gui);
         addProjectResetButton({
             pane: this.gui,

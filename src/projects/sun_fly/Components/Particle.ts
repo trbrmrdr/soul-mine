@@ -20,7 +20,7 @@ import {
     addConfigDescriptionList,
     addConfigEnableBinding,
     addConfigResetButton,
-} from '../../../base/tweakpane/TweakpaneTools';
+} from '@soulmine/tp-menu/tweakpane/TweakpaneTools';
 import { PARTICLE_INFO } from './ParticleGuiMeta';
 
 type ParticleConfig = {

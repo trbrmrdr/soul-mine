@@ -20,8 +20,8 @@ import {
     normalizeWorldDataWindowSize,
     WORLD_DATA_WINDOW_LIMITS,
 } from "../../config";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { ProductionFocusSnapshot } from "./ProductionFocus";
 import {
     WorldNavigationRuntime,

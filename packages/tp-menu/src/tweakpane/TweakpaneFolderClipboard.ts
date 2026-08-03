@@ -47,6 +47,7 @@ type TweakpaneFolderClipboardOptions = {
 
 const externalContainers = new WeakMap<object, ExternalContainerRegistration>();
 const PROJECT_SAVE_OWNER_MARKER_CLASS = "tp-menu-project-save-owner-marker";
+const LEGACY_PROJECT_SAVE_OWNER_MARKER_CLASS = "soulmine-tp-project-save-owner-marker";
 
 export function registerTweakpaneSerializableValue(
     container: object,
@@ -127,6 +128,7 @@ export default class TweakpaneFolderClipboard {
     private readonly _namespace: string;
     private readonly _projectSaveOwners = new Map<string, ProjectSaveOwnerEntry>();
     private readonly _getProjectSaveSnapshot: (() => Readonly<Record<string, string>>) | null;
+    private _document: Document | null = null;
 
     constructor(namespace: string, options: TweakpaneFolderClipboardOptions = {}) {
         this._namespace = String(namespace || "default");
@@ -141,9 +143,12 @@ export default class TweakpaneFolderClipboard {
         this._projectSaveOwners.clear();
         this._containers.forEach((entry) => externalContainers.delete(entry.api));
         this._containers.clear();
+        this._document = null;
     }
 
     registerRoot(api: Pane, path: string) {
+        this._document = api.element?.ownerDocument
+            ?? (typeof document === "undefined" ? null : document);
         this._containers.set(path, {
             api,
             kind: "root",
@@ -160,7 +165,7 @@ export default class TweakpaneFolderClipboard {
             kind: "folder",
             parentPath,
             path,
-            title: api.title,
+            title: String(api.title ?? ""),
         });
         externalContainers.set(api, { nextIndex: 0, owner: this, path });
         this._attachFolderCopy(api, path);
@@ -287,7 +292,7 @@ export default class TweakpaneFolderClipboard {
                 onSelect: () => this._copyProjectSaveFragment(path),
                 tone: "project-save",
             }];
-            showTweakpaneContextMenu(event.clientX, event.clientY, actions);
+            showTweakpaneContextMenu(event.clientX, event.clientY, actions, this._document);
         };
         title.addEventListener("contextmenu", onContextMenu);
         this._folderCleanups.set(path, () => title.removeEventListener("contextmenu", onContextMenu));
@@ -299,10 +304,10 @@ export default class TweakpaneFolderClipboard {
         try {
             await writeTweakpaneClipboardText(serializeTweakpaneJson(payload));
             const title = this._readContainerTitle(this._containers.get(path));
-            showTweakpaneToast(`Скопированы настройки группы «${title}»`);
+            showTweakpaneToast(`Скопированы настройки группы «${title}»`, "success", 1800, this._document);
         } catch (error) {
             console.error("[Tweakpane] Cannot copy folder JSON", error);
-            showTweakpaneToast("Не удалось скопировать настройки группы", "error", 2400);
+            showTweakpaneToast("Не удалось скопировать настройки группы", "error", 2400, this._document);
         }
     }
 
@@ -311,7 +316,7 @@ export default class TweakpaneFolderClipboard {
         if (!owner || !this._getProjectSaveSnapshot) return;
         const storageKeys = this._resolveStorageKeys(owner);
         if (storageKeys.length === 0) {
-            showTweakpaneToast("Для группы не зарегистрирован Project Save key", "error", 2400);
+            showTweakpaneToast("Для группы не зарегистрирован Project Save key", "error", 2400, this._document);
             return;
         }
 
@@ -329,10 +334,13 @@ export default class TweakpaneFolderClipboard {
             const title = this._readContainerTitle(this._containers.get(path));
             showTweakpaneToast(
                 `Скопирован Project Save · «${title}» · ${storageKeys.join(", ")}`,
+                "success",
+                1800,
+                this._document,
             );
         } catch (error) {
             console.error("[Tweakpane] Cannot copy Project Save fragment", error);
-            showTweakpaneToast("Не удалось скопировать Project Save fragment", "error", 2400);
+            showTweakpaneToast("Не удалось скопировать Project Save fragment", "error", 2400, this._document);
         }
     }
 
@@ -345,7 +353,10 @@ export default class TweakpaneFolderClipboard {
         title.querySelector(`:scope > .${PROJECT_SAVE_OWNER_MARKER_CLASS}`)?.remove();
 
         const marker = title.ownerDocument.createElement("span");
-        marker.className = PROJECT_SAVE_OWNER_MARKER_CLASS;
+        marker.classList.add(
+            PROJECT_SAVE_OWNER_MARKER_CLASS,
+            LEGACY_PROJECT_SAVE_OWNER_MARKER_CLASS,
+        );
         marker.dataset.projectSaveOwner = "true";
         marker.setAttribute("aria-hidden", "true");
         const updateTooltip = () => {

@@ -1,7 +1,7 @@
 import {
     createProjectPresetTransitionConfig,
     type ProjectPresetTransitionConfig,
-} from "../settings/transitions/PresetTransitionConfig";
+} from "@soulmine/tp-menu/transitions/PresetTransitionConfig";
 
 export type SoulmineLoaderProfile = "auto" | "development" | "release";
 export type SoulmineProjectTransitionMode = "fade" | "wind-dissolve";

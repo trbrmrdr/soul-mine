@@ -1,4 +1,4 @@
-import { createProjectSaveCatalog } from "../../../../../base/settings/ProjectSaveCatalog";
+import { createProjectSaveCatalog } from "@soulmine/tp-menu/settings/ProjectSaveCatalog";
 
 export const FLIGHT_CORRIDOR_LAB_SAVE_DIRECTORY = "src/projects/CornFlight/Labs/FlightCorridorLab/saves";
 

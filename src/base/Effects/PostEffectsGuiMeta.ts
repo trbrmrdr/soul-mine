@@ -1,4 +1,4 @@
-import { ConfigDescriptionItem } from "../tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
 export const POST_EFFECTS_INFO: ConfigDescriptionItem[] = [
     {

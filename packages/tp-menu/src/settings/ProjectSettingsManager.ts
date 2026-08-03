@@ -7,6 +7,7 @@ import {
     ProjectSaveCatalog,
     ProjectSaveSnapshot,
     ProjectSaveSnapshotPrepare,
+    ProjectSaveSnapshotValidationPolicy,
     ProjectSaveTransactionError,
     replaceProjectSaveSnapshotTransaction,
 } from "./ProjectSaveCatalog";
@@ -46,6 +47,7 @@ export type ProjectSettingsHost = {
     platform: ProjectSettingsPlatform;
     getSaveCatalog: () => ProjectSaveCatalog;
     prepareSnapshot?: ProjectSaveSnapshotPrepare | null;
+    validationPolicy?: ProjectSaveSnapshotValidationPolicy | null;
     releaseSettingsRevision?: string | null;
 };
 
@@ -171,7 +173,7 @@ function loadBundledProjectSaveSnapshot(
                 raw,
                 host.prepareSnapshot,
                 { direction: "load", saveId: entry.id },
-                { requireBase: true },
+                host.validationPolicy,
             ),
     };
 }
@@ -188,19 +190,20 @@ function readProjectSaveWorkingSlots(host: ProjectSettingsHost) {
         if (!isPlainObject(parsed) || parsed.version !== 1 || !isPlainObject(parsed.slots)) {
             throw new Error("working slots root is invalid");
         }
+        const parsedSlots = parsed.slots as Record<string, unknown>;
         const physicalIds = new Set(host.getSaveCatalog().entries
             .filter((entry) => !entry.isVirtual)
             .map((entry) => entry.id));
-        Object.keys(parsed.slots).forEach((saveId) => {
+        Object.keys(parsedSlots).forEach((saveId) => {
             if (!physicalIds.has(saveId)) return;
-            const candidate = parsed.slots[saveId];
+            const candidate = parsedSlots[saveId];
             if (!isPlainObject(candidate)) return;
             try {
                 const snapshot = prepareProjectSaveSnapshot(
                     candidate.snapshot,
                     host.prepareSnapshot,
                     { direction: "load", saveId },
-                    { requireBase: true },
+                    host.validationPolicy,
                 );
                 slots.set(saveId, {
                     snapshot,
@@ -331,6 +334,7 @@ export class ProjectSettingsManager {
             current,
             host.prepareSnapshot,
             { direction: "export", saveId: null },
+            host.validationPolicy,
         );
     }
 
@@ -338,13 +342,12 @@ export class ProjectSettingsManager {
         host: ProjectSettingsHost,
         value: unknown,
         saveId: string | null,
-        requireBase = false,
     ) {
         return prepareProjectSaveSnapshot(
             value,
             host.prepareSnapshot,
             { direction: "load", saveId },
-            { requireBase },
+            host.validationPolicy,
         );
     }
 
@@ -367,7 +370,7 @@ export class ProjectSettingsManager {
             document,
             host.prepareSnapshot,
             { direction: "load", saveId: null },
-            { requireBase: true },
+            host.validationPolicy,
         );
     }
 
@@ -457,7 +460,7 @@ export class ProjectSettingsManager {
             { ...bundled.snapshot, ...local.snapshot },
             host.prepareSnapshot,
             { direction: "load", saveId },
-            { requireBase: true },
+            host.validationPolicy,
         );
     }
 
@@ -478,7 +481,7 @@ export class ProjectSettingsManager {
             options.snapshot ?? this.getCurrentProjectSaveSnapshot(host),
             host.prepareSnapshot,
             { direction: "load", saveId },
-            { requireBase: true },
+            host.validationPolicy,
         );
         const slots = readProjectSaveWorkingSlots(host);
         const previous = slots.get(saveId);
@@ -589,7 +592,7 @@ export class ProjectSettingsManager {
             value,
             host.prepareSnapshot,
             { direction: "load", saveId },
-            { requireBase: true },
+            host.validationPolicy,
         );
         const slots = readProjectSaveWorkingSlots(host);
         const activeSaveId = saveId || this.getAppliedProjectSaveId(host);
@@ -652,7 +655,7 @@ export class ProjectSettingsManager {
                     raw,
                     host.prepareSnapshot,
                     { direction: "load", saveId: entry.id },
-                    { requireBase: true },
+                    host.validationPolicy,
                 );
         } catch (error) {
             reportFailure(host.platform, "Не удалось загрузить выбранное сохранение проекта.", error);

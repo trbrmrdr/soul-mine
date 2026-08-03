@@ -17,6 +17,25 @@ export type ProjectSaveSnapshotPrepare = (
     context: ProjectSavePrepareContext,
 ) => ProjectSaveSnapshot;
 
+export type ProjectSaveRequiredKeyValueType = "raw" | "json" | "json-object";
+
+/**
+ * Host-owned validation rule for a canonical Project Save key.
+ *
+ * The package deliberately does not know concrete keys such as `base` or
+ * `config`: every application declares its own required schema boundary.
+ */
+export type ProjectSaveRequiredKeyRule = {
+    key: string;
+    label?: string;
+    valueType?: ProjectSaveRequiredKeyValueType;
+};
+
+export type ProjectSaveSnapshotValidationPolicy = {
+    requiredKeys?: readonly ProjectSaveRequiredKeyRule[];
+    validate?: (snapshot: Readonly<ProjectSaveSnapshot>) => void;
+};
+
 export type WebpackProjectSaveContext = {
     (path: string): unknown;
     keys(): string[];
@@ -282,7 +301,7 @@ function serializeSnapshotValue(value: unknown, key: string) {
 
 export function normalizeProjectSaveSnapshot(
     value: unknown,
-    options: { requireBase?: boolean } = {},
+    validationPolicy: ProjectSaveSnapshotValidationPolicy | null = null,
 ): ProjectSaveSnapshot {
     const unwrapped = unwrapModule(value);
     if (!isPlainObject(unwrapped)) throw new Error("Project Save root must be a plain JSON object");
@@ -296,20 +315,32 @@ export function normalizeProjectSaveSnapshot(
         out[relativeKey] = serializeSnapshotValue(unwrapped[relativeKey], relativeKey);
     });
 
-    if (options.requireBase) {
-        if (typeof out.base !== "string") {
-            throw new Error("Physical Project Save must contain the full base settings key");
+    const seenRequiredKeys = new Set<string>();
+    (validationPolicy?.requiredKeys ?? []).forEach((rule) => {
+        const key = String(rule?.key || "").trim();
+        if (!key || FORBIDDEN_RELATIVE_KEYS.has(key)) {
+            throw new Error(`Project Save validation policy contains an invalid required key: ${key || "<empty>"}`);
         }
-        let parsedBase: unknown;
+        if (seenRequiredKeys.has(key)) return;
+        seenRequiredKeys.add(key);
+        const label = String(rule.label || key);
+        const raw = out[key];
+        if (typeof raw !== "string") {
+            throw new Error(`Project Save must contain the required ${label} key (${key})`);
+        }
+        const valueType = rule.valueType ?? "raw";
+        if (valueType === "raw") return;
+        let parsed: unknown;
         try {
-            parsedBase = JSON.parse(out.base);
+            parsed = JSON.parse(raw);
         } catch (error) {
-            throw new Error(`Physical Project Save base contains invalid JSON: ${String(error)}`);
+            throw new Error(`Project Save key ${key} contains invalid JSON: ${String(error)}`);
         }
-        if (!isPlainObject(parsedBase)) {
-            throw new Error("Physical Project Save base must encode a plain JSON object");
+        if (valueType === "json-object" && !isPlainObject(parsed)) {
+            throw new Error(`Project Save key ${key} must encode a plain JSON object`);
         }
-    }
+    });
+    validationPolicy?.validate?.(out);
     return out;
 }
 
@@ -317,12 +348,12 @@ export function prepareProjectSaveSnapshot(
     value: unknown,
     prepare: ProjectSaveSnapshotPrepare | null | undefined,
     context: ProjectSavePrepareContext,
-    options: { requireBase?: boolean } = {},
+    validationPolicy: ProjectSaveSnapshotValidationPolicy | null = null,
 ) {
-    const normalized = normalizeProjectSaveSnapshot(value, options);
+    const normalized = normalizeProjectSaveSnapshot(value, validationPolicy);
     if (!prepare) return normalized;
     const prepared = prepare({ ...normalized }, context);
-    return normalizeProjectSaveSnapshot(prepared, options);
+    return normalizeProjectSaveSnapshot(prepared, validationPolicy);
 }
 
 export function getStorageNamespaceOwner(

@@ -9,7 +9,7 @@ import {
     getWhaleRuntimeMaterialDetailsConfig,
 } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 import { getSunFlyCharacterStorageKey } from "../../RuntimeConfig/SunFlyStorageKeys";
-import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, registerTweakpaneProjectSaveOwner } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, registerTweakpaneProjectSaveOwner } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { HeroLabCheetahMaterialDetails } from "./HeroLabCheetahMaterialDetails";
 
 type DetailPreset = "source" | "balanced" | "quality" | "custom";

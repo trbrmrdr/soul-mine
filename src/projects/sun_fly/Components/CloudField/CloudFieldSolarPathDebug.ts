@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { DebugLegendItem } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import type { CloudFieldSkyPathDebugConfig } from "./CloudFieldConfig";
 import {
     evaluateCloudFieldSkyTime,

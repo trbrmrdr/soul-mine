@@ -12,7 +12,7 @@ import {
     addConfigResetButton,
     addLabeledSectionBlade,
     addTweakpaneCanonicalFolderToggle,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
 import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";

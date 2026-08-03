@@ -43,7 +43,7 @@
   - в `Arcade capture` добавлен graph для `capture_w`, чтобы отличать отсутствие поля от медленного сглаживания захвата;
   - в `Arcade surface` добавлен monitor `surface_v_y` — расчётная вертикальная скорость поверхности из текущей нормали и относительной XZ-скорости;
   - в `Arcade surface` добавлен graph `follow_acc`, чтобы сравнивать, успевает ли follow-реакция догонять `surface_v_y`;
-  - длинные Arcade-группы разделены стандартными Tweakpane separator-ами по правилам `TWEAKPANE_INFO_RULES.md`.
+  - длинные Arcade-группы разделены стандартными Section Blade по правилам `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
 - Диагностическая трактовка для теста подъёма на гору:
   - если `field_w=0`, птица ещё вне `field_h`, поэтому поток не обязан вести её по форме;
   - если `field_w>0`, `speed_w>0`, но `capture_w` растёт медленно, настраиваются `capture_t / release_t`;

@@ -1,5 +1,7 @@
-.tp-menu-resizable {
+.tp-menu-resizable,
+.soulmine-tp-resizable {
     --tp-menu-width: 420px;
+    --soulmine-tp-width: 420px;
     z-index: 99999;
     position: fixed !important;
     box-sizing: border-box;
@@ -11,7 +13,8 @@
     overscroll-behavior: contain;
 }
 
-.tp-menu-resize-handle {
+.tp-menu-resize-handle,
+.soulmine-tp-resize-handle {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -23,7 +26,8 @@
     touch-action: none;
 }
 
-.tp-menu-resize-handle::before {
+.tp-menu-resize-handle::before,
+.soulmine-tp-resize-handle::before {
     content: "";
     position: absolute;
     top: 14px;
@@ -38,21 +42,28 @@
 
 .tp-menu-resize-handle:hover::before,
 .tp-menu-resize-handle:focus-visible::before,
-.tp-menu-resizing .tp-menu-resize-handle::before {
+.tp-menu-resizing .tp-menu-resize-handle::before,
+.soulmine-tp-resize-handle:hover::before,
+.soulmine-tp-resize-handle:focus-visible::before,
+.soulmine-tp-resizing .soulmine-tp-resize-handle::before {
     width: 3px;
     opacity: 0.85;
 }
 
-.tp-menu-resize-handle:focus-visible {
+.tp-menu-resize-handle:focus-visible,
+.soulmine-tp-resize-handle:focus-visible {
     outline: 2px solid var(--tp-label-foreground-color, rgba(60, 60, 70, 0.55));
     outline-offset: -4px;
 }
 
 .tp-menu-resizing,
-.tp-menu-resizing * {
+.tp-menu-resizing *,
+.soulmine-tp-resizing,
+.soulmine-tp-resizing * {
     cursor: ew-resize !important;
 }
 
-body.tp-menu-resizing {
+body.tp-menu-resizing,
+body.soulmine-tp-resizing {
     user-select: none;
 }

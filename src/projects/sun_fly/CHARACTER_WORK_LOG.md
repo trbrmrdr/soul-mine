@@ -1163,7 +1163,7 @@ Verification:
 - Clamp и физическая скорость остаются в `HeroMotion`; `Auto Motion` хранит только нормализованные команды.
 - Добавлена header-кнопка `D` через общий `addConfigDebugToggle(...)`; состояние сохраняется в `hero_auto_motion.debug`.
 - В сцене рисуются три вектора: `auto_input`, `manual_input`, `final_input`.
-- `TWEAKPANE_INFO_RULES.md` дополнен правилами для `D`, interval input и `MotionCurve`.
+- Общий GUI-контракт (ныне `packages/tp-menu/docs/GUI_META_RULES.ru.md`) дополнен правилами для `D`, interval input и `MotionCurve`.
 
 ## Hero Auto Motion Sequence
 

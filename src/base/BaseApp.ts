@@ -16,7 +16,7 @@ import BaseOptions from "./BaseOptions";
 
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 import DevReloadGate from "./dev/DevReloadGate";
-import { ProjectRuntimeTools, type ProjectRuntimeToolsParams } from "./tweakpane/ProjectRuntimeTools";
+import { ProjectRuntimeTools, type ProjectRuntimeToolsParams } from "@soulmine/tp-menu/tweakpane/ProjectRuntimeTools";
 import LauncherRuntimeGui from "./tweakpane/LauncherRuntimeGui";
 import {
     addConfigDebugToggle,
@@ -26,8 +26,8 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     syncConfigDebugToggles,
-} from "./tweakpane/TweakpaneTools";
-import { addConfigSectionBlade } from "./tweakpane/TweakpaneSectionTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import {
     BASE_ASSET_PRELOAD_FIELDS,
     BASE_ASSET_PRELOAD_INFO,
@@ -103,10 +103,14 @@ import {
 } from "./launcher";
 import {
     normalizeProjectPresetTransitionConfigInPlace,
+} from "@soulmine/tp-menu/transitions/PresetTransitionConfig";
+import {
     ProjectPresetTransition,
+} from "@soulmine/tp-menu/transitions/ProjectPresetTransition";
+import {
     RuntimeConfigRegistry,
     type RuntimeConfigAdapter,
-} from "./settings/transitions";
+} from "@soulmine/tp-menu/transitions/RuntimeConfigRegistry";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
@@ -2559,7 +2563,7 @@ export class BaseApp {
         this.beforeMainSceneRender(this.camera);
         // Follow — после beforeMainSceneRender, где проект двигает актора: дельта
         // берётся со свежего anchor, камера не отстаёт от персонажа на кадр
-        // (контракт «follow actor», TWEAKPANE_INFO_RULES §6.4.1).
+        // (контракт «follow actor», camera/CAMERA_RUNTIME_RULES.ru.md).
         this.updateDevelopmentCameraFollow();
         this.saveCamera();
         this.camera.updateMatrixWorld(true);

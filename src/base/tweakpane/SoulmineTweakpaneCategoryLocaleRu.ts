@@ -1,4 +1,4 @@
-import { registerTweakpaneCategoryLocaleRu } from "../../../packages/tp-menu/src/tweakpane/TweakpaneCategoryLocaleRu";
+import { registerTweakpaneCategoryLocaleRu } from "@soulmine/tp-menu/tweakpane/TweakpaneCategoryLocaleRu";
 
 const CATEGORY_PHRASES_RU: Record<string, string> = {
     airplane_path: "Траектория самолёта",

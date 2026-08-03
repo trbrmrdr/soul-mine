@@ -2,7 +2,7 @@ import type {
     ConfigDescriptionItem,
     DebugLegendItem,
     MonitorListItem,
-} from "../../../../base/tweakpane/TweakpaneTools";
+} from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 import { createDebugGizmoLegend } from "../../../../base/debug/DebugGizmoAuto";
 import { HERO_SPIRIT_DEBUG_COLORS } from "./HeroSpiritDebugColors";
 import {
