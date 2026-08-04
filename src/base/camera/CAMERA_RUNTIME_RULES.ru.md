@@ -198,11 +198,10 @@ Quick `⌖ HERO` и Debug Map используют один Current Hero adapter
 mutually-exclusive authored adapter того же host-а. В обычной сцене, в
 `Production`-виде Map и при видимой authored Map projection
 (`Schematic`/`Mixed`) через Development Camera выбранная точка редактируется по
-XYZ. Hero Camera и локально скрытая Map projection не меняют scene-local frame.
-Development actor anchor, `Focus actor`, `Reset to actor`, double-click и proxy
-используют один frame-gate. При активном `⌖ HERO` разрешён camera-only retarget
-существующего Map flight к canonical Hero; он не создаёт camera owner, не
-двигает Map Document и не создаёт второй TransformControls-host.
+XYZ в local/render frame. Hero Camera и Map projection frame proxy не меняют.
+Toggle `⌖ HERO`/`⌖ START` никогда не меняет camera pose, Orbit target,
+view/input owner и не запускает/retarget-ит Map flight. `Focus actor`, Reset,
+double-click и Map On/Off являются отдельными явными camera-командами.
 
 Только Hero Lab studio lights остаются за лабораторной compatibility boundary
 `DEBUG_GIZMO_RULES.ru.md`; второй `EditableTransformHost` для них запрещён.

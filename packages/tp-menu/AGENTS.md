@@ -42,6 +42,17 @@
   передаёт capability, поэтому `AUTO/LOCKED/SITE LIVE` и связанные элементы не
   должны создаваться даже скрытыми.
 
+## Проверка изменений
+
+- Действует корневая browser-first политика. Поведение TP-меню принимается в
+  реальном host-приложении через реальные Folder/Button/Input, save/reload/reset,
+  popup/focus и `dispose()`, а не через тестовую копию DOM или source-string
+  assertions.
+- Новые unit tests не являются обязательным результатом изменения пакета. Они
+  допустимы только для маленьких чистых контрактов без UI/runtime, например
+  codec/migration или математического easing, и не заменяют browser-acceptance в
+  host-проекте.
+
 ## Документы
 
 - Общий контракт: [RULES.ru.md](./RULES.ru.md).

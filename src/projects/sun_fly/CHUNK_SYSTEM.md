@@ -39,8 +39,8 @@
   BoxGeometry wireframe и диагональные рёбра запрещены.
 - `src/projects/sun_fly/Components/WorldField/ChunkTraceHeroProbe.ts`
   Общий owner-scoped `Hero Probe`: boolean-поле Debug Display и additive
-  low-alpha проекция точной topology владельца у canonical Hero без второго
-  residency/runtime/geometry owner.
+  hero-centric topology владельца с deterministic domain/band-alpha
+  пересечениями без второго residency/runtime/production geometry owner.
 - `src/projects/sun_fly/Components/WorldField/ChunkTraceDebugFields.ts`
   Общие Focus Cell, Effective-зоны и Schmitt-латч. Старый взаимоисключающий
   `Grid Anchor: world | hero` больше не является пользовательским контрактом;
@@ -426,9 +426,11 @@ altitude policy или освобождение памяти. Fullscreen Cloud p
 
 1. **Baseline:** записать p95 CPU/GPU, draw calls, instances, retained records/bytes,
    rebuilds и allocations для земли, полёта вверх/вниз и взгляда обратно на землю.
-2. **Каноническая решётка:** добавить read-only `WorldVolumeGrid`, unit-тесты границ,
-   отрицательных coordinates, WORLD_SCROLL и переходов по Y. Production owners пока
-   не менять.
+2. **Каноническая решётка:** добавить read-only `WorldVolumeGrid` и проверить в
+   реальном браузере границы, отрицательные coordinates, WORLD_SCROLL и переходы
+   по Y. Маленький unit-test допустим только для чистой координатной математики,
+   если тот же инвариант нельзя надёжно доказать browser-сценарием. Production
+   owners пока не менять.
 3. **Region registry и world trace:** создать opt-in records Ground/Mid/Sky, разместить
    их в целых global cells и одним debug draw показать все fixed bounds, origin, focus
    и resolved world-size. Текущий single slab оставить как `Legacy Slab`.
@@ -750,11 +752,14 @@ MorphMesh не управляют сроком жизни этих production-д
   geometry rebuild, debug-specific per-frame allocations или отдельного timing pass.
   O(1) production counters/status, уже необходимые budget/lifecycle и TP monitor-ам,
   могут продолжать обновляться независимо от `D`.
-- Headless acceptance покрывает priority/velocity, budget и continuation, stale-drop,
-  discontinuity, LRU key/capacity/selective invalidation, возврат без build и
-  bit-identical sync/resumable result. Browser acceptance отдельно фиксирует max
+- Основная acceptance выполняется в реальном браузере и проверяет priority/velocity,
+  budget и continuation, discontinuity, возврат к пройденной области, max
   generation-step, uploaded bytes/ms, плавный `live_apply` progress и отсутствие
-  полного fill на обычном boundary crossing.
+  полного fill на обычном boundary crossing. Существующий или минимальный headless
+  test допустим только как дополнительная проверка чистых stale/LRU/revision и
+  bit-identical контрактов, которые нельзя надёжно наблюдать в сцене. Создавать
+  набор `*.test.ts` для имитации этой browser-acceptance не требуется; их `PASS`
+  сам по себе не является приёмкой этапа.
 - Первая data-публикация на реальном пользовательском config обязана завершаться
   ориентировочно не позднее `~3 s`; texture может догонять после неё по byte-budget.
   Browser acceptance любого этапа сначала выполняется на основном standalone entry
@@ -1126,18 +1131,26 @@ Scatter-слой Surface Objects публикует отдельный descripto
   окно вокруг героя.
 - `Hero Probe` — общий additive boolean внутри `Debug Display` каждого
   production chunk-owner-а (`createChunkTraceHeroProbeField(...)`, default
-  off). Он добавляет вторую бледную проекцию **точной topology и окон этого
-  владельца** у canonical Hero, переиспользуя BufferGeometry основного trace и
-  меняя только transform/material opacity. Probe не читает и не создаёт
-  residency, records, seeds, lifecycle, production instances или frustum.
-  Без валидного `ProductionFocus` проекция скрыта, но requested config не
-  стирается. `D Off` скрывает primary и probe и не выполняет их update.
+  off). Он строит вторую бледную **точную topology этого владельца вокруг
+  canonical Hero** в отдельном pooled presentation-only RGBA-буфере. Primary
+  world/content trace остаётся на месте. Probe не читает и не создаёт residency,
+  records, seeds, lifecycle, production instances или frustum. Без валидного
+  `ProductionFocus` проекция скрыта, но requested config не стирается. `D Off`
+  скрывает primary и Probe и не выполняет их update/rebuild.
 - Оси Probe следуют реальной семантике владельца: Morph/Grass/Trees/Objects
-  показывают XZ topology на высоте Hero, а world-bound surface trace,
-  Vertical LOD, Focus Cell и колонна остаются на поверхности; IslandField
-  показывает полное XYZ-окно. Wind не переносит authored Ground/Mid/Sky:
-  рядом с Hero отдельно рисуется только его фактическое N/M/F/P residency
-  search-window, а fixed region Y остаётся на primary trace.
+  показывают XZ topology и симметричные пороги `|ΔY|` вокруг Hero, а primary
+  world-bound surface trace, Focus Cell и колонна остаются на поверхности;
+  IslandField показывает полную XYZ-решётку своих окон. Wind не переносит
+  authored Ground/Mid/Sky: вокруг Hero рисуется только его фактическая
+  N/M/F/P topology residency search-window, а fixed regions остаются на primary.
+- Пересечения Probe с deterministic domain владельца насыщаются общей
+  `band.alpha`: базовая альфа — `CHUNK_TRACE_HERO_PROBE_ALPHA`, максимум
+  пересечения — `CHUNK_TRACE_HERO_PROBE_INTERSECTION_ALPHA`. Default domain —
+  реальные owner window bands; owner может передать несколько стабильных
+  authored domains (задел ground + islands). Retained records и Camera domain-ом
+  не являются. Domain center квантуется относительно Probe в клетках; topology,
+  domain revision/relative cell и band-alpha входят в geometry state key.
+  Непрерывное движение Hero/host внутри key меняет только transform.
 - CloudField не получает Probe (fullscreen field без production chunks), Map
   page grid не получает Probe (Map Document не production owner), legacy
   Field не поддерживается.
@@ -1175,7 +1188,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
     state key, и без латча герой, зависший на границе Y-клетки у
     вертикального порога, дёргал бы повторные re-upload сетки;
   - Effective и Hero Probe независимы: Effective красит основной world/content
-    trace, Probe добавляет его бледную проекцию у Hero;
+    trace, Probe строит owner topology у Hero и подсвечивает только её domain-
+    пересечения;
   - перекраска — через geometry state key (смена клетки героя — редкое
     событие), не per-frame; residency, records, IDs и seed режим не читают;
   - у volume-владельцев (IslandField, Wind Region Grid) поле disabled с
@@ -1200,7 +1214,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   `CHUNK_TRACE_FOCUS_COLOR` (`ChunkTierColors.ts`); per-frame меняется ТОЛЬКО
   position = (центр focus-клетки − якорь): в world это локальный ноль, в hero
   старый режим больше не используется. Hero Probe не заменяет Focus Cell:
-  бокс помечает один production address, Probe показывает всё окно владельца.
+  бокс помечает один production address, Probe показывает hero-centric topology
+  и её пересечение с domain владельца.
   Локальные HEX запрещены.
 - Focus-бокс проходит через общий презентационный Schmitt-латч
   (`resolveChunkTraceLatchedCell`, гистерезис 0.15 клетки, оба общих view):
@@ -1208,7 +1223,8 @@ Scatter-слой Surface Objects публикует отдельный descripto
   запасом — без по-кадрового дребезга на границе. Латч ТОЛЬКО
   презентационный (residency не читает); Wind остаётся на своём родном
   латче residencyFocusCell. Policy/active-призмы остаются на world/content
-  trace; Probe не переносит вертикальную policy с поверхности к Hero.
+  trace; surface Probe отдельно показывает симметричные `|ΔY|` thresholds вокруг
+  Hero, не перемещая primary policy с поверхности.
 - Связка Focus Cell с высотой героя (surface owners): дубль бокса — это
   Y-КЛЕТКА героя (center-index, та же cellSize, тот же латч): шагает по
   клеткам, не скользит; колонна соединяет поверхностную клетку с центром
@@ -1256,22 +1272,25 @@ Scatter-слой Surface Objects публикует отдельный descripto
   размеры и оси всегда принадлежат рассматриваемому владельцу.
 - Каждый из шести production chunk-owner-ов показывает одновременно:
   насыщенный primary world/content trace с его реальными окнами и, при
-  включённом `Hero Probe`, бледную копию той же topology у Hero. Цвета —
-  `CHUNK_TIER_COLORS`, альфа Probe —
-  `CHUNK_TRACE_HERO_PROBE_ALPHA`; локальные палитры и независимые окна
-  запрещены.
-- `ChunkLayerTraceView` и `ChunkVolumeTraceView` держат одну pooled
-  BufferGeometry и добавляют только второй LineSegments projection с отдельным
-  материалом. Включение/движение Probe не входит в geometry state key и не
-  вызывает GPU upload; D Off — нулевая стоимость.
-- Surface Probe копирует только XZ owner grid на Hero XYZ; Vertical policy,
-  Focus Cell и column остаются на world trace и показывают отношение Hero к
-  поверхности. Island Probe копирует полный XYZ trace. Wind держит primary
-  Ground/Mid/Sky authored и отдельный low-alpha residency search-window у Hero.
-- Насыщение по будущему domain intersection должно использовать стабильный
-  deterministic source владельца. Retained records/Camera нельзя подменять
-  доменом: до появления такого source Probe честно показывает окно, а не
-  выдуманную маску.
+  включённом `Hero Probe`, бледную topology этого owner-а вокруг Hero. Цвета —
+  `CHUNK_TIER_COLORS`; локальные палитры и независимые окна запрещены.
+- `ChunkLayerTraceView` и `ChunkVolumeTraceView` сохраняют primary geometry и
+  держат второй pooled presentation-only RGBA-буфер Probe. Это не production
+  geometry owner: buffer содержит только линии topology и domain-alpha.
+- Surface Probe строит XZ owner grid на Hero XYZ и симметричные `|ΔY|`
+  thresholds его Vertical policy. Focus Cell/column и primary policy остаются
+  на world trace. Island Probe строит полную XYZ lattice. Wind держит primary
+  Ground/Mid/Sky authored и hero-centric XYZ residency search topology.
+- Вне deterministic owner domain линии используют
+  `CHUNK_TRACE_HERO_PROBE_ALPHA`; пересекающиеся отрезки насыщаются до
+  `CHUNK_TRACE_HERO_PROBE_INTERSECTION_ALPHA` через `band.alpha`. Default source
+  — реальные owner window bands. Wind передаёт fixed authored region bounds;
+  будущий Grass может передать несколько authored ground/island domains, но
+  якорь Probe остаётся Hero. Retained records и Camera domain-ом не становятся.
+- Continuous Hero/host motion выполняется transform-only. Rebuild/partial RGBA
+  upload разрешён только при смене topology или квантованного domain state key
+  (revision, relative cell, extents, band-alpha). В статике upload counters не
+  растут; `D Off` — нулевая стоимость.
 
 Дополнительные возможности объявляются самим владельцем:
 

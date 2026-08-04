@@ -504,7 +504,7 @@ export class DebugMapDock {
         const heroTravel = createModeButton(
             "⌖ HERO",
             "hero",
-            "Move Hero in World · XYZ scene / canonical XYZ Map",
+            "Move Hero in World · render XYZ in Scene and Map",
         );
 
         const resetView = document.createElement("button");

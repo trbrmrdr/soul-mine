@@ -49,12 +49,17 @@ production owner, не создаёт mirror config и не управляет r
 - карта и production owners используют один `WorldFrame`: world origin,
   `metersPerWorldUnit`, base cell size и целочисленные XYZ cell IDs. Страница карты
   является агрегатом этих cells, а не второй системой координат;
+- topology/vertices документа хранятся в canonical `C`, а единственный
+  `WorldMapDocumentFrame` проецирует весь authored content в render `L` переносом
+  `layoutScrollOffset = -R`. Scale parent-а всегда `(1,1,1)`:
+  `metersPerWorldUnit` является калибровкой, а не геометрическим scale;
 - Map Document фиксирован. Подвижные Hero focus и Near/Mid/Far owner windows остаются
   в owner-local/центральном `Chunks D` и не рисуются Map-owned overlay;
 - Morph и document-preview samplers используют authored/static domain без runtime
   time phase и `WORLD_SCROLL` (`WorldField.worldToAuthoredFieldXZ`, authored root
-  островов). Поэтому поверхность, острова, лес и трава не плывут по документу при
-  движении мира; Hero marker отдельно читает canonical/unwrapped actor address.
+  островов). Они находятся под тем же document render-parent, поэтому не плывут
+  относительно страниц. Hero marker и editable proxy являются render-акторами и
+  остаются непосредственно на `hero.posHero`.
 
 ## GUI-проекции
 
@@ -261,14 +266,11 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   а drag-end сохраняет recipe ровно один раз. Явные команды
   `Move Hero to start` и `Set start from current Hero` — единственные пути
   копирования между точками.
-- **Проекции.** В обычной сцене / Hero view / Observer / Free и видимой через
-  **Development Camera** authored Map projection (`Schematic`/`Mixed`)
-  используются XYZ `TransformControls` выбранной точки. `view_camera = hero`
-  всегда остаётся scene-local XYZ:
-  игровую камеру нельзя смешивать с canonical-frame карты.
-  `Production` либо локально выключенная Map projection оставляет scene-local
-  XYZ над реальным Hero. Переключение проекции не создаёт третий adapter или
-  mirror-state.
+- **Проекции.** В обычной сцене, Hero/Observer/Free view и во всех режимах Map
+  `TransformControls` выбранной world-точки всегда находится в local/render `L`.
+  Переключение Map On/Off, `Schematic/Mixed/Production` или view camera не меняет
+  frame proxy, не переактивирует adapter и не создаёт mirror-state. Canonical `C`
+  вычисляется только при чтении команды через `WorldNavigationRuntime`.
 - **Видимость гизмо** следует owner-state контракту
   `DEBUG_GIZMO_RULES.ru.md`: World Recipe `⌖ HERO`, Quick `⌖ HERO` и Debug Map
   переключают один `HeroPlacementEditor.requested`; World Recipe `⌖ START`
@@ -305,11 +307,9 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   числе на 2–3 прежних render horizon. Пере-центрирование документа — только
   явное действие (`Center document on World start` / origin pad).
 - **Map On/Off** не пересоздаёт мир: тот же Hero, production world и retained
-  owners. Если `⌖ HERO` уже активен при входе в authored Map либо включается
-  внутри неё, существующий Map camera flight плавно наводит Development Camera
-  на canonical Hero/gizmo, сохраняя map framing. Это camera-only retarget:
-  Map Document, его страницы, persisted config и TransformControls-host не
-  сдвигаются и не дублируются.
+  owners. Только сам Map On/Off управляет своим camera flight. Включение,
+  выключение или уже активное состояние `⌖ HERO`/`⌖ START` не меняет камеру,
+  Orbit target, persisted pose либо input owner.
 - **Legacy boundary.** Raw `HERO_MOVE` и `WORLD_SCROLL` остаются только в
   collapsed `Legacy Travel Modes` для compatibility-сравнений. Они не являются
   основным Hero placement и не участвуют в `Move Hero in World`.
@@ -325,11 +325,11 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
   принадлежат карте. Эти данные остаются в `WorldLayerSnapshot`, owner-local
   `Chunks · Owner`, центральных `Chunks` и owner runtime evidence; Map-owned
   scanning, geometry и monitors запрещены;
-- Hero marker остаётся отдельным Map layer и читает ТОЛЬКО canonical/unwrapped
-  Hero-адрес (`ProductionFocus`: scene − `layoutScrollOffset`), а не сырые
-  scene-координаты: в WORLD_SCROLL маркер движется по неподвижному authored
-  документу при неподвижном scene-Hero. Дальний масштаб, placement и teleport
-  не входят в документный или landmark-контракт;
+- Hero marker остаётся отдельным render Map layer и копирует actor snapshot
+  (`hero.posHero`) без `+R`. Его canonical/unwrapped адрес читается отдельно из
+  `ProductionFocus`; authored document/world-cells проецируются в тот же render
+  frame через `layoutScrollOffset = -R`. В WORLD_SCROLL относительное движение
+  marker↔document содержит ровно одну travel delta;
 - `world_cells` — default-off канал `document_trace`: мировая клеточная сетка
   внутри страниц (страницы кратны базовым клеткам) — бледные пер-клеточные
   линии по всему документу, отдельный 12-рёберный бокс canonical-клетки героя и
@@ -504,10 +504,10 @@ Development Camera. Map runtime не пишет transform Hero; simulated Hero �
 - Map-контекст всегда устанавливает `followActor = false` и восстанавливает прежний
   follow при pop. Перелёт выполняется в `beforeMainSceneRender`, после keyboard/orbit
   update, одновременно синхронизирует Orbit target и не попадает в Base camera save.
-- `Focus actor`, `Reset to actor` и double-click используют тот же frame-gate,
-  что Hero placement proxy: canonical Hero в authored Map через Development
-  Camera, scene-local Hero во всех остальных режимах. Поэтому render rebase не
-  может разнести camera target и TransformControls.
+- `Focus actor`, `Reset to actor` и double-click являются отдельными camera-
+  командами и всегда читают render actor anchor. Они не зависят от requested
+  состояния Hero/Start gizmo. `editor.map_camera` хранится canonical и при
+  restore проецируется тем же `layoutScrollOffset`, что document frame.
 - XR является верхним контекстом: при входе он фиксирует уже установленную map pose
   и останавливает flight; после XR активная карта летит обратно к своей pose. Если
   MAP выключен внутри XR, точный предыдущий Development-ракурс восстанавливается

@@ -286,7 +286,7 @@ export const WORLD_MAP_DOCUMENT_TRACE_LEGEND: DebugLegendItem[] = [
 
 export const WORLD_MAP_LEGEND: DebugLegendItem[] = [
     ...WORLD_MAP_DOCUMENT_TRACE_LEGEND,
-    { id: "map-hero", label: "Hero", description: "Отдельный actor marker по canonical/unwrapped Hero-адресу (ProductionFocus): в WORLD_SCROLL маркер движется по неподвижной карте при неподвижном scene-Hero.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
+    { id: "map-hero", label: "Hero", description: "Render actor marker точно на hero.posHero; canonical адрес берётся отдельно из ProductionFocus, а документ проецируется через -R.", color: WORLD_MAP_COLORS.hero, shape: "volume" },
     { id: "map-landmark", label: "Landmark", description: "Canonical authored AABB и page membership одного shared descriptor.", color: WORLD_MAP_COLORS.landmark, shape: "volume" },
     { id: "map-dock", label: "Dock overlay", description: "Активная Debug-карта Dock проецируется полупрозрачным слоем на 3D-карту; выбор карты — табы Overlay Stack в Quick Panel.", color: WORLD_MAP_COLORS.dockOverlay, shape: "area" },
 ];

@@ -167,7 +167,7 @@ export const CHUNK_TRACE_EFFECTIVE_INFO: ConfigDescriptionItem = {
     desc: "Красит полосы трейса итоговой зоной от canonical Hero: Chebyshev-дистанция в клетках по всем осям — горизонталь по окнам полос, вертикаль по порогам vertical-LOD владельца; итог = max. За последней границей — стадия Out: Far-цвет с пониженной альфой (в релизе объект там не рисуется).",
     bullets: [
         "Считается от героя (ProductionFocus), не от камеры — с этапа 1.3 и production vertical LOD hero-driven (амендмент §3.1), поэтому дебаг-зоны и фактическое упрощение согласованы.",
-        "Независим от Hero Probe: основной trace остаётся world/content, Probe лишь копирует его topology у Hero.",
+        "Независим от Hero Probe: основной trace остаётся world/content, Probe строит owner topology вокруг Hero и отдельно подсвечивает domain-пересечения.",
         "Перекраска — по state key (смена клетки героя), не per-frame; Y-клетка героя латчится общим Schmitt-латчем 0.15 против дёргания на границе; residency/IDs/seed режим не читают.",
         "Если всё окно владельца в Out — весь трейс уходит в призрачную альфу.",
     ],

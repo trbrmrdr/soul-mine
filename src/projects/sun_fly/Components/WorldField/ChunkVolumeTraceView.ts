@@ -13,6 +13,7 @@ import { resolveChunkTraceLatchedCell } from "./ChunkTraceDebugFields";
 import {
     ChunkTraceHeroProbeProjection,
     type ChunkTraceHeroProbeInput,
+    type ChunkTraceHeroProbeTopology,
 } from "./ChunkTraceHeroProbe";
 
 export type ChunkVolumeTraceBand = {
@@ -71,13 +72,15 @@ export type ChunkVolumeTraceInput = {
      * только transform — позиция = (центр focus-клетки − якорь).
      */
     focusCellHighlightEnabled?: boolean;
-    /** Additive XYZ copy of this exact owner window at canonical Hero. */
+    /** Hero-centric XYZ topology with deterministic domain intersections. */
     heroProbe?: ChunkTraceHeroProbeInput;
 };
 
 export type ChunkVolumeTraceMetrics = {
     activeStateUpdates: number;
     geometryUploads: number;
+    heroProbeGeometryUploads: number;
+    heroProbeBufferAllocations: number;
     bufferAllocations: number;
 };
 
@@ -92,7 +95,7 @@ export type ChunkVolumeTraceViewOptions = {
  * XYZ-рамки по 12 рёбер одним LineSegments draw. Геометрия локальна к якорю и
  * пересобирается только по state key (cellSize/bands/config revision);
  * непрерывное движение (включая WORLD_SCROLL) меняет только transform корня.
- * Additive Hero Probe имеет собственный transform. Общий depth-режим trace:
+ * Hero Probe имеет собственный pooled presentation-buffer и transform. Общий depth-режим trace:
  * depthTest on, depthWrite off.
  */
 export class ChunkVolumeTraceView extends Group {
@@ -113,6 +116,12 @@ export class ChunkVolumeTraceView extends Group {
     private readonly _focusLines: LineSegments;
     private _geometryKey = "";
     private _activeKey = "";
+    private readonly _heroProbeTopology: ChunkTraceHeroProbeTopology = {
+        kind: "volume",
+        cellSize: 1,
+        bands: [],
+        revision: "",
+    };
     // Schmitt-латч focus-бокса (презентация): один шаг на клетку с запасом.
     private _focusLatchCellX = Number.NaN;
     private _focusLatchCellY = Number.NaN;
@@ -120,6 +129,8 @@ export class ChunkVolumeTraceView extends Group {
     private readonly _metrics: ChunkVolumeTraceMetrics = {
         activeStateUpdates: 0,
         geometryUploads: 0,
+        heroProbeGeometryUploads: 0,
+        heroProbeBufferAllocations: 0,
         bufferAllocations: 0,
     };
 
@@ -166,6 +177,7 @@ export class ChunkVolumeTraceView extends Group {
             return;
         }
         this.visible = true;
+        this._lines.visible = true;
 
         // WORLD_SCROLL / re-snap focus cell — только transform.
         const centerX = Number.isFinite(Number(input.centerX)) ? Number(input.centerX) : 0;
@@ -209,7 +221,28 @@ export class ChunkVolumeTraceView extends Group {
             this._geometryKey = geometryKey;
             this._writeBands(cellSize, input.bands);
         }
+        this._syncHeroProbeTopology(cellSize, input.bands, input.configRevision);
         this.updateHeroProbe(input.heroProbe, centerX, centerY, centerZ);
+    }
+
+    /**
+     * Standalone hero-centric volume projection for owners whose primary trace
+     * has another topology (Wind fixed Ground/Mid/Sky regions). The supplied
+     * `heroProbe.domain` is the deterministic authored content source.
+     */
+    updateHeroProbeVolume(input: ChunkVolumeTraceInput) {
+        if (!input.enabled || !input.heroProbe
+            || input.heroProbe.enabled !== true || input.heroProbe.valid !== true) {
+            this.hide();
+            return;
+        }
+        this.visible = true;
+        this.position.set(0, 0, 0);
+        this._lines.visible = false;
+        this._focusLines.visible = false;
+        const cellSize = Math.max(0.01, Number(input.cellSize) || 1);
+        this._syncHeroProbeTopology(cellSize, input.bands, input.configRevision);
+        this._heroProbe.update(input.heroProbe, 0, 0, 0, this._heroProbeTopology);
     }
 
     /**
@@ -228,10 +261,14 @@ export class ChunkVolumeTraceView extends Group {
             primaryCenterX,
             primaryCenterY,
             primaryCenterZ,
+            this._heroProbeTopology,
         );
     }
 
     getMetrics(): Readonly<ChunkVolumeTraceMetrics> {
+        const probe = this._heroProbe.getMetrics();
+        this._metrics.heroProbeGeometryUploads = probe.geometryUploads;
+        this._metrics.heroProbeBufferAllocations = probe.bufferAllocations;
         return this._metrics;
     }
 
@@ -271,6 +308,16 @@ export class ChunkVolumeTraceView extends Group {
                 + `:${band.alpha ?? 1}:${band.lattice === "volume" ? 2 : (band.lattice === true || band.lattice === "faces") ? 1 : 0}`;
         }
         return key;
+    }
+
+    private _syncHeroProbeTopology(
+        cellSize: number,
+        bands: readonly ChunkVolumeTraceBand[],
+        revision: string | number,
+    ) {
+        this._heroProbeTopology.cellSize = cellSize;
+        this._heroProbeTopology.bands = bands;
+        this._heroProbeTopology.revision = revision;
     }
 
     private _writeBands(cellSize: number, bands: readonly ChunkVolumeTraceBand[]) {

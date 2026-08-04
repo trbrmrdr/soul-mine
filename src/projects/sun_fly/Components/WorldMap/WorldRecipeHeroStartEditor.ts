@@ -27,7 +27,7 @@ export const WORLD_RECIPE_HERO_START_METADATA: EditableTransformMetadata = {
     valueKind: "world-position",
     space: "world",
     axes: XYZ_AXES,
-    frame: "world (canonical recipe address)",
+    frame: "world (local/render projection of recipe address)",
     anchor: "world_recipe.hero_start",
     live: true,
     commit: "drag-end",
@@ -58,8 +58,6 @@ export type WorldRecipeHeroStartEditorOptions = {
         canonical: Readonly<Vector3>,
         out: Vector3,
     ) => Vector3;
-    /** Authored Map использует canonical XYZ; остальные виды — scene local XYZ. */
-    isMapMode: () => boolean;
 };
 
 /**
@@ -71,7 +69,6 @@ export class WorldRecipeHeroStartEditor {
     private _proxy: Group | null = null;
     private _marker: Mesh | null = null;
     private _requested = false;
-    private _mapMode = false;
     private _releaseAdapter: (() => void) | null = null;
     private _releaseInteraction: (() => void) | null = null;
     private readonly _stateListeners = new Set<() => void>();
@@ -149,23 +146,12 @@ export class WorldRecipeHeroStartEditor {
         }
 
         const proxy = this._ensureProxy();
-        const mapMode = this._options.isMapMode();
-        if (mapMode !== this._mapMode) {
-            if (host.activeId === WORLD_RECIPE_HERO_START_TRANSFORM_ID) {
-                host.deactivate(WORLD_RECIPE_HERO_START_TRANSFORM_ID, true);
-            }
-            this._mapMode = mapMode;
-        }
-
         proxy.visible = true;
         if (!this.dragging) {
-            if (this._mapMode) proxy.position.copy(this._canonical);
-            else {
-                this._options.canonicalWorldToLocalRenderPosition(
-                    this._canonical,
-                    proxy.position,
-                );
-            }
+            this._options.canonicalWorldToLocalRenderPosition(
+                this._canonical,
+                proxy.position,
+            );
         }
         if (host.activeId !== WORLD_RECIPE_HERO_START_TRANSFORM_ID) {
             host.activate(WORLD_RECIPE_HERO_START_TRANSFORM_ID, camera);
@@ -210,7 +196,6 @@ export class WorldRecipeHeroStartEditor {
 
     private _readCanonicalPosition(out: Vector3) {
         const proxy = this._ensureProxy();
-        if (this._mapMode) return out.copy(proxy.position);
         return this._options.localRenderToCanonicalWorldPosition(proxy.position, out);
     }
 

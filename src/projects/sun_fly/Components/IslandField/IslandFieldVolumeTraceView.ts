@@ -13,7 +13,8 @@ export type IslandFieldTraceBand = ChunkVolumeTraceBand;
  * выбранных окон (верх/низ XZ-решётки + вертикали боков, без внутренних
  * сечений; общий boxFaceLattice writer с cap делений). Geometry локальна к
  * canonical world/content anchor владельца, rebuild только по state key,
- * движение — transform корня; additive Hero Probe переиспользует geometry.
+ * движение — transform корня; Hero Probe строит отдельную presentation-only
+ * XYZ topology вокруг canonical Hero.
  */
 export class IslandFieldVolumeTraceView extends ChunkVolumeTraceView {
     constructor() {

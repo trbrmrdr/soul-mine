@@ -54,15 +54,17 @@ import {
 import {
     createChunkTraceEffectiveField,
 } from "../WorldField/ChunkTraceDebugFields";
-import { createChunkTraceHeroProbeField } from "../WorldField/ChunkTraceHeroProbe";
-import { ChunkVolumeTraceView } from "../WorldField/ChunkVolumeTraceView";
 import {
-    CHUNK_TIER_COLORS,
-    CHUNK_TRACE_HERO_PROBE_ALPHA,
-} from "../WorldField/ChunkTierColors";
+    createChunkTraceHeroProbeField,
+    type ChunkTraceHeroProbeDomain,
+    type ChunkTraceHeroProbeDomainBand,
+} from "../WorldField/ChunkTraceHeroProbe";
+import { ChunkVolumeTraceView } from "../WorldField/ChunkVolumeTraceView";
+import { CHUNK_TIER_COLORS } from "../WorldField/ChunkTierColors";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
+import type { WorldWindRegionSetLayout } from "./WorldWindRegionLayout";
 import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 import { WorldWindChunkRepresentationAdapter } from "./WorldWindChunkRepresentation";
@@ -217,6 +219,16 @@ export class WorldWind extends Group {
         opacity: 1,
         renderOrder: 38,
     });
+    private readonly _regionHeroProbeDomainPool: ChunkTraceHeroProbeDomainBand[] = [
+        this._createRegionHeroProbeDomainBand("ground"),
+        this._createRegionHeroProbeDomainBand("mid"),
+        this._createRegionHeroProbeDomainBand("sky"),
+    ];
+    private readonly _regionHeroProbeDomainBands: ChunkTraceHeroProbeDomainBand[] = [];
+    private readonly _regionHeroProbeDomain: ChunkTraceHeroProbeDomain = {
+        revision: "",
+        bands: this._regionHeroProbeDomainBands,
+    };
     private readonly _particleTraceLayerStyle = {
         surfaceColor: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
         airColor: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
@@ -1311,15 +1323,20 @@ export class WorldWind extends Group {
             );
             const regionLayout = this.particleRenderer.regionLayout;
             const residency = this.config.region_grid.residency;
-            this._particleRegionHeroProbeTrace.updateVolume({
-                enabled: visualization.chunk_debug_hero_probe === true
-                    && this._frameResidencyFocusValid,
+            const heroProbeEnabled = visualization.chunk_debug_hero_probe === true
+                && this._frameResidencyFocusValid;
+            const traceHeightOffset = Number(visualization.chunk_debug_height_offset) || 0;
+            if (heroProbeEnabled) {
+                this._syncRegionHeroProbeDomain(regionLayout, traceHeightOffset);
+            }
+            this._particleRegionHeroProbeTrace.updateHeroProbeVolume({
+                enabled: heroProbeEnabled,
                 cellSize: regionLayout.cellSize,
                 bands: [
-                    { id: "preload", window: residency.preload_window, color: CHUNK_TIER_COLORS.preload, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
-                    { id: "far", window: residency.far_window, color: CHUNK_TIER_COLORS.far, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
-                    { id: "mid", window: residency.mid_window, color: CHUNK_TIER_COLORS.mid, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA },
-                    { id: "near", window: residency.near_window, color: CHUNK_TIER_COLORS.near, alpha: CHUNK_TRACE_HERO_PROBE_ALPHA, lattice: "faces" },
+                    { id: "preload", window: residency.preload_window, color: CHUNK_TIER_COLORS.preload },
+                    { id: "far", window: residency.far_window, color: CHUNK_TIER_COLORS.far },
+                    { id: "mid", window: residency.mid_window, color: CHUNK_TIER_COLORS.mid },
+                    { id: "near", window: residency.near_window, color: CHUNK_TIER_COLORS.near },
                 ],
                 focusCellX: regionLayout.residencyFocusCell.x,
                 focusCellY: regionLayout.residencyFocusCell.y,
@@ -1331,11 +1348,19 @@ export class WorldWind extends Group {
                     residency.far_window,
                     residency.preload_window,
                 ].join("|"),
-                centerX: this._frameResidencyFocusWorld.x,
-                centerY: this._frameResidencyFocusWorld.y,
-                centerZ: this._frameResidencyFocusWorld.z,
-                heightOffset: visualization.chunk_debug_height_offset,
+                centerX: 0,
+                centerY: 0,
+                centerZ: 0,
+                heightOffset: 0,
                 focusCellHighlightEnabled: false,
+                heroProbe: {
+                    enabled: heroProbeEnabled,
+                    valid: this._frameResidencyFocusValid,
+                    centerX: this._frameResidencyFocusWorld.x,
+                    centerY: this._frameResidencyFocusWorld.y + traceHeightOffset,
+                    centerZ: this._frameResidencyFocusWorld.z,
+                    domain: this._regionHeroProbeDomain,
+                },
             });
             return;
         }
@@ -1375,6 +1400,51 @@ export class WorldWind extends Group {
             this.config.debug.scene_depth_mode,
             this._particleTraceLayerStyle,
         );
+    }
+
+    private _syncRegionHeroProbeDomain(
+        layout: WorldWindRegionSetLayout,
+        heightOffset: number,
+    ) {
+        const target = this._regionHeroProbeDomainBands;
+        target.length = 0;
+        let poolIndex = 0;
+        const inverseCellSize = 1 / Math.max(0.01, layout.cellSize);
+        for (const region of layout.regions) {
+            // Fixed authored region is the deterministic Domain source. Camera
+            // and retained residency cells intentionally do not participate.
+            if (!region.configured || !region.enabled || region.planned.cellCount <= 0) continue;
+            const band = this._regionHeroProbeDomainPool[poolIndex++];
+            if (!band) break;
+            band.id = region.id;
+            band.centerX = region.planned.centerWorld.x;
+            band.centerY = region.planned.centerWorld.y + heightOffset;
+            band.centerZ = region.planned.centerWorld.z;
+            band.halfSizeCellsX = region.planned.sizeWorld.x * inverseCellSize * 0.5;
+            band.halfSizeCellsY = region.planned.sizeWorld.y * inverseCellSize * 0.5;
+            band.halfSizeCellsZ = region.planned.sizeWorld.z * inverseCellSize * 0.5;
+            band.alpha = 1;
+            target.push(band);
+        }
+        let revision = String(layout.topologyRevision);
+        for (const band of target) {
+            revision += `|${band.id}:${band.centerX}:${band.centerY}:${band.centerZ}`
+                + `:${band.halfSizeCellsX}:${band.halfSizeCellsY}:${band.halfSizeCellsZ}`;
+        }
+        this._regionHeroProbeDomain.revision = revision;
+    }
+
+    private _createRegionHeroProbeDomainBand(id: string): ChunkTraceHeroProbeDomainBand {
+        return {
+            id,
+            centerX: 0,
+            centerY: 0,
+            centerZ: 0,
+            halfSizeCellsX: 0,
+            halfSizeCellsY: 0,
+            halfSizeCellsZ: 0,
+            alpha: 1,
+        };
     }
 
     private _prepareSampleContext(position: Vector3) {

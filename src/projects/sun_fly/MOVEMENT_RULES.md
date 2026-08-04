@@ -144,13 +144,12 @@ Debug Map.
 Жёсткий контракт placement:
 
 - один `HeroPlacementEditor` использует только `BaseApp.editableTransformHost`;
-  в обычной сцене, `Production`-виде Map и видимой через Development Camera
-  authored Map projection (`Schematic`/`Mixed`) доступны XYZ того же
-  canonical runtime Hero target; Hero Camera всегда остаётся scene-local XYZ;
-- proxy, `Focus actor`, `Reset to actor`, double-click и transient Map flight
-  используют один frame-gate. При активном `⌖ HERO` вход в authored Map плавно
-  кадрирует canonical Hero/gizmo без перемещения Map Document или создания
-  второго camera/TransformControls owner;
+  его proxy во всех Scene/Map/Camera видах всегда находится в local/render `L`
+  ровно на `hero.posHero`; canonical `C` вычисляется один раз только на границе
+  команды `moveHeroInWorld(...)`;
+- включение/выключение `⌖ HERO` или `⌖ START` не меняет camera pose, Orbit target,
+  view/input owner и не запускает/retarget-ит Map flight. `Focus actor`, Reset,
+  double-click и Map On/Off остаются отдельными явными camera-командами;
 - placement напрямую проецирует canonical target в текущий local/render frame.
   Он не проходит через `HeroDebugTravelQueue`, speed limiter, physics-substep
   spatial budget или старый remainder, не меняет `world_motion`/`R` и никогда не
@@ -181,7 +180,11 @@ Debug Map.
 - дальний placement отмечает discontinuity у следовых/retained owners: Grass не
   соединяет старую и новую точки ложным pressure trail, а Objects/Trees не
   накапливают цепочку outgoing generations;
-- Map Document остаётся фиксированным authored-документом и не ограничивает мир.
+- Map Document остаётся фиксированным canonical authored-документом; его общий
+  render-parent применяет только `layoutScrollOffset = -R`, без второго масштаба.
+  Marker и placement proxy остаются в `L`, поэтому их canonical адрес совпадает
+  с документом после единственного преобразования `C = L + R`. Документ не
+  ограничивает мир.
   Hero может выйти за его края; production render-window и owner residency обязаны
   продолжить генерацию вокруг `ProductionFocus`.
 

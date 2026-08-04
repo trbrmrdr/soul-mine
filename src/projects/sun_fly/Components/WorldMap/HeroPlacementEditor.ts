@@ -18,8 +18,7 @@ import { WORLD_MAP_COLORS } from "./WorldMapGuiMeta";
 
 export const HERO_PLACEMENT_TRANSFORM_ID = "sunfly.hero.placement";
 
-const SCENE_AXES: readonly EditableTransformAxis[] = ["x", "y", "z"];
-const MAP_AXES: readonly EditableTransformAxis[] = ["x", "y", "z"];
+const XYZ_AXES: readonly EditableTransformAxis[] = ["x", "y", "z"];
 
 function createPlacementMetadata(axes: readonly EditableTransformAxis[]): EditableTransformMetadata {
     return {
@@ -29,8 +28,8 @@ function createPlacementMetadata(axes: readonly EditableTransformAxis[]): Editab
         valueKind: "world-position",
         space: "world",
         axes,
-        frame: "world (canonical hero address)",
-        anchor: "hero.posHero canonical runtime target",
+        frame: "world (local/render hero position)",
+        anchor: "hero.posHero render position",
         live: true,
         commit: "drag-end",
         debugGate: "World Recipe / Debug Map / Quick ⌖ HERO",
@@ -40,8 +39,7 @@ function createPlacementMetadata(axes: readonly EditableTransformAxis[]): Editab
     };
 }
 
-const SCENE_METADATA = createPlacementMetadata(SCENE_AXES);
-const MAP_METADATA = createPlacementMetadata(MAP_AXES);
+const HERO_PLACEMENT_METADATA = createPlacementMetadata(XYZ_AXES);
 
 export type HeroPlacementEditorPhase =
     | "begin"
@@ -60,72 +58,24 @@ export type HeroPlacementEditorEvent = {
     editorDelta: number;
 };
 
-export type HeroPlacementMapView = "schematic" | "mixed" | "production";
-export type HeroPlacementMapViewCamera = "development" | "hero";
-
-/**
- * Canonical frame нужен только когда authored Map projection действительно
- * видима через Development Camera. Production-only и Hero Camera оставляют
- * реального Hero в local/render XYZ frame.
- */
-export function shouldUseHeroPlacementMapFrame(input: {
-    hostActive: boolean;
-    mapProjectionEnabled: boolean;
-    view: HeroPlacementMapView;
-    viewCamera: HeroPlacementMapViewCamera;
-}) {
-    return input.hostActive
-        && input.mapProjectionEnabled
-        && input.viewCamera === "development"
-        && input.view !== "production";
-}
-
-/**
- * Development Camera обязана читать тот же frame, в котором сейчас находится
- * placement proxy. Иначе после render rebase камера фокусируется на scene-local
- * L, а authored Map gizmo остаётся в canonical C = L + R.
- */
-export function resolveHeroPlacementDevelopmentAnchor(input: {
-    localHeroPosition: Readonly<Vector3>;
-    useMapFrame: boolean;
-    localRenderToCanonicalWorldPosition: (
-        local: Readonly<Vector3>,
-        out: Vector3,
-    ) => Vector3;
-    out: Vector3;
-}) {
-    if (input.useMapFrame) {
-        return input.localRenderToCanonicalWorldPosition(
-            input.localHeroPosition,
-            input.out,
-        );
-    }
-    return input.out.copy(input.localHeroPosition);
-}
-
 export type HeroPlacementEditorOptions = {
     /** Scene-owner для proxy (обычно mainGroup приложения). */
     owner: Object3D;
     /** ЕДИНСТВЕННЫЙ app-host editable contract; второй TransformControls запрещён. */
     host: EditableTransformHost;
-    /** `false` — героя ещё нет; `out` получает canonical world position. */
-    getHeroCanonicalPosition: (out: Vector3) => boolean;
+    /** `false` — героя ещё нет; `out` получает local/render позицию Hero. */
+    getHeroRenderPosition: (out: Vector3) => boolean;
     /** Единственный WorldNavigationRuntime конвертирует proxy сцены в canonical. */
     localRenderToCanonicalWorldPosition: (
         local: Readonly<Vector3>,
         out: Vector3,
     ) => Vector3;
-    /** Обратная проекция canonical target в текущий local/render frame. */
-    canonicalWorldToLocalRenderPosition: (
-        canonical: Readonly<Vector3>,
-        out: Vector3,
-    ) => Vector3;
-    /** Видимая authored Map projection: оси XYZ, proxy в canonical координатах. */
+    /** Только event-context; frame proxy от Map On/Off не меняется. */
     isMapMode: () => boolean;
     /**
      * Единая canonical-команда placement. Она не проходит через Debug Travel,
-     * speed limiter или travel remainder. В Map proxy даёт canonical XYZ того
-     * же target; в сцене — local/render XYZ.
+     * speed limiter или travel remainder. Proxy всегда остаётся в local/render
+     * XYZ; canonical target вычисляется здесь ровно один раз.
      */
     moveHeroInWorld: (
         canonical: Readonly<Vector3>,
@@ -159,7 +109,7 @@ export class HeroPlacementEditor {
         const editor = this;
         this._adapter = {
             get metadata() {
-                return editor._mapMode ? MAP_METADATA : SCENE_METADATA;
+                return HERO_PLACEMENT_METADATA;
             },
             get object() {
                 return editor._ensureProxy();
@@ -198,7 +148,7 @@ export class HeroPlacementEditor {
 
     /** Metadata для ⌖-кнопки Tweakpane (полный XYZ-вариант). */
     get guiMetadata(): EditableTransformMetadata {
-        return SCENE_METADATA;
+        return HERO_PLACEMENT_METADATA;
     }
 
     get dragging() {
@@ -262,7 +212,7 @@ export class HeroPlacementEditor {
     /** Кадровый sync: активация/оси/позиция proxy. Вызывается после Hero-симуляции. */
     update(camera: Camera) {
         const host = this._options.host;
-        const hasHero = this._options.getHeroCanonicalPosition(this._heroScratch);
+        const hasHero = this._options.getHeroRenderPosition(this._heroScratch);
         if (!this._requested || !hasHero) {
             if (host.activeId === HERO_PLACEMENT_TRANSFORM_ID) {
                 host.deactivate(HERO_PLACEMENT_TRANSFORM_ID, true);
@@ -271,20 +221,9 @@ export class HeroPlacementEditor {
             return;
         }
         const proxy = this._ensureProxy();
-        const mapMode = this._options.isMapMode();
-        if (mapMode !== this._mapMode) {
-            // Frame гизмо следует контексту (Map canonical / scene local) —
-            // переактивация тем же adapter-ом; target и requested не меняются.
-            if (host.activeId === HERO_PLACEMENT_TRANSFORM_ID) {
-                host.deactivate(HERO_PLACEMENT_TRANSFORM_ID, true);
-            }
-            this._mapMode = mapMode;
-        }
+        this._mapMode = this._options.isMapMode();
         proxy.visible = true;
-        if (!this.dragging) {
-            if (this._mapMode) proxy.position.copy(this._heroScratch);
-            else this._options.canonicalWorldToLocalRenderPosition(this._heroScratch, proxy.position);
-        }
+        if (!this.dragging) proxy.position.copy(this._heroScratch);
         if (host.activeId !== HERO_PLACEMENT_TRANSFORM_ID) {
             host.activate(HERO_PLACEMENT_TRANSFORM_ID, camera);
         } else {
@@ -351,7 +290,6 @@ export class HeroPlacementEditor {
 
     private _readCanonicalTarget(out: Vector3) {
         const proxy = this._ensureProxy();
-        if (this._mapMode) return out.copy(proxy.position);
         return this._options.localRenderToCanonicalWorldPosition(proxy.position, out);
     }
 

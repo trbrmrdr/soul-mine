@@ -32,8 +32,12 @@ export const CHUNK_TRACE_INERT_BAND_ALPHA = 0.35;
  */
 export const CHUNK_TRACE_OUT_ALPHA = 0.25;
 
-/**
- * Базовый множитель прозрачности additive Hero Probe. Probe переиспользует
- * геометрию конкретного владельца и не имеет собственной палитры/окон.
- */
+/** Базовая альфа hero-centric topology вне domain владельца. */
 export const CHUNK_TRACE_HERO_PROBE_ALPHA = 0.18;
+
+/**
+ * Альфа участка Hero Probe, пересекающего deterministic domain
+ * владельца. Фактическая альфа микшируется с `band.alpha`, поэтому
+ * inert/domain-полосы сохраняют свою пониженную насыщенность.
+ */
+export const CHUNK_TRACE_HERO_PROBE_INTERSECTION_ALPHA = 0.9;

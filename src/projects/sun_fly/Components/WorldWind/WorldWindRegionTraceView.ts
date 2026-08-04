@@ -71,8 +71,9 @@ const SHELL_COUNT = RESIDENCY_TIER_COUNT * REGION_COUNT;
  * Geometry is rebased to the current focus cell while the group follows the
  * matching WorldField cell center. Fixed region Y never follows Hero/Camera;
  * rebasing only preserves float precision during long WORLD_SCROLL runs.
- * The additive Hero Probe is a separate owner trace and never translates these
- * authored Ground/Mid/Sky regions.
+ * The hero-centric Probe is a separate owner trace: fixed authored
+ * Ground/Mid/Sky bounds become only its deterministic highlight Domain and are
+ * never translated to Hero.
  */
 export class WorldWindRegionTraceView extends ChunkVolumeTraceView {
     private readonly _residencyGeometry = new BufferGeometry();

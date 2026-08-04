@@ -239,7 +239,7 @@ export class SunFlyQuickControls {
             placementButton.className = "sunfly-quick-controls__main";
             placementButton.disabled = !state.heroPlacement.available;
             placementButton.title = state.heroPlacement.available
-                ? "Move Hero in World · XYZ scene / canonical XYZ Map"
+                ? "Move Hero in World · render XYZ in Scene and Map"
                 : "Move Hero in World is unavailable";
             placementButton.setAttribute("aria-label", placementButton.title);
             placementButton.setAttribute(

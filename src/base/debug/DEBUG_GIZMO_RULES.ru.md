@@ -417,10 +417,10 @@ Hero-команда Debug Map включают один `HeroPlacementEditor`, �
 `BaseApp.editableTransformHost`; World Recipe `⌖ START` включает отдельный
 mutually-exclusive `WorldRecipeHeroStartEditor` того же host-а. В сцене,
 production-only Map и видимой через Development Camera authored Map projection
-выбранная точка использует XYZ. Hero Camera остаётся scene-local.
-Development Camera anchor/Focus/Reset/double-click обязаны использовать ровно
-тот же frame-gate, что proxy; активный `⌖ HERO` может retarget-ить только
-существующий Map camera flight, но не Document и не host. Старые
+выбранная world-точка использует XYZ в одном local/render frame. Canonical target
+восстанавливается только на command boundary. Toggle любого `⌖` не меняет
+Development/Hero Camera, Orbit target, view/input owner и не запускает либо
+retarget-ит Map flight; camera-команды остаются отдельными явными действиями. Старые
 `Sun-FlayApp.makeTransformKontrol()` и
 `_recipeGizmo` отсутствуют в обычном runtime-пути.
 

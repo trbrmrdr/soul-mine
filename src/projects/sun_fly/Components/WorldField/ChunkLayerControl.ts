@@ -109,7 +109,8 @@ export type ChunkLayerDebug = {
     heightOffset?: ChunkLayerField;
     /**
      * Additive owner-window projection around Hero. Created only through
-     * `createChunkTraceHeroProbeField(...)`; it reuses owner trace geometry.
+     * `createChunkTraceHeroProbeField(...)`; it builds owner topology around
+     * Hero in a pooled presentation-only RGBA buffer.
      */
     heroProbe?: ChunkLayerField;
     /**

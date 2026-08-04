@@ -60,6 +60,7 @@ export class WorldMapCameraFlight {
     private readonly _interpolatedUp = new Vector3(0, 1, 0);
     private readonly _enterFocusTarget = new Vector3();
     private readonly _enterFocusDelta = new Vector3();
+    private readonly _mapRenderOffset = new Vector3();
     private _hasEnterFocusTarget = false;
     private readonly _returnPose: CameraReturnPose = {
         position: new Vector3(),
@@ -116,27 +117,34 @@ export class WorldMapCameraFlight {
 
     restoreMapPose(
         pose: Readonly<WorldMapCameraPose>,
+        map: WorldMapRuntime,
         camera: Camera,
         orbitTarget: Vector3 | null,
     ) {
         this.cancel();
-        camera.position.set(pose.x, pose.y, pose.z);
-        this._toTarget.set(pose.tx, pose.ty, pose.tz);
+        const renderOffset = map.getDocumentRenderOffset(this._mapRenderOffset);
+        camera.position.set(pose.x, pose.y, pose.z).add(renderOffset);
+        this._toTarget.set(pose.tx, pose.ty, pose.tz).add(renderOffset);
         camera.lookAt(this._toTarget);
         orbitTarget?.copy(this._toTarget);
         camera.updateMatrixWorld(true);
         this._mapPoseEstablished = true;
     }
 
-    captureMapPose(camera: Camera, orbitTarget: Vector3 | null): WorldMapCameraPose {
+    captureMapPose(
+        map: WorldMapRuntime,
+        camera: Camera,
+        orbitTarget: Vector3 | null,
+    ): WorldMapCameraPose {
         const target = this._resolveTarget(camera, orbitTarget);
+        const renderOffset = map.getDocumentRenderOffset(this._mapRenderOffset);
         return {
-            x: camera.position.x,
-            y: camera.position.y,
-            z: camera.position.z,
-            tx: target.x,
-            ty: target.y,
-            tz: target.z,
+            x: camera.position.x - renderOffset.x,
+            y: camera.position.y - renderOffset.y,
+            z: camera.position.z - renderOffset.z,
+            tx: target.x - renderOffset.x,
+            ty: target.y - renderOffset.y,
+            tz: target.z - renderOffset.z,
         };
     }
 
@@ -259,6 +267,10 @@ export class WorldMapCameraFlight {
             );
             this._toTarget.set(page.centerX, page.centerY, page.centerZ);
         }
+
+        const renderOffset = map.getDocumentRenderOffset(this._mapRenderOffset);
+        this._toPosition.add(renderOffset);
+        this._toTarget.add(renderOffset);
 
         if (this._hasEnterFocusTarget) {
             this._toPosition.add(this._enterFocusDelta

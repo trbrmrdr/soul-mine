@@ -34,7 +34,7 @@ export const WORLD_MAP_SCHEMATIC_LAYER_DEFAULTS: Readonly<Record<string, boolean
     [WORLD_MAP_REPRESENTATION_LAYER_KEYS.cloud]: false,
 };
 
-/** Поза камеры режима: позиция + точка взгляда (мировые координаты). */
+/** Canonical поза карты: позиция + точка взгляда до render rebase. */
 export type WorldMapCameraPose = {
     x: number;
     y: number;
@@ -52,9 +52,8 @@ export type WorldMapEditorConfig = {
     view_camera: WorldMapEditorViewCamera;
     input_owner: WorldMapEditorInputOwner;
     /**
-     * Сохранённая поза камеры карты; null — дефолт (над выбранной страницей).
-     * Пишется хостом при выходе из режима карты, восстанавливается при входе
-     * и после перезагрузки.
+     * Сохранённая canonical поза камеры карты; null — дефолт над выбранной
+     * страницей. На входе она проецируется в текущий render frame.
      */
     map_camera: WorldMapCameraPose | null;
 };

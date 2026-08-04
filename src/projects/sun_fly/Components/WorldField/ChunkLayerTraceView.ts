@@ -19,6 +19,7 @@ import {
 import {
     ChunkTraceHeroProbeProjection,
     type ChunkTraceHeroProbeInput,
+    type ChunkTraceHeroProbeTopology,
 } from "./ChunkTraceHeroProbe";
 
 /** 12 рёбер unit-бокса `x/z ∈ [-0.5, 0.5]`, `y ∈ [0, 1]` (стоит на плоскости). */
@@ -142,9 +143,8 @@ export type SurfaceChunkTraceInput = {
     /** Раскраска полос зонами от героя (контракт «Зонирование от героя»). */
     effective?: ChunkLayerTraceEffectiveInput;
     /**
-     * Additive owner-window projection at canonical Hero. Surface trace shares
-     * only its XZ geometry; centerY places that plane at Hero altitude while
-     * the primary focus/vertical policy remains on the content surface.
+     * Hero-centric owner topology: XZ plus symmetric vertical thresholds.
+     * Intersections with deterministic owner domain are highlighted in RGBA.
      */
     heroProbe?: ChunkTraceHeroProbeInput;
 };
@@ -153,6 +153,8 @@ export type ChunkLayerTraceMetrics = {
     activeBandUpdates: number;
     surfaceGeometryUploads: number;
     policyGeometryUploads: number;
+    heroProbeGeometryUploads: number;
+    heroProbeBufferAllocations: number;
     bufferAllocations: number;
 };
 
@@ -272,6 +274,14 @@ export class ChunkLayerTraceView extends Group {
     private _stateKey = "";
     private _verticalStateKey = "";
     private _surfaceActiveKey = "";
+    private _heroProbeTopologyKey = "";
+    private readonly _heroProbeTopology: ChunkTraceHeroProbeTopology = {
+        kind: "surface",
+        cellSize: 1,
+        bands: [],
+        verticalLevels: [],
+        revision: "",
+    };
     // Schmitt-латч focus-клетки (презентация): бокс/призмы шагают ровно на
     // клетку с запасом, без по-кадрового дребезга на границе.
     private _focusLatchCellX = Number.NaN;
@@ -283,6 +293,8 @@ export class ChunkLayerTraceView extends Group {
         activeBandUpdates: 0,
         surfaceGeometryUploads: 0,
         policyGeometryUploads: 0,
+        heroProbeGeometryUploads: 0,
+        heroProbeBufferAllocations: 0,
         bufferAllocations: 0,
     };
 
@@ -401,7 +413,18 @@ export class ChunkLayerTraceView extends Group {
             this._syncActivePrism(cellSize, verticalLevels, input.activeVerticalLevelId ?? null);
         }
 
-        this._heroProbe.update(input.heroProbe, centerX, baseY, centerZ);
+        this._heroProbe.update(
+            input.heroProbe,
+            centerX,
+            baseY,
+            centerZ,
+            this._resolveHeroProbeTopology(
+                cellSize,
+                input.bands,
+                verticalLevels,
+                input.configRevision,
+            ),
+        );
     }
 
     /**
@@ -653,6 +676,9 @@ export class ChunkLayerTraceView extends Group {
     }
 
     getMetrics(): Readonly<ChunkLayerTraceMetrics> {
+        const probe = this._heroProbe.getMetrics();
+        this._metrics.heroProbeGeometryUploads = probe.geometryUploads;
+        this._metrics.heroProbeBufferAllocations = probe.bufferAllocations;
         return this._metrics;
     }
 
@@ -705,6 +731,36 @@ export class ChunkLayerTraceView extends Group {
             key += `|${level.id}:${level.height.toFixed(6)}:${normalizeWindow(level.outerWindow ?? 1)}:${level.color}:${level.alpha ?? 1}`;
         }
         return key;
+    }
+
+    private _resolveHeroProbeTopology(
+        cellSize: number,
+        bands: readonly ChunkLayerTraceBand[],
+        levels: readonly ChunkLayerTraceVerticalLevel[],
+        revision: string | number,
+    ) {
+        const key = this._getSurfaceGeometryKey(cellSize, bands)
+            + `|${this._getSurfacePolicyKey(cellSize, levels)}`
+            + `|${String(revision)}`;
+        if (key !== this._heroProbeTopologyKey) {
+            this._heroProbeTopologyKey = key;
+            this._heroProbeTopology.cellSize = cellSize;
+            this._heroProbeTopology.bands = bands.map((band) => ({
+                id: band.id,
+                window: band.outerWindow,
+                color: band.color,
+                alpha: band.alpha,
+            }));
+            this._heroProbeTopology.verticalLevels = levels.map((level) => ({
+                id: level.id,
+                height: level.height,
+                window: level.outerWindow ?? 1,
+                color: level.color,
+                alpha: level.alpha,
+            }));
+            this._heroProbeTopology.revision = key;
+        }
+        return this._heroProbeTopology;
     }
 
     private _writeSurfaceGrid(

@@ -57,8 +57,6 @@ import { WorldMapRuntime } from './Components/WorldMap/WorldMapRuntime';
 import { WorldMapCameraFlight } from './Components/WorldMap/WorldMapCameraFlight';
 import {
 	HeroPlacementEditor,
-	resolveHeroPlacementDevelopmentAnchor,
-	shouldUseHeroPlacementMapFrame,
 	type HeroPlacementEditorEvent,
 } from './Components/WorldMap/HeroPlacementEditor';
 import { WorldRecipeHeroStartEditor } from './Components/WorldMap/WorldRecipeHeroStartEditor';
@@ -177,12 +175,6 @@ export default class SunFlyApp extends BaseApp {
 	private _worldMapContextViewCamera: "development" | "hero" | null = null;
 	private _worldMapReturnToDevelopment = false;
 	private _worldMapRestorePoseImmediately = false;
-	private _heroPlacementMapFrameWasActive = false;
-	private _heroPlacementWasRequested = false;
-	private readonly _heroPlacementMapFocusTarget = new Vector3();
-	private _heroStartMapFrameWasActive = false;
-	private _heroStartWasRequested = false;
-	private readonly _heroStartMapFocusTarget = new Vector3();
 	private readonly _worldMapHeroReturnDestination = {
 		position: new Vector3(),
 		target: new Vector3(),
@@ -532,14 +524,9 @@ export default class SunFlyApp extends BaseApp {
 			this._heroPlacementEditor = new HeroPlacementEditor({
 				owner: this.mainGroup,
 				host: this.editableTransformHost,
-				getHeroCanonicalPosition: (out) => {
+				getHeroRenderPosition: (out) => {
 					if (!this.hero) return false;
-					if (this.worldField) {
-						this.worldField.navigationDiagnostics
-							.localRenderToCanonicalWorldPosition(this.hero.posHero, out);
-					} else {
-						out.copy(this.hero.posHero);
-					}
+					out.copy(this.hero.posHero);
 					return true;
 				},
 				localRenderToCanonicalWorldPosition: (local, out) => (
@@ -547,12 +534,7 @@ export default class SunFlyApp extends BaseApp {
 						.localRenderToCanonicalWorldPosition(local, out)
 					?? out.copy(local)
 				),
-				canonicalWorldToLocalRenderPosition: (canonical, out) => (
-					this.worldField?.navigationDiagnostics
-						.canonicalWorldToLocalRenderPosition(canonical, out)
-					?? out.copy(canonical)
-				),
-				isMapMode: () => this._usesHeroPlacementMapFrame(),
+				isMapMode: () => this._isWorldMapHostActive(),
 				moveHeroInWorld: (canonical, event) => {
 					this.moveHeroInWorld(canonical, event);
 				},
@@ -583,7 +565,6 @@ export default class SunFlyApp extends BaseApp {
 						.canonicalWorldToLocalRenderPosition(canonical, out)
 					?? out.copy(canonical)
 				),
-				isMapMode: () => this._usesHeroPlacementMapFrame(),
 			});
 			this.debugMapDock.setHeroPlacementControl({
 				isActive: () => this._heroPlacementEditor?.requested === true,
@@ -1311,71 +1292,13 @@ export default class SunFlyApp extends BaseApp {
 			&& !this._cameraCoordinator.hasContext("xr");
 	}
 
-	/**
-	 * Один gate для Hero placement proxy, Development Camera anchor и
-	 * camera-flight. Hero Camera всегда остаётся в scene-local frame.
-	 */
-	private _usesHeroPlacementMapFrame() {
-		const map = this._worldMap;
-		return shouldUseHeroPlacementMapFrame({
-			hostActive: this._isWorldMapHostActive(),
-			mapProjectionEnabled: map?.config.enabled === true,
-			view: map?.config.editor.view ?? "production",
-			viewCamera: map?.config.editor.view_camera ?? "development",
-		});
-	}
-
 	private _readHeroCanonicalPosition(out: Vector3) {
 		const hero = this.hero;
 		if (!hero) return false;
-		if (this.worldField) {
-			this.worldField.navigationDiagnostics
-				.localRenderToCanonicalWorldPosition(hero.posHero, out);
-		} else {
-			out.copy(hero.posHero);
-		}
+		this.worldField?.navigationDiagnostics
+			.localRenderToCanonicalWorldPosition(hero.posHero, out)
+			?? out.copy(hero.posHero);
 		return true;
-	}
-
-	/**
-	 * Когда уже запрошенный ⌖ HERO впервые попадает в authored Map frame,
-	 * существующий Map flight плавно переносит только камеру к тому же
-	 * canonical target. Document/layout/config остаются неподвижными.
-	 */
-	private _syncHeroPlacementMapCameraFocus() {
-		const requested = this._heroPlacementEditor?.requested === true;
-		const mapFrameActive = this._usesHeroPlacementMapFrame();
-		const shouldFocus = requested
-			&& mapFrameActive
-			&& (
-				!this._heroPlacementWasRequested
-				|| !this._heroPlacementMapFrameWasActive
-			);
-		this._heroPlacementWasRequested = requested;
-		this._heroPlacementMapFrameWasActive = mapFrameActive;
-		if (
-			shouldFocus
-			&& this._readHeroCanonicalPosition(this._heroPlacementMapFocusTarget)
-		) {
-			this._worldMapCameraFlight.requestEnter(
-				this._heroPlacementMapFocusTarget,
-			);
-		}
-	}
-
-	private _syncHeroStartMapCameraFocus() {
-		const requested = this._worldRecipeHeroStartEditor?.requested === true;
-		const mapFrameActive = this._usesHeroPlacementMapFrame();
-		const shouldFocus = requested
-			&& mapFrameActive
-			&& (!this._heroStartWasRequested || !this._heroStartMapFrameWasActive);
-		this._heroStartWasRequested = requested;
-		this._heroStartMapFrameWasActive = mapFrameActive;
-		const start = this._worldRecipe?.hero_start;
-		if (shouldFocus && start) {
-			this._heroStartMapFocusTarget.set(start.x, start.y, start.z);
-			this._worldMapCameraFlight.requestEnter(this._heroStartMapFocusTarget);
-		}
 	}
 
 	private _syncWorldMapEditorContext() {
@@ -1453,6 +1376,7 @@ export default class SunFlyApp extends BaseApp {
 			) {
 				this._worldMapCameraFlight.restoreMapPose(
 					editor.map_camera,
+					map,
 					this.camera,
 					orbitTarget,
 				);
@@ -1544,6 +1468,7 @@ export default class SunFlyApp extends BaseApp {
 			|| this._cameraCoordinator.hasContext("xr")
 		) return;
 		map.config.editor.map_camera = this._worldMapCameraFlight.captureMapPose(
+			map,
 			this.camera,
 			this.keyboard.controls?.target ?? null,
 		);
@@ -2634,16 +2559,6 @@ export default class SunFlyApp extends BaseApp {
 	private _getHeroCameraDevelopmentAnchor(out: Vector3) {
 		if (!this.hero) return false;
 		this.hero.getCameraDevelopmentObserverAnchor(out);
-		resolveHeroPlacementDevelopmentAnchor({
-			localHeroPosition: out,
-			useMapFrame: this._usesHeroPlacementMapFrame(),
-			localRenderToCanonicalWorldPosition: (local, target) => (
-				this.worldField?.navigationDiagnostics
-					.localRenderToCanonicalWorldPosition(local, target)
-				?? target.copy(local)
-			),
-			out,
-		});
 		return true;
 	}
 
@@ -2842,8 +2757,6 @@ export default class SunFlyApp extends BaseApp {
 		const xrInput = this._xrBridge?.update(rawFrameDelta) ?? null;
 		const xrActive = xrInput?.active === true;
 		this._syncXrHeroCameraMode(xrActive);
-		this._syncHeroPlacementMapCameraFocus();
-		this._syncHeroStartMapCameraFocus();
 		// XR context должен быть известен до map-pause: MAP, включённый внутри
 		// XR, откладывает все host-effects и не замораживает игровой кадр.
 		const simulationFrame = this._resolveWorldMapSimulationFrame(elapsed, rawFrameDelta);

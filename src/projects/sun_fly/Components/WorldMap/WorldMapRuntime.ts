@@ -110,6 +110,9 @@ export class WorldMapRuntime extends Group {
         document_size_z: 0,
     };
 
+    /** Canonical authored content projected into the current local/render frame. */
+    private readonly _documentFrame = new Group();
+
     private readonly _documentGrid = new LineSegments(
         new BufferGeometry(),
         new LineBasicMaterial({ color: 0x203849, transparent: true, opacity: 0.72 }),
@@ -184,14 +187,8 @@ export class WorldMapRuntime extends Group {
     private readonly _heroVectorColors = new Float32Array(12);
     private readonly _heroVectorPositionAttribute = new BufferAttribute(this._heroVectorPositions, 3);
     private readonly _heroVectors: LineSegments;
-    /**
-     * Canonical Production Focus кадра (стабильная ссылка host-а, читается live).
-     * Hero marker и world cell grid используют canonical/unwrapped адрес героя,
-     * а не сырые scene-координаты; без snapshot действует fallback raw (лаборатория
-     * со статичным миром, где scroll offset равен нулю).
-     */
+    /** Canonical Production Focus кадра (стабильная ссылка host-а, читается live). */
     private _productionFocus: ProductionFocusSnapshot | null = null;
-    private readonly _heroCanonicalOffset = new Vector3();
     private readonly _worldCellScratch = new Vector3();
     /** Мировая клеточная сетка внутри страниц: бледные линии + клетка героя. */
     private readonly _worldCellGrid = new LineSegments(
@@ -209,6 +206,7 @@ export class WorldMapRuntime extends Group {
         super();
         this.name = "WorldMapRuntime";
         this.config = normalizeWorldMapConfig(config);
+        this._documentFrame.name = "WorldMapDocumentFrame";
         this._documentGrid.name = "WorldMapDocumentCellGrid";
         this._documentBounds.name = "WorldMapDocumentBounds";
         this._pageGrid.name = "WorldMapDocumentPageGrid";
@@ -262,7 +260,7 @@ export class WorldMapRuntime extends Group {
         this._heroProxy.name = "WorldMapHeroProxy";
         this._heroVectors.name = "WorldMapHeroVectors";
         this._heroVectors.frustumCulled = false;
-        this.add(
+        this._documentFrame.add(
             this._documentGrid,
             this._documentBounds,
             this._pageGrid,
@@ -270,14 +268,18 @@ export class WorldMapRuntime extends Group {
             this._ringGrid,
             this._worldCellGrid,
             this._heroCellBox,
-            this._dockOverlay,
             this._axes,
             this._heroStartMarker,
             this._morphOverview,
             this._schematicLayers,
             this._landmarkMesh,
         );
-        this.add(this._heroProxy, this._heroVectors);
+        this.add(
+            this._documentFrame,
+            this._dockOverlay,
+            this._heroProxy,
+            this._heroVectors,
+        );
         this.applyConfig(this.config);
     }
 
@@ -352,10 +354,19 @@ export class WorldMapRuntime extends Group {
         return this._documentLayout;
     }
 
+    /** Authored canonical C → render L translation (`-R`). */
+    getDocumentRenderOffset(out: Vector3 = new Vector3()) {
+        const focus = this._productionFocus;
+        return focus?.valid
+            ? out.copy(focus.layoutScrollOffset)
+            : out.set(0, 0, 0);
+    }
+
     update(elapsed: number) {
         this.visible = (this.config.enabled && this.config.editor.enabled)
             || this._externalRepresentationOwner != null;
         if (!this.visible) return;
+        this.getDocumentRenderOffset(this._documentFrame.position);
         this._syncHero();
         this._syncWorldCellGrid();
         if (elapsed - this._lastRefreshAt < this.config.refresh_interval_s) return;
@@ -999,26 +1010,6 @@ export class WorldMapRuntime extends Group {
         this._landmarkMesh.instanceMatrix.needsUpdate = true;
     }
 
-    /**
-     * Canonical marker transform: scene → canonical/unwrapped адрес героя.
-     * В WORLD_SCROLL scene-Hero стоит, а canonical адрес движется — маркер
-     * обязан идти по неподвижному authored-документу вместе с адресом
-     * (`ProductionFocus.layoutScrollOffset`; в HERO_MOVE offset нулевой).
-     */
-    private _resolveHeroCanonicalOffset() {
-        const focus = this._productionFocus;
-        if (focus?.valid) {
-            this._heroCanonicalOffset.set(
-                -focus.layoutScrollOffset.x,
-                0,
-                -focus.layoutScrollOffset.z,
-            );
-        } else {
-            this._heroCanonicalOffset.set(0, 0, 0);
-        }
-        return this._heroCanonicalOffset;
-    }
-
     private _syncHero() {
         if (this._isExternalRepresentationOnly() || !this.config.show_hero) {
             this._heroProxy.visible = false;
@@ -1030,15 +1021,16 @@ export class WorldMapRuntime extends Group {
         this._heroProxy.visible = visible;
         this._heroVectors.visible = visible;
         if (!snapshot || !visible) return;
-        const canonicalOffset = this._resolveHeroCanonicalOffset();
-        this._heroProxy.position.copy(snapshot.boundsCenter).add(canonicalOffset);
+        // Actor snapshots are already local/render. Canonicalization belongs to
+        // addressing only; applying +R here would duplicate WORLD_SCROLL visually.
+        this._heroProxy.position.copy(snapshot.boundsCenter);
         this._heroProxy.quaternion.copy(snapshot.orientation);
         this._heroProxy.scale.set(
             Math.max(0.02, snapshot.boundsExtents.x * 2),
             Math.max(0.02, snapshot.boundsExtents.y * 2),
             Math.max(0.02, snapshot.boundsExtents.z * 2),
         );
-        const origin = this._worldCellScratch.copy(snapshot.position).add(canonicalOffset);
+        const origin = this._worldCellScratch.copy(snapshot.position);
         const headingEnd = this._position.copy(origin).addScaledVector(
             snapshot.heading,
             Math.max(0.3, snapshot.boundsRadius * 2),
