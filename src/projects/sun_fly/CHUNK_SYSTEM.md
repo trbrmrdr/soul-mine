@@ -558,15 +558,26 @@ MorphMesh не управляют сроком жизни этих production-д
 
 - `WorldField` держит одну texture на всё активное окно, а не texture на один
   центральный сектор.
-- Размер texture:
+- Texture является tiled ring-atlas со стабильным physical slot для canonical
+  chunk: `slot = positiveModulo(chunkCoord, slotCount)`. Физическое кольцо
+  имеет одну запасную row/column, чтобы entering tiles можно было
+  загрузить до атомарной смены published metadata. Размеры:
   - `windowSize = normalizeChSize(ch_size)`
-  - `resolution = windowSize * chunkResolution`
-  - `width = resolution + 1`
-- При relocation/обычном entering каждый завершённый чанк копируется только в свой
-  регион общего CPU-буфера; полный fill допустим только при смене размера/data-shape.
-- Общие границы чанков не дублируются; последняя строка и последний столбец окна копируются отдельно.
+  - `slotCount = windowSize + 1`
+  - логическое разрешение поверхности `resolution = windowSize * chunkResolution`
+  - stride одного tile `tileStride = chunkResolution + 1`
+  - физическая сторона atlas `atlasWidth = slotCount * tileStride`
+- Каждый tile хранит полную `(chunkResolution + 1)²` сетку чанка, включая
+  дублированные boundary samples. Это сохраняет точный far edge и не требует
+  перекладывать retained tiles при ring-relocation.
+- При relocation каждый завершённый entering-чанк кодируется в detached patch,
+  построчно копируется и partial-upload’ится только в неактивный canonical tile.
+  Старые active tiles и published metadata не мутируют до завершения всех
+  upload; `commit()` после этого меняет только metadata/extrema и не делает GPU-work.
+  Полный fill на relocation отсутствует.
 - В texture высота сейчас пакуется в `RGBA8` как одинаковое значение в `R/G/B`, `A = 255`.
-- Параллельно хранится `_surfaceHeightValues`, где лежит уже распакованная мировая высота для CPU bilinear sampling.
+- Параллельно atlas хранит локальные `Float32` heights по тем же tiles для CPU
+  bilinear sampling; `origin.y` добавляется только при чтении.
 
 ## Фоновая генерация мира — этап 4.1 (main thread)
 
@@ -587,8 +598,10 @@ MorphMesh не управляют сроком жизни этих production-д
   content fingerprint. Их изменение не пересеивает и не пересчитывает готовый чанк.
 - Window topology и content fingerprint являются разными ключами. Изменение размера
   окна только меняет desired set; изменение content fingerprint создаёт новую
-  generation revision. Инвалидация затрагивает только ключи изменившейся revision,
-  а не очищает независимые варианты без необходимости.
+  generation revision. Независимые fingerprints не очищаются глобально: старый
+  вариант может оставаться в LRU до обычного capacity/byte eviction и снова дать
+  exact hit при возврате рецепта `A → B → A`. Явная инвалидация всегда адресуется
+  только выбранному fingerprint.
 - Результат resumable job и LRU-hit обязан быть бит-в-бит равен синхронному
   `WorldFieldGenerator` для того же content key. Очередь не меняет seed, sampling
   order внутри результата, stable IDs или world coordinates.
@@ -603,6 +616,11 @@ MorphMesh не управляют сроком жизни этих production-д
 - На кадре выполняется ровно один scheduler-step после финализации `ProductionFocus`
   и до fan-out production owners. Он ограничен одновременно реальным
   `frame_budget_ms` и `max_completed_chunks_per_frame`.
+- Тот же deadline включает не только sampler, но и topology planning: bounded
+  построение priority-rings, shell/pending/LRU classification, leaving traversal и
+  накопление extrema. Полный `windowSize²` enumerate/sort, cleanup или min/max scan
+  вне scheduler-step запрещён. Готовая `Map` публикуется атомарной заменой ссылки,
+  без синхронного clear/refill всего окна.
 - Один чанк не является неделимой работой: sampler продолжает его по строкам/
   `sample_batch_size`, после каждой порции проверяет elapsed budget и переносит
   continuation на следующий кадр. Поэтому стоимость полного `buildChunk` не может
@@ -611,10 +629,13 @@ MorphMesh не управляют сроком жизни этих production-д
   focus-cell Hero наружу. При равной дистанции клетки впереди по направлению
   `ProductionFocus.velocity` получают преимущество; tie-break стабилен по canonical
   координатам.
-- Дальний placement-drag/discontinuity немедленно перепланирует очередь вокруг новой
-  canonical позиции. Job старой generation/request revision может безопасно
-  завершить текущую bounded порцию, но stale result никогда не попадает в active
-  window, texture или LRU новой revision.
+- Непрерывный placement `input` не является teleport/discontinuity и не поднимает
+  travel revision на каждом событии. Текущий bounded request завершается, следующий
+  request берёт последнюю canonical позицию Hero; terminal placement `commit` или
+  реальный teleport перепланирует очередь вокруг финальной позиции. При том же
+  content fingerprint завершённые chunks и уже подготовленные/залитые texture tiles
+  обязательно переносятся, а не сбрасываются. Stale result иной generation revision
+  никогда не попадает в active window, texture или LRU новой revision.
 - Пока replacement не готов, пересечение shell-reuse и прежний валидный content
   сохраняются; leaving data удерживаются/клампятся существующим механизмом. Нулевая
   плоскость, незаполненный texture-region и синхронный emergency-build запрещены.
@@ -632,22 +653,68 @@ MorphMesh не управляют сроком жизни этих production-д
   entry и никогда не удаляет active published chunk.
 - Hit обновляет recency, но не generation revision. Изменение budget, batch size или
   capacity только перенастраивает scheduler/trim и не инвалидирует content.
+  Уменьшение count/byte capacity дренируется bounded `trimStep` под тем же frame
+  deadline; произвольный синхронный eviction-loop из GUI/config callback запрещён.
+  Значение `lru_capacity = 0` освобождает ownership maps одной O(1) заменой ссылок.
 
-### Один опубликованный snapshot и surface texture
+### Два независимо публикуемых согласованных snapshot-а
 
-- `WorldField` публикует максимум один согласованный data snapshot за render-frame.
-  CPU sampling, Morph, Grass, Cloud и прочие consumers в рамках snapshot читают одну
-  generation revision/readiness-карту; consumer не может увидеть полузаписанный
+- `WorldField` публикует максимум один согласованный **data snapshot** за
+  render-frame. CPU sampling и production owners читают его generation revision,
+  content fingerprint и readiness-карту; consumer не может увидеть полузаписанный
   `Float32Array` текущей job.
-- Completed chunks сначала атомарно входят в следующий snapshot, затем их регионы
-  копируются в `_surfaceHeightValues` и packed texture buffer. Обычный boundary-cross
-  обновляет только entering/изменённые regions, включая принадлежащие им крайние
-  row/column; полный CPU fill разрешён лишь при смене texture resolution/data-shape.
+- Surface atlas является отдельным, независимо версионированным **texture snapshot**.
+  Пока он отстаёт от data snapshot, его texture, field-center, amplitude/frequency,
+  terrain key и min/max остаются metadata именно старого atlas-а. Запрещено
+  декодировать старую texture новыми data-параметрами, соединять XZ-bounds одного
+  snapshot-а с Y-extrema другого или выдавать старую CPU grid за текущую generation.
+  Consumer на одной sample-операции выбирает один согласованный канал: current data
+  chunk/аналитический sampler либо old visual snapshot. Последний использует atlas
+  вместе со всеми atlas-owned metadata, а вне его покрытия — точный analytic fallback
+  той же старой generation, чтобы граница atlas-а не давала шов до handoff.
+- Completed chunks сначала собираются в непубличное desired-окно. Как только data
+  window полностью готово, `WorldField` публикует его атомарной заменой `Map`, **не
+  ожидая surface texture**. Texture publication является независимой второй фазой:
+  для обычного boundary-cross entering tiles готовятся detached и обновляют
+  ring-atlas; для нового data-key/resolution строится отдельный staging atlas.
+  GPU-clean atlas публикуется собственным атомарным handoff позднее. До handoff
+  consumers продолжают читать прежнюю texture в её прежнем field-center; вне её
+  покрытия или при отсутствии первой texture используется детерминированный
+  аналитический displacement fallback. Null/zero texture не имеет права превращать
+  поверхность в плоскость `-amplitude` и не создаёт нулевые tiles.
 - GPU получает partial upload соответствующих прямоугольников (`texSubImage2D` или
   эквивалентный поддержанный Three backend). Если текущая версия Three не допускает
   корректный partial upload для `DataTexture`, fallback обязан быть выбран по замеру
   bytes/ms и документирован; молчаливый full `needsUpdate` на каждом crossing запрещён.
-- Перемещение окна использует ring/region remap и не копирует неизменное пересечение.
+- В Three r169 partial upload выполняется публичным
+  `WebGLRenderer.copyTextureToTexture(DataTexture, DataTexture, region, position)`,
+  который внутри вызывает `texSubImage2D`. Один вызов ограничен прямоугольником не
+  более `128 KiB`; один кадр может выполнить несколько commit+flush, пока их сумма
+  не превысила configurable `surface_upload_budget_bytes_per_frame` (стартовый
+  budget `128 KiB`) и остаётся time guard. Микроскопические построчные вызовы без
+  общего byte-budget запрещены, потому что каждый повторяет WebGL state queries.
+  Создание/выделение staging-atlas и первый partial submit выполняются в разных
+  кадрах, чтобы две неделимые GPU-операции не складывались в один step.
+- JS `Uint8Array` staging-atlas имеет жёсткий верхний предел около `16 MiB` при
+  разрешённых текущим config максимумах, создаётся только при новом data-key/shape
+  и отдельно измеряется как `alloc max`/`create max`. Эта allocation неделима на
+  уровне TypedArray, поэтому не смешивается с sampler budget и первым GPU-submit;
+  browser acceptance обязан приводить её фактический максимум отдельно. Pool или
+  patch-source без полноразмерного CPU mirror — кандидат 4.2, если платформа
+  показывает allocation-spike выше бюджета.
+- CPU planning/sampling/packing жёстко bounded и обязан укладываться в configured
+  deadline. Публичный Three submit неделим после входа в backend: scheduler резервирует
+  ему время и отдельно публикует `submit max`, но не может прервать медленный driver
+  call. Поэтому acceptance всегда приводит отдельно CPU scheduler max и GPU submit
+  max; общий `advanceBackgroundGeneration` нельзя без замера объявлять строго
+  `≤ frame_budget_ms` на любом драйвере. Устранение этой backend-границы — кандидат
+  прямого renderer/backend upload этапа 4.2, а не скрытый Worker в 4.1.
+- Одноклеточное перемещение окна использует ring/region remap и не копирует
+  неизменное пересечение. Для многоклеточного,
+  в том числе диагонального, сдвига строится detached destination-atlas: retained
+  canonical tiles копируются bounded CPU/GPU-порциями, кодируются/загружаются только
+  финальные entering tiles, затем выполняется pointer handoff. Перезаписывать слоты
+  всё ещё опубликованного source-atlas до handoff запрещено.
   Surface min/max хранятся по чанкам и агрегируются инкрементально; удаление чанка,
   который держал глобальный экстремум, разрешает отложенный bounded recompute, но не
   полный проход в boundary-frame.
@@ -657,9 +724,12 @@ MorphMesh не управляют сроком жизни этих production-д
 - World Recipe применяет и сохраняет owner config сразу. Смена terrain seed/параметров
   только поднимает generation revision и ставит replacements в ту же очередь; она не
   выполняет полный rebuild или texture fill из GUI callback/`setTimeout`/Promise.
-- Progress публикуется как `generation N/M` из фактического snapshot очереди. Новая
-  revision сбрасывает total/completed и делает старые результаты stale; UI, camera и
-  simulation продолжают обновляться.
+- Progress публикуется как `generation N/M` из фактического snapshot очереди. Он
+  монотонен внутри одного content fingerprint: `input`, открытие/закрытие Map и
+  смена editor/view mode не сбрасывают выполненные chunks или texture tiles. Только
+  новая content-generation revision сбрасывает total/completed и делает несовместимые
+  результаты stale; переход от data-фазы к texture-фазе также не имеет права
+  визуально откатывать `N/M` к нулю. UI, camera и simulation продолжают обновляться.
 - При переходе очереди `empty -> non-empty` owner вызывает
   `SoulmineLoader.backgroundStart`, при изменении прогресса —
   `backgroundProgress`, при `empty`, disable, dispose или замене revision — ровно один
@@ -677,13 +747,20 @@ MorphMesh не управляют сроком жизни этих production-д
   а не residency/retained records, и не объединяются с их counters.
 - `D Off` не выключает production queue и не меняет её результат. Он означает ноль
   дополнительной debug-стоимости: никаких debug enumeration/sampling/draw calls,
-  geometry rebuild, per-frame allocations или отдельного timing pass. O(1) counters,
-  уже необходимые budget/lifecycle, могут продолжать обновляться.
+  geometry rebuild, debug-specific per-frame allocations или отдельного timing pass.
+  O(1) production counters/status, уже необходимые budget/lifecycle и TP monitor-ам,
+  могут продолжать обновляться независимо от `D`.
 - Headless acceptance покрывает priority/velocity, budget и continuation, stale-drop,
   discontinuity, LRU key/capacity/selective invalidation, возврат без build и
   bit-identical sync/resumable result. Browser acceptance отдельно фиксирует max
   generation-step, uploaded bytes/ms, плавный `live_apply` progress и отсутствие
   полного fill на обычном boundary crossing.
+- Первая data-публикация на реальном пользовательском config обязана завершаться
+  ориентировочно не позднее `~3 s`; texture может догонять после неё по byte-budget.
+  Browser acceptance любого этапа сначала выполняется на основном standalone entry
+  с физическим `saves/v01` и подтверждёнными `61×61`, `chunkSize=5`, `resolution=8`,
+  затем — на изолированном `agent_profile`. Code default `ch_size=1` не
+  репрезентативен и не может служить единственным доказательством приёмки.
 
 ### Этап 4.2 (Worker)
 
@@ -698,11 +775,16 @@ owner-кандидаты после WorldField — Island/Grass/Trees/Objects; �
 
 `WorldField.sampleHeightWorld()` использует три уровня:
 
-1. Если точка попадает в собранную surface-grid текущего окна, берётся bilinear-выборка из `_surfaceHeightValues`.
+1. Если опубликованный tiled surface-atlas имеет тот же content fingerprint, что и
+   текущий data snapshot, и точка попадает в его окно, берётся bilinear-выборка из
+   локальных `Float32` tile-heights. Atlas другой generation не участвует в CPU
+   физике, даже когда визуально ещё удерживается как прежний GPU content.
 2. Если точка вне surface-grid, но попадает в активный chunk, высота берётся из `WorldFieldChunk`.
 3. Если chunk не найден, остаётся аналитический fallback через `heightAtWorld()`.
 
-Это важно: и GPU, и локальные CPU-системы внутри текущего окна опираются на один и тот же surface-grid.
+Это важно: после handoff GPU и локальные CPU-системы внутри текущего окна опираются
+на один surface-grid; во время асинхронного handoff CPU уже читает current data, а
+GPU может временно удерживать строго самосогласованный предыдущий atlas.
 
 ## Кто использует chunk-систему
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { morphMeshTerrainConfigKey } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { prepareHeightSampler } from "../MorphMesh/heightField";
@@ -99,6 +101,23 @@ function assertSameFloat32(a: Float32Array, b: Float32Array, label: string) {
         assert(au[i] === bu[i], `${label}: bit mismatch at ${i}`);
     }
 }
+
+const generatorSource = readFileSync(
+    resolve(process.cwd(), "src/projects/sun_fly/Components/WorldField/WorldFieldGenerator.ts"),
+    "utf8",
+);
+const syncBuildStart = generatorSource.indexOf("    buildChunk(");
+const resumableFactoryStart = generatorSource.indexOf("    createChunkBuildJob(", syncBuildStart);
+assert(syncBuildStart >= 0 && resumableFactoryStart > syncBuildStart, "generator build methods exist");
+const syncBuildSource = generatorSource.slice(syncBuildStart, resumableFactoryStart);
+assert(
+    syncBuildSource.includes("this.createChunkBuildJob("),
+    "WorldFieldGenerator.buildChunk must use the canonical resumable job factory",
+);
+assert(
+    syncBuildSource.includes("job.stepSamples(job.remainingSamples)"),
+    "WorldFieldGenerator.buildChunk must only drain the canonical resumable job",
+);
 
 for (const [chunkX, chunkZ, terrainConfig] of [
     [0, 0, null],

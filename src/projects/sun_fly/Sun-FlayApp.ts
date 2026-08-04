@@ -1703,16 +1703,23 @@ export default class SunFlyApp extends BaseApp {
 			event.phase === "input",
 		);
 		this._placementOwnerTickPending = true;
-		if (event.phase === "input" || event.phase === "teleport") {
-			this._notifyPlacementDiscontinuity();
-		}
-		if (event.phase === "commit") {
-			// Current Hero placement и authored start — разные identity.
-			// Recipe меняется только ⌖ START / explicit copy action.
-			this.worldField.markTeleported();
-		} else if (event.phase === "teleport") {
-			this.worldField.markTeleported();
-			this.hero.finishWorldPlacement();
+		switch (event.phase) {
+			case "input":
+				// Continuous TransformControls input is not a teleport. Production
+				// focus follows Hero normally and the in-flight generation/atlas
+				// request keeps its completed work until the terminal commit.
+				break;
+			case "commit":
+				// Current Hero placement и authored start — разные identity.
+				// Recipe меняется только ⌖ START / explicit copy action.
+				this._notifyPlacementDiscontinuity();
+				this.worldField.markTeleported();
+				break;
+			case "teleport":
+				this._notifyPlacementDiscontinuity();
+				this.worldField.markTeleported();
+				this.hero.finishWorldPlacement();
+				break;
 		}
 		return true;
 	}

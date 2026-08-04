@@ -32,6 +32,10 @@ import {
     WORLD_FIELD_MAX_FRAME_DELTA,
 } from "../WorldField/WorldFieldSamplingTime";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import {
+    createWorldFieldAnalyticHeightUniforms,
+    type WorldFieldAnalyticHeightUniforms,
+} from "../WorldField/WorldFieldAnalyticHeightUniforms";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 import { MorphMeshLodDebug } from "./MorphMeshLodDebug";
 import { MorphMeshSurfaceCarrier } from "./MorphMeshSurfaceCarrier";
@@ -331,6 +335,7 @@ export class MorphMesh extends THREE.Group {
     private readonly _productionFocusScroll = new Vector3();
     private _productionFocusCellSize = 1;
     private _productionFocusValid = false;
+    private _worldWindowWarningKey = "";
     // Canonical scene-позиция Hero для additive Hero Probe, Focus Cell и
     // Effective: из ProductionFocus либо из hero кадра prepareFrameState.
     private readonly _traceHeroWorld = new Vector3();
@@ -709,8 +714,13 @@ export class MorphMesh extends THREE.Group {
         const recommendedWindow = this._getRecommendedWorldWindowMode();
 
         if (worldWindow >= recommendedWindow) {
+            this._worldWindowWarningKey = "";
             return;
         }
+
+        const warningKey = `${surfaceWindow}|${worldWindow}|${recommendedWindow}`;
+        if (warningKey === this._worldWindowWarningKey) return;
+        this._worldWindowWarningKey = warningKey;
 
         console.warn("[MorphMesh][window_too_small]", {
             surfaceWindow,
@@ -1132,7 +1142,7 @@ export class MorphMesh extends THREE.Group {
     // (время/фаза/текстура высот/камера) биндятся ОДИН раз в общий объект,
     // а не в цикле по каждому из ch_size² материалов. Per-sector остаются
     // только uMeshFieldOffset и uNormalSampleStep.
-    private _sharedFieldUniforms: (WorldFieldUniforms & WorldFieldHeightTextureUniforms & {
+    private _sharedFieldUniforms: (WorldFieldUniforms & WorldFieldHeightTextureUniforms & WorldFieldAnalyticHeightUniforms & {
         cameraPos: THREE.IUniform<Vector3>;
         uTerrainFlowOffset: THREE.IUniform<Vector2>;
     }) | null = null;
@@ -1156,9 +1166,10 @@ export class MorphMesh extends THREE.Group {
             uTexture_window_chunks: { value: 1 },
             uTexture_chunk_resolution: { value: 1 },
             uMeshFieldOffset: { value: new THREE.Vector2() },
+            ...createWorldFieldAnalyticHeightUniforms(),
             uTerrainFlowOffset: { value: this._terrainFlowOffset },
             cameraPos: { value: new Vector3() },
-        } as WorldFieldUniforms & WorldFieldHeightTextureUniforms & {
+        } as WorldFieldUniforms & WorldFieldHeightTextureUniforms & WorldFieldAnalyticHeightUniforms & {
             cameraPos: THREE.IUniform<Vector3>;
             uTerrainFlowOffset: THREE.IUniform<Vector2>;
         };
@@ -1189,6 +1200,10 @@ export class MorphMesh extends THREE.Group {
             uTexture_ring_offset: shared.uTexture_ring_offset,
             uTexture_window_chunks: shared.uTexture_window_chunks,
             uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
+            uWorldFieldAnalyticMeta: shared.uWorldFieldAnalyticMeta,
+            uWorldFieldTerrainSeedDetail: shared.uWorldFieldTerrainSeedDetail,
+            uWorldFieldTerrainWarpMacro: shared.uWorldFieldTerrainWarpMacro,
+            uWorldFieldTerrainHillsRidge: shared.uWorldFieldTerrainHillsRidge,
             uTerrainFlowOffset: shared.uTerrainFlowOffset,
             cameraPos: shared.cameraPos,
             // Per-sector uniforms.
@@ -1225,6 +1240,7 @@ ${require('./../shaders/partials/perlin3d.glsl')}
 ${require('./../shaders/partials/perlin4d.glsl')}
 ${require('./../shaders/WorldField/field_core.glsl')}
 ${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/WorldField/analytic_height.glsl')}
 ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 float displaceLight(vec3 pos){
@@ -1328,6 +1344,10 @@ vec2 getSurfaceNormalStep() {
             uTexture_ring_offset: shared.uTexture_ring_offset,
             uTexture_window_chunks: shared.uTexture_window_chunks,
             uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
+            uWorldFieldAnalyticMeta: shared.uWorldFieldAnalyticMeta,
+            uWorldFieldTerrainSeedDetail: shared.uWorldFieldTerrainSeedDetail,
+            uWorldFieldTerrainWarpMacro: shared.uWorldFieldTerrainWarpMacro,
+            uWorldFieldTerrainHillsRidge: shared.uWorldFieldTerrainHillsRidge,
             uMeshFieldOffset: { value: meshFieldOffset.clone() },
             uNormalSampleStep: { value: normalSampleStep },
         };
@@ -1343,6 +1363,7 @@ ${require('./../shaders/partials/perlin3d.glsl')}
 ${require('./../shaders/partials/perlin4d.glsl')}
 ${require('./../shaders/WorldField/field_core.glsl')}
 ${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/WorldField/analytic_height.glsl')}
 ${require('./../shaders/MorphMesh/displace_text.glsl')}
 `,
                 main: `
@@ -2188,6 +2209,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._surfaceCarrier.resolveHeightTextureOffset(
                 this.worldField,
                 shared.uTexture_offset.value,
+            );
+            this._surfaceCarrier.resolveAnalyticHeightOffset(
+                this.worldField,
+                shared.uWorldFieldAnalyticMeta.value,
             );
             shared.cameraPos.value.copy(this.tmpCameraPos);
         }

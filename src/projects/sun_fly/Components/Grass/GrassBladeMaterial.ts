@@ -13,6 +13,7 @@ ${require('./../shaders/partials/perlin4d.glsl')}
 ${require('./../shaders/WorldField/field_core.glsl')}
 
 ${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/WorldField/analytic_height.glsl')}
 ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 ${require("./../shaders/grass/vertex.glsl")}

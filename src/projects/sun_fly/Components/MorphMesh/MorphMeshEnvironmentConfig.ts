@@ -544,5 +544,9 @@ export function morphMeshTerrainConfigKey(config: MorphMeshTerrainHeightConfig |
         "layered-v1", config.seed, config.blend, config.warp_scale, config.warp_strength,
         config.macro_scale, config.macro_strength, config.hills_scale, config.hills_strength,
         config.ridge_scale, config.ridge_strength, config.detail_scale, config.detail_strength,
-    ].map(value => typeof value === "number" ? value.toFixed(6) : value).join("|");
+    ].map(value => {
+        if (typeof value !== "number") return value;
+        const finite = Number.isFinite(value) ? value : 0;
+        return Object.is(finite, -0) ? "0" : String(finite);
+    }).join("|");
 }

@@ -161,13 +161,14 @@ export class WorldFieldDebugView extends Group {
                     varying vec2 vPreviewUv;
                     void main() {
                         float n = max(1.0, floor(uTexture_window_chunks + 0.5));
+                        float slots = n + 1.0;
                         float r = max(1.0, floor(uTexture_chunk_resolution + 0.5));
                         vec2 grid = clamp(vPreviewUv, vec2(0.0), vec2(1.0)) * n * r;
                         vec2 logicalChunk = min(floor(grid / r), vec2(n - 1.0));
                         vec2 localGrid = grid - logicalChunk * r;
-                        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(n));
+                        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(slots));
                         vec2 physicalGrid = physicalChunk * (r + 1.0) + localGrid;
-                        vec2 atlasUv = (physicalGrid + vec2(0.5)) / (n * (r + 1.0));
+                        vec2 atlasUv = (physicalGrid + vec2(0.5)) / (slots * (r + 1.0));
                         float heightValue = texture2D(uTexture_height, atlasUv).r;
                         gl_FragColor = vec4(vec3(heightValue), uOpacity);
                     }

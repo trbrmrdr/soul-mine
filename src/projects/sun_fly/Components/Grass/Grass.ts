@@ -19,6 +19,7 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, 
 import { addConfigSectionBlade } from "@soulmine/tp-menu/tweakpane/TweakpaneSectionTools";
 import { evalCurve } from "@soulmine/tp-menu/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import { createWorldFieldAnalyticHeightUniforms } from "../WorldField/WorldFieldAnalyticHeightUniforms";
 import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
 import { IslandGrassRenderer } from "./IslandGrassRenderer";
 import {
@@ -490,6 +491,10 @@ export default class Grass extends Group {
 		if (initialWorld.worldField) {
 			this.authoredSchematicSource.setWorldContext(initialWorld);
 		}
+		this._syncSurfaceTextureDemand(
+			initialWorld,
+			this.config.tree.enabled !== false && initialWorld.worldField != null,
+		);
 		Object.assign(this._islandSurfaceRuntimeConfig, this.config.tree.island_surface);
 		// Persist normalized/back-filled per-chunk settings immediately. Раньше
 		// миграция жила только в памяти до первого ручного GUI change.
@@ -543,6 +548,7 @@ export default class Grass extends Group {
 	private _localChunkLayoutGuiFolder: FolderApi | null = null;
 	/** null до первого update: порт мира ещё не приходил. */
 	private _lastWorldAttached: boolean | null = null;
+	private _surfaceTextureDemandWorld: GrassWorldContext | null = null;
 	private _chunkLayerControl: ChunkLayerControl | null = null;
 	/** Read-only descriptor стадий Representation для Chunk Folder и карты. */
 	readonly chunkRepresentationProvider = new GrassChunkRepresentationAdapter({
@@ -2557,6 +2563,17 @@ export default class Grass extends Group {
 		return this.config.tree.enabled !== false;
 	}
 
+	private _syncSurfaceTextureDemand(world: GrassWorldContext | null, enabled: boolean) {
+		const nextWorld = enabled && world?.worldField ? world : null;
+		if (this._surfaceTextureDemandWorld && this._surfaceTextureDemandWorld !== nextWorld) {
+			this._surfaceTextureDemandWorld.setSurfaceTextureDemand("grass", false);
+		}
+		if (nextWorld) {
+			nextWorld.setSurfaceTextureDemand("grass", true);
+		}
+		this._surfaceTextureDemandWorld = nextWorld;
+	}
+
 	private _disposeCurrentGrass() {
 		this.green_mat?.dispose();
 		// Camera-tile material шарит uniform-map с green_mat — после его
@@ -2571,6 +2588,7 @@ export default class Grass extends Group {
 	}
 
 	public releaseHeavyResources() {
+		this._syncSurfaceTextureDemand(null, false);
 		this._disposeCurrentGrass();
 		this._interactionField.reset();
 		this._pulsePropagationField.reset();
@@ -2630,6 +2648,7 @@ export default class Grass extends Group {
 					uTexture_chunk_resolution: { value: 1 },
 					uMeshFieldOffset: { value: new Vector2() },
 				} as WorldFieldHeightTextureUniforms),
+				...createWorldFieldAnalyticHeightUniforms(),
 				uGrassWindowSize: { value: nextSpawnWidth },
 				uNearHalf: { value: nearHalf },
 				uMidHalf: { value: nearHalf },
@@ -2996,6 +3015,7 @@ export default class Grass extends Group {
 		this._normalizeConfig();
 		this._syncLodTransitionCurveTexture();
 		const enabled = this._isEnabled();
+		this._syncSurfaceTextureDemand(world, enabled && world.worldField != null);
 		const energyContactUnavailableReason = !enabled
 			? "Grass is disabled"
 			: !this.config.tree.interaction.enabled
@@ -3914,6 +3934,7 @@ export default class Grass extends Group {
 	}
 
 	dispose() {
+		this._syncSurfaceTextureDemand(null, false);
 		if (this._islandSurfaceApplyTimer !== null) {
 			clearTimeout(this._islandSurfaceApplyTimer);
 			this._islandSurfaceApplyTimer = null;

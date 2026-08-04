@@ -27,6 +27,7 @@ import { createMorphMeshGrassWorldContext } from "../../Components/MorphMesh/Mor
 import { createMorphMeshTreesWorldContext } from "../../Components/MorphMesh/MorphMeshTreesWorldAdapter";
 import type { GrassWorldContext } from "../../Components/Grass/GrassWorldContext";
 import { WorldField } from "../../Components/WorldField/WorldField";
+import { ProductionFocus } from "../../Components/WorldField/ProductionFocus";
 import { initChunkControlPanel } from "../../Components/WorldField/ChunkGuiCoordinator";
 import { WorldLayerSnapshotRegistry } from "../../Components/WorldField/WorldLayerSnapshotRegistry";
 import type { WorldLayerSnapshotProvider } from "../../Components/WorldField/WorldLayerSnapshot";
@@ -81,6 +82,7 @@ export class WorldMapLabApp extends BaseApp {
     private readonly _debugHost: DebugGizmoHost;
     private readonly _debugProviderDisposers: Array<() => void> = [];
     private readonly _map: WorldMapRuntime;
+    private readonly _productionFocus = new ProductionFocus();
     private readonly _heroVelocity = new THREE.Vector3();
     private readonly _runtime = {
         representation: "proxy",
@@ -355,17 +357,39 @@ export class WorldMapLabApp extends BaseApp {
         const delta = Math.min(0.1, Math.max(0, Number(this.delta) || 0));
         this._applyCameraOwnership(false);
         const productionLive = this._config.map.editor.simulation === "live";
+        const simulated = this._config.hero.representation === "simulated";
         if (productionLive) {
             this._elapsed += delta;
             this._morphMesh.prepareFieldState(this._elapsed, delta);
-            const simulated = this._config.hero.representation === "simulated";
             const world = this._getHeroWorldContext();
             if (simulated) {
                 this._hero.prepareFrame(world, camera, delta);
                 this._hero.finishFrame(world, camera, delta);
                 camera.updateMatrixWorld(true);
             }
+        }
 
+        // Фоновая генерация продолжает шагать в Paused, но её канонический
+        // адрес задаёт текущий Hero, а не свободная камера наблюдателя.
+        const heroVelocity = productionLive && simulated
+            ? this._hero.getSkyMotionVelocity(this._heroVelocity)
+            : this._heroVelocity.set(0, 0, 0);
+        const productionFocus = this._productionFocus.sample(this._worldField, {
+            worldPosition: this._hero.posHero,
+            velocity: heroVelocity,
+            travelRevision: this._worldField.travelRevision,
+        });
+        this._worldField.setProductionFocus(productionFocus);
+        this._worldField.advanceBackgroundGeneration(this.webGLRenderer);
+        productionFocus.setTravelRevision(this._worldField.travelRevision);
+
+        // Рассылаем focus только после транзакции публикации WorldField, чтобы
+        // все production-consumers получили один итоговый snapshot/revision.
+        this._morphMesh.setProductionFocus(productionFocus);
+        this._grass.setProductionFocus(productionFocus);
+        this._map.setProductionFocus(productionFocus);
+
+        if (productionLive) {
             this._morphMesh.draw(this.webGLRenderer, this._elapsed, this._hero, camera);
             const grassInteraction = simulated
                 ? this._hero.getGrassInteractionState(this._worldField)
@@ -392,12 +416,9 @@ export class WorldMapLabApp extends BaseApp {
                 camera,
                 null,
                 null,
+                productionFocus,
             );
         }
-        // Stage 4.1 background data is not simulation: Paused freezes Hero and
-        // production animation, but an already requested generation/apply must
-        // continue to a coherent published snapshot.
-        this._worldField.advanceBackgroundGeneration(this.webGLRenderer);
         this._syncProductionVisibility();
         this._map.update(this._elapsed);
         this._refreshMapGuiLive?.();

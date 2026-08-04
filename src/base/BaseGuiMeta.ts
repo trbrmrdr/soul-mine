@@ -344,6 +344,11 @@ export const BASE_TOUCH_CONTROLS_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const BASE_TOUCH_CONTROLS_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    deviceMode: {
+        name: "deviceMode",
+        label: "Устройство",
+        desc: "Auto включает touch-интерфейс только при coarse pointer или доступных touch points. Desktop всегда скрывает его, Touch всегда показывает; размер окна не влияет.",
+    },
     mode: {
         name: "mode",
         label: "Первое касание",

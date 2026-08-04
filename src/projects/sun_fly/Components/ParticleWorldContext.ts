@@ -17,6 +17,8 @@ export interface ParticleWorldContext {
     getWindowWidth(chSize: number): number;
     /** Публикует общие uniforms поля в материал частиц. */
     bindMaterialUniforms(material: ShaderMaterial): void;
+    /** Регистрирует lifecycle-demand общей surface height texture. */
+    setSurfaceTextureDemand(consumerId: string, enabled: boolean): void;
     /** Мировой сдвиг потока поля в плоскости XZ. */
     getFlowOffset(out: Vector2): Vector2;
     /** Мировая позиция якоря слоя частиц. */
@@ -36,6 +38,7 @@ export const PARTICLE_STATIC_WORLD_CONTEXT: ParticleWorldContext = {
     unavailableReason: "No particle world provider attached",
     getWindowWidth: getStaticParticleWindowWidth,
     bindMaterialUniforms: () => undefined,
+    setSurfaceTextureDemand: () => undefined,
     getFlowOffset: (out) => out.set(0, 0),
     getAnchorPosition: (out) => out.set(0, 0, 0),
 };

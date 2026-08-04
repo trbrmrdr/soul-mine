@@ -37,6 +37,10 @@ export class MorphMeshParticleWorldAdapter implements ParticleWorldContext {
         this._source.worldField?.bindMaterialUniforms(material);
     }
 
+    setSurfaceTextureDemand(consumerId: string, enabled: boolean) {
+        this._source.worldField?.setSurfaceTextureDemand(consumerId, enabled);
+    }
+
     getFlowOffset(out: Vector2) {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(0, 0);

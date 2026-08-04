@@ -81,7 +81,10 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
         const cameraTiles = this._getConfig().tree.camera_tiles;
         const density = cameraTiles.density_map;
         const cellSize = Math.max(0.0001, Number(world.getChunkWorldSize()) || 0.0001);
-        const period = Math.max(0, Number(world.getWorldPeriod()) || 0);
+        const period = Math.max(
+            0,
+            Number(world.getAuthoredWorldPeriod?.() ?? world.getWorldPeriod()) || 0,
+        );
         target.available = true;
         target.unavailableReason = "";
         target.authoredRevision = [
@@ -100,7 +103,8 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
             cameraTiles.ground_mask.mode,
             cameraTiles.ground_mask.mode === "off"
                 ? "-"
-                : world.getGroundHeightMaskKey(),
+                : world.getAuthoredGroundHeightMaskKey?.()
+                    ?? world.getGroundHeightMaskKey(),
         ].join("|");
         return this._snapshot;
     }
@@ -115,7 +119,10 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
             fieldZ,
             Math.max(0.0001, Number(chunkWorld) || world.getChunkWorldSize()),
             cameraTiles.density_map,
-            Math.max(0, Number(world.getWorldPeriod()) || 0),
+            Math.max(
+                0,
+                Number(world.getAuthoredWorldPeriod?.() ?? world.getWorldPeriod()) || 0,
+            ),
             cameraTiles.ground_mask.mode,
         );
     }
@@ -165,7 +172,10 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
         const subdivision = Math.min(desiredSubdivision, budgetSubdivision);
         const subCellSize = cellSize / subdivision;
         const densityCellSize = Math.max(0.0001, Number(world.getChunkWorldSize()) || cellSize);
-        const period = Math.max(0, Number(world.getWorldPeriod()) || 0);
+        const period = Math.max(
+            0,
+            Number(world.getAuthoredWorldPeriod?.() ?? world.getWorldPeriod()) || 0,
+        );
         const datum = this._datum;
         datum.sizeX = subCellSize;
         datum.sizeZ = subCellSize;
@@ -228,7 +238,11 @@ export class GrassAuthoredSchematicSource implements WorldAuthoredSchematicSourc
         if (groundMaskMode === "off") return ownDensity;
         const groundDensity = Math.max(
             0,
-            Math.min(1, world.sampleGroundHeightMaskAtField(fieldX, fieldZ)),
+            Math.min(
+                1,
+                world.sampleAuthoredGroundHeightMaskAtField?.(fieldX, fieldZ)
+                    ?? world.sampleGroundHeightMaskAtField(fieldX, fieldZ),
+            ),
         );
         return groundMaskMode === "replace"
             ? groundDensity

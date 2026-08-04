@@ -49,14 +49,18 @@ export function normalizeGroundHeightMaskConfig(
 
 export function groundHeightMaskConfigKey(config: GroundHeightMaskConfig) {
     if (!config.enabled) return "off";
+    const numberKey = (value: number) => {
+        const finite = Number.isFinite(value) ? value : 0;
+        return Object.is(finite, -0) ? "0" : String(finite);
+    };
     return [
         config.mode,
-        config.heightMin.toFixed(6),
-        config.heightMax.toFixed(6),
+        numberKey(config.heightMin),
+        numberKey(config.heightMax),
         config.invert ? "invert" : "normal",
-        config.strength.toFixed(6),
-        config.cutoff.toFixed(6),
-        config.softness.toFixed(6),
+        numberKey(config.strength),
+        numberKey(config.cutoff),
+        numberKey(config.softness),
     ].join("|");
 }
 

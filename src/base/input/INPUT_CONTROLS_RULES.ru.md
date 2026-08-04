@@ -106,10 +106,12 @@ keydown/keyup только когда capability доступна, игнори�
 
 ## Touch layout
 
-- `AUTO` показывает HUD при coarse pointer, `navigator.maxTouchPoints > 0` или
-  ширине visual viewport до `1100 px`. Последнее условие позволяет проверять
-  телефон/iPad обычным resize браузера.
-- `ON` принудительно показывает HUD, `OFF` выключает и нейтрализует source.
+- Canonical `base.touchControls.deviceMode` имеет значения `auto | desktop |
+  touch` (default `auto`): auto использует только `matchMedia('(pointer:
+  coarse)')` или `navigator.maxTouchPoints > 0`, desktop всегда скрывает HUD,
+  touch всегда показывает. Размер viewport и resize окна на выбор не влияют.
+- Component-level `displayMode: OFF` выключает и нейтрализует source; `ON`
+  форсирует HUD только при пользовательском `deviceMode: auto`.
 - Action-кнопки постоянно видимы в верхней части HUD, пока TouchControls включён.
   Недоступное действие остаётся на месте в disabled-состоянии, чтобы раскладка
   не прыгала между Takeoff, Jump, Dive и Boost.
@@ -145,6 +147,7 @@ Movement и camera rings заранее созданы в DOM, но показы
 
 Единственный canonical config находится в `BaseOptions.base.touchControls`:
 
+- `deviceMode` — выбор устройства: `auto`, `desktop` или `touch`;
 - `mode` — роль первого касания: `FLIGHT` или `CAMERA`;
 - `joystickSize` — общий диаметр movement/camera joystick;
 - `actionButtonSize` — диаметр главной action-кнопки, остальные slots получают

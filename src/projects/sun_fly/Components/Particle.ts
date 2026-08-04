@@ -10,6 +10,7 @@ import { PI_HALF } from '../../../helper/Math';
 import { easeOutCirc, sinft } from '../../../helper/Easing';
 import { objV3Get } from '../../../helper/ThreeHelper';
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from './WorldField/WorldFieldTypes';
+import { createWorldFieldAnalyticHeightUniforms } from './WorldField/WorldFieldAnalyticHeightUniforms';
 import {
     PARTICLE_STATIC_WORLD_CONTEXT,
     resolveParticleWorldContext,
@@ -97,6 +98,8 @@ export default class Particle extends Group {
                 uMeshFieldOffset: { value: new THREE.Vector2() },
             } as WorldFieldHeightTextureUniforms),
 
+            ...createWorldFieldAnalyticHeightUniforms(),
+
             uSize: { value: this.config.particle.size },
             uProgressSpeed: { value: this.config.particle.progressSpeed },
             uMask: { value: addTexture("particleMask", "assets/sun_fly/particleMask.png") },
@@ -123,7 +126,7 @@ export default class Particle extends Group {
                         ${require('./shaders/WorldField/field_core.glsl')}
                         
                         ${require('./shaders/MorphMesh/displace.glsl')}
-                        
+                        ${require('./shaders/WorldField/analytic_height.glsl')}
                         ${require('./shaders/MorphMesh/displace_text.glsl')}
                         
                         ${require('./shaders/particals/vertex.glsl')}`,
@@ -138,6 +141,7 @@ export default class Particle extends Group {
 
     constructor(id = "", type_bottom = false) {
         super()
+        this._surfaceTextureConsumerId = `particle${id}`;
         this.has_bottom = type_bottom;
         // this.saveConfig();
         this._key += id;
@@ -154,6 +158,7 @@ export default class Particle extends Group {
     spawnWidth = 100
     private _layoutKey = "";
     private _world: ParticleWorldContext = PARTICLE_STATIC_WORLD_CONTEXT;
+    private readonly _surfaceTextureConsumerId: string;
     private readonly _anchorPosition = new THREE.Vector3();
 
     private _getDefaultCount() {
@@ -182,6 +187,7 @@ export default class Particle extends Group {
     }
 
     public releaseHeavyResources() {
+        this._world.setSurfaceTextureDemand(this._surfaceTextureConsumerId, false);
         this._disposeCurrentGeometry();
         this.rtTexture?.dispose();
         this.rtTexture = null;
@@ -244,6 +250,7 @@ export default class Particle extends Group {
     }
 
     init(world: ParticleWorldInput, count: number | null = null) {
+        this._world.setSurfaceTextureDemand(this._surfaceTextureConsumerId, false);
         this._world = resolveParticleWorldContext(world);
         if (count != null) {
             this.config.particle.count = this._normalizeCount(count, this.config.particle.count);
@@ -254,6 +261,7 @@ export default class Particle extends Group {
         this.visible = this._isEnabled();
         this._layoutKey = "";
         if (this._isEnabled()) {
+            this._world.setSurfaceTextureDemand(this._surfaceTextureConsumerId, true);
             this._rebuildGeometry();
         }
         return this;
@@ -460,6 +468,7 @@ export default class Particle extends Group {
             this.releaseHeavyResources();
             return;
         }
+        this._world.setSurfaceTextureDemand(this._surfaceTextureConsumerId, true);
 
         const nextSpawnWidth = this._getWindowWidth();
         const nextCount = this._normalizeCount(this.config.particle.count, this._getDefaultCount());

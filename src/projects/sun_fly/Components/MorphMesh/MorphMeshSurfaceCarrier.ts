@@ -1,4 +1,4 @@
-import { Group, Vector2 } from "three";
+import { Group, Vector2, Vector4 } from "three";
 
 import type { ProductionFocusSnapshot } from "../WorldField/ProductionFocus";
 import type { WorldField } from "../WorldField/WorldField";
@@ -40,7 +40,14 @@ export class MorphMeshSurfaceCarrier extends Group {
             this._dataFocus.y - this._textureCenter.y,
         );
     }
+
+    /** Carrier-local XZ is centred on F, so analytic sampling uses F directly. */
+    resolveAnalyticHeightOffset(worldField: WorldField, out: Vector4) {
+        worldField.getDataWindowCenterField(this._dataFocus);
+        out.x = this._dataFocus.x;
+        out.y = this._dataFocus.y;
+        return out;
+    }
 }
 
 export default MorphMeshSurfaceCarrier;
-

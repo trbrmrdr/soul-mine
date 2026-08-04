@@ -48,6 +48,7 @@ import {
     shouldRenderCloudFieldUpperLayer,
     type CloudFieldCameraDemandBounds,
 } from "./CloudFieldCameraDemand";
+import { createWorldFieldAnalyticHeightUniforms } from "../WorldField/WorldFieldAnalyticHeightUniforms";
 
 export type CloudCompositeLayer = {
     /** Изолированный premultiplied RGBA-слой в разрешении composer-а. */
@@ -173,6 +174,11 @@ const MARCH_FRAGMENT = `
     uniform float uVolumeUndersideDensity;
 #endif
 #ifdef CLOUD_ISLANDS
+    uniform float amplitude;
+    uniform float uTexture_amplitude;
+    uniform float frequency;
+${require('../shaders/partials/perlin3d.glsl')}
+${require('../shaders/WorldField/analytic_height.glsl')}
     uniform sampler2D uTexture_height;
     uniform float uTexture_size;
     uniform float uTexture_px;
@@ -181,7 +187,6 @@ const MARCH_FRAGMENT = `
     uniform float uTexture_window_chunks;
     uniform float uTexture_chunk_resolution;
     uniform vec3 uDpos;
-    uniform float amplitude;
     uniform float uGroundHeightMaskEnabled;
     uniform float uGroundHeightMaskMode;
     uniform float uGroundHeightMaskMin;
@@ -935,32 +940,38 @@ const MARCH_FRAGMENT = `
     bool sampleIslandSurface(vec3 pos, out float surfaceY, out float occupancy) {
         surfaceY = uDpos.y;
         occupancy = 0.0;
-        if (uIslandEnabled < 0.5
-            || uTexture_size <= 0.0001
-            || uTexture_px <= 0.0) {
-            return false;
-        }
+        if (uIslandEnabled < 0.5) return false;
 
         // Тот же адрес texture, что использует MorphMesh/displace_text.glsl, но
         // без clamp за окном: иначе крайняя строка height-map растягивается в полосу.
-        vec2 texturePos = pos.xz - uDpos.xz
+        // До готовности атласа и вне его прежнего окна используем тот же
+        // deterministic analytic height, что Morph/Grass/Trees/Particle.
+        vec2 localXZ = pos.xz - uDpos.xz;
+        vec2 texturePos = localXZ
             + uTexture_offset
             + vec2(uTexture_size * 0.5);
-        if (any(lessThan(texturePos, vec2(0.0)))
-            || any(greaterThan(texturePos, vec2(uTexture_size)))) {
-            return false;
+        bool textureCovered = uTexture_size > 0.0001
+            && uTexture_px > 0.0
+            && all(greaterThanEqual(texturePos, vec2(0.0)))
+            && all(lessThanEqual(texturePos, vec2(uTexture_size)));
+        float localHeight = 0.0;
+        if (textureCovered) {
+            float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
+            float physicalSlots = windowChunks + 1.0;
+            float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
+            float logicalResolution = windowChunks * chunkResolution;
+            float textureWidth = physicalSlots * (chunkResolution + 1.0);
+            vec2 gridPos = texturePos / max(uTexture_size, 0.000001) * logicalResolution;
+            vec2 logicalChunk = min(floor(gridPos / chunkResolution), vec2(windowChunks - 1.0));
+            vec2 localGrid = gridPos - logicalChunk * chunkResolution;
+            vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(physicalSlots));
+            vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
+            vec2 uv = (physicalGrid + vec2(0.5)) / textureWidth;
+            localHeight = (texture2D(uTexture_height, uv).r * 2.0 - 1.0)
+                * uTexture_amplitude;
+        } else {
+            localHeight = sampleWorldFieldAnalyticHeight(localXZ);
         }
-        float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
-        float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
-        float logicalResolution = windowChunks * chunkResolution;
-        float textureWidth = windowChunks * (chunkResolution + 1.0);
-        vec2 gridPos = texturePos / max(uTexture_size, 0.000001) * logicalResolution;
-        vec2 logicalChunk = min(floor(gridPos / chunkResolution), vec2(windowChunks - 1.0));
-        vec2 localGrid = gridPos - logicalChunk * chunkResolution;
-        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(windowChunks));
-        vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
-        vec2 uv = (physicalGrid + vec2(0.5)) / textureWidth;
-        float localHeight = (texture2D(uTexture_height, uv).r * 2.0 - 1.0) * abs(amplitude);
         surfaceY = uDpos.y + localHeight;
 
         // Ground Height Mask считается сразу после дешёвой height-выборки. Только
@@ -984,16 +995,18 @@ const MARCH_FRAGMENT = `
                 occupancy = step(0.5, occupancy);
             }
         }
-        float textureEdge = min(
-            min(texturePos.x, texturePos.y),
-            min(uTexture_size - texturePos.x, uTexture_size - texturePos.y)
-        );
-        float textureFade = smoothstep(
-            0.0,
-            max(0.001, uTexture_px * uTexture_size * 2.0),
-            textureEdge
-        );
-        occupancy *= textureFade;
+        if (textureCovered) {
+            float textureEdge = min(
+                min(texturePos.x, texturePos.y),
+                min(uTexture_size - texturePos.x, uTexture_size - texturePos.y)
+            );
+            float textureFade = smoothstep(
+                0.0,
+                max(0.001, uTexture_px * uTexture_size * 2.0),
+                textureEdge
+            );
+            occupancy *= textureFade;
+        }
         occupancy = clamp(occupancy, 0.0, 1.0);
         return occupancy > 0.001;
     }
@@ -2110,6 +2123,7 @@ export class CloudScreenPass extends Pass {
     private readonly _noiseTexture: Texture;
     private readonly _ditherTexture: Texture;
     private readonly _windowCenter = new Vector2();
+    private readonly _dataWindowCenterField = new Vector2();
     private readonly _heightTextureCenterWorld = new Vector3();
     private readonly _cameraDemand = new CloudFieldCameraDemand();
     private readonly _upperCameraDemandBounds = {
@@ -2323,6 +2337,8 @@ export class CloudScreenPass extends Pass {
                 uTexture_chunk_resolution: { value: 1 },
                 uDpos: { value: new Vector3() },
                 amplitude: { value: 0 },
+                frequency: { value: 0 },
+                ...createWorldFieldAnalyticHeightUniforms(),
                 uGroundHeightMaskEnabled: { value: 0 },
                 uGroundHeightMaskMode: { value: 1 },
                 uGroundHeightMaskMin: { value: -0.1 },
@@ -2565,11 +2581,7 @@ export class CloudScreenPass extends Pass {
             "cloud_field_islands",
             this.islandRequested && heightSourceEnabled,
         );
-        const heightTextureReady = heightSourceWindowReady
-            && !!worldField.heightTexture
-            && worldField.heightTextureSize > 0
-            && worldField.heightTexturePx > 0;
-        this.islandMaskAvailable = heightTextureReady
+        this.islandMaskAvailable = heightSourceWindowReady
             && (islandClouds.distribution_source !== "world_height_mask"
                 || worldField.isGroundHeightMaskEnabled());
         // Morph visibility/material only affects visual depth occlusion. The
@@ -3006,8 +3018,36 @@ export class CloudScreenPass extends Pass {
 
         const island = this._islandCameraDemandBounds;
         if (wantsIsland) {
-            worldField.getHeightTextureCenterWorld(worldField.origin.y, this._heightTextureCenterWorld);
-            const islandHalfXZ = Math.max(chunkSize, worldField.heightTextureSize * 0.5);
+            const dataWindowReady = worldField.activeChunks.size > 0;
+            const textureWindowReady = !!worldField.heightTexture
+                && worldField.heightTextureSize > 0
+                && worldField.heightTexturePx > 0;
+            // surfaceMin/surfaceMax above belong to the published data window.
+            // Keep XZ bounds on that same snapshot while an older atlas is
+            // still visible; mixing old texture-center with new Y extrema can
+            // incorrectly cull the island volume during live_apply/placement.
+            if (dataWindowReady) {
+                worldField.getDataWindowCenterField(this._dataWindowCenterField);
+                worldField.dataFieldToWorldPosition(
+                    this._dataWindowCenterField.x,
+                    this._dataWindowCenterField.y,
+                    worldField.origin.y,
+                    this._heightTextureCenterWorld,
+                );
+            } else if (textureWindowReady) {
+                worldField.getHeightTextureCenterWorld(worldField.origin.y, this._heightTextureCenterWorld);
+            } else {
+                this._heightTextureCenterWorld.copy(worldField.origin);
+            }
+            const dataWindowSize = chunkSize * Math.max(1, Math.sqrt(worldField.activeChunks.size));
+            const islandHalfXZ = Math.max(
+                chunkSize,
+                (dataWindowReady
+                    ? dataWindowSize
+                    : textureWindowReady
+                        ? worldField.heightTextureSize
+                        : chunkSize) * 0.5,
+            );
             const islandSoft = Math.max(
                 0.001,
                 config.island_clouds.depth * Math.min(0.49, Math.max(0.001, config.island_clouds.edge_softness)),

@@ -12,6 +12,8 @@ export type WorldFieldGenerationConfig = {
     sample_batch_size: number;
     /** Additional fairness cap for chunks completed during one frame. */
     max_completed_chunks_per_frame: number;
+    /** Максимальный объём atlas-данных, отправляемый в GPU за один кадр. */
+    surface_upload_budget_bytes_per_frame: number;
     /** Maximum completed chunks retained in memory; zero disables the LRU. */
     lru_capacity: number;
     /** Optional byte cap for an enabled LRU; zero disables only the byte limit. */
@@ -26,14 +28,29 @@ export const WORLD_FIELD_GENERATION_LIMITS = Object.freeze({
     frame_budget_ms: Object.freeze({ min: 0.1, max: 16 }),
     sample_batch_size: Object.freeze({ min: 16, max: 16384 }),
     max_completed_chunks_per_frame: Object.freeze({ min: 1, max: 32 }),
+    surface_upload_budget_bytes_per_frame: Object.freeze({
+        min: 4 * 1024,
+        max: 4 * 1024 * 1024,
+    }),
     lru_capacity: Object.freeze({ min: 0, max: 8192 }),
     lru_capacity_bytes: Object.freeze({ min: 0, max: 1024 * 1024 * 1024 }),
 });
 
 export const createWorldFieldGenerationDefaults = (): WorldFieldGenerationConfig => ({
-    frame_budget_ms: 2,
+    // With the exact v01 terrain sampler a 2 ms budget needs ~6-7 seconds of
+    // 60 Hz frames even after removing the atlas gate. Four milliseconds keeps
+    // first data publication near three seconds while remaining bounded.
+    frame_budget_ms: 4,
+    // v01 res=8 contains 81 samples per chunk. This value is only the upper
+    // batch ceiling: an uncalibrated queue starts with eight samples and then
+    // derives a smaller deadline-safe batch from measured ms/sample. Higher
+    // resolutions therefore remain resumable and no chunk becomes an
+    // unconditional 512-sample main-thread unit.
     sample_batch_size: 512,
-    max_completed_chunks_per_frame: 2,
+    // Окно v01 61×61 не должно растягиваться на десятки секунд из-за fairness-cap.
+    // Главным ограничителем кадра остаётся бюджет реального времени.
+    max_completed_chunks_per_frame: 32,
+    surface_upload_budget_bytes_per_frame: 128 * 1024,
     lru_capacity: 256,
     lru_capacity_bytes: 0,
 });
@@ -84,6 +101,11 @@ export function normalizeWorldFieldGenerationConfigInPlace(
         source.max_completed_chunks_per_frame,
         defaults.max_completed_chunks_per_frame,
         WORLD_FIELD_GENERATION_LIMITS.max_completed_chunks_per_frame,
+    );
+    target.surface_upload_budget_bytes_per_frame = normalizeInteger(
+        source.surface_upload_budget_bytes_per_frame,
+        defaults.surface_upload_budget_bytes_per_frame,
+        WORLD_FIELD_GENERATION_LIMITS.surface_upload_budget_bytes_per_frame,
     );
     target.lru_capacity = normalizeInteger(
         source.lru_capacity,

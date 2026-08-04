@@ -66,6 +66,17 @@ assert(selective.invalidateFingerprint(fingerprintA) === 2, "selective fingerpri
 assert(!selective.has(keyA) && !selective.has(keyB), "invalidated fingerprint removed");
 assert(selective.has(keyOtherFingerprint), "unrelated fingerprint remains cached");
 
+// Recipe A -> B does not globally clear A. With sufficient capacity, returning
+// to the exact A content key is a real hit and requires no rebuild.
+const variants = new WorldFieldChunkLru({ capacity: 4, byteCapacity: 0 });
+const variantAKey = createWorldFieldChunkCacheKey(fingerprintA, 0, 0);
+const variantBKey = createWorldFieldChunkCacheKey(fingerprintB, 0, 0);
+variants.set(variantAKey, fingerprintA, chunkA);
+variants.set(variantBKey, fingerprintB, chunkC);
+assert(variants.has(variantAKey), "adding B preserves independent fingerprint A");
+assert(variants.get(variantAKey) === chunkA, "A -> B -> A returns exact cached A variant");
+assert(variants.metrics.hits === 1, "variant return records an LRU hit");
+
 let buildCalls = 0;
 const travelCache = new WorldFieldChunkLru({ capacity: 4, byteCapacity: 0 });
 const resolveChunk = () => {
@@ -81,5 +92,40 @@ const returnVisit = resolveChunk();
 assert(returnVisit === firstVisit, "return visit restores exact cached identity");
 assert(buildCalls === 1, "leave and return performs zero additional buildChunk calls");
 assert(travelCache.metrics.hits === 1, "return visit increments LRU hit");
+
+// Runtime capacity changes are drained by the frame owner instead of one
+// unbounded configure() loop.
+const boundedTrim = new WorldFieldChunkLru({ capacity: 8, byteCapacity: 0 });
+for (let index = 0; index < 8; index += 1) {
+    const chunk = makeChunk(index, index + 10);
+    const key = createWorldFieldChunkCacheKey(fingerprintA, index, 0);
+    assert(boundedTrim.set(key, fingerprintA, chunk), `bounded trim stores chunk ${index}`);
+}
+boundedTrim.configure({ capacity: 2 });
+assert(boundedTrim.metrics.entries === 8, "configure shrink does not synchronously walk the cache");
+assert(boundedTrim.needsTrim, "capacity shrink exposes pending bounded maintenance");
+const firstTrim = boundedTrim.trimStep(2);
+assert(firstTrim.evicted === 2 && firstTrim.pending, "trim step obeys entry cap");
+assert(Number(boundedTrim.metrics.entries) === 6, "bounded trim removes only its requested slice");
+const finalTrim = boundedTrim.trimStep(10);
+assert(finalTrim.evicted === 4 && !finalTrim.pending, "later frame can finish deferred trim");
+assert(Number(boundedTrim.metrics.entries) === 2, "deferred trim reaches configured capacity");
+
+const disabledCache = new WorldFieldChunkLru({ capacity: 4, byteCapacity: 0 });
+for (let index = 0; index < 4; index += 1) {
+    const chunk = makeChunk(index, index + 20);
+    disabledCache.set(
+        createWorldFieldChunkCacheKey(fingerprintA, index, 0),
+        fingerprintA,
+        chunk,
+    );
+}
+const evictionsBeforeDisable = disabledCache.metrics.evictions;
+disabledCache.configure({ capacity: 0 });
+assert(disabledCache.metrics.entries === 0, "capacity zero swaps the cache empty immediately");
+assert(
+    disabledCache.metrics.evictions === evictionsBeforeDisable + 4,
+    "O(1) cache disable preserves eviction observability",
+);
 
 console.log("WorldField chunk LRU tests passed");

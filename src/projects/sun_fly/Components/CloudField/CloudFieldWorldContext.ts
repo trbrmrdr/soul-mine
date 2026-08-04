@@ -22,6 +22,8 @@ export interface CloudFieldWorldContext {
     bindMaterialUniforms(material: ShaderMaterial): void;
     worldToFieldXZ(worldX: number, worldZ: number, out: Vector2): Vector2;
     worldToFieldPosition(posWorld: Vector3, out: Vector2): Vector2;
+    getDataWindowCenterField(out?: Vector2): Vector2;
+    dataFieldToWorldPosition(fieldX: number, fieldZ: number, y?: number, out?: Vector3): Vector3;
     getHeightTextureCenterWorld(y?: number, out?: Vector3): Vector3;
 }
 
@@ -46,6 +48,8 @@ export const CLOUD_FIELD_STATIC_WORLD_CONTEXT: CloudFieldWorldContext = {
     bindMaterialUniforms: () => undefined,
     worldToFieldXZ: (worldX, worldZ, out) => out.set(worldX, worldZ),
     worldToFieldPosition: (posWorld, out) => out.set(posWorld.x, posWorld.z),
+    getDataWindowCenterField: (out = new Vector2()) => out.set(0, 0),
+    dataFieldToWorldPosition: (fieldX, fieldZ, y = 0, out = new Vector3()) => out.set(fieldX, y, fieldZ),
     getHeightTextureCenterWorld: (y = 0, out = new Vector3()) => out.set(0, y, 0),
 };
 

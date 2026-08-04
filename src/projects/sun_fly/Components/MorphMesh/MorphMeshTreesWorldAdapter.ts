@@ -50,7 +50,7 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
             get cameraIndependentRevision() {
                 const worldField = source.worldField;
                 if (!worldField) return "trees-authored-world:unavailable";
-                const height = worldField.getHeightParams();
+                const height = worldField.getAuthoredHeightParams();
                 return [
                     "trees-authored-world-v1",
                     worldField.origin.x,
@@ -60,7 +60,7 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
                     Number(height.amplitude).toFixed(6),
                     Number(height.frequency).toFixed(6),
                     morphMeshTerrainConfigKey(height.terrain),
-                    worldField.getGroundHeightMaskKey(),
+                    worldField.getAuthoredGroundHeightMaskKey(),
                 ].join("|");
             },
             sampleStaticHeightField: (fieldX, fieldZ) => (

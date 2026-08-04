@@ -22,6 +22,7 @@ import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 import Three from "./Three";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import { createWorldFieldAnalyticHeightUniforms } from "../WorldField/WorldFieldAnalyticHeightUniforms";
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { addConfigEnableBinding } from "@soulmine/tp-menu/tweakpane/TweakpaneTools";
 
@@ -267,6 +268,7 @@ class Threes extends Group {
 				uTexture_chunk_resolution: { value: 1 },
 				uMeshFieldOffset: { value: new Vector2() },
 			} as WorldFieldHeightTextureUniforms),
+			...createWorldFieldAnalyticHeightUniforms(),
 
 			// ...ShaderLib.physical.uniforms,
 
@@ -291,7 +293,8 @@ ${require('./../shaders/partials/perlin4d.glsl')}
 ${require('./../shaders/WorldField/field_core.glsl')}
 
 ${require('./../shaders/MorphMesh/displace.glsl')}
-
+${require('./../shaders/WorldField/analytic_height.glsl')}
+${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 		${require("./../shaders/threes/vertex.glsl")}
 		`,

@@ -44,6 +44,7 @@ export type MorphMeshEnvironmentScatterAuthoredWorld = {
     sampleStaticHeightField(fieldX: number, fieldZ: number): number;
     sampleStaticGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
     getGroundHeightMaskKey(): string;
+    getAuthoredGroundHeightMaskKey?(): string;
 };
 
 export type MorphMeshEnvironmentScatterAuthoredSchematicSourceInput = {
@@ -203,7 +204,7 @@ implements WorldAuthoredSchematicSource {
             field.amplitude,
             field.frequency,
             morphMeshTerrainConfigKey(environment.enabled ? environment.terrain : null),
-            field.getGroundHeightMaskKey(),
+            field.getAuthoredGroundHeightMaskKey?.() ?? field.getGroundHeightMaskKey(),
             getMorphMeshEnvironmentScatterCellSamplerKey(environment),
         ].join("|");
         return this._snapshot;

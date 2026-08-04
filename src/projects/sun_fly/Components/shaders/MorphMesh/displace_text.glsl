@@ -1,4 +1,5 @@
 uniform sampler2D uTexture_height;
+uniform float uTexture_amplitude;
 uniform float uTexture_size;
 uniform float uTexture_px;
 uniform vec2 uTexture_offset;
@@ -11,16 +12,31 @@ uniform vec3 uDpos;
 
 bool _flipY = false;
 
+float get_analytic_pos(vec2 pos) {
+    vec2 localXZ = pos + uMeshFieldOffset;
+    return sampleWorldFieldAnalyticHeight(localXZ);
+}
+
 float get_one_pos(vec2 pos) {
     vec2 fieldPos = pos + uMeshFieldOffset + uTexture_offset + vec2(uTexture_size * 0.5);
+    // Окно data-чанков публикуется раньше догоняющего height-atlas. Пока texture
+    // отсутствует либо её прежнее окно не покрывает эту точку, нельзя clamp-ить
+    // старый край или читать null sampler: это давало плоскость -amplitude.
+    if(uTexture_size <= 0.0001
+        || uTexture_px <= 0.0
+        || any(lessThan(fieldPos, vec2(0.0)))
+        || any(greaterThan(fieldPos, vec2(uTexture_size)))) {
+        return get_analytic_pos(pos);
+    }
     float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
+    float physicalSlots = windowChunks + 1.0;
     float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
     float logicalResolution = windowChunks * chunkResolution;
-    float textureWidth = windowChunks * (chunkResolution + 1.0);
+    float textureWidth = physicalSlots * (chunkResolution + 1.0);
     vec2 gridPos = clamp(fieldPos / max(uTexture_size, 0.000001), vec2(0.0), vec2(1.0)) * logicalResolution;
     vec2 logicalChunk = min(floor(gridPos / chunkResolution), vec2(windowChunks - 1.0));
     vec2 localGrid = gridPos - logicalChunk * chunkResolution;
-    vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(windowChunks));
+    vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(physicalSlots));
     vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
     vec2 cord_in_texture = (physicalGrid + vec2(0.5)) / textureWidth;
 
@@ -30,7 +46,8 @@ float get_one_pos(vec2 pos) {
         cord_in_texture.y = 1. - cord_in_texture.y;
     }
     cord_in_texture = clamp(cord_in_texture, vec2(0.), vec2(1.));
-    return texture2D(uTexture_height, cord_in_texture).r * 2. * amplitude - amplitude;
+    return texture2D(uTexture_height, cord_in_texture).r * 2. * uTexture_amplitude
+        - uTexture_amplitude;
 }
 
 float getPosInMesh(vec2 b_pos) {

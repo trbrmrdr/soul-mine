@@ -33,6 +33,14 @@ export type WorldFieldGenerationRequest = WorldFieldGenerationTaskContext
     & WorldFieldGenerationPriorityContext
     & {
         readonly coords: readonly WorldFieldWindowCoord[];
+        /** Caller already emitted coords in compareWorldFieldGenerationPriority order. */
+        readonly coordsArePrioritized?: boolean;
+        /**
+         * Transfers ownership of an already unique/prioritized mutable task array.
+         * The bounded topology planner uses this only after the previous queue was
+         * cleared, avoiding a second O(N) materialization at handoff.
+         */
+        readonly adoptPreparedCoords?: boolean;
         readonly discontinuity?: boolean;
         readonly createJob: (
             chunkX: number,
@@ -59,6 +67,8 @@ export type WorldFieldGenerationQueueMetrics = {
     builtTotal: number;
     cancelledJobs: number;
     droppedTasks: number;
+    /** Distinct canonical cells discarded by request supersession. */
+    staleDropped: number;
     staleRejected: number;
     discontinuities: number;
     lastStepMs: number;
@@ -80,7 +90,11 @@ type PendingTask = {
 };
 
 const DEFAULT_SAMPLE_BATCH_SIZE = 32;
+const UNCALIBRATED_SAMPLE_BATCH_SIZE = 8;
+const ESTIMATED_BUDGET_HEADROOM = 0.65;
+const MAX_DEADLINE_GUARD_MS = 0.5;
 const DIRECTION_EPSILON = 1e-8;
+const EMPTY_TASK_KEYS: ReadonlySet<string> = new Set<string>();
 
 function canonicalCoord(value: number) {
     return Number.isFinite(value) ? Math.trunc(value) : 0;
@@ -138,6 +152,7 @@ export class WorldFieldGenerationQueue {
         builtTotal: 0,
         cancelledJobs: 0,
         droppedTasks: 0,
+        staleDropped: 0,
         staleRejected: 0,
         discontinuities: 0,
         lastStepMs: 0,
@@ -156,6 +171,13 @@ export class WorldFieldGenerationQueue {
     private _tasks: PendingTask[] = [];
     private _nextTaskIndex = 0;
     private _activeJob: WorldFieldGenerationJob | null = null;
+    /**
+     * Same-content jobs survive a window-request replacement while their
+     * canonical cell is still desired. They stay detached from request identity:
+     * publication always uses the current queue context after adoption.
+     */
+    private readonly _suspendedJobs = new Map<string, WorldFieldGenerationJob>();
+    private _activeJobAcceptedRequestRevision = -1;
     private _context: WorldFieldGenerationTaskContext = {
         requestRevision: -1,
         generationRevision: -1,
@@ -200,7 +222,25 @@ export class WorldFieldGenerationQueue {
             && generationFingerprint === this._context.generationFingerprint;
         if (sameRequest) return false;
 
-        this._dropCurrentWork();
+        const canAdoptPrepared = request.adoptPreparedCoords === true
+            && request.coordsArePrioritized === true
+            && this._activeJob === null
+            && this._suspendedJobs.size === 0
+            && this._nextTaskIndex >= this._tasks.length;
+        const unique = canAdoptPrepared ? null : new Map<string, PendingTask>();
+        if (unique) {
+            request.coords.forEach(coord => {
+                const chunkX = canonicalCoord(coord.chunkX);
+                const chunkZ = canonicalCoord(coord.chunkZ);
+                const key = this._taskKey(chunkX, chunkZ);
+                if (!unique.has(key)) unique.set(key, { chunkX, chunkZ });
+            });
+        }
+        const desiredKeys = unique ? new Set(unique.keys()) : EMPTY_TASK_KEYS;
+        const mayCarryContent = generationRevision === this._context.generationRevision
+            && generationFingerprint === this._context.generationFingerprint;
+        this._replaceCurrentWork(desiredKeys, mayCarryContent);
+        if (!mayCarryContent) this._estimatedMsPerSample = 0;
         if (request.discontinuity) this.metrics.discontinuities += 1;
         this._context = {
             requestRevision,
@@ -215,15 +255,12 @@ export class WorldFieldGenerationQueue {
         };
         this._createJob = request.createJob;
 
-        const unique = new Map<string, PendingTask>();
-        request.coords.forEach(coord => {
-            const chunkX = canonicalCoord(coord.chunkX);
-            const chunkZ = canonicalCoord(coord.chunkZ);
-            const key = `${chunkX}:${chunkZ}`;
-            if (!unique.has(key)) unique.set(key, { chunkX, chunkZ });
-        });
-        this._tasks = Array.from(unique.values());
-        this._tasks.sort((a, b) => compareWorldFieldGenerationPriority(a, b, this._priorityContext));
+        this._tasks = canAdoptPrepared
+            ? request.coords as PendingTask[]
+            : Array.from(unique!.values());
+        if (!request.coordsArePrioritized) {
+            this._tasks.sort((a, b) => compareWorldFieldGenerationPriority(a, b, this._priorityContext));
+        }
         this._nextTaskIndex = 0;
         this.metrics.requested = this._tasks.length;
         this.metrics.built = 0;
@@ -263,6 +300,8 @@ export class WorldFieldGenerationQueue {
             ? 1
             : Math.max(0, Math.floor(Number(options.maxCompletedChunks) || 0));
         const startedAt = this._now();
+        const deadlineGuardMs = Math.min(MAX_DEADLINE_GUARD_MS, budgetMs * 0.25);
+        const workBudgetMs = Math.max(0, budgetMs - deadlineGuardMs);
         let processedSamples = 0;
         let completedChunks = 0;
 
@@ -270,7 +309,7 @@ export class WorldFieldGenerationQueue {
             while (completedChunks < maxCompletedChunks && this.hasWork) {
                 const beforeJob = this._now();
                 const elapsedBefore = Math.max(0, beforeJob - startedAt);
-                if (elapsedBefore >= budgetMs) break;
+                if (elapsedBefore >= workBudgetMs) break;
                 if (!this._ensureActiveJob()) continue;
                 const job = this._activeJob!;
                 if (this._isJobStale(job)) {
@@ -278,10 +317,21 @@ export class WorldFieldGenerationQueue {
                     continue;
                 }
 
-                const remainingMs = Math.max(0, budgetMs - elapsedBefore);
+                // Job construction may allocate the output Float32Array and
+                // prepare a terrain sampler. Its cost belongs to this frame's
+                // budget as well; never blindly run the first sample batch
+                // after an expensive construction.
+                const elapsedAfterJob = Math.max(0, this._now() - startedAt);
+                if (elapsedAfterJob >= workBudgetMs) break;
+                const remainingMs = Math.max(0, workBudgetMs - elapsedAfterJob);
                 const estimatedLimit = this._estimatedMsPerSample > 0
-                    ? Math.max(1, Math.floor(remainingMs / this._estimatedMsPerSample))
-                    : sampleBatchSize;
+                    ? Math.floor(
+                        remainingMs
+                        * ESTIMATED_BUDGET_HEADROOM
+                        / this._estimatedMsPerSample,
+                    )
+                    : Math.min(sampleBatchSize, UNCALIBRATED_SAMPLE_BATCH_SIZE);
+                if (estimatedLimit <= 0) break;
                 const batchSize = Math.max(1, Math.min(
                     sampleBatchSize,
                     estimatedLimit,
@@ -310,6 +360,7 @@ export class WorldFieldGenerationQueue {
                     }
                     const chunk = job.finish();
                     this._activeJob = null;
+                    this._activeJobAcceptedRequestRevision = -1;
                     if (!chunk) {
                         this.metrics.staleRejected += 1;
                         this._syncPendingMetric();
@@ -322,7 +373,7 @@ export class WorldFieldGenerationQueue {
                     this._syncPendingMetric();
                 }
 
-                if (Math.max(0, stepEndedAt - startedAt) >= budgetMs) break;
+                if (Math.max(0, stepEndedAt - startedAt) >= workBudgetMs) break;
             }
         }
 
@@ -339,8 +390,8 @@ export class WorldFieldGenerationQueue {
         return this._stepResult;
     }
 
-    clear() {
-        this._dropCurrentWork();
+    clear(options: { readonly countAsStale?: boolean } = {}) {
+        this._dropCurrentWork(options.countAsStale === true);
         this._context = {
             requestRevision: -1,
             generationRevision: -1,
@@ -365,7 +416,14 @@ export class WorldFieldGenerationQueue {
             this._syncPendingMetric();
             return false;
         }
-        this._activeJob = this._createJob(task.chunkX, task.chunkZ, this._context);
+        const key = this._taskKey(task.chunkX, task.chunkZ);
+        const suspended = this._suspendedJobs.get(key) ?? null;
+        if (suspended) this._suspendedJobs.delete(key);
+        this._activeJob = suspended
+            ?? this._createJob(task.chunkX, task.chunkZ, this._context);
+        this._activeJobAcceptedRequestRevision = suspended
+            ? this._context.requestRevision
+            : this._activeJob.requestRevision;
         if (this._isJobStale(this._activeJob)) {
             this._rejectActiveJob();
             return false;
@@ -375,7 +433,7 @@ export class WorldFieldGenerationQueue {
     }
 
     private _isJobStale(job: WorldFieldGenerationJob) {
-        return job.requestRevision !== this._context.requestRevision
+        return this._activeJobAcceptedRequestRevision !== this._context.requestRevision
             || job.generationRevision !== this._context.generationRevision
             || job.generationFingerprint !== this._context.generationFingerprint;
     }
@@ -387,20 +445,87 @@ export class WorldFieldGenerationQueue {
         }
         this.metrics.staleRejected += 1;
         this._activeJob = null;
+        this._activeJobAcceptedRequestRevision = -1;
         this._syncPendingMetric();
     }
 
-    private _dropCurrentWork() {
+    private _dropCurrentWork(countAsStale = false) {
+        // `metrics.pending` already counts every distinct unfinished canonical
+        // task exactly once: untouched tasks plus the active task. Suspended
+        // continuations still have their matching untouched task in `_tasks`,
+        // so using the counter avoids an O(N) Set walk on discontinuity.
+        const staleCount = countAsStale ? this.metrics.pending : 0;
         if (this._activeJob && !this._activeJob.cancelled) {
             this._activeJob.cancel();
             this.metrics.cancelledJobs += 1;
         }
+        this._suspendedJobs.forEach(job => {
+            if (job.cancelled) return;
+            job.cancel();
+            this.metrics.cancelledJobs += 1;
+        });
         const pendingTasks = Math.max(0, this._tasks.length - this._nextTaskIndex);
         this.metrics.droppedTasks += pendingTasks;
+        this.metrics.staleDropped += staleCount;
         this._activeJob = null;
+        this._activeJobAcceptedRequestRevision = -1;
+        this._suspendedJobs.clear();
         this._tasks = [];
         this._nextTaskIndex = 0;
         this.metrics.pending = 0;
+    }
+
+    private _replaceCurrentWork(desiredKeys: ReadonlySet<string>, mayCarryContent: boolean) {
+        const carry = new Map<string, WorldFieldGenerationJob>();
+        const staleKeys = new Set<string>();
+        const retainOrCancel = (job: WorldFieldGenerationJob | null) => {
+            if (!job) return;
+            const key = this._taskKey(job.chunkX, job.chunkZ);
+            if (
+                mayCarryContent
+                && desiredKeys.has(key)
+                && !job.cancelled
+                && !job.done
+                && job.generationRevision === this._context.generationRevision
+                && job.generationFingerprint === this._context.generationFingerprint
+            ) {
+                carry.set(key, job);
+                return;
+            }
+            staleKeys.add(key);
+            if (!job.cancelled) {
+                job.cancel();
+                this.metrics.cancelledJobs += 1;
+            }
+        };
+
+        retainOrCancel(this._activeJob);
+        this._suspendedJobs.forEach(retainOrCancel);
+
+        const pendingTasks = this._tasks.slice(this._nextTaskIndex);
+        let droppedTasks = 0;
+        pendingTasks.forEach(task => {
+            const key = this._taskKey(task.chunkX, task.chunkZ);
+            // A same-content desired task is recreated by the new request and
+            // therefore is not stale. A content-revision change invalidates it
+            // even when the canonical coordinate remains desired.
+            if (mayCarryContent && desiredKeys.has(key)) return;
+            droppedTasks += 1;
+            staleKeys.add(key);
+        });
+        this.metrics.droppedTasks += droppedTasks;
+        this.metrics.staleDropped += staleKeys.size;
+        this._activeJob = null;
+        this._activeJobAcceptedRequestRevision = -1;
+        this._suspendedJobs.clear();
+        carry.forEach((job, key) => this._suspendedJobs.set(key, job));
+        this._tasks = [];
+        this._nextTaskIndex = 0;
+        this.metrics.pending = 0;
+    }
+
+    private _taskKey(chunkX: number, chunkZ: number) {
+        return `${canonicalCoord(chunkX)}:${canonicalCoord(chunkZ)}`;
     }
 
     private _syncPendingMetric() {

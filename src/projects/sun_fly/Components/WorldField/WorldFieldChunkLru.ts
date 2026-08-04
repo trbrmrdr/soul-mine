@@ -18,6 +18,11 @@ export type WorldFieldChunkLruMetrics = {
     rejected: number;
 };
 
+export type WorldFieldChunkLruTrimResult = {
+    readonly evicted: number;
+    readonly pending: boolean;
+};
+
 type WorldFieldChunkLruEntry = {
     readonly cacheKey: string;
     readonly generationFingerprint: string;
@@ -38,8 +43,8 @@ export class WorldFieldChunkLru {
         rejected: 0,
     };
 
-    private readonly _entries = new Map<string, WorldFieldChunkLruEntry>();
-    private readonly _fingerprintKeys = new Map<string, Set<string>>();
+    private _entries = new Map<string, WorldFieldChunkLruEntry>();
+    private _fingerprintKeys = new Map<string, Set<string>>();
     private _capacity = 0;
     private _byteCapacity = 0;
 
@@ -62,7 +67,17 @@ export class WorldFieldChunkLru {
         if (config.byteCapacity != null) {
             this._byteCapacity = Math.max(0, Math.floor(Number(config.byteCapacity) || 0));
         }
-        this._evictToLimits();
+        // Capacity zero is a common explicit "cache off" action. Swap the two
+        // ownership maps in O(1) instead of synchronously unlinking thousands
+        // of entries on the frame that changed the setting.
+        if (this._capacity <= 0 && this._entries.size > 0) {
+            const removed = this._entries.size;
+            this._entries = new Map();
+            this._fingerprintKeys = new Map();
+            this.metrics.bytes = 0;
+            this.metrics.evictions += removed;
+        }
+        this._syncSizeMetrics();
         return this;
     }
 
@@ -121,7 +136,10 @@ export class WorldFieldChunkLru {
         keys.add(cacheKey);
         this.metrics.bytes += bytes;
         this.metrics.stores += 1;
-        this._evictToLimits();
+        // A normal steady-state insertion can exceed count capacity by at most
+        // one. Byte-limit shrink and large config changes are drained by the
+        // frame owner's bounded trimStep instead of an unbounded while-loop.
+        this.trimStep(1);
         this._syncSizeMetrics();
         return this._entries.has(cacheKey);
     }
@@ -143,8 +161,8 @@ export class WorldFieldChunkLru {
     }
 
     clear(resetCounters = false) {
-        this._entries.clear();
-        this._fingerprintKeys.clear();
+        this._entries = new Map();
+        this._fingerprintKeys = new Map();
         this.metrics.entries = 0;
         this.metrics.bytes = 0;
         if (resetCounters) {
@@ -157,16 +175,34 @@ export class WorldFieldChunkLru {
         }
     }
 
-    private _evictToLimits() {
-        while (
-            this._entries.size > this._capacity
-            || (this._byteCapacity > 0 && this.metrics.bytes > this._byteCapacity)
-        ) {
+    get needsTrim() {
+        return this._isOverLimit();
+    }
+
+    /**
+     * Removes at most `maxEntries`. `shouldYield` is checked before every Map/
+     * fingerprint unlink, so a large capacity shrink shares the frame budget.
+     */
+    trimStep(
+        maxEntries = 1,
+        shouldYield: (() => boolean) | null = null,
+    ): WorldFieldChunkLruTrimResult {
+        const limit = Math.max(0, Math.floor(Number(maxEntries) || 0));
+        let evicted = 0;
+        while (evicted < limit && this._isOverLimit()) {
+            if (shouldYield?.()) break;
             const oldest = this._entries.keys().next();
             if (oldest.done) break;
             this._remove(oldest.value, true);
+            evicted += 1;
         }
         this._syncSizeMetrics();
+        return { evicted, pending: this._isOverLimit() };
+    }
+
+    private _isOverLimit() {
+        return this._entries.size > this._capacity
+            || (this._byteCapacity > 0 && this.metrics.bytes > this._byteCapacity);
     }
 
     private _remove(cacheKey: string, eviction: boolean) {

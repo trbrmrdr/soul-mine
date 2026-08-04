@@ -100,7 +100,7 @@ export class MorphMeshMapProjectionAdapter implements MorphMeshMapProjectionProv
             ? ""
             : "Canonical WorldField authored grid is unavailable for Morph Overview";
         target.topologyRevision = surface.topologyRevision;
-        target.densityRevision = field.getGroundHeightMaskKey();
+        target.densityRevision = field.getAuthoredGroundHeightMaskKey();
         target.densityAvailable = field.isGroundHeightMaskEnabled();
         target.metersPerWorldUnit = Math.max(0.001, this._source.getMetersPerWorldUnit());
         target.gridOriginWorld.x = field.origin.x;

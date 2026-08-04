@@ -1,5 +1,6 @@
 import { Vector2, Vector3 } from 'three'
 import type { MorphMeshTerrainHeightConfig } from './MorphMeshEnvironmentConfig'
+import { getWorldFieldTerrainSeedOffset } from '../WorldField/WorldFieldAnalyticHeightUniforms'
 
 // Скалярные хелперы повторяют GLSL-функции из displace.glsl.
 const mod289 = (x: number) => x - Math.floor(x * (1.0 / 289.0)) * 289.0
@@ -84,13 +85,6 @@ export type HeightParams = {
   terrain?: MorphMeshTerrainHeightConfig | null
 }
 
-function seedOffset(seed: number, salt: number): number {
-  let h = Math.imul((Math.floor(seed) || 1) ^ salt, 0x45d9f3b)
-  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
-  h ^= h >>> 16
-  return ((h >>> 0) / 4294967296) * 257.0
-}
-
 /**
  * Подготовленный CPU-сэмплер высоты: все неизменные коэффициенты
  * (нормализация frequency, seed-смещения, масштабы/веса слоёв, blend)
@@ -146,8 +140,8 @@ export class StaticHeightSampler {
     this._layeredActive = true
     this._baseFrequency = Math.max(0.000001, Math.abs(frequency))
     const seed = Math.floor(terrain.seed) || 1
-    const ox = seedOffset(seed, 0x68bc21eb)
-    const oz = seedOffset(seed, 0x02e5be93)
+    const ox = getWorldFieldTerrainSeedOffset(seed, 0x68bc21eb)
+    const oz = getWorldFieldTerrainSeedOffset(seed, 0x02e5be93)
     this._ox = ox
     this._oz = oz
     this._ox037 = ox * 0.37

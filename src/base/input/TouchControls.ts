@@ -2,10 +2,11 @@ import AppInputRouter, { AppInputSourceHandle } from "./AppInputRouter";
 import GameHudRoot, { type GameHudTouchObstacleRect } from "./GameHudRoot";
 import inputExclusionRegistry from "./InputExclusionRegistry";
 import TouchControlsSettings, {
+    resolveTouchControlsVisibility,
     type TouchControlMode,
     type TouchControlsConfig,
 } from "./TouchControlsConfig";
-import visualViewportState, { VisualViewportSnapshot } from "./VisualViewportState";
+import visualViewportState from "./VisualViewportState";
 
 import "./TouchControls.scss";
 
@@ -41,6 +42,7 @@ export type TouchControlsOptions = {
     settings?: TouchControlsSettings | null;
     sourceId?: string;
     displayMode?: TouchControlsDisplayMode;
+    /** @deprecated Размер viewport больше не участвует в выборе touch-режима. */
     autoViewportMaxWidth?: number;
     allowMouseSimulation?: boolean;
     joystickDeadzone?: number;
@@ -173,7 +175,6 @@ export class TouchControls {
     private readonly _releaseViewport: () => void;
     private readonly _releaseSettings: () => void;
     private readonly _coarsePointerQuery: MediaQueryList | null;
-    private readonly _autoViewportMaxWidth: number;
     private readonly _allowMouseSimulation: boolean;
     private readonly _joystickDeadzone: number;
     private readonly _cameraYawRate: number;
@@ -201,7 +202,6 @@ export class TouchControls {
     private _joystickRadius = 56;
     private _actionButtonSize = 64;
     private _actionsVisible = false;
-    private _lastViewport: Readonly<VisualViewportSnapshot>;
     private _neutralizing = false;
     private _disposed = false;
     private _lastSurfaceTapAt = -Infinity;
@@ -221,7 +221,6 @@ export class TouchControls {
         this._interactionTarget = options.interactionTarget;
         this._settings = options.settings ?? null;
         this._displayMode = options.displayMode ?? "AUTO";
-        this._autoViewportMaxWidth = Math.max(1, Number(options.autoViewportMaxWidth) || 1100);
         this._allowMouseSimulation = options.allowMouseSimulation !== false;
         this._joystickDeadzone = clamp(Number(options.joystickDeadzone ?? 0.12), 0, 0.95);
         this._cameraYawRate = Math.max(0, Number(options.cameraYawRate ?? 2.2));
@@ -229,9 +228,8 @@ export class TouchControls {
         this._lookYSign = options.invertLookY === true ? -1 : 1;
         this._onVisibilityChange = options.onVisibilityChange ?? null;
         this._onCameraStickActiveChange = options.onCameraStickActiveChange ?? null;
-        this._lastViewport = visualViewportState.snapshot;
         this._coarsePointerQuery = typeof window.matchMedia === "function"
-            ? window.matchMedia("(any-pointer: coarse)")
+            ? window.matchMedia("(pointer: coarse)")
             : null;
 
         validateActionDescriptors(options.actions);
@@ -543,10 +541,10 @@ export class TouchControls {
             this._updateCamera(this._cameraLastX, this._cameraLastY);
         }
         if (this._actionsVisible) this._positionPersistentControls();
+        if (this._visible !== null) this._syncVisibility();
     };
 
-    private readonly _onViewportChange = (snapshot: Readonly<VisualViewportSnapshot>) => {
-        this._lastViewport = snapshot;
+    private readonly _onViewportChange = () => {
         this._syncVisibility();
         if (this._movementPointerId != null) {
             this._positionStick(this._movementStick, this._movementCenterX, this._movementCenterY);
@@ -573,9 +571,7 @@ export class TouchControls {
     };
 
     private _syncVisibility() {
-        const autoVisible = this._detectTouchLayout();
-        const visible = this._displayMode === "ON"
-            || (this._displayMode === "AUTO" && autoVisible);
+        const visible = this._shouldShowTouchControls();
         if (visible === this._visible) return;
 
         this._visible = visible;
@@ -590,14 +586,17 @@ export class TouchControls {
         this._syncStateName();
     }
 
-    private _detectTouchLayout() {
+    private _shouldShowTouchControls() {
+        const deviceMode = this._settings?.config.deviceMode ?? "auto";
         const maxTouchPoints = typeof navigator !== "undefined"
             ? Math.max(0, Number(navigator.maxTouchPoints) || 0)
             : 0;
         const coarsePointer = this._coarsePointerQuery?.matches === true;
-        return maxTouchPoints > 0
-            || coarsePointer
-            || this._lastViewport.width <= this._autoViewportMaxWidth;
+        return resolveTouchControlsVisibility(
+            deviceMode,
+            this._displayMode,
+            { coarsePointer, maxTouchPoints },
+        );
     }
 
     private _acceptPointer(event: PointerEvent) {

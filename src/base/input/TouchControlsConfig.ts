@@ -1,6 +1,9 @@
 export type TouchControlMode = "FLIGHT" | "CAMERA";
+export type TouchControlsDeviceMode = "auto" | "desktop" | "touch";
 
 export type TouchControlsConfig = {
+    /** Автовыбор по возможностям устройства либо явный desktop/touch override. */
+    deviceMode: TouchControlsDeviceMode;
     /** Роль первого свободного касания: движение или камера. */
     mode: TouchControlMode;
     /** Диаметр обоих плавающих joystick в CSS-пикселях. */
@@ -10,6 +13,7 @@ export type TouchControlsConfig = {
 };
 
 export const TOUCH_CONTROLS_CONFIG_DEFAULTS: Readonly<TouchControlsConfig> = Object.freeze({
+    deviceMode: "auto",
     mode: "FLIGHT",
     joystickSize: 112,
     actionButtonSize: 64,
@@ -18,6 +22,31 @@ export const TOUCH_CONTROLS_CONFIG_DEFAULTS: Readonly<TouchControlsConfig> = Obj
 function clamp(value: unknown, min: number, max: number, fallback: number) {
     const number = Number(value);
     return Math.max(min, Math.min(max, Number.isFinite(number) ? number : fallback));
+}
+
+function hasTouchCapabilities(
+    capabilities: {
+        coarsePointer: boolean;
+        maxTouchPoints: number;
+    },
+) {
+    return capabilities.coarsePointer === true
+        || Math.max(0, Number(capabilities.maxTouchPoints) || 0) > 0;
+}
+
+export function resolveTouchControlsVisibility(
+    deviceMode: TouchControlsDeviceMode,
+    displayMode: "AUTO" | "ON" | "OFF",
+    capabilities: {
+        coarsePointer: boolean;
+        maxTouchPoints: number;
+    },
+) {
+    if (displayMode === "OFF") return false;
+    if (deviceMode === "desktop") return false;
+    if (deviceMode === "touch") return true;
+    if (displayMode === "ON") return true;
+    return hasTouchCapabilities(capabilities);
 }
 
 /**
@@ -30,6 +59,9 @@ export function normalizeTouchControlsConfig(
     const target = source && typeof source === "object"
         ? source as TouchControlsConfig
         : {} as TouchControlsConfig;
+    target.deviceMode = target.deviceMode === "desktop" || target.deviceMode === "touch"
+        ? target.deviceMode
+        : "auto";
     target.mode = target.mode === "CAMERA" ? "CAMERA" : "FLIGHT";
     target.joystickSize = Math.round(clamp(
         target.joystickSize,

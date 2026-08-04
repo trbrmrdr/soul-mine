@@ -61,6 +61,10 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
         this._source.worldField?.bindMaterialUniforms(material);
     }
 
+    setSurfaceTextureDemand(consumerId: string, enabled: boolean) {
+        this._source.worldField?.setSurfaceTextureDemand(consumerId, enabled);
+    }
+
     getFieldShiftWorld(out: Vector3) {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(0, 0, 0);
@@ -77,8 +81,12 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
         return this._source.worldField?.getWorldPeriod() ?? 0;
     }
 
+    getAuthoredWorldPeriod() {
+        return this._source.worldField?.getAuthoredWorldPeriod() ?? 0;
+    }
+
     getTerrainAmplitude() {
-        return this._source.worldField?.amplitude ?? 0;
+        return this._source.worldField?.getHeightParams().amplitude ?? 0;
     }
 
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
@@ -87,8 +95,18 @@ export class MorphMeshGrassWorldAdapter implements GrassWorldContext {
         return worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
     }
 
+    sampleAuthoredGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
+        const worldField = this._source.worldField;
+        if (!worldField) return 1;
+        return worldField.sampleStaticGroundHeightMaskAtField(fieldX, fieldZ);
+    }
+
     getGroundHeightMaskKey() {
         return this._source.worldField?.getGroundHeightMaskKey() ?? "static";
+    }
+
+    getAuthoredGroundHeightMaskKey() {
+        return this._source.worldField?.getAuthoredGroundHeightMaskKey() ?? "static";
     }
 
 }

@@ -330,13 +330,14 @@ const VERTEX_SHADER = `
         vec2 normalized = (worldXZ - uSurfaceCenterWorld.xz)
             / max(0.0001, uTexture_size) + 0.5;
         float windowChunks = max(1.0, floor(uTexture_window_chunks + 0.5));
+        float physicalSlots = windowChunks + 1.0;
         float chunkResolution = max(1.0, floor(uTexture_chunk_resolution + 0.5));
         float logicalResolution = windowChunks * chunkResolution;
-        float textureWidth = windowChunks * (chunkResolution + 1.0);
+        float textureWidth = physicalSlots * (chunkResolution + 1.0);
         vec2 gridPosition = clamp(normalized, vec2(0.0), vec2(1.0)) * logicalResolution;
         vec2 logicalChunk = min(floor(gridPosition / chunkResolution), vec2(windowChunks - 1.0));
         vec2 localGrid = gridPosition - logicalChunk * chunkResolution;
-        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(windowChunks));
+        vec2 physicalChunk = mod(logicalChunk + uTexture_ring_offset, vec2(physicalSlots));
         vec2 physicalGrid = physicalChunk * (chunkResolution + 1.0) + localGrid;
         return (physicalGrid + 0.5) / textureWidth;
     }
@@ -1562,6 +1563,7 @@ export class WorldWindParticleRenderer extends Group {
     private _committedPresentation: WorldWindParticlePresentation = "tracers";
     private _committedRenderStyle: WorldWindParticleRenderStyle = "classic";
     private _committedQuality: WorldWindVisualizationQuality = "balanced";
+    private _surfaceTextureDemandWorld: WorldField | null = null;
 
     readonly volumeLayout = new WorldWindVolumeLayout();
     readonly regionLayout = new WorldWindRegionSetLayout();
@@ -1647,6 +1649,16 @@ export class WorldWindParticleRenderer extends Group {
     /** Topology changes are latched on GUI/Quick commit, never on live drag. */
     commitLayout() {
         this._latchLayoutConfig();
+    }
+
+    private _syncSurfaceTextureDemand(worldField: WorldField | null) {
+        if (this._surfaceTextureDemandWorld && this._surfaceTextureDemandWorld !== worldField) {
+            this._surfaceTextureDemandWorld.setSurfaceTextureDemand("world_wind_particles", false);
+        }
+        if (worldField) {
+            worldField.setSurfaceTextureDemand("world_wind_particles", true);
+        }
+        this._surfaceTextureDemandWorld = worldField;
     }
 
     update(
@@ -1797,6 +1809,7 @@ export class WorldWindParticleRenderer extends Group {
             && hasWorldConsumer
             && visualization.opacity > 0.0001;
 
+        this._syncSurfaceTextureDemand(enabled ? worldField : null);
         this.visible = enabled;
         if (!enabled) {
             if (this._mesh) this._mesh.visible = false;
@@ -2508,6 +2521,7 @@ export class WorldWindParticleRenderer extends Group {
     }
 
     dispose() {
+        this._syncSurfaceTextureDemand(null);
         if (this._mesh) {
             this.remove(this._mesh);
             this._mesh.geometry.dispose();

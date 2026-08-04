@@ -291,8 +291,8 @@ Authored Map source использует только `forEachIslandFieldPreview
 - Этап 4.1 фоновой генерации `WorldField` на main thread намеренно не переносит и
   не маскирует owner-side generation островов: `IslandField` пока сохраняет текущий
   deterministic synchronous record/geometry path. Общий queue/key/stale/snapshot
-  контракт см. `../../CHUNK_SYSTEM.md`, раздел «Фоновая генерация мира — этап 4.1
-  (main thread)».
+  контракт и границу переноса см. в `../../CHUNK_SYSTEM.md`, разделы «Фоновая
+  генерация мира — этап 4.1 (main thread)» и «Этап 4.2 (Worker)».
 - Worker generation `IslandField` относится к следующему этапу 4.2 и обязана
   сохранить canonical XYZ identity, ProductionFocus residency, stable record IDs и
   bit-identical deterministic result. Вместе с ней пока не входят multi-island Grass

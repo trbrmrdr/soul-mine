@@ -28,9 +28,13 @@ export interface GrassWorldFieldPort {
     worldToLayoutFieldXZ(worldX: number, worldZ: number, out: Vector2): Vector2;
     layoutFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
     getWorldPeriod(): number;
+    getAuthoredWorldPeriod?(): number;
     sampleHeightWorld(position: Vector3): number;
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    sampleAuthoredGroundHeightMaskAtField?(fieldX: number, fieldZ: number): number;
     getGroundHeightMaskKey(): string;
+    /** Desired authored recipe key; absent only on legacy/test contexts. */
+    getAuthoredGroundHeightMaskKey?(): string;
 }
 
 /**
@@ -58,17 +62,23 @@ export interface GrassWorldContext {
     getChunkWorldSize(): number;
     /** Публикует общие uniforms поля в материал травы. */
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
+    /** Регистрирует lifecycle-demand общей surface height texture. */
+    setSurfaceTextureDemand(consumerId: string, enabled: boolean): void;
     /** Локальный render-сдвиг unwrapped production data-field (`-B`). */
     getFieldShiftWorld(out: Vector3): Vector3;
     /** Перевод world-позиции в unwrapped production data-field XZ. */
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
     /** Период мира для детерминированной density-карты. */
     getWorldPeriod(): number;
+    getAuthoredWorldPeriod?(): number;
     /** Амплитуда рельефа; нужна только высоте planned trace. */
     getTerrainAmplitude(): number;
     /** Ground Height Mask; заглушка возвращает 1 — трава разрешена везде. */
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    sampleAuthoredGroundHeightMaskAtField?(fieldX: number, fieldZ: number): number;
     getGroundHeightMaskKey(): string;
+    /** Desired authored recipe key; absent only on legacy/test contexts. */
+    getAuthoredGroundHeightMaskKey?(): string;
 }
 
 export type GrassWorldInput = GrassWorldContext | null | undefined;
@@ -88,12 +98,16 @@ export const GRASS_STATIC_WORLD_CONTEXT: GrassWorldContext = {
     getWindowChSize: (chSize, minimum = 1) => normalizeChSize(chSize, minimum),
     getChunkWorldSize: () => GRASS_STATIC_WORLD_CELL_SIZE,
     bindMaterialUniforms: () => undefined,
+    setSurfaceTextureDemand: () => undefined,
     getFieldShiftWorld: (out) => out.set(0, 0, 0),
     worldToFieldPosition: (world, out) => out.set(world.x, world.z),
     getWorldPeriod: () => 0,
+    getAuthoredWorldPeriod: () => 0,
     getTerrainAmplitude: () => 0,
     sampleGroundHeightMaskAtField: () => 1,
+    sampleAuthoredGroundHeightMaskAtField: () => 1,
     getGroundHeightMaskKey: () => "static",
+    getAuthoredGroundHeightMaskKey: () => "static",
 };
 
 export function resolveGrassWorldContext(input: GrassWorldInput): GrassWorldContext {

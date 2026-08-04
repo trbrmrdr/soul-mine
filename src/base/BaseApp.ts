@@ -1133,6 +1133,14 @@ export class BaseApp {
             this.options.saveBase();
             (touchControlsFolder as any).refresh?.();
         };
+        const touchDeviceMode = touchControlsFolder.addInput(touchControls, "deviceMode", {
+            label: "Device",
+            options: {
+                Auto: "auto",
+                Desktop: "desktop",
+                Touch: "touch",
+            },
+        }).on("change", saveTouchControls);
         const touchMode = touchControlsFolder.addInput(touchControls, "mode", {
             label: "First touch",
             options: {
@@ -1160,6 +1168,7 @@ export class BaseApp {
             folder: touchControlsFolder,
             title: "Параметры сенсорного управления",
             fields: [
+                { api: touchDeviceMode, ...BASE_TOUCH_CONTROLS_FIELDS.deviceMode },
                 { api: touchMode, ...BASE_TOUCH_CONTROLS_FIELDS.mode },
                 { api: touchJoystickSize, ...BASE_TOUCH_CONTROLS_FIELDS.joystickSize },
                 { api: touchActionButtonSize, ...BASE_TOUCH_CONTROLS_FIELDS.actionButtonSize },
