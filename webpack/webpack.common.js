@@ -89,8 +89,12 @@ module.exports = {
     resolve: {
         fallback: { "os": false },
         alias: {
-            '@soulmine/tp-menu/styles$': path.resolve(__dirname, '../packages/tp-menu/src/tweakpane/TweakpaneTheme.scss'),
-            '@soulmine/tp-menu': path.resolve(__dirname, '../packages/tp-menu/src'),
+            '@soulmine/tp-menu/styles$': path.resolve(__dirname, '../../packages/tp-menu/src/tweakpane/TweakpaneTheme.scss'),
+            '@soulmine/tp-menu': path.resolve(__dirname, '../../packages/tp-menu/src'),
+            // Пакет вынесен наружу и имеет собственный node_modules, поэтому
+            // tweakpane принудительно резолвится в единственную копию проекта.
+            tweakpane: path.resolve(__dirname, '../node_modules/tweakpane'),
+            '@tweakpane/core': path.resolve(__dirname, '../node_modules/@tweakpane/core'),
             // three: path.resolve('./node_modules/three'),
             // three: path.resolve('./src/client/libs/three.js'),
             // threeCSG: path.resolve('./src/client/libs/ThreeCSG'),

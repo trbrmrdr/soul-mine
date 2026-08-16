@@ -1,9 +1,6 @@
 {
   "name": "Soulimine",
   "version": "1.0.0",
-  "workspaces": [
-    "packages/*"
-  ],
   "shader grass": "https://codepen.io/mjurczyk/pen/KKLKrrR",
   "description": "",
   "scripts": {
@@ -83,6 +80,7 @@
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.35",
     "@seregpie/three.text-texture": "^3.2.1",
+    "@soulmine/tp-menu": "file:../packages/tp-menu",
     "@types/three": "^0.169.0",
     "@youyouzone/shader-loader": "^0.0.8",
     "firebase": "^10.3.0",

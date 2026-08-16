@@ -29,13 +29,13 @@
         // "noEmit": false,
         "paths": {
             "@soulmine/tp-menu": [
-                "./packages/tp-menu/src/index.ts"
+                "../packages/tp-menu/src/index.ts"
             ],
             "@soulmine/tp-menu/styles": [
-                "./packages/tp-menu/src/tweakpane/TweakpaneTheme.scss"
+                "../packages/tp-menu/src/tweakpane/TweakpaneTheme.scss"
             ],
             "@soulmine/tp-menu/*": [
-                "./packages/tp-menu/src/*"
+                "../packages/tp-menu/src/*"
             ],
             "three": [
                 "../../libs/three.js/src/Three"

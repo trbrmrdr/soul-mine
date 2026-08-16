@@ -25,12 +25,12 @@ body {
 // }
 
 @import '../node_modules/@tweakpane/core/lib/sass/plugin';
-@import './../libs-extend/plugin-essentials-main/src/sass/_fps.scss';
-@import './../libs-extend/plugin-essentials-main/src/sass/_cubic-bezier.scss';
-@import './../libs-extend/plugin-essentials-main/src/sass/_button-grid.scss';
-@import './../libs-extend/plugin-essentials-main/src/sass/_interval.scss';
-@import './../libs-extend/plugin-essentials-main/src/sass/_radio.scss';
-@import './../libs-extend/plugin-essentials-main/src/sass/_radio-grid.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_fps.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_cubic-bezier.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_button-grid.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_interval.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_radio.scss';
+@import '../../packages/tp-menu/vendor/plugin-essentials/src/sass/_radio-grid.scss';
 
 @import 'gui_extend.scss';
 @import 'scrollbar.scss';

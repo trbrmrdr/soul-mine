@@ -6,7 +6,7 @@
 
 При добавлении редактируемой world-точки, bone socket или `TransformControls`
 агент обязан применять общий editable-helper contract из `RULES.txt`,
-`packages/tp-menu/RULES.ru.md`, `packages/tp-menu/docs/GUI_META_RULES.ru.md`,
+`../packages/tp-menu/RULES.ru.md`, `../packages/tp-menu/docs/GUI_META_RULES.ru.md`,
 `src/base/debug/DEBUG_GIZMO_RULES.ru.md` и, если затрагивается камера,
 `src/base/camera/CAMERA_RUNTIME_RULES.ru.md`. Локальный mirror-config, мутация
 кости/skin и второй camera/input owner запрещены.

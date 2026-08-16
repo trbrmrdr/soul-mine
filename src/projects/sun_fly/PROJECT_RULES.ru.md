@@ -12,8 +12,10 @@
    цель SunFly, и техническая задача не должна незаметно менять её.
 4. `GAME_VISION_DRAFTS/` не читать автоматически: это непринятые пожелания и варианты,
    а не правила. Открывать только конкретный черновик, относящийся к задаче пользователя.
-5. Для задач TP-меню прочитать `packages/tp-menu/RULES.ru.md` и профильный документ
-   из `packages/tp-menu/docs`; затем открыть только документы затрагиваемой системы.
+5. Для задач TP-меню прочитать `RULES.ru.md` пакета `@soulmine/tp-menu` и профильный
+   документ из его `docs/`; затем открыть только документы затрагиваемой системы.
+   Пакет лежит рядом с проектом (`../packages/tp-menu`), а не внутри него, и имеет
+   собственные правила — корневые правила Sun-Fly на него не распространяются.
 6. Если задача меняет архитектуру системы, обновить её профильный md.
 7. Создавать work log рядом с системой только когда без него действительно теряется состояние задачи; после завершения переносить в правила лишь устойчивый итог.
 8. Dev target id проекта — `sun-fly`; URL и runtime-поля брать из effective Dev Control manifest. Всеми процессами и пересборкой владеет пользователь, агент только подключается к уже запущенной странице по `AGENTS.md`.
@@ -60,15 +62,15 @@
 - `Components/Grass/GRASS_RENDER_EFFECTS_RULES.md` - Blade Renderer, Outline, Grass Wind и порядок цветовых надстроек.
 - `WORLD_VISUAL_LAB_RULES.md` - короткие правила экспериментального visual lab.
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
-- `../../../packages/tp-menu/RULES.ru.md` - общий контракт TP-меню; Tweakpane в нём обозначает внешнюю библиотеку.
-- `../../../packages/tp-menu/docs/GUI_META_RULES.ru.md` - общая схема `Config + GuiMeta`, Folder/Section, Info/debug/reset.
-- `../../../packages/tp-menu/docs/UI_STATE_RULES.ru.md` - единый browser-local UI state TP-меню, stable keys, numeric overrides и миграции.
+- `../../../../packages/tp-menu/RULES.ru.md` - общий контракт TP-меню; Tweakpane в нём обозначает внешнюю библиотеку.
+- `../../../../packages/tp-menu/docs/GUI_META_RULES.ru.md` - общая схема `Config + GuiMeta`, Folder/Section, Info/debug/reset.
+- `../../../../packages/tp-menu/docs/UI_STATE_RULES.ru.md` - единый browser-local UI state TP-меню, stable keys, numeric overrides и миграции.
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TP-меню; TwinPeek здесь только legacy alias.
 - `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
 - `Components/EnergyFlow/ENERGY_FLOW_RULES.ru.md` - state machine энергии, chunk-stable identity, порты Grass/Hero, canonical timing ownership и sparse debug budget.
 - `LAB_RUNTIME.md` - обязательный главный контракт и канонический prompt создания лабораторий: `BaseApp`, composition production-объектов, storage isolation, capability-варианты debug/chunks, zero/no-op границы и visible build version.
-- `../../../packages/tp-menu/docs/PROJECT_SAVE_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и Project JSON transaction.
-- `../../../packages/tp-menu/docs/PRESET_TRANSITION_RULES.ru.md` - optional live-переход Project Save и capability coverage до мутации.
+- `../../../../packages/tp-menu/docs/PROJECT_SAVE_RULES.ru.md` - общий каталог вариантов, portable snapshot, namespace isolation и Project JSON transaction.
+- `../../../../packages/tp-menu/docs/PRESET_TRANSITION_RULES.ru.md` - optional live-переход Project Save и capability coverage до мутации.
 - `../../base/settings/bridge/README.ru.md` - opt-in Browser ↔ Unreal config bridge, authoritative draft/ack и ручной session handoff первого среза.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `Components/Hero/HERO_MOTION_DEBUG_RULES.ru.md` - стандарт enable-гейтов и world-debug функций движения: ⏻ + D-канал + вектор с заполнением + шкала; общие примитивы `src/base/debug/DebugDrawGizmos.ts`.
@@ -125,7 +127,7 @@
 
 ## Новый сложный объект: обязательный маршрут
 
-1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `packages/tp-menu/docs/GUI_META_RULES.ru.md`.
+1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `@soulmine/tp-menu → docs/GUI_META_RULES.ru.md`.
 2. Построить canonical TP-меню владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
 3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
 4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: один owner
