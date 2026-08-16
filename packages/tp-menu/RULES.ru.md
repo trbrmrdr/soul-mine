@@ -64,6 +64,14 @@ capability обязана быть корректным режимом рабо�
 - Для правого dock resize-handle находится слева, использует Pointer Events и
   pointer capture. Consumer может задавать ширину через package variables, но не
   переопределяет position, hit-testing или глобальный `.tp-dfwv`.
+- Dock обязан учитывать `env(safe-area-inset-*)`: header/collapse не попадает
+  под iPhone status area, нижний край — под home indicator. Consumer может
+  дополнительно вычесть собственную нижнюю панель через `max-height`, но не
+  возвращает hardcoded `top/right: 8px` поверх package safe-area variables.
+- У dock ровно один вертикальный scroll-owner: wrapper задаёт safe-area frame и
+  скрывает overflow, а непосредственный `.tp-rotv` скроллится внутри него.
+  Вложенные `overflow-y:auto` на wrapper и root одновременно запрещены: iPad
+  передаёт touch между ними и делает верх/низ Pane недоступными.
 - Закрытие выполняется общим dispose-path, который снимает manager, resize,
   listeners, observers, menu, popup и capability UI.
 - Проект не вызывает частичный `gui.dispose()` в обход framework lifecycle.
@@ -126,14 +134,29 @@ capability обязана быть корректным режимом рабо�
   словарь всех полей.
 - Неочевидное поле получает Field Help: назначение, влияние, зависимости и способ
   чтения результата.
-- English/config-key остаётся primary. Русский label — короткое напоминание только
-  для длинного, сложного или неоднозначного смысла.
-- Очевидные `enabled`, `type`, `seed`, `count`, `speed`, `color`, `min`, `max` не
-  дублируются переводом без необходимости.
+- English/technical name или config-key остаётся primary. Если primary написан
+  по-английски либо является латинским technical key, рядом в скобках обязателен
+  короткий русский label. Вторая англоязычная подпись в скобках является
+  дефектом; primary, уже написанный по-русски, повторно не дублируется.
+- Правило русского label действует и для стандартных `enabled`, `type`, `seed`,
+  `count`, `speed`, `color`, `min`, `max`. Technical acronyms и имена API могут
+  оставаться внутри русского напоминания, но оно должно содержать понятный
+  русский смысл. Project-specific перевод объявляет GuiMeta владельца; общий
+  словарь является только fallback, а не разрешением оставить перевод пустым.
 - Popup Field Help открывается кликом по label, работает локально и не создаёт
-  timers/observers. Один popup не закрывает unrelated Folder и не меняет fold-state.
+  timers/observers. Открывающий field сразу получает явное выделение в popup и
+  прокручивается в видимую область. Пока popup открыт, hover/focus другого field
+  той же смысловой области переносит выделение и автоскролл на соответствующую
+  строку без закрытия/повторного открытия popup. Один popup не закрывает
+  unrelated Folder и не меняет fold-state.
 - Monitor/graph создаётся только когда он реально объясняет runtime; скрытый Info
   не держит monitor timer.
+- Если один semantic color имеет варианты Dark/Light, общий package-control
+  показывает оба picker в одной строке (`D` слева, `L` справа). Consumer
+  передаёт только get/input/change/disabled; DOM, lifecycle и clipboard
+  serialization принадлежат package. `input` даёт preview, `change` — один
+  canonical commit. Назначение пары описывается Field Help, а не короткой
+  подписью или дополнительной Folder над переключателем.
 
 Подробная граница Config/GuiMeta определена в
 [GUI_META_RULES.ru.md](./docs/GUI_META_RULES.ru.md).
@@ -222,6 +245,10 @@ capability обязана быть корректным режимом рабо�
   prepare/validate path.
 - Import полностью парсится, unwrap-ится, валидируется и нормализуется до первой
   мутации. Ошибка не оставляет частичный storage/config state.
+- Catalog Load и Project JSON применяют один полный snapshot заменой. Они не
+  merge-ятся с default slot, текущим slot или bundled baseline; локальная working
+  copy также является полным snapshot. Только явная host schema migration может
+  добавить отсутствующее поле формата, но не owner/content из другого preset.
 - Project JSON не содержит package UI state, release markers, source/reload mode,
   performance state, active-slot service state или project-specific exclusions,
   объявленных host policy.

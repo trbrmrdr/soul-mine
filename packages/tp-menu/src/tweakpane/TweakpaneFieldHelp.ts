@@ -52,6 +52,7 @@ type FieldHelpScope = {
 type SharedFieldHelpOverlay = {
     hide: (scope?: FieldHelpScope) => void;
     toggle: (scope: FieldHelpScope, row: FieldHelpRow) => void;
+    select: (scope: FieldHelpScope, row: FieldHelpRow) => void;
 };
 
 const SHARED_OVERLAY_BY_PANE = new WeakMap<HTMLElement, SharedFieldHelpOverlay>();
@@ -78,6 +79,16 @@ function isSameLabel(name: string, label: string) {
     return name.trim().toLowerCase() === label.trim().toLowerCase();
 }
 
+function hasRussianText(value: string) {
+    return /[а-яё]/i.test(value);
+}
+
+function resolveRussianFieldLabel(name: string, label: string) {
+    if (hasRussianText(name)) return name;
+    if (hasRussianText(label)) return label;
+    return translateFieldName(name) ?? name;
+}
+
 function renderHelpLabel(labelEl: HTMLElement, name: string, label: string) {
     labelEl.innerHTML = "";
     const primary = document.createElement("span");
@@ -85,10 +96,11 @@ function renderHelpLabel(labelEl: HTMLElement, name: string, label: string) {
     primary.textContent = name;
     labelEl.appendChild(primary);
     let anchorEl: HTMLElement = primary;
-    if (!isSameLabel(name, label)) {
+    const russianLabel = resolveRussianFieldLabel(name, label);
+    if (!isSameLabel(name, russianLabel)) {
         const key = document.createElement("span");
         key.className = "tp-field-help-label-key";
-        key.textContent = `(${label})`;
+        key.textContent = `(${russianLabel})`;
         labelEl.appendChild(key);
         anchorEl = key;
     }
@@ -165,21 +177,25 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     body.className = "tp-field-help-overlay-body";
     overlay.appendChild(body);
 
+    const renderedRows = new Map<FieldHelpRow, HTMLElement>();
     const renderScope = (scope: FieldHelpScope) => {
         headerTitle.textContent = scope.title;
         overlay.setAttribute("aria-label", scope.title);
         body.replaceChildren();
-        scope.rows.forEach(({ field }) => {
+        renderedRows.clear();
+        scope.rows.forEach((sourceRow) => {
+            const { field } = sourceRow;
             const row = document.createElement("div");
             row.className = "tp-field-help-overlay-row";
             const name = document.createElement("span");
             name.className = "tp-field-help-overlay-name";
             name.textContent = field.name;
             row.appendChild(name);
-            if (!isSameLabel(field.name, field.label)) {
+            const russianLabel = resolveRussianFieldLabel(field.name, field.label);
+            if (!isSameLabel(field.name, russianLabel)) {
                 const key = document.createElement("span");
                 key.className = "tp-field-help-overlay-key";
-                key.textContent = `(${field.label})`;
+                key.textContent = `(${russianLabel})`;
                 row.appendChild(key);
             }
             const description = document.createElement("div");
@@ -198,6 +214,7 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
                 row.appendChild(list);
             }
             body.appendChild(row);
+            renderedRows.set(sourceRow, row);
         });
     };
 
@@ -210,6 +227,7 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
 
     let open = false;
     let positionFrame = 0;
+    let scrollFrame = 0;
     let resizeObserver: ResizeObserver | null = null;
     let connectionObserver: MutationObserver | null = null;
     let activeScope: FieldHelpScope | null = null;
@@ -226,14 +244,87 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         }
     };
 
-    const setLabelState = (scope: FieldHelpScope | null, active: boolean) => {
-        scope?.rows.forEach(({ labelEl }) => {
-            labelEl.classList.toggle("tp-field-help-label-active", active);
-            labelEl.setAttribute("aria-expanded", active ? "true" : "false");
+    const setLabelState = (
+        scope: FieldHelpScope | null,
+        selectedRow: FieldHelpRow | null,
+        expanded: boolean,
+    ) => {
+        scope?.rows.forEach((row) => {
+            const selected = expanded && row === selectedRow;
+            row.labelEl.classList.toggle("tp-field-help-label-active", selected);
+            row.labelEl.setAttribute("aria-expanded", selected ? "true" : "false");
         });
     };
 
+    const setRenderedRowState = (selectedRow: FieldHelpRow | null) => {
+        renderedRows.forEach((rowEl, row) => {
+            const selected = row === selectedRow;
+            rowEl.classList.toggle("tp-field-help-overlay-row-active", selected);
+            if (selected) rowEl.setAttribute("aria-current", "true");
+            else rowEl.removeAttribute("aria-current");
+        });
+    };
+
+    const scrollRenderedRowIntoView = (row: FieldHelpRow) => {
+        const rowEl = renderedRows.get(row);
+        if (!rowEl) return;
+        const bodyRect = body.getBoundingClientRect();
+        const rowRect = rowEl.getBoundingClientRect();
+        if (rowRect.top < bodyRect.top) {
+            body.scrollTop -= bodyRect.top - rowRect.top;
+        } else if (rowRect.bottom > bodyRect.bottom) {
+            body.scrollTop += rowRect.bottom - bodyRect.bottom;
+        }
+    };
+
+    const scheduleRenderedRowScroll = (row: FieldHelpRow) => {
+        if (scrollFrame !== 0) window.cancelAnimationFrame(scrollFrame);
+        scrollFrame = window.requestAnimationFrame(() => {
+            scrollFrame = window.requestAnimationFrame(() => {
+                scrollFrame = 0;
+                if (!open || activeRow !== row) return;
+                scrollRenderedRowIntoView(row);
+            });
+        });
+    };
+
+    const positionPointer = () => {
+        if (!open || !activeRow) return;
+        const labelRect = activeRow.labelEl.getBoundingClientRect();
+        if (labelRect.height <= 0) {
+            pointer.hidden = true;
+            return;
+        }
+        const overlayRect = overlay.getBoundingClientRect();
+        const paneRect = paneEl.getBoundingClientRect();
+        const placeLeftOfPane = overlayRect.right <= paneRect.left;
+        const pointerHeight = 14;
+        const pointerTop = Math.min(
+            Math.max(overlayRect.top + 8, labelRect.top + labelRect.height * 0.5 - pointerHeight * 0.5),
+            overlayRect.bottom - pointerHeight - 8,
+        );
+        pointer.classList.toggle("tp-field-help-pointer-flip", placeLeftOfPane);
+        pointer.style.left = `${Math.round(placeLeftOfPane ? overlayRect.right - 1 : overlayRect.left - 7)}px`;
+        pointer.style.top = `${Math.round(pointerTop)}px`;
+        pointer.hidden = false;
+    };
+
+    const selectRow = (
+        scope: FieldHelpScope,
+        row: FieldHelpRow,
+        scroll: boolean,
+        updatePointer: boolean = true,
+    ) => {
+        if (!open || activeScope !== scope) return;
+        activeRow = row;
+        setLabelState(scope, row, true);
+        setRenderedRowState(row);
+        if (scroll) scheduleRenderedRowScroll(row);
+        if (updatePointer) positionPointer();
+    };
+
     const positionOverlay = () => {
+        const preservedBodyScrollTop = body.scrollTop;
         positionFrame = 0;
         if (!open) return;
         if (!activeRow) return;
@@ -281,16 +372,9 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         overlay.style.top = `${Math.round(top)}px`;
         overlay.style.maxHeight = `${Math.round(desiredHeight)}px`;
         overlay.style.visibility = "";
+        body.scrollTop = preservedBodyScrollTop;
 
-        const pointerHeight = 14;
-        const pointerTop = Math.min(
-            Math.max(top + 8, labelRect.top + labelRect.height * 0.5 - pointerHeight * 0.5),
-            top + desiredHeight - pointerHeight - 8,
-        );
-        pointer.classList.toggle("tp-field-help-pointer-flip", placeLeftOfPane);
-        pointer.style.left = `${Math.round(placeLeftOfPane ? left + width - 1 : left - 7)}px`;
-        pointer.style.top = `${Math.round(pointerTop)}px`;
-        pointer.hidden = false;
+        positionPointer();
     };
 
     const schedulePosition = () => {
@@ -307,7 +391,7 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     const onDocumentPointerDown = (event: PointerEvent) => {
         const path = event.composedPath();
         if (path.includes(overlay)) return;
-        if (activeRow && path.includes(activeRow.labelEl)) return;
+        if (activeScope?.rows.some((row) => path.includes(row.labelEl))) return;
         hide();
     };
 
@@ -328,6 +412,10 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         if (positionFrame !== 0) {
             window.cancelAnimationFrame(positionFrame);
             positionFrame = 0;
+        }
+        if (scrollFrame !== 0) {
+            window.cancelAnimationFrame(scrollFrame);
+            scrollFrame = 0;
         }
     };
 
@@ -360,7 +448,8 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         open = false;
         overlay.hidden = true;
         pointer.hidden = true;
-        setLabelState(activeScope, false);
+        setLabelState(activeScope, null, false);
+        setRenderedRowState(null);
         stopTracking();
         activeScope = null;
         activeRow = null;
@@ -371,12 +460,15 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         activeScope = scope;
         activeRow = anchorRow;
         renderScope(scope);
+        body.scrollTop = 0;
         syncThemeVariables();
         open = true;
         overlay.hidden = false;
-        setLabelState(scope, true);
         startTracking();
+        selectRow(scope, anchorRow, false, false);
         positionOverlay();
+        scrollRenderedRowIntoView(anchorRow);
+        scheduleRenderedRowScroll(anchorRow);
     };
 
     closeButton.addEventListener("click", (event) => {
@@ -394,9 +486,10 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
             if (!scope || activeScope === scope) hide();
         },
         toggle: (scope, row) => {
-            if (open && activeScope === scope) hide();
+            if (open && activeScope === scope) selectRow(scope, row, true);
             else show(scope, row);
         },
+        select: (scope, row) => selectRow(scope, row, true),
     };
 }
 
@@ -422,7 +515,11 @@ export function addConfigFieldHelpOverlay({
     }
 
     const folderEl = getFolderElement(folder);
-    const paneEl = folderEl?.closest(".tp-dfwv") as HTMLElement | null;
+    // Tweakpane 4 uses `.tp-rotv` for the root view; older projects used
+    // `.tp-dfwv`. Requiring only the legacy class silently disabled every
+    // explicit field-help binding in current panes even though the Folder and
+    // Input APIs were valid.
+    const paneEl = folderEl?.closest(".tp-rotv, .tp-dfwv") as HTMLElement | null;
     if (!folderEl || !paneEl) {
         return { hide: () => undefined, toggle: () => undefined };
     }
@@ -450,11 +547,21 @@ export function addConfigFieldHelpOverlay({
         labelEl.classList.add("tp-field-help-label");
         labelEl.tabIndex = 0;
         labelEl.setAttribute("role", "button");
-        labelEl.setAttribute("aria-label", `${field.label}. Показать описание параметров группы`);
+        const russianLabel = resolveRussianFieldLabel(field.name, field.label);
+        const displayName = isSameLabel(field.name, russianLabel)
+            ? field.name
+            : `${field.name} (${russianLabel})`;
+        labelEl.setAttribute("aria-label", `${displayName}. Показать описание параметров группы`);
         labelEl.setAttribute("aria-expanded", "false");
         row.anchorEl = renderHelpLabel(labelEl, field.name, field.label);
+        row.rootEl.dataset.tpFieldHelpLocaleStatus = isSameLabel(field.name, russianLabel)
+            && !hasRussianText(field.name)
+            ? "missing"
+            : "translated";
 
         labelEl.addEventListener("mousedown", (event) => event.preventDefault());
+        labelEl.addEventListener("pointerenter", () => shared.select(scope, row));
+        labelEl.addEventListener("focus", () => shared.select(scope, row));
         labelEl.addEventListener("dblclick", (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -483,8 +590,8 @@ export function addConfigFieldHelpOverlay({
     };
 }
 
-// Стандартные термины: не переводятся и не переименовываются. Явный item из GuiMeta
-// всё равно может дать им описание (например, значения type), но label остаётся исходным.
+// Стандартные термины не требуют отдельного Field Help без явного opt-in, но их
+// видимый English/technical primary всё равно получает русский label.
 const FIELD_STANDARD_TERMS = new Set([
     "enabled",
     "enable",
@@ -506,6 +613,13 @@ const FIELD_STANDARD_TERMS = new Set([
 
 // Устойчивые словосочетания целиком. Приоритет ниже явного label из GuiMeta.
 const FIELD_PHRASES_RU: Record<string, string> = {
+    "analysis scale": "Масштаб анализа",
+    "target fps": "Целевая частота кадров",
+    "adaptive smoothing seconds": "Адаптивное сглаживание · секунды",
+    "face": "Лицо",
+    "person mask": "Маска человека",
+    "fingers derived": "Производные точки пальцев",
+    "eyes derived": "Производные точки глаз",
     "air lift": "Затяжной подъём",
     "air lift v": "Скорость затяжного подъёма",
     "air lift t": "Время затяжного подъёма",
@@ -624,6 +738,10 @@ const FIELD_PHRASES_RU: Record<string, string> = {
 const FIELD_WORDS_RU: Record<string, string> = {
     enable: "Включено",
     enabled: "Включено",
+    disabled: "Выключено",
+    type: "Тип",
+    layout: "Раскладка",
+    seed: "Сид",
     debug: "Отладка",
     mode: "Режим",
     speed: "Скорость",
@@ -631,6 +749,7 @@ const FIELD_WORDS_RU: Record<string, string> = {
     min: "Минимум",
     count: "Количество",
     size: "Размер",
+    volume: "Объём",
     scale: "Масштаб",
     radius: "Радиус",
     distance: "Расстояние",
@@ -705,6 +824,11 @@ const FIELD_WORDS_RU: Record<string, string> = {
     body: "Тело",
     map: "Карта",
     maps: "Карты",
+    clip: "Отсечение",
+    reset: "Сброс",
+    fxaa: "Сглаживание FXAA",
+    bloom: "Свечение",
+    columns: "Колонки",
     cutout: "Отсечение",
     reflect: "Отражение",
     contrast: "Контраст",
@@ -733,9 +857,12 @@ function normalizeFieldName(value: string) {
     return value
         .replace(/\([^)]*\)/g, "")
         .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+        .replace(/[·:]+/g, "_")
         .trim()
         .toLowerCase()
-        .replace(/[\s-]+/g, "_");
+        .replace(/[\s-]+/g, "_")
+        .replace(/_+/g, "_")
+        .replace(/^_+|_+$/g, "");
 }
 
 export function isStandardConfigFieldName(value: string) {
@@ -762,7 +889,7 @@ function getDescriptionAliases(name: string) {
 // чтобы не возникали гибриды вроде "Current Скорость".
 function translateFieldName(name: string): string | null {
     const normalized = normalizeFieldName(name);
-    if (!normalized || FIELD_STANDARD_TERMS.has(normalized)) return null;
+    if (!normalized) return null;
     const phrase = FIELD_PHRASES_RU[normalized.replace(/_/g, " ")];
     if (phrase) return phrase;
     const gradientKey = normalized.match(/^key_(\d+)_(color|position)$/);
@@ -798,12 +925,14 @@ export function enhanceTweakpanePaneFieldLabels(pane: { element?: HTMLElement })
         const technicalName = rowEl.dataset.tpFieldHelpKey ?? (labelEl?.textContent ?? "").trim();
         if (!labelEl || !technicalName) return;
         rowEl.dataset.tpFieldHelpKey = technicalName;
-        if (isStandardConfigFieldName(technicalName)) {
-            rowEl.dataset.tpFieldHelpStatus = "standard";
-            return;
-        }
+        const isStandard = isStandardConfigFieldName(technicalName);
         const translated = translateFieldName(technicalName);
-        rowEl.dataset.tpFieldHelpStatus = translated ? "label-only" : "missing";
+        rowEl.dataset.tpFieldHelpStatus = isStandard
+            ? translated ? "standard-label" : "standard-missing"
+            : translated ? "label-only" : "missing";
+        rowEl.dataset.tpFieldHelpLocaleStatus = translated || hasRussianText(technicalName)
+            ? "translated"
+            : "missing";
         if (translated && !isSameLabel(technicalName, translated)) {
             renderHelpLabel(labelEl, technicalName, translated);
         }
@@ -883,8 +1012,15 @@ export function addConfigFieldHelpFromDescriptions({
             const explicitLabel = item?.label && (exactMatch || (aliasCounts.get(item) ?? 1) === 1)
                 ? item.label
                 : null;
-            const label = explicitLabel ?? translateFieldName(technicalName) ?? technicalName;
+            const label = resolveRussianFieldLabel(
+                technicalName,
+                explicitLabel ?? translateFieldName(technicalName) ?? technicalName,
+            );
             const isStandard = isStandardConfigFieldName(normalizedName);
+            rowEl.dataset.tpFieldHelpLocaleStatus = isSameLabel(technicalName, label)
+                && !hasRussianText(technicalName)
+                ? "missing"
+                : "translated";
             if (!item || item.fieldHelp === false || (isStandard && item.fieldHelp !== true)) {
                 // Стандартное или неописанное поле: только явное/словарное переименование, без popup.
                 rowEl.dataset.tpFieldHelpBound = "true";

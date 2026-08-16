@@ -107,6 +107,7 @@
   padding: 2px 8px 8px;
   overflow-x: hidden;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   touch-action: pan-y;
   scrollbar-width: thin;
@@ -177,8 +178,16 @@
 }
 
 .tp-field-help-overlay-row {
+  position: relative;
   padding: 6px 3px 7px;
   border-bottom: 1px solid color-mix(in srgb, var(--tp-label-foreground-color) 14%, transparent);
+  border-radius: 3px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.tp-field-help-overlay-row-active {
+  background: var(--tp-container-background-color-hover);
+  box-shadow: inset 3px 0 0 var(--tp-menu-help-foreground-color, var(--tp-label-foreground-color));
 }
 
 .tp-field-help-overlay-row:last-child {

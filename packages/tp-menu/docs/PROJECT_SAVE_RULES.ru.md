@@ -106,8 +106,10 @@ stringify` цепочку.
 - Local working copy является независимым признаком и показывается отдельным
   marker. Она не меняет основную active highlight.
 - Перед уходом текущий runtime snapshot атомарно сохраняется в working copy slot.
-  При возврате copy накладывается поверх актуального file baseline, чтобы новые
-  поля продолжали приходить из файла/default schema.
+  При возврате используется весь этот snapshot как единое целое: он не merge-ится
+  с file baseline, другим slot или code default. Удалённые owner/key не должны
+  воскресать. Обновление старой схемы выполняется только явной host migration до
+  валидации; миграция не добавляет содержимое другого Project Save.
 - Dirty state публикуется owner-событием после обычного commit, без polling.
 - Во время programmatic apply/rollback/transition capture ставится на паузу и
   обязательно балансируется при success, refusal, retarget, cancel и dispose.
@@ -118,11 +120,20 @@ stringify` цепочку.
   удалённого authority). `ProjectRuntimeTools` держит slot в `pending`, блокирует
   повторный Load и меняет active highlight только после fulfilled `true`;
   reject/`false` оставляет прежний active slot и показывает отказ.
+- После принятой внешней замены working slots/active save host вызывает
+  `ProjectSettingsManager.refreshProjectSaveSlotStates(...)`, затем
+  `ProjectRuntimeTools.resyncProjectSaveProjection()`. Этот read-only путь
+  перечитывает option getters, обновляет active/pending/local markers, status и
+  tooltip без dirty-сигнала, повторной записи project config/working slots,
+  rebuild Pane или `change`.
 
 ## 8. Live apply
 
 - `auto` и `live` сначала требуют полного capability coverage. Hard `unsupported`
   отказывает до мутации и не включает reload fallback.
+- Полный Project Save/Project JSON заменяет canonical snapshot целиком. Code
+  defaults используются только при создании проекта и явном global reset;
+  defaults конкретного owner-а живут у owner-а, а не подмешиваются из `00`.
 - Sparse legacy snapshot накладывает только присутствующие поддержанные поля на
   актуальную owner schema. Новые отсутствующие поля сохраняют current/code
   defaults; удалённые legacy fields/keys отбрасываются с warning.

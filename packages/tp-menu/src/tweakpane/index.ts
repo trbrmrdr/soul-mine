@@ -22,6 +22,7 @@ export * from "./TweakpaneSectionTools";
 export * from "./TweakpaneSegmentedInput";
 export * from "./TweakpaneStateManager";
 export * from "./TweakpaneToast";
+export * from "./TweakpaneThemeColorPair";
 export * from "./TweakpaneTools";
 
 export { default as TweakpaneColorPickerDismiss } from "./TweakpaneColorPickerDismiss";

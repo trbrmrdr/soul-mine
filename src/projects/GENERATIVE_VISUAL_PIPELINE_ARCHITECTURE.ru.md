@@ -280,7 +280,7 @@ UI показывает оба полюса и текущий уровень `1/
 - `loopDurationSec`;
 - `variantCount`.
 
-Основной browser workflow редактирует эти значения на стадиях `01 Project` и `03 Motion`; `04 Video / Generation` показывает переходы и video variants. Закреплённая справа Tweakpane-панель даёт дополнительную детальную проекцию тех же объектов и вызывает тот же compose/save path. Диапазоны, подписи, descriptions и reset boundaries находятся в `GenerativeVisualGuiMeta.ts`; Asset Grid и Timeline View читают тот же state, не создавая mirror-config. English/config-key остаётся первой подписью, а сложный смысл показывается по-русски в скобках согласно общему Tweakpane-контракту.
+Основной browser workflow редактирует эти значения на стадиях `01 Project` и `03 Motion`; `04 Video / Generation` показывает переходы и video variants. Закреплённая справа Tweakpane-панель даёт дополнительную детальную проекцию тех же объектов и вызывает тот же compose/save path. Диапазоны, подписи, descriptions и reset boundaries находятся в `GenerativeVisualGuiMeta.ts`; Asset Grid и Timeline View читают тот же state, не создавая mirror-config. English/config-key остаётся первой подписью, а обязательный русский label показывается в скобках согласно общему Tweakpane-контракту.
 
 Fold-state, выбранные Tweakpane tabs, пользовательские числовые range/step и ширина правой панели хранятся общим `TweakpaneStateManager` отдельно от переносимого project JSON. Общая иерархия сохраняется: `Base → Dev Reload` и `Base → Project tools`. `Dev Reload` использует общий Soulmine gate: `AUTO` применяет только успешную сборку, `LOCKED` оставляет `NEW BUILD`, а `Reload now` перезагружает только текущую вкладку. Режим reload хранится в `sessionStorage` и не является настройкой проекта.
 

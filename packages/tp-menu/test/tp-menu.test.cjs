@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const {
+    getProjectSaveShortcutLabel,
     normalizeProjectSaveSnapshot,
 } = require("../src/settings/ProjectSaveCatalog.ts");
 const {
@@ -67,6 +68,14 @@ test("generic Project Save accepts a host snapshot without base", () => {
     });
     assert.equal(snapshot.config, '{"layers":[]}');
     assert.equal(Object.prototype.hasOwnProperty.call(snapshot, "base"), false);
+});
+
+test("physical Project Save shortcuts use zero-based two-digit order", () => {
+    const entry = { id: "v01", fileName: "v01.json", isVirtual: false };
+    assert.equal(getProjectSaveShortcutLabel(entry, 0), "00");
+    assert.equal(getProjectSaveShortcutLabel(entry, 1), "01");
+    assert.equal(getProjectSaveShortcutLabel(entry, 99), "99");
+    assert.equal(getProjectSaveShortcutLabel({ ...entry, isVirtual: true }, 0), null);
 });
 
 test("host validation policy explicitly requires base as a JSON object", () => {

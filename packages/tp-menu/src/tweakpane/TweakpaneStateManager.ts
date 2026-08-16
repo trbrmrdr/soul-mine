@@ -382,9 +382,14 @@ export default class TweakpaneStateManager {
     private patchContainer(container: ContainerApi) {
         if (this.patchedContainers.has(container)) return;
         this.patchedContainers.add(container);
+        // Runtime compatibility still exposes the Tweakpane 3 container
+        // methods on Pane/Folder/Page. Tweakpane 4's public Pane typings omit
+        // those legacy aliases, so keep the compatibility seam local instead
+        // of weakening every state-manager owner type.
+        const mutableContainer = container as any;
 
-        const originalAddFolder = container.addFolder.bind(container);
-        container.addFolder = ((params: any) => {
+        const originalAddFolder = mutableContainer.addFolder.bind(container);
+        mutableContainer.addFolder = ((params: any) => {
             const folderParams = params ?? { title: "" };
             const stateKey = this.readStateKey(folderParams);
             const localKey = stateKey !== null
@@ -402,10 +407,10 @@ export default class TweakpaneStateManager {
 
             this.registerFolder(folder, path, parentPath, localKey);
             return folder;
-        }) as typeof container.addFolder;
+        });
 
-        const originalAddTab = container.addTab.bind(container);
-        container.addTab = ((params: any) => {
+        const originalAddTab = mutableContainer.addTab.bind(container);
+        mutableContainer.addTab = ((params: any) => {
             const tabParams = params ?? { pages: [] };
             const stateKey = this.readStateKey(tabParams);
             const pageParamsList: Array<{ title?: string; stateKey?: string }> =
@@ -425,10 +430,10 @@ export default class TweakpaneStateManager {
 
             this.registerTab(tab, path, parentPath, localKey, pageParamsList);
             return tab;
-        }) as typeof container.addTab;
+        });
 
-        const originalAddInput = container.addInput.bind(container);
-        container.addInput = ((model: Record<string, any>, key: string, params?: Record<string, any>) => {
+        const originalAddInput = mutableContainer.addInput.bind(container);
+        mutableContainer.addInput = ((model: Record<string, any>, key: string, params?: Record<string, any>) => {
             const localKey = this.makeInputKey(key);
             const path = this.makeChildPath(container, localKey);
             const parentPath = this.meta.get(container)?.path ?? this.rootPath;
@@ -443,7 +448,7 @@ export default class TweakpaneStateManager {
                 this.registerNumberInput(input, model, key, params, path);
             }
             return input;
-        }) as typeof container.addInput;
+        });
     }
 
     private patchTab(tab: TabApi, path: string) {
@@ -894,7 +899,7 @@ export default class TweakpaneStateManager {
         }
 
         let siblingIndex = 0;
-        parent.children.forEach((child: any) => {
+        (parent as any).children.forEach((child: any) => {
             const childMeta = this.meta.get(child);
             if (!childMeta) return;
             if (childMeta.localKey !== localKey) return;

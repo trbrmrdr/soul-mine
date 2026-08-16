@@ -1017,7 +1017,7 @@ export function refreshTweakpaneBindings(folder: FolderApi) {
     const folderElement = getFolderRootElement(folder);
     const refreshAll = () => {
         for (const pane of registeredTweakpanePanes) {
-            if (pane === folder || (folderElement && pane.element.contains(folderElement))) {
+            if (folderElement && pane.element.contains(folderElement)) {
                 pane.refresh();
                 break;
             }
@@ -2040,6 +2040,12 @@ function ensureTextRowStyle() {
 .${TEXT_ROW_CLASS}-blade.tp-lblv{display:block;width:100%!important;min-width:0!important;max-width:100%!important;}
 .${TEXT_ROW_CLASS}-blade.tp-lblv>.tp-lblv_l{display:none!important;}
 .${TEXT_ROW_CLASS}-blade.tp-lblv>.tp-lblv_v{width:100%!important;min-width:0!important;max-width:100%!important;}
+.tp-menu-action-row.tp-lblv>.tp-lblv_l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.tp-menu-action-row.tp-lblv>.tp-lblv_v{display:flex;align-items:center;justify-content:flex-end;gap:3px;min-width:0;}
+.tp-menu-action-row__button{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;box-sizing:border-box;padding:0 6px;border:0;border-radius:4px;background:var(--tp-button-background-color,rgba(255,255,255,.08));color:var(--tp-button-foreground-color,var(--tp-input-foreground-color,inherit));font:inherit;font-size:10px;line-height:20px;cursor:pointer;white-space:nowrap;}
+.tp-menu-action-row__button:hover,.tp-menu-action-row__button:focus-visible,.tp-menu-action-row__button.is-active{background:var(--tp-button-background-color,rgba(255,255,255,.16));color:var(--tp-button-foreground-color,#fff);outline:none;}
+.tp-menu-action-row__button.is-active{box-shadow:inset 0 0 0 1px var(--tp-container-foreground-color,rgba(255,255,255,.45));}
+.tp-menu-action-row__button:disabled{cursor:default;opacity:.35;box-shadow:none;}
 `;
     document.head.appendChild(style);
 }
@@ -2049,6 +2055,110 @@ export type TweakpaneTextRowControl = {
     refresh(): void;
     dispose(): void;
 };
+
+export type TweakpaneActionRowAction = Readonly<{
+    title: string;
+    tooltip?: string | (() => string);
+    onActivate: () => void;
+    active?: () => boolean;
+    available?: () => boolean;
+    unavailableReason?: string | (() => string);
+}>;
+
+export type TweakpaneActionRowControl = {
+    readonly element: HTMLElement;
+    refresh(): void;
+    dispose(): void;
+};
+
+/**
+ * Canonical compact action row: native Tweakpane label on the left, a bounded
+ * group of project actions on the right. This is an ordinary control row, not
+ * a Section Blade, and therefore does not imply Info/Debug/Reset ownership.
+ */
+export function addTweakpaneActionRow({
+    folder,
+    label,
+    actions,
+}: {
+    folder: FolderApi;
+    label: string;
+    actions: readonly TweakpaneActionRowAction[];
+}): TweakpaneActionRowControl | null {
+    if (typeof document === "undefined") return null;
+    ensureTextRowStyle();
+    const api = (folder as any).addBlade({
+        view: "text",
+        label,
+        value: "",
+        parse: (value: unknown) => String(value ?? ""),
+    } as any);
+    const rootEl = api?.element instanceof HTMLElement ? api.element : null;
+    const valueHost = rootEl?.querySelector(":scope > .tp-lblv_v") as HTMLElement | null;
+    if (!rootEl || !valueHost) {
+        try {
+            (folder as any).remove(api);
+        } catch (_) {
+            rootEl?.remove();
+        }
+        return null;
+    }
+
+    rootEl.classList.add("tp-menu-action-row");
+    valueHost.innerHTML = "";
+    const buttons = actions.map((action) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tp-menu-action-row__button";
+        button.textContent = action.title;
+        button.addEventListener("pointerdown", (event) => event.stopPropagation());
+        button.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (action.available?.() === false) return;
+            action.onActivate();
+        });
+        valueHost.append(button);
+        return button;
+    });
+    const resolveCopy = (value: string | (() => string) | undefined): string => (
+        typeof value === "function" ? value() : value ?? ""
+    );
+    const refresh = (): void => {
+        actions.forEach((action, index) => {
+            const button = buttons[index];
+            if (!button) return;
+            const available = action.available?.() ?? true;
+            const active = action.active?.() ?? false;
+            const tooltip = available
+                ? resolveCopy(action.tooltip)
+                : resolveCopy(action.unavailableReason) || resolveCopy(action.tooltip);
+            button.disabled = !available;
+            button.classList.toggle("is-active", active);
+            if (action.active !== undefined) button.setAttribute("aria-pressed", String(active));
+            else button.removeAttribute("aria-pressed");
+            if (tooltip) {
+                button.title = tooltip;
+                button.setAttribute("aria-label", tooltip);
+            } else {
+                button.removeAttribute("title");
+                button.removeAttribute("aria-label");
+            }
+        });
+    };
+    refresh();
+    return {
+        element: rootEl,
+        refresh,
+        dispose: () => {
+            try {
+                (folder as any).remove(api);
+            } catch (_) {
+                rootEl.remove();
+            }
+        },
+    };
+}
 
 /**
  * Полноширинная read-only текстовая строка внутри Folder: подпись мелко сверху,

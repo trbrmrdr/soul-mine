@@ -456,8 +456,11 @@ export class ProjectSettingsManager {
         if (bundled.snapshot == null || bundled.entry.isVirtual) return bundled.snapshot;
         const local = readProjectSaveWorkingSlots(host).get(saveId);
         if (!local) return bundled.snapshot;
+        // A working copy is already a complete portable snapshot captured from
+        // the live project. Returning it as one unit prevents removed owners or
+        // keys from being resurrected from the bundled file.
         return prepareProjectSaveSnapshot(
-            { ...bundled.snapshot, ...local.snapshot },
+            local.snapshot,
             host.prepareSnapshot,
             { direction: "load", saveId },
             host.validationPolicy,
@@ -520,6 +523,15 @@ export class ProjectSettingsManager {
         if (projectSaveSlotListeners.get(host.namespace)?.size) {
             scheduleDirtyVerification(host);
         }
+    }
+
+    /**
+     * Повторно читает и публикует slot-проекцию после host-owned storage-мутации.
+     * В отличие от notifyProjectSaveStorageMutation этот путь не создаёт dirty-сигнал
+     * и не перезаписывает project config или working slots.
+     */
+    static refreshProjectSaveSlotStates(host: ProjectSettingsHost) {
+        emitProjectSaveSlotStates(host);
     }
 
     static getProjectSaveSlotStates(host: ProjectSettingsHost): readonly ProjectSaveSlotState[] {

@@ -43,7 +43,8 @@ Config не хранит GUI labels, descriptions, DOM и debug geometry.
 
 `ObjectGuiMeta.ts` хранит:
 
-- technical/English names и optional русские labels;
+- technical/English names и обязательные русские labels для видимых
+  англоязычных/латинских names;
 - descriptions и bullets;
 - Folder/Section composition;
 - monitor definitions;
@@ -75,13 +76,18 @@ host-owned preview/debug implementation. Defaults, normalize и тексты в 
 
 ## 5. Названия и локализация
 
-- Folder, Section и input показывают English/technical name первым.
-- Русский label добавляется как напоминание для длинного, сложного или
-  неоднозначного смысла; очевидный термин не переводится ради дублирования.
+- Folder, Section и input показывают English/technical name первым. Если primary
+  написан по-английски либо является латинским technical key, сразу после него в
+  скобках показывается короткий русский label.
+- Англоязычный label в скобках запрещён: это не перевод. Стандартные `enabled`,
+  `type`, `mode`, `seed`, `count`, `speed`, `color`, `min`, `max` подчиняются тому
+  же правилу. Если primary уже написан по-русски, дублировать его в скобках не
+  нужно.
+- Русский label может сохранять technical acronym или имя API, но обязан
+  содержать русский смысл. Project-specific vocabulary задаёт GuiMeta владельца;
+  автоматический словарь используется только как fallback.
 - Stable technical title/path используется для UI state, navigation и links. Не
   строить identity из локализованного отображаемого текста.
-- Стандартные `enabled`, `type`, `mode`, `seed`, `count`, `speed`, `color`, `min`,
-  `max` обычно остаются без русского дубля.
 - `TweakpaneCategoryLocaleRu` централизованно применяет зарегистрированные
   категории. Project-specific vocabulary регистрирует host adapter, а не common
   dictionary.
@@ -100,15 +106,21 @@ host-owned preview/debug implementation. Defaults, normalize и тексты в 
 Рекомендуемая форма:
 
 - `name` — technical config key;
-- `label` — optional краткое русское напоминание;
+- `label` — краткое русское напоминание, обязательное для English/technical
+  `name`;
 - `desc` — одно ясное предложение о функции и эффекте;
 - `bullets` — настоящий список режимов/следствий;
 - `fieldHelp: false` — только group-level информация;
 - `showInInfo: false` — только field popup без повторения в Group Info.
 
 Field Help открывается кликом по label и не должен менять значение, fold-state или
-создавать per-frame работу. Автоматический проход после сборки Pane является
-одноразовым; постоянный MutationObserver/DOM polling запрещён.
+создавать per-frame работу. Открывающий field сразу выделяется внутри popup и
+автоматически прокручивается в видимую область. Пока popup открыт, hover/focus
+другого field той же смысловой области переносит выделение и автоскролл на его
+строку; переключение не закрывает и не пересоздаёт popup. В TP-списке active-state
+получает только текущий field, а не все поля области. Автоматический проход после
+сборки Pane является одноразовым; постоянный MutationObserver/DOM polling
+запрещён.
 
 ## 7. Group Info
 

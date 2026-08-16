@@ -1,47 +1,44 @@
-const STANDARD_CATEGORY_TITLES = new Set([
-    "allow",
-    "count",
-    "enable",
-    "enabled",
-    "layout",
-    "seed",
-    "size",
-    "type",
-    "volume",
-]);
-
-const TECHNICAL_CATEGORY_TITLES = new Set([
-    "aqua",
-    "bloom",
-    "fxaa",
-    "pbr",
-    "pencil",
-    "uv",
-    "uv2",
-]);
-
 const CATEGORY_PHRASES_RU: Record<string, string> = Object.create(null);
+CATEGORY_PHRASES_RU.analysis_performance = "Анализ · производительность";
+CATEGORY_PHRASES_RU.pose_wrist_fallback_visible_only = "Запасная кисть из Pose · только видимая";
+CATEGORY_PHRASES_RU.alignment_camera_scene = "Выравнивание · камера → сцена";
 const CATEGORY_WORDS_RU: Record<string, string> = {
     advanced: "Расширенные",
+    allow: "Разрешения",
+    analysis: "Анализ",
+    aqua: "Аква-эффект",
     base: "База",
+    bloom: "Свечение",
     capability: "Возможности",
+    count: "Количество",
     debug: "Отладка",
     diagnostics: "Диагностика",
     display: "Отображение",
+    enable: "Включение",
+    enabled: "Включено",
+    fxaa: "Сглаживание FXAA",
     input: "Управление",
     layout: "Раскладка",
     mode: "Режим",
+    pbr: "PBR-материал",
+    pencil: "Карандашный эффект",
     performance: "Производительность",
     preview: "Просмотр",
     project: "Проект",
     render: "Рендер",
     runtime: "Выполнение",
     saves: "Сохранения",
+    seed: "Сид",
+    size: "Размер",
     source: "Источник",
     timeline: "Временная шкала",
     timing: "Тайминги",
     tools: "Инструменты",
     transition: "Переход",
+    type: "Тип",
+    uv: "UV-координаты",
+    uv2: "UV2-координаты",
+    volume: "Объём",
 };
 
 export type TweakpaneCategoryLocaleRuRegistration = {
@@ -95,8 +92,6 @@ export function isConfigCategoryTitlePassthrough(value: string) {
     const normalized = normalizeConfigCategoryTitle(value);
     return !normalized
         || /[а-яё]/i.test(value)
-        || STANDARD_CATEGORY_TITLES.has(normalized)
-        || TECHNICAL_CATEGORY_TITLES.has(normalized)
         || /^light_?\d+$/i.test(normalized)
         || /^[\W_]+$/.test(value);
 }

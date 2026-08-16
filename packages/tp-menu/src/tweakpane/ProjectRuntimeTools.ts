@@ -419,6 +419,35 @@ export class ProjectRuntimeTools {
         return this.stats;
     }
 
+    /**
+     * Перечитывает read-only Project Save projection из option getters после
+     * принятой host-owned storage-мутации, не перестраивая Pane и не вызывая change.
+     */
+    resyncProjectSaveProjection() {
+        const catalog = this._saveCatalog;
+        if (!catalog) return;
+
+        const appliedId = this._options.getAppliedProjectSaveId
+            ? this._options.getAppliedProjectSaveId() || catalog.defaultId
+            : this._appliedProjectSaveId || catalog.defaultId;
+        const appliedEntry = catalog.entries.find((entry) => entry.id === appliedId)
+            ?? catalog.entries.find((entry) => entry.id === catalog.defaultId)
+            ?? catalog.entries[0];
+        this._appliedProjectSaveId = appliedEntry?.id || appliedId;
+        this._saveUi.selected = this._appliedProjectSaveId;
+        this._saveUi.current = appliedEntry?.label ?? this._appliedProjectSaveId;
+        this._pendingProjectSaveId = "";
+        this._failedProjectSaveId = "";
+        this._failedProjectSaveReason = "";
+
+        const slotStates = this._options.getProjectSaveSlotStates?.();
+        if (slotStates) this.syncProjectSaveSlotStates(slotStates);
+        this._saveSelectionBinding?.refresh?.();
+        this.refreshProjectSaveStatus();
+        this._lastSaveHeaderVisualKey = "";
+        this.refreshProjectSaveHeaderActions();
+    }
+
     syncPresetTransitionRuntime(runtime: ProjectPresetTransitionRuntime) {
         this._saveUi.transitionState = runtime.state;
         this._saveUi.transitionRoute = runtime.route;
@@ -693,7 +722,15 @@ export class ProjectRuntimeTools {
         if (!targetId) return;
         // One visual pending owner at a time. Remote-backed hosts keep this
         // state until their authority ACK/reject Promise settles.
-        if (this._pendingProjectSaveId && !this._presetTransitionController) return;
+        if (this._pendingProjectSaveId && !this._presetTransitionController) {
+            showTweakpaneToast(
+                `Дождитесь подтверждения пресета ${this._pendingProjectSaveId} управляемым экраном`,
+                "error",
+                2400,
+                this.getPaneDocument(),
+            );
+            return;
+        }
         this._saveUi.selected = targetId;
         this._pendingProjectSaveId = targetId;
         this._failedProjectSaveId = "";
@@ -726,6 +763,12 @@ export class ProjectRuntimeTools {
                 this._failedProjectSaveReason ||= this._options.loadProjectSave
                     ? "Project Save пуст или не применён"
                     : "Runtime live-transition не подключён";
+                showTweakpaneToast(
+                    `Project Save ${targetId} не применён.\n${this._failedProjectSaveReason}`,
+                    "error",
+                    4200,
+                    this.getPaneDocument(),
+                );
             }
             this.refreshProjectSaveStatus();
             this.refreshProjectSaveHeaderActions();
@@ -747,12 +790,7 @@ export class ProjectRuntimeTools {
         this._unsubscribeProjectSaveSlotStates = null;
 
         const refresh = (states: readonly ProjectSaveSlotState[]) => {
-            this._projectSaveSlotsWithLocalChanges.clear();
-            states.forEach((state) => {
-                if (state.hasLocalChanges) this._projectSaveSlotsWithLocalChanges.add(state.saveId);
-            });
-            this._lastSaveHeaderVisualKey = "";
-            this.refreshProjectSaveHeaderActions();
+            this.syncProjectSaveSlotStates(states);
         };
 
         if (this._options.subscribeProjectSaveSlotStates) {
@@ -760,6 +798,15 @@ export class ProjectRuntimeTools {
         } else {
             refresh(this._options.getProjectSaveSlotStates?.() ?? []);
         }
+    }
+
+    private syncProjectSaveSlotStates(states: readonly ProjectSaveSlotState[]) {
+        this._projectSaveSlotsWithLocalChanges.clear();
+        states.forEach((state) => {
+            if (state.hasLocalChanges) this._projectSaveSlotsWithLocalChanges.add(state.saveId);
+        });
+        this._lastSaveHeaderVisualKey = "";
+        this.refreshProjectSaveHeaderActions();
     }
 
     private getProjectSaveLocalCopyTooltip(saveId: string) {

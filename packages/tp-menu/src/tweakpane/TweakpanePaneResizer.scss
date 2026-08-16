@@ -2,20 +2,38 @@
 .soulmine-tp-resizable {
     --tp-menu-width: 420px;
     --soulmine-tp-width: 420px;
+    --tp-menu-safe-top: max(8px, env(safe-area-inset-top, 0px));
+    --tp-menu-safe-right: max(8px, env(safe-area-inset-right, 0px));
+    --tp-menu-safe-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    --tp-menu-safe-left: max(8px, env(safe-area-inset-left, 0px));
     z-index: 99999;
     position: fixed !important;
-    top: 8px !important;
-    right: 8px !important;
+    top: var(--tp-menu-safe-top) !important;
+    right: var(--tp-menu-safe-right) !important;
     bottom: auto !important;
     left: auto !important;
     box-sizing: border-box;
-    width: min(var(--tp-menu-width), calc(100vw - 16px)) !important;
-    max-height: calc(100vh - 16px);
+    width: min(
+        var(--tp-menu-width),
+        calc(100vw - var(--tp-menu-safe-left) - var(--tp-menu-safe-right))
+    ) !important;
+    max-height: calc(100dvh - var(--tp-menu-safe-top) - var(--tp-menu-safe-bottom));
     overflow-x: hidden;
-    overflow-y: auto;
-    scrollbar-width: thin;
+    /* Wrapper owns the safe-area frame; the Tweakpane root below is the
+       single vertical scroll owner. Two nested auto-scroll containers make
+       iPad touch gestures hand off unpredictably and hide the final rows. */
+    overflow-y: hidden;
     overscroll-behavior: contain;
     pointer-events: auto;
+}
+
+.tp-menu-resizable > .tp-rotv,
+.soulmine-tp-resizable > .tp-rotv {
+    max-height: inherit;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
 }
 
 .tp-menu-resize-handle,
