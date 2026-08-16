@@ -51,7 +51,8 @@ export type ProjectRuntimeOptions = {
     siteDataDeleteTitle?: string;
     getProjectSettingsLabel?: () => string;
     /** Apply a Project Save directly when a host does not use live transitions. */
-    loadProjectSave?: (saveId: string) => boolean;
+    /** May settle asynchronously when a remote authority must ACK the load. */
+    loadProjectSave?: (saveId: string) => boolean | Promise<boolean>;
     getSaves: () => unknown;
     importProjectJson?: (value: unknown) => boolean | void | Promise<boolean | void>;
 };
@@ -592,7 +593,7 @@ export class ProjectRuntimeTools {
         );
         this.refreshProjectSaveStatus();
         folder.addButton({ title: "Load selected" }).on("click", () => {
-            this.requestProjectSaveLoad(this._saveUi.selected);
+            void this.requestProjectSaveLoad(this._saveUi.selected);
         });
         this.addProjectSaveFileActions(folder, false);
         if (this._presetTransitionController) {
@@ -681,15 +682,18 @@ export class ProjectRuntimeTools {
                 placement: "left",
                 order: 16 + index / Math.max(entries.length, 1),
                 wide: false,
-                onClick: () => this.requestProjectSaveLoad(entry.id),
+                onClick: () => { void this.requestProjectSaveLoad(entry.id); },
             });
             if (handle) this._saveHeaderActions.push(handle);
         });
     }
 
-    private requestProjectSaveLoad(saveId: string) {
+    private async requestProjectSaveLoad(saveId: string) {
         const targetId = String(saveId || "").trim();
         if (!targetId) return;
+        // One visual pending owner at a time. Remote-backed hosts keep this
+        // state until their authority ACK/reject Promise settles.
+        if (this._pendingProjectSaveId && !this._presetTransitionController) return;
         this._saveUi.selected = targetId;
         this._pendingProjectSaveId = targetId;
         this._failedProjectSaveId = "";
@@ -701,7 +705,7 @@ export class ProjectRuntimeTools {
         if (!this._presetTransitionController) {
             let loaded = false;
             try {
-                loaded = this._options.loadProjectSave?.(targetId) === true;
+                loaded = await this._options.loadProjectSave?.(targetId) === true;
             } catch (error) {
                 this._failedProjectSaveReason = error instanceof Error
                     ? error.message

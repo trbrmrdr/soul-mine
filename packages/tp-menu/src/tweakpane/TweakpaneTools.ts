@@ -164,6 +164,9 @@ const DEBUG_INLINE_TOGGLE_MIXED_CLASS = "tp-debug-inline-toggle-mixed";
 const DEBUG_OWN_ACTIVE_CLASS = "tp-debug-own-active";
 const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
 const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
+const DELETE_INLINE_TOGGLE_CLASS = "tp-delete-inline-toggle";
+const MOVE_UP_INLINE_TOGGLE_CLASS = "tp-move-up-inline-toggle";
+const MOVE_DOWN_INLINE_TOGGLE_CLASS = "tp-move-down-inline-toggle";
 const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
 const FOLDER_HEADER_ACTION_CLASS = "tp-folder-header-action";
@@ -375,7 +378,10 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
-.tp-reset-inline-toggle {
+.tp-reset-inline-toggle,
+.tp-delete-inline-toggle,
+.tp-move-up-inline-toggle,
+.tp-move-down-inline-toggle {
     position: absolute;
     top: 3px;
     right: 62px;
@@ -397,6 +403,13 @@ function ensureDescModuleStyle() {
         opacity 0.15s ease,
         background-color 0.15s ease,
         color 0.15s ease;
+}
+.tp-delete-inline-toggle {
+    color: color-mix(in srgb, #ff6b7d 82%, var(--tp-label-foreground-color, #ffffff));
+}
+.tp-move-up-inline-toggle,
+.tp-move-down-inline-toggle {
+    font-size: 10px;
 }
 .tp-enable-inline-toggle {
     position: absolute;
@@ -478,12 +491,25 @@ function ensureDescModuleStyle() {
 .tp-debug-inline-toggle:focus-visible,
 .tp-reset-inline-toggle:hover,
 .tp-reset-inline-toggle:focus-visible,
+.tp-delete-inline-toggle:hover,
+.tp-delete-inline-toggle:focus-visible,
+.tp-move-up-inline-toggle:hover,
+.tp-move-up-inline-toggle:focus-visible,
+.tp-move-down-inline-toggle:hover,
+.tp-move-down-inline-toggle:focus-visible,
 .tp-project-reset-toggle:hover,
 .tp-project-reset-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
     outline: none;
+}
+.tp-delete-inline-toggle:disabled,
+.tp-move-up-inline-toggle:disabled,
+.tp-move-down-inline-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.3;
+    box-shadow: none;
 }
 .tp-enable-inline-toggle:hover,
 .tp-enable-inline-toggle:focus-visible,
@@ -892,16 +918,20 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
         .filter((item): item is HTMLElement => item != null && item.style.display !== "none");
     const descriptionControl = directButton(DESC_INLINE_TOGGLE_CLASS);
     const resetControl = directButton(RESET_INLINE_TOGGLE_CLASS);
+    const deleteControl = directButton(DELETE_INLINE_TOGGLE_CLASS);
+    const moveUpControl = directButton(MOVE_UP_INLINE_TOGGLE_CLASS);
+    const moveDownControl = directButton(MOVE_DOWN_INLINE_TOGGLE_CLASS);
     const legendControl = rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
         ? directButton(DEBUG_HEADER_LEGEND_CLASS)
         : null;
     const debugControl = directButton(DEBUG_INLINE_TOGGLE_CLASS);
     // Абсолютные controls раскладываются от правого края, поэтому визуальный
     // порядок обратен массиву: canonical debug Folder показывает
-    // [legend][D][↺][ⓘ], а owner root с opener — [⏻][▦] ... [ⓘ][↺].
+    // [legend][D][↺][ⓘ][↑][↓][×], а owner root с opener —
+    // [⏻][▦] ... [ⓘ][↺][↑][↓][×]. Отсутствующие capabilities места не занимают.
     const controls = (folderToggleControl
-        ? [resetControl, descriptionControl, debugControl, legendControl]
-        : [descriptionControl, resetControl, debugControl, legendControl]
+        ? [deleteControl, moveDownControl, moveUpControl, resetControl, descriptionControl, debugControl, legendControl]
+        : [deleteControl, moveDownControl, moveUpControl, descriptionControl, resetControl, debugControl, legendControl]
     ).filter((item): item is HTMLElement => item != null && item.style.display !== "none");
 
     let right = 18;
@@ -3126,6 +3156,308 @@ export function addConfigResetButton({
     parentRootEl.appendChild(toggleEl);
     layoutFolderHeaderTools(parentRootEl);
     return true;
+}
+
+export type ConfigDeleteButtonHandle = {
+    readonly element: HTMLButtonElement;
+    /** Перечитать canDelete/tooltip без пересоздания Folder. */
+    sync: () => void;
+    /** Делает pending callback инертным и снимает все локальные listeners. */
+    dispose: () => void;
+};
+
+const CONFIG_DELETE_CONTROLS = new WeakMap<object, ConfigDeleteButtonHandle>();
+
+/**
+ * Независимое удаление owner-а из header Folder. Package изолирует DOM Tweakpane
+ * и откладывает callback за пределы текущего pointer/click event: consumer может
+ * безопасно удалить canonical owner и вслед за ним dispose-ить саму Folder.
+ */
+export function addConfigDeleteButton({
+    folder,
+    canDelete,
+    title = "×",
+    tooltip = "Удалить",
+    disabledTooltip = "Удаление недоступно",
+    confirm,
+    onDelete,
+}: {
+    folder: FolderApi;
+    canDelete: boolean | (() => boolean);
+    title?: string;
+    tooltip?: string;
+    disabledTooltip?: string;
+    confirm: () => boolean | Promise<boolean>;
+    onDelete: () => void | Promise<void>;
+}): ConfigDeleteButtonHandle | null {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return null;
+
+    const parentRootEl = getFolderRootElement(folder);
+    const parentButtonEl = getFolderHeaderButton(folder);
+    if (!parentRootEl || !parentButtonEl) return null;
+
+    CONFIG_DELETE_CONTROLS.get(folder as object)?.dispose();
+    findDirectChildByClass<HTMLButtonElement>(parentRootEl, DELETE_INLINE_TOGGLE_CLASS)?.remove();
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = `${DELETE_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
+    toggleEl.textContent = title;
+
+    let disposed = false;
+    let scheduled = false;
+    let pending = false;
+    const readCanDelete = (): boolean => {
+        if (pending || disposed) return false;
+        try {
+            return typeof canDelete === "function" ? canDelete() === true : canDelete === true;
+        } catch (_) {
+            return false;
+        }
+    };
+    const sync = (): void => {
+        if (disposed) return;
+        const available = readCanDelete();
+        toggleEl.disabled = !available;
+        toggleEl.title = available ? tooltip : disabledTooltip;
+        toggleEl.setAttribute("aria-label", toggleEl.title);
+        toggleEl.setAttribute("aria-disabled", available ? "false" : "true");
+        layoutFolderHeaderTools(parentRootEl);
+    };
+    const stopHeaderToggle = (event: Event): void => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const executeDelete = async (): Promise<void> => {
+        if (!readCanDelete()) {
+            sync();
+            return;
+        }
+        pending = true;
+        sync();
+        try {
+            const accepted = await confirm();
+            if (!accepted || disposed) return;
+            await onDelete();
+        } catch (error) {
+            console.error("[TP-menu] Folder delete action failed", error);
+        } finally {
+            pending = false;
+            if (!disposed) sync();
+        }
+    };
+    const scheduleDelete = (event: Event): void => {
+        stopHeaderToggle(event);
+        if (scheduled || pending || !readCanDelete()) return;
+        scheduled = true;
+        queueMicrotask(() => {
+            scheduled = false;
+            if (!disposed) void executeDelete();
+        });
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        scheduleDelete(event);
+    };
+
+    toggleEl.addEventListener("pointerdown", stopHeaderToggle);
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", scheduleDelete);
+    toggleEl.addEventListener("keydown", onKeyDown);
+    parentRootEl.appendChild(toggleEl);
+
+    const handle: ConfigDeleteButtonHandle = {
+        element: toggleEl,
+        sync,
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            toggleEl.removeEventListener("pointerdown", stopHeaderToggle);
+            toggleEl.removeEventListener("mousedown", stopHeaderToggle);
+            toggleEl.removeEventListener("dblclick", stopHeaderToggle);
+            toggleEl.removeEventListener("click", scheduleDelete);
+            toggleEl.removeEventListener("keydown", onKeyDown);
+            toggleEl.remove();
+            if (CONFIG_DELETE_CONTROLS.get(folder as object) === handle) {
+                CONFIG_DELETE_CONTROLS.delete(folder as object);
+            }
+            layoutFolderHeaderTools(parentRootEl);
+        },
+    };
+    CONFIG_DELETE_CONTROLS.set(folder as object, handle);
+    sync();
+    return handle;
+}
+
+export type ConfigMoveButtonsHandle = {
+    readonly upElement: HTMLButtonElement;
+    readonly downElement: HTMLButtonElement;
+    /** Перечитать доступность обеих операций без пересоздания Folder. */
+    sync: () => void;
+    /** Делает отложенный callback инертным и снимает локальные listeners. */
+    dispose: () => void;
+};
+
+const CONFIG_MOVE_CONTROLS = new WeakMap<object, ConfigMoveButtonsHandle>();
+
+/**
+ * Канонические header-кнопки порядка owner-а. Они предназначены только для
+ * коллекции с реальной семантикой порядка (например, composition Z-order).
+ * Callback откладывается за пределы pointer/click event, поэтому consumer
+ * может безопасно перестроить или удалить текущую Folder.
+ */
+export function addConfigMoveButtons({
+    folder,
+    canMoveUp,
+    canMoveDown,
+    upTooltip = "Переместить выше",
+    downTooltip = "Переместить ниже",
+    disabledUpTooltip = "Уже наверху",
+    disabledDownTooltip = "Уже внизу",
+    onMove,
+}: {
+    folder: FolderApi;
+    canMoveUp: boolean | (() => boolean);
+    canMoveDown: boolean | (() => boolean);
+    upTooltip?: string;
+    downTooltip?: string;
+    disabledUpTooltip?: string;
+    disabledDownTooltip?: string;
+    onMove: (direction: "up" | "down") => void | Promise<void>;
+}): ConfigMoveButtonsHandle | null {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return null;
+
+    const parentRootEl = getFolderRootElement(folder);
+    const parentButtonEl = getFolderHeaderButton(folder);
+    if (!parentRootEl || !parentButtonEl) return null;
+
+    CONFIG_MOVE_CONTROLS.get(folder as object)?.dispose();
+    findDirectChildByClass<HTMLButtonElement>(parentRootEl, MOVE_UP_INLINE_TOGGLE_CLASS)?.remove();
+    findDirectChildByClass<HTMLButtonElement>(parentRootEl, MOVE_DOWN_INLINE_TOGGLE_CLASS)?.remove();
+
+    const createButton = (direction: "up" | "down"): HTMLButtonElement => {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = `${direction === "up" ? MOVE_UP_INLINE_TOGGLE_CLASS : MOVE_DOWN_INLINE_TOGGLE_CLASS} ${FOLDER_HEADER_TOOL_CLASS}`;
+        element.textContent = direction === "up" ? "↑" : "↓";
+        return element;
+    };
+    const upElement = createButton("up");
+    const downElement = createButton("down");
+
+    let disposed = false;
+    let scheduled = false;
+    let pending = false;
+    const readAvailable = (direction: "up" | "down"): boolean => {
+        if (pending || disposed) return false;
+        const source = direction === "up" ? canMoveUp : canMoveDown;
+        try {
+            return typeof source === "function" ? source() === true : source === true;
+        } catch (_) {
+            return false;
+        }
+    };
+    const syncButton = (
+        element: HTMLButtonElement,
+        direction: "up" | "down",
+        tooltip: string,
+        disabledTooltip: string,
+    ): void => {
+        const available = readAvailable(direction);
+        element.disabled = !available;
+        element.title = available ? tooltip : disabledTooltip;
+        element.setAttribute("aria-label", element.title);
+        element.setAttribute("aria-disabled", available ? "false" : "true");
+    };
+    const sync = (): void => {
+        if (disposed) return;
+        syncButton(upElement, "up", upTooltip, disabledUpTooltip);
+        syncButton(downElement, "down", downTooltip, disabledDownTooltip);
+        layoutFolderHeaderTools(parentRootEl);
+    };
+    const stopHeaderToggle = (event: Event): void => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const executeMove = async (direction: "up" | "down"): Promise<void> => {
+        if (!readAvailable(direction)) {
+            sync();
+            return;
+        }
+        pending = true;
+        sync();
+        try {
+            await onMove(direction);
+        } catch (error) {
+            console.error("[TP-menu] Folder move action failed", error);
+        } finally {
+            pending = false;
+            if (!disposed) sync();
+        }
+    };
+    const scheduleMove = (direction: "up" | "down", event: Event): void => {
+        stopHeaderToggle(event);
+        if (scheduled || pending || !readAvailable(direction)) return;
+        scheduled = true;
+        queueMicrotask(() => {
+            scheduled = false;
+            if (!disposed) void executeMove(direction);
+        });
+    };
+    const onUpClick = (event: Event): void => scheduleMove("up", event);
+    const onDownClick = (event: Event): void => scheduleMove("down", event);
+    const onUpKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === "Enter" || event.key === " ") scheduleMove("up", event);
+    };
+    const onDownKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === "Enter" || event.key === " ") scheduleMove("down", event);
+    };
+    const install = (
+        element: HTMLButtonElement,
+        onClick: (event: Event) => void,
+        onKeyDown: (event: KeyboardEvent) => void,
+    ): void => {
+        element.addEventListener("pointerdown", stopHeaderToggle);
+        element.addEventListener("mousedown", stopHeaderToggle);
+        element.addEventListener("dblclick", stopHeaderToggle);
+        element.addEventListener("click", onClick);
+        element.addEventListener("keydown", onKeyDown);
+        parentRootEl.appendChild(element);
+    };
+    install(upElement, onUpClick, onUpKeyDown);
+    install(downElement, onDownClick, onDownKeyDown);
+
+    const handle: ConfigMoveButtonsHandle = {
+        upElement,
+        downElement,
+        sync,
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            upElement.removeEventListener("pointerdown", stopHeaderToggle);
+            upElement.removeEventListener("mousedown", stopHeaderToggle);
+            upElement.removeEventListener("dblclick", stopHeaderToggle);
+            upElement.removeEventListener("click", onUpClick);
+            upElement.removeEventListener("keydown", onUpKeyDown);
+            downElement.removeEventListener("pointerdown", stopHeaderToggle);
+            downElement.removeEventListener("mousedown", stopHeaderToggle);
+            downElement.removeEventListener("dblclick", stopHeaderToggle);
+            downElement.removeEventListener("click", onDownClick);
+            downElement.removeEventListener("keydown", onDownKeyDown);
+            upElement.remove();
+            downElement.remove();
+            if (CONFIG_MOVE_CONTROLS.get(folder as object) === handle) {
+                CONFIG_MOVE_CONTROLS.delete(folder as object);
+            }
+            layoutFolderHeaderTools(parentRootEl);
+        },
+    };
+    CONFIG_MOVE_CONTROLS.set(folder as object, handle);
+    sync();
+    return handle;
 }
 
 export function addConfigDebugToggle({

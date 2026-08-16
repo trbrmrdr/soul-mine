@@ -99,7 +99,8 @@ stringify` цепочку.
 ## 7. Physical slots и working copies
 
 - Каждый physical entry получает header shortcut по итоговому default-first
-  порядку: обычно `01`, `02`, ...; после `99` используется краткая fallback label.
+  порядку с нулевого индекса: `00`, `01`, ... `99`; за пределами двузначного
+  диапазона используется краткая fallback label.
 - Tooltip всегда показывает полное имя entry/file.
 - Active slot означает реально успешно применённый save, не выбор в dropdown.
 - Local working copy является независимым признаком и показывается отдельным
@@ -113,6 +114,10 @@ stringify` цепочку.
 - Selected/active state кэшируется в session storage и при необходимости в
   служебном local storage host namespace. Эти keys не входят в Project JSON.
 - Active slot записывается только после успешного runtime и storage commit.
+- Host `loadProjectSave` может завершаться асинхронно (например, после ACK
+  удалённого authority). `ProjectRuntimeTools` держит slot в `pending`, блокирует
+  повторный Load и меняет active highlight только после fulfilled `true`;
+  reject/`false` оставляет прежний active slot и показывает отказ.
 
 ## 8. Live apply
 

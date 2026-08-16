@@ -15,6 +15,7 @@ export * from "./TweakpaneEssentials";
 export * from "./TweakpaneFieldHelp";
 export * from "./TweakpaneFolderClipboard";
 export * from "./TweakpaneNumberIncrementEditor";
+export type { TweakpaneNumericUiFieldKind, TweakpaneNumericUiFieldState, TweakpaneNumericUiResetSection, TweakpaneNumericUiStateApi, TweakpaneNumericUiStateListener } from "./TweakpaneNumericUiState";
 export * from "./TweakpanePaneHeaderActions";
 export * from "./TweakpanePaneResizer";
 export * from "./TweakpaneSectionTools";

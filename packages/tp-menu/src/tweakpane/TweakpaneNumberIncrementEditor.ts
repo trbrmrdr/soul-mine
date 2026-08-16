@@ -1,6 +1,7 @@
 import { Pane } from "tweakpane";
 
 import "./TweakpaneNumberIncrementEditor.scss";
+import type { TweakpaneNumericUiFieldHandle } from "./TweakpaneNumericUiState";
 
 type NumberInputParams = {
     format?: (value: number) => string;
@@ -486,12 +487,12 @@ export class TweakpaneNumberIncrementEditor {
         pane.element.addEventListener("scroll", this._onPaneScroll, true);
     }
 
-    register(registration: NumberIncrementRegistration) {
+    register(registration: NumberIncrementRegistration): TweakpaneNumericUiFieldHandle | null {
         const row = registration.api?.element;
-        if (!(row instanceof HTMLElement)) return false;
+        if (!(row instanceof HTMLElement)) return null;
         const valueHost = row.querySelector(":scope > .tp-lblv_v");
-        if (!(valueHost instanceof HTMLElement)) return false;
-        if (valueHost.querySelector(":scope > .tp-number-increment-trigger")) return false;
+        if (!(valueHost instanceof HTMLElement)) return null;
+        if (valueHost.querySelector(":scope > .tp-number-increment-trigger")) return null;
 
         const modelValue = registration.model[registration.key];
         const intervalValue = readIntervalValue(modelValue);
@@ -605,7 +606,28 @@ export class TweakpaneNumberIncrementEditor {
             this._applySliderRange(entry, savedRange);
         }
         this._refreshTrigger(entry);
-        return true;
+        // Живой handle для numeric UI state hub: снимки и reset без обхода
+        // storage/DOM со стороны внешних проекций.
+        return {
+            baseStep: entry.baseStep,
+            integerOnly: entry.integerOnly,
+            kind: entry.kind,
+            label: entry.label,
+            getHardRange: () => (entry.sliderRange ? { ...entry.sliderRange.hardRange } : null),
+            getSliderRange: () => (entry.range ? { ...entry.range } : null),
+            getStep: () => entry.step,
+            getSupportedHardRange: () => (
+                entry.sliderRange ? { ...entry.sliderRange.baseHardRange } : null
+            ),
+            hasCustomHardRange: () => !!entry.sliderRange
+                && !rangesEqual(entry.sliderRange.hardRange, entry.sliderRange.baseHardRange),
+            hasCustomRange: () => !!entry.sliderRange && !!entry.range
+                && !rangesEqual(entry.range, entry.sliderRange.hardRange),
+            hasCustomStep: () => !nearlyEqual(entry.step, entry.baseStep),
+            resetHardRange: () => this._resetHardRange(entry),
+            resetSliderRange: () => this._resetSliderRange(entry),
+            resetStep: () => this._resetStep(entry),
+        };
     }
 
     dispose() {
@@ -1031,28 +1053,36 @@ export class TweakpaneNumberIncrementEditor {
     }
 
     private _resetCurrentStep() {
-        const entry = this._current;
-        if (!entry) return;
+        if (this._current) this._resetStep(this._current);
+    }
+
+    private _resetCurrentRange() {
+        if (this._current) this._resetSliderRange(this._current);
+    }
+
+    private _resetCurrentHardRange() {
+        if (this._current) this._resetHardRange(this._current);
+    }
+
+    private _resetStep(entry: NumberIncrementEntry) {
         entry.step = entry.baseStep;
         this._restoreControllerStep(entry);
         entry.onResetStep();
         this._refreshTrigger(entry);
-        this._syncOverlay();
+        if (this._current === entry) this._syncOverlay();
     }
 
-    private _resetCurrentRange() {
-        const entry = this._current;
-        if (!entry?.sliderRange) return;
+    private _resetSliderRange(entry: NumberIncrementEntry) {
+        if (!entry.sliderRange) return;
         entry.range = entry.sliderRange.hardRange;
         this._restoreSliderRange(entry);
         entry.onResetRange();
         this._refreshTrigger(entry);
-        this._syncOverlay();
+        if (this._current === entry) this._syncOverlay();
     }
 
-    private _resetCurrentHardRange() {
-        const entry = this._current;
-        if (!entry?.sliderRange) return;
+    private _resetHardRange(entry: NumberIncrementEntry) {
+        if (!entry.sliderRange) return;
         this._setHardRange(entry, entry.sliderRange.baseHardRange, true);
     }
 

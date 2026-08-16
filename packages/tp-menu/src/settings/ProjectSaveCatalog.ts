@@ -160,8 +160,8 @@ export function getProjectSaveShortcutLabel(
     catalogIndex: number,
 ): string | null {
     if (entry.isVirtual) return null;
-    if (Number.isInteger(catalogIndex) && catalogIndex >= 0 && catalogIndex < 99) {
-        return String(catalogIndex + 1).padStart(2, "0");
+    if (Number.isInteger(catalogIndex) && catalogIndex >= 0 && catalogIndex < 100) {
+        return String(catalogIndex).padStart(2, "0");
     }
     return shortcutInitialsFromEntry(entry);
 }

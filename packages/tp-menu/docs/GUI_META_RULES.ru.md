@@ -160,6 +160,17 @@ Field Help открывается кликом по label и не должен �
 
 - Локальный `D` управляет фактической видимостью world/debug слоя и не стирает
   выбранные channel flags.
+- `D` не является переключателем редактора. Eligible canonical
+  point/offset/rotation/radius/extents получает отдельный явно зарегистрированный
+  `⌖`, который выбирает конкретный owner-adapter общего editable host-а.
+- Requested-state `⌖` остаётся owner/UI-state и не создаёт mirror-config;
+  изменённые canonical поля проходят обычные apply/save/sync владельца. При
+  выключенном локальном `D` helper не создаётся и не обновляется. Одновременно
+  активен один геометрический adapter данного host-а; независимые read-only `D`
+  могут быть включены параллельно.
+- Если host не предоставляет interaction capability в текущей проекции, `⌖`
+  остаётся disabled с Field Help, объясняющим причину; скрытие контрола или
+  неявный выбор поля по имени запрещены.
 - Debug renderer и legend читают одну model и одни color tokens.
 - `DebugLegendItem.channel` содержит реальные `isEnabled/setEnabled`; декоративный
   цвет без отдельного render layer не становится channel.
@@ -186,6 +197,19 @@ Field Help открывается кликом по label и не должен �
 - Global reset/cleanup является отдельным подтверждаемым Project Settings action,
   не набором кликов по локальным resets.
 
+Самостоятельный удаляемый instance-owner может получить опциональный header `×`
+через package API, только если host явно объявил эту capability. `canDelete`,
+tooltip недоступности, обязательный confirm и canonical `onDelete` являются
+явным contract; protected owner остаётся видимым с недоступным действием. Delete
+не является disclosure, не строится project DOM-хаком и выполняет callback только
+после завершения текущего header event. Без delete capability кнопка не создаётся.
+
+Упорядоченный canonical owner (например, composition Z-layer) может получить
+опциональные `↑`/`↓` через `addConfigMoveButtons`. Consumer передаёт динамические
+`canMoveUp/canMoveDown` и один canonical `onMove`; package владеет DOM,
+disabled tooltip, изоляцией header event, pending-state и lifecycle. Без reorder
+capability кнопки не создаются.
+
 ## 12. Segmented, number, interval и point
 
 - Статические 2–4 primitive options автоматически оформляются segmented control.
@@ -200,6 +224,29 @@ Field Help открывается кликом по label и не должен �
   Они не входят в owner config/Project JSON. Старое `numberSteps` мигрируется при
   чтении.
 - Local reset удаляет только соответствующий override section.
+- Рабочие min/max/step numeric-поля публикуются другим UI-проекциям только через
+  публичный numeric UI state API `TweakpaneStateManager#numericUiState`: host
+  регистрирует поле `registerCanonicalPath(inputApi, canonicalPath)`, проекции
+  используют `read`/`list`/`subscribe`/`reset` по canonicalPath. Внутренний TP
+  path остаётся implementation detail; чтение `__tweakpane_ui_state__` напрямую
+  из storage, скрейпинг DOM numeric popup и собственный кеш overrides в проекции
+  запрещены.
+- Snapshot API всегда clamped: working hard range лежит внутри supported hard
+  bounds владельца (исходные min/max binding), working slider range — внутри
+  working hard range, шаг нормализован правилом integer-полей. Проекция не
+  предлагает и не применяет значения за пределами supported hard bounds, даже
+  если границы расширены в popup.
+- Canonical-регистрация живёт вместе с input: dispose input снимает её и
+  уведомляет подписчиков; повторная регистрация занятого canonicalPath — явная
+  ошибка, а не молчаливая замена. Незарегистрированные поля остаются локальными:
+  API не публикует их и не выдаёт неклампованные stored overrides (`read` →
+  null). Второй store или mirror-state для canonical-связей не создаётся.
+- `reset` через API идентичен локальному ↺ popup: восстанавливает live-контрол,
+  удаляет только соответствующий override section из UI state и уведомляет
+  подписчиков. Уведомления событийные и коалесцированные; подписка не создаёт
+  polling, timers или per-frame работу.
+- Полная schema store, stable `stateKey` и миграции описаны в
+  [UI_STATE_RULES.ru.md](./UI_STATE_RULES.ru.md).
 - Integer с исходным целым `step >= 1` не получает дробный custom step.
 - Один Pane создаёт один popup без polling/timers.
 - Adapter к внутренним controller API Tweakpane 3 изолирован внутри package.

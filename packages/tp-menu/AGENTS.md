@@ -58,6 +58,8 @@
 - Общий контракт: [RULES.ru.md](./RULES.ru.md).
 - Config/GuiMeta и устройство GUI:
   [docs/GUI_META_RULES.ru.md](./docs/GUI_META_RULES.ru.md).
+- Browser-local UI state, stable keys и миграции:
+  [docs/UI_STATE_RULES.ru.md](./docs/UI_STATE_RULES.ru.md).
 - Project JSON и storage:
   [docs/PROJECT_SAVE_RULES.ru.md](./docs/PROJECT_SAVE_RULES.ru.md).
 - Optional live transition:

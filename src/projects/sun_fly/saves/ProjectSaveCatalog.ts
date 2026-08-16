@@ -30,7 +30,7 @@ export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) 
     const prepared = normalizeSunFlyStorageKeys(snapshot);
     // Layout/debug-pane metadata не является игровой настройкой и не должно
     // участвовать в runtime coverage Project Save. Оно остаётся в browser
-    // storage текущего устройства, но не переключается вместе с 01/02/03.
+    // storage текущего устройства, но не переключается вместе с 00/01/02.
     Object.keys(prepared).forEach((key) => {
         if (key.endsWith("__tweakpane_ui_state__")
             || key.endsWith("__tweakpane_pane_width__")

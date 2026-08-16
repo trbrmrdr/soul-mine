@@ -70,6 +70,9 @@ capability обязана быть корректным режимом рабо�
 - Ширина Pane, fold-state Folder, выбранные tabs и пользовательские параметры
   numeric editor являются browser-local UI state. Они не зависят от выбранного
   персонажа и не входят в Project JSON.
+- Схема, stable `stateKey`, миграции и публичный numeric UI state API описаны в
+  [UI_STATE_RULES.ru.md](./docs/UI_STATE_RULES.ru.md). Это один store
+  `TweakpaneStateManager`, а не отдельное состояние внешних проекций.
 - Resize применяется только к package-owned class, не глобальным `.tp-dfwv`.
   Во время drag меняется visual width; storage commit выполняется по завершении.
 - DOM обход допускается только в изолированных package adapters к Tweakpane 3 и
@@ -142,13 +145,32 @@ capability обязана быть корректным режимом рабо�
 - Организационный Folder не получает fictitious enable. Агрегат допустим только
   для двух и более ближайших effective masters и восстанавливает прежнее активное
   подмножество.
-- `D` управляет только world/debug visibility. Выключение master не стирает
-  channel masks. Parent debug state агрегируется package manager-ом без второго
-  config field.
+- `D` управляет только world/debug visibility и стоимостью debug. Он не включает
+  редактирование и следует обычной storage-политике debug-config владельца.
+- Прямое редактирование canonical point/offset/rotation/radius/extents включается
+  отдельным явно зарегистрированным `⌖` у конкретного binding. `⌖` выбирает один
+  owner-adapter общего editable host-а, не создаёт второй config и сохраняет
+  изменённое значение обычным owner apply/save path. Одновременно активен один
+  геометрический adapter данного host-а; независимые read-only `D` могут быть
+  включены параллельно. Недоступный editable host оставляет `⌖` disabled с
+  причиной.
+- Выключение debug master не стирает channel masks. Parent debug state
+  агрегируется package manager-ом без второго config field.
 - Легенда использует те же color tokens и channel state, что renderer. Элемент
   легенды кликабелен только при реальных `isEnabled/setEnabled`.
 - `↺` сбрасывает только owner-boundary по code defaults и меняет существующий
   config in-place. Current storage не является defaults.
+- Опциональный `×` добавляется только самостоятельному canonical owner-у, который
+  явно объявил возможность удаления. Доступность задаётся `canDelete`,
+  protected/read-only причина остаётся в tooltip, destructive action требует
+  явно переданного confirm. Callback выполняется после текущего header event,
+  поэтому удаление owner-а и dispose его Folder не меняют disclosure и не роняют
+  Tweakpane lifecycle. Без owner capability кнопка не создаётся.
+- Опциональные `↑`/`↓` добавляются только owner-коллекции, где порядок имеет
+  реальную семантику (например, composition Z-order). Это не навигация и не
+  косметическая сортировка: boundary читается через `canMoveUp/canMoveDown`, а
+  canonical callback выполняется после текущего header event. Без reorder
+  capability кнопки не создаются.
 - `ⓘ`, `D`, `↺`, `⏻`, navigation и owner marker независимы от disclosure chevron.
   Action не должен случайно менять fold-state.
 - World editable helper регистрируется через структурный metadata/host contract.

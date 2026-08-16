@@ -1,4 +1,4 @@
-import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
+import { FolderApi, FolderParams, Pane, TabApi, TabPageApi, TabParams } from "tweakpane";
 import { attachTweakpanePaneResizer } from "./TweakpanePaneResizer";
 import {
     isEditableIntervalNumber,
@@ -7,6 +7,8 @@ import {
     NumberSliderRange,
     TweakpaneNumberIncrementEditor,
 } from "./TweakpaneNumberIncrementEditor";
+import { TweakpaneNumericUiStateHub } from "./TweakpaneNumericUiState";
+import type { TweakpaneNumericUiStateApi } from "./TweakpaneNumericUiState";
 import TweakpaneFolderClipboard from "./TweakpaneFolderClipboard";
 import TweakpaneColorPickerDismiss from "./TweakpaneColorPickerDismiss";
 import TweakpaneDebugMaster from "./TweakpaneDebugMaster";
@@ -25,7 +27,15 @@ type TabStateEntry = {
     missingCount: number;
     pageTitles: string[];
     selectedIndex: number;
+    // Стабильный path-part выбранной страницы (например "page-key:out#0").
+    // Восстановление selection не должно зависеть только от отображаемого title.
+    selectedKey: string | null;
     selectedTitle: string | null;
+    updatedAt: number;
+};
+
+type RootFoldStateEntry = {
+    expanded: boolean;
     updatedAt: number;
 };
 
@@ -50,8 +60,29 @@ type TweakpaneStateStore = {
         paneWidth: PaneWidthStateEntry | null;
     };
     numberInputs: Record<string, NumberInputStateEntry>;
+    // Package-owned запись root Pane: expanded/collapsed переживает reload,
+    // хранится отдельно от Folder folds и не входит в Project JSON.
+    rootFold: RootFoldStateEntry | null;
     tabs: Record<string, TabStateEntry>;
     version: number;
+};
+
+/**
+ * Optional стабильный technical key UI-state для Folder/Tab/страницы Tab.
+ * Ключ определяет только identity сохранённого fold/tab/numeric state и
+ * удаляется из params до передачи в Tweakpane. Без него identity строится
+ * из отображаемого title (прежнее поведение).
+ */
+export type TweakpaneStateKeyParams = {
+    stateKey?: string;
+};
+
+export type TweakpaneStatefulFolderParams = FolderParams & TweakpaneStateKeyParams;
+
+export type TweakpaneStatefulTabPageParams = { title: string } & TweakpaneStateKeyParams;
+
+export type TweakpaneStatefulTabParams = Omit<TabParams, "pages"> & TweakpaneStateKeyParams & {
+    pages: TweakpaneStatefulTabPageParams[];
 };
 
 export type TweakpaneStateManagerConfig = {
@@ -71,7 +102,7 @@ type ApiMeta = {
     path: string;
 };
 
-const STORE_VERSION = 4;
+const STORE_VERSION = 5;
 const MAX_MISSING_SESSIONS = 2;
 
 export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
@@ -94,12 +125,14 @@ export default class TweakpaneStateManager {
     private readonly seenNumberInputs = new Set<string>();
     private readonly seenTabs = new Set<string>();
     private readonly numberIncrementEditor: TweakpaneNumberIncrementEditor;
+    private readonly numericUiHub: TweakpaneNumericUiStateHub;
     private readonly folderClipboard: TweakpaneFolderClipboard;
     private readonly colorPickerDismiss: TweakpaneColorPickerDismiss;
     private readonly debugMaster: TweakpaneDebugMaster;
     private contextMenuCleanup: (() => void) | null = null;
     private toastCleanup: (() => void) | null = null;
     private paneResizeCleanup: (() => void) | null = null;
+    private disposed = false;
     private endedSession = false;
     private persistTimer: number | null = null;
     private state: TweakpaneStateStore;
@@ -121,6 +154,11 @@ export default class TweakpaneStateManager {
             path: this.rootPath,
         });
         this.numberIncrementEditor = new TweakpaneNumberIncrementEditor(pane);
+        // Canonical-публикации numeric-полей для внешних UI-проекций: доступ
+        // только через API hub-а, без чтения storage/DOM со стороны consumer-ов.
+        this.numericUiHub = new TweakpaneNumericUiStateHub({
+            resolveInternalPath: (inputApi) => this.meta.get(inputApi)?.path ?? null,
+        });
         this.folderClipboard = new TweakpaneFolderClipboard(config.namespace, {
             getProjectSaveSnapshot: config.getProjectSaveSnapshot,
         });
@@ -134,6 +172,7 @@ export default class TweakpaneStateManager {
         this.toastCleanup = retainTweakpaneToast(paneDocument);
         this.folderClipboard.registerRoot(pane, this.rootPath);
 
+        this.registerRootFold(pane);
         this.patchContainer(pane);
         this.patchDisposable(pane);
         this.attachPaneResizer(pane);
@@ -147,8 +186,12 @@ export default class TweakpaneStateManager {
     }
 
     dispose() {
+        // Fold/select listeners живут на emitter-ах Tweakpane и умирают вместе
+        // с pane.dispose(); флаг гасит их записи, если manager снят раньше pane.
+        this.disposed = true;
         window.removeEventListener("beforeunload", this.endSession);
         window.removeEventListener("pagehide", this.endSession);
+        this.numericUiHub.dispose();
         this.debugMaster.dispose();
         this.colorPickerDismiss.dispose();
         this.folderClipboard.dispose();
@@ -172,6 +215,12 @@ export default class TweakpaneStateManager {
             this.persistTimer = null;
         }
         this.flushPersist();
+        this.numericUiHub.flushNotifications();
+    }
+
+    /** Публичный numeric UI state API для host-а и внешних UI-проекций. */
+    get numericUiState(): TweakpaneNumericUiStateApi {
+        return this.numericUiHub;
     }
 
     private normalizeState(raw: unknown): TweakpaneStateStore {
@@ -181,6 +230,7 @@ export default class TweakpaneStateManager {
                 paneWidth: null,
             },
             numberInputs: {},
+            rootFold: null,
             tabs: {},
             version: STORE_VERSION,
         };
@@ -204,6 +254,19 @@ export default class TweakpaneStateManager {
                     updatedAt: this.readNumber((entry as Partial<FolderStateEntry>).updatedAt),
                 };
             });
+        }
+
+        // Записи v4 и старше не содержат rootFold — root остаётся на initial
+        // expanded host-а, ничего из прежнего состояния не теряется.
+        const rootFold = (source as Partial<TweakpaneStateStore>).rootFold;
+        if (rootFold && typeof rootFold === "object") {
+            const expanded = (rootFold as Partial<RootFoldStateEntry>).expanded;
+            if (typeof expanded === "boolean") {
+                state.rootFold = {
+                    expanded,
+                    updatedAt: this.readNumber((rootFold as Partial<RootFoldStateEntry>).updatedAt),
+                };
+            }
         }
 
         const layout = (source as Partial<TweakpaneStateStore>).layout;
@@ -270,6 +333,9 @@ export default class TweakpaneStateManager {
                     missingCount: this.readNumber((entry as Partial<TabStateEntry>).missingCount),
                     pageTitles,
                     selectedIndex: this.readNumber((entry as Partial<TabStateEntry>).selectedIndex, -1),
+                    selectedKey: typeof (entry as Partial<TabStateEntry>).selectedKey === "string"
+                        ? (entry as Partial<TabStateEntry>).selectedKey as string
+                        : null,
                     selectedTitle: typeof (entry as Partial<TabStateEntry>).selectedTitle === "string"
                         ? (entry as Partial<TabStateEntry>).selectedTitle as string
                         : null,
@@ -320,24 +386,44 @@ export default class TweakpaneStateManager {
         const originalAddFolder = container.addFolder.bind(container);
         container.addFolder = ((params: any) => {
             const folderParams = params ?? { title: "" };
-            const localKey = this.makeFolderKey(folderParams.title);
+            const stateKey = this.readStateKey(folderParams);
+            const localKey = stateKey !== null
+                ? this.makeKeyedLocalKey("folder", stateKey)
+                : this.makeFolderKey(folderParams.title);
             const path = this.makeChildPath(container, localKey);
             const parentPath = this.meta.get(container)?.path ?? this.rootPath;
-            const folder = originalAddFolder(folderParams);
+            if (stateKey !== null) {
+                this.adoptLegacyStatePaths(
+                    this.makeChildPath(container, this.makeFolderKey(folderParams.title)),
+                    path,
+                );
+            }
+            const folder = originalAddFolder(this.stripStateKey(folderParams));
 
-            this.registerFolder(folder, path, parentPath);
+            this.registerFolder(folder, path, parentPath, localKey);
             return folder;
         }) as typeof container.addFolder;
 
         const originalAddTab = container.addTab.bind(container);
         container.addTab = ((params: any) => {
             const tabParams = params ?? { pages: [] };
-            const localKey = this.makeTabKey(tabParams.pages);
+            const stateKey = this.readStateKey(tabParams);
+            const pageParamsList: Array<{ title?: string; stateKey?: string }> =
+                Array.isArray(tabParams.pages) ? tabParams.pages : [];
+            const localKey = stateKey !== null
+                ? this.makeKeyedLocalKey("tab", stateKey)
+                : this.makeTabKey(pageParamsList);
             const path = this.makeChildPath(container, localKey);
             const parentPath = this.meta.get(container)?.path ?? this.rootPath;
-            const tab = originalAddTab(tabParams);
+            if (stateKey !== null) {
+                this.adoptLegacyStatePaths(
+                    this.makeChildPath(container, this.makeTabKey(pageParamsList)),
+                    path,
+                );
+            }
+            const tab = originalAddTab(this.stripTabStateKeys(tabParams));
 
-            this.registerTab(tab, path, parentPath, tabParams.pages ?? []);
+            this.registerTab(tab, path, parentPath, localKey, pageParamsList);
             return tab;
         }) as typeof container.addTab;
 
@@ -366,10 +452,21 @@ export default class TweakpaneStateManager {
 
         const originalAddPage = tab.addPage.bind(tab);
         tab.addPage = ((params: any) => {
-            const page = originalAddPage(params);
-            const pagePath = this.makePagePath(path, params?.title ?? page.title, tab.pages, page);
+            const stateKey = this.readStateKey(params);
+            const page = originalAddPage(this.stripStateKey(params));
+            const pageTitle = params?.title ?? page.title;
+            const localKeyBase = stateKey !== null
+                ? this.makeKeyedLocalKey("page", stateKey)
+                : this.makePageKey(pageTitle);
+            const pagePath = this.makePagePath(path, localKeyBase, tab.pages, page);
+            if (stateKey !== null) {
+                this.adoptLegacyStatePaths(
+                    this.makePagePath(path, this.makePageKey(pageTitle), tab.pages, page),
+                    pagePath,
+                );
+            }
 
-            this.registerPage(page, pagePath, path);
+            this.registerPage(page, pagePath, path, localKeyBase);
             this.writeTabState(path, tab);
             return page;
         }) as typeof tab.addPage;
@@ -408,9 +505,11 @@ export default class TweakpaneStateManager {
         callbacks.add(callback);
     }
 
-    private registerFolder(folder: FolderApi, path: string, parentPath: string) {
+    private registerFolder(folder: FolderApi, path: string, parentPath: string, localKey?: string) {
+        // meta.localKey хранит ключ без "#i": по нему makeChildPath считает
+        // sibling index для одинаковых title/stateKey.
         this.meta.set(folder, {
-            localKey: this.lastPathPart(path),
+            localKey: localKey ?? this.localKeyOfPath(path),
             path,
         });
 
@@ -433,10 +532,11 @@ export default class TweakpaneStateManager {
         tab: TabApi,
         path: string,
         parentPath: string,
-        pageParams: Array<{ title?: string }>,
+        localKey: string,
+        pageParams: Array<{ title?: string; stateKey?: string }>,
     ) {
         this.meta.set(tab, {
-            localKey: this.lastPathPart(path),
+            localKey,
             path,
         });
 
@@ -446,8 +546,18 @@ export default class TweakpaneStateManager {
 
         tab.pages.forEach((page: TabPageApi, index: number) => {
             const pageTitle = pageParams[index]?.title ?? page.title;
-            const pagePath = this.makePagePath(path, pageTitle, tab.pages, page);
-            this.registerPage(page, pagePath, path);
+            const pageStateKey = this.readStateKey(pageParams[index]);
+            const localKeyBase = pageStateKey !== null
+                ? this.makeKeyedLocalKey("page", pageStateKey)
+                : this.makePageKey(pageTitle);
+            const pagePath = this.makePagePath(path, localKeyBase, tab.pages, page);
+            if (pageStateKey !== null) {
+                this.adoptLegacyStatePaths(
+                    this.makePagePath(path, this.makePageKey(pageTitle), tab.pages, page),
+                    pagePath,
+                );
+            }
+            this.registerPage(page, pagePath, path, localKeyBase);
         });
 
         this.applyTabState(path, tab);
@@ -457,9 +567,9 @@ export default class TweakpaneStateManager {
         });
     }
 
-    private registerPage(page: TabPageApi, path: string, parentPath: string) {
+    private registerPage(page: TabPageApi, path: string, parentPath: string, localKey?: string) {
         this.meta.set(page, {
-            localKey: this.lastPathPart(path),
+            localKey: localKey ?? this.localKeyOfPath(path),
             path,
         });
 
@@ -474,7 +584,7 @@ export default class TweakpaneStateManager {
         params: Record<string, any> | undefined,
         path: string,
     ) {
-        const registered = this.numberIncrementEditor.register({
+        const handle = this.numberIncrementEditor.register({
             api,
             key,
             model,
@@ -490,7 +600,10 @@ export default class TweakpaneStateManager {
             onResetRange: () => this.deleteNumberRange(path),
             onResetStep: () => this.deleteNumberStep(path),
         });
-        if (registered) this.seenNumberInputs.add(path);
+        if (!handle) return;
+        this.seenNumberInputs.add(path);
+        this.numericUiHub.attachField(path, handle);
+        this.addDisposeCallback(api, () => this.numericUiHub.detachField(path, handle));
     }
 
     private readSavedNumberHardRange(path: string): NumberSliderRange | null {
@@ -521,7 +634,15 @@ export default class TweakpaneStateManager {
 
         let targetIndex = -1;
 
-        if (saved.selectedTitle) {
+        // Сначала стабильный ключ страницы, затем legacy title, затем index.
+        if (saved.selectedKey) {
+            targetIndex = tab.pages.findIndex((page: TabPageApi) => {
+                const meta = this.meta.get(page);
+                return meta ? this.lastPathPart(meta.path) === saved.selectedKey : false;
+            });
+        }
+
+        if (targetIndex < 0 && saved.selectedTitle) {
             targetIndex = tab.pages.findIndex((page: TabPageApi) => page.title === saved.selectedTitle);
         }
 
@@ -531,6 +652,27 @@ export default class TweakpaneStateManager {
 
         if (targetIndex < 0 || targetIndex >= tab.pages.length) return;
         tab.pages[targetIndex].selected = true;
+    }
+
+    private registerRootFold(pane: Pane) {
+        // Tweakpane 3 runtime Pane наследует FolderApi, но его опубликованный
+        // pane.d.ts не протягивает fold members через RootApi при компиляции
+        // source-пакета из соседнего host repo. Это только type seam: runtime
+        // объект тот же самый FolderApi и не оборачивается вторым state owner.
+        const foldablePane = pane as unknown as FolderApi;
+        // Root Pane без title не имеет fold-бара: состояние не пишем и не
+        // восстанавливаем, чтобы не спрятать содержимое без способа развернуть.
+        if (foldablePane.title === undefined) return;
+
+        const saved = this.state.rootFold;
+        if (saved) {
+            foldablePane.expanded = saved.expanded;
+        }
+
+        this.writeRootFoldState(foldablePane.expanded);
+        foldablePane.on("fold", (event: { expanded: boolean }) => {
+            this.writeRootFoldState(event.expanded);
+        });
     }
 
     private writeFolderState(path: string, expanded: boolean) {
@@ -546,13 +688,23 @@ export default class TweakpaneStateManager {
     private writeTabState(path: string, tab: TabApi) {
         const selectedIndex = tab.pages.findIndex((page: TabPageApi) => page.selected);
         const selectedPage = selectedIndex >= 0 ? tab.pages[selectedIndex] : null;
+        const selectedMeta = selectedPage ? this.meta.get(selectedPage) : null;
 
         this.seenTabs.add(path);
         this.state.tabs[path] = {
             missingCount: 0,
             pageTitles: tab.pages.map((page: TabPageApi) => page.title),
             selectedIndex,
+            selectedKey: selectedMeta ? this.lastPathPart(selectedMeta.path) : null,
             selectedTitle: selectedPage?.title ?? null,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private writeRootFoldState(expanded: boolean) {
+        this.state.rootFold = {
+            expanded,
             updatedAt: Date.now(),
         };
         this.schedulePersist();
@@ -578,6 +730,7 @@ export default class TweakpaneStateManager {
             updatedAt: Date.now(),
         };
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private deleteNumberStep(path: string) {
@@ -593,6 +746,7 @@ export default class TweakpaneStateManager {
             delete this.state.numberInputs[path];
         }
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private writeNumberHardRange(path: string, range: NumberSliderRange) {
@@ -606,6 +760,7 @@ export default class TweakpaneStateManager {
             updatedAt: Date.now(),
         };
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private deleteNumberHardRange(path: string) {
@@ -622,6 +777,7 @@ export default class TweakpaneStateManager {
             delete this.state.numberInputs[path];
         }
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private writeNumberRange(path: string, range: NumberSliderRange) {
@@ -635,6 +791,7 @@ export default class TweakpaneStateManager {
             updatedAt: Date.now(),
         };
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private deleteNumberRange(path: string) {
@@ -651,6 +808,7 @@ export default class TweakpaneStateManager {
             delete this.state.numberInputs[path];
         }
         this.schedulePersist();
+        this.numericUiHub.markChangedByInternalPath(path);
     }
 
     private sweepMissingEntries() {
@@ -699,6 +857,7 @@ export default class TweakpaneStateManager {
     }
 
     private schedulePersist() {
+        if (this.disposed) return;
         if (this.persistTimer !== null) return;
         this.persistTimer = window.setTimeout(() => {
             this.persistTimer = null;
@@ -710,9 +869,10 @@ export default class TweakpaneStateManager {
         const hasFolders = Object.keys(this.state.folders).length > 0;
         const hasLayout = this.state.layout.paneWidth !== null;
         const hasNumberInputs = Object.keys(this.state.numberInputs).length > 0;
+        const hasRootFold = this.state.rootFold !== null;
         const hasTabs = Object.keys(this.state.tabs).length > 0;
 
-        if (!hasFolders && !hasLayout && !hasNumberInputs && !hasTabs) {
+        if (!hasFolders && !hasLayout && !hasNumberInputs && !hasRootFold && !hasTabs) {
             this.config.write(null);
             return;
         }
@@ -721,6 +881,7 @@ export default class TweakpaneStateManager {
             folders: this.state.folders,
             layout: this.state.layout,
             numberInputs: this.state.numberInputs,
+            rootFold: this.state.rootFold,
             tabs: this.state.tabs,
             version: STORE_VERSION,
         });
@@ -745,8 +906,7 @@ export default class TweakpaneStateManager {
         return `${parentMeta.path}/${localKey}#${siblingIndex}`;
     }
 
-    private makePagePath(tabPath: string, title: string | undefined, pages: TabPageApi[], targetPage: TabPageApi) {
-        const localKeyBase = `page:${this.encodePart(this.readTitle(title))}`;
+    private makePagePath(tabPath: string, localKeyBase: string, pages: TabPageApi[], targetPage: TabPageApi) {
         let siblingIndex = 0;
 
         pages.forEach((page) => {
@@ -764,6 +924,10 @@ export default class TweakpaneStateManager {
         return `folder:${this.encodePart(this.readTitle(title))}`;
     }
 
+    private makePageKey(title: string | undefined) {
+        return `page:${this.encodePart(this.readTitle(title))}`;
+    }
+
     private makeInputKey(key: string) {
         return `input:${this.encodePart(String(key || "untitled"))}`;
     }
@@ -771,6 +935,89 @@ export default class TweakpaneStateManager {
     private makeTabKey(pages: Array<{ title?: string }> = []) {
         const pageTitles = pages.map((page) => this.encodePart(this.readTitle(page?.title)));
         return `tab:${pageTitles.join("|") || "default"}`;
+    }
+
+    // Explicit stateKey живёт в собственном kind-префиксе ("folder-key:"),
+    // поэтому не может столкнуться с title-производным "folder:<...>".
+    private makeKeyedLocalKey(kind: "folder" | "tab" | "page", stateKey: string) {
+        return `${kind}-key:${this.encodePart(stateKey)}`;
+    }
+
+    private readStateKey(params: unknown): string | null {
+        if (!params || typeof params !== "object") return null;
+        const raw = (params as { stateKey?: unknown }).stateKey;
+        if (typeof raw !== "string") return null;
+        const trimmed = raw.trim();
+        return trimmed.length > 0 ? trimmed : null;
+    }
+
+    /** stateKey — контракт state manager-а: в Tweakpane params не передаётся. */
+    private stripStateKey<T>(params: T): T {
+        if (!params || typeof params !== "object" || !("stateKey" in (params as unknown as object))) {
+            return params;
+        }
+        const clone = { ...(params as unknown as Record<string, unknown>) };
+        delete clone.stateKey;
+        return clone as unknown as T;
+    }
+
+    private stripTabStateKeys<T>(params: T): T {
+        if (!params || typeof params !== "object") return params;
+        const source = params as Record<string, unknown>;
+        const pages = Array.isArray(source.pages) ? source.pages : null;
+        const hasTabKey = "stateKey" in source;
+        const hasPageKeys = pages !== null && pages.some((page) =>
+            page !== null && typeof page === "object" && "stateKey" in (page as object));
+        if (!hasTabKey && !hasPageKeys) return params;
+
+        const clone = { ...source };
+        delete clone.stateKey;
+        if (pages !== null && hasPageKeys) {
+            clone.pages = pages.map((page) => this.stripStateKey(page));
+        }
+        return clone as unknown as T;
+    }
+
+    /**
+     * Первый переход владельца на explicit stateKey: fold/tab/numeric записи
+     * со старого title-производного пути один раз переносятся на стабильный
+     * путь, чтобы состояние пользователя не терялось. Adoption строго
+     * одноразовый: если у keyed-пути уже есть любое состояние, перенос был
+     * выполнен ранее — повторный запуск украл бы записи живого unkeyed
+     * sibling-а, чей title совпадает с legacy-догадкой.
+     */
+    private adoptLegacyStatePaths(legacyPath: string, path: string) {
+        if (legacyPath === path) return;
+
+        const collections: Array<Record<string, unknown>> = [
+            this.state.folders,
+            this.state.numberInputs,
+            this.state.tabs,
+        ];
+        const keyedPrefix = `${path}/`;
+        const alreadyAdopted = collections.some((collection) =>
+            Object.keys(collection).some((entryPath) =>
+                entryPath === path || entryPath.startsWith(keyedPrefix)));
+        if (alreadyAdopted) return;
+
+        let changed = false;
+        const legacyPrefix = `${legacyPath}/`;
+        collections.forEach((collection) => {
+            Object.keys(collection).forEach((entryPath) => {
+                if (entryPath !== legacyPath && !entryPath.startsWith(legacyPrefix)) return;
+                collection[`${path}${entryPath.slice(legacyPath.length)}`] = collection[entryPath];
+                delete collection[entryPath];
+                changed = true;
+            });
+        });
+
+        if (changed) this.schedulePersist();
+    }
+
+    private localKeyOfPath(path: string) {
+        const part = this.lastPathPart(path);
+        const hashIndex = part.lastIndexOf("#");
+        return hashIndex > 0 ? part.slice(0, hashIndex) : part;
     }
 
     private readTitle(title: string | undefined) {
