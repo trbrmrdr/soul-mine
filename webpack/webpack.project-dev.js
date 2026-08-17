@@ -17,6 +17,13 @@ const config = merge(common, {
     mode: "development",
     devtool: "source-map",
     devServer: {
+        // Удержание распространяется на всё, что рисуется поверх страницы, а не
+        // только на перезагрузку: под LOCKED работа не должна закрываться
+        // красным экраном при каждой неудачной пересборке. Ошибка сборки и так
+        // видна в шапке TP-меню и в панели Dev Control (`build` в /api/status).
+        // runtimeErrors остаются: непойманное исключение означает, что страница
+        // уже сломана, и удерживать там нечего.
+        client: { overlay: { errors: false, warnings: false, runtimeErrors: true } },
         host: "0.0.0.0",
         port: project.port,
         open: process.env.SOULMINE_CONTROLLED === "true" ? false : project.open,

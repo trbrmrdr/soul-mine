@@ -9,8 +9,8 @@
     "dev:control": "node ./scripts/dev-control/watch.cjs",
     "dev:control:stop": "node ./scripts/dev-control/stop.cjs",
     "dev:validate": "node ./scripts/release-manifest/validate.js",
-    "dev:project": "webpack serve --config ./webpack/webpack.project-dev.js --no-client-overlay-warnings",
-    "dev:site": "webpack serve --config ./webpack/webpack.dev.js --no-client-overlay-warnings",
+    "dev:project": "webpack serve --config ./webpack/webpack.project-dev.js",
+    "dev:site": "webpack serve --config ./webpack/webpack.dev.js",
     "dev:sun-fly": "PROJECT=sun-fly npm run dev:project",
     "seedthree:bake:dev": "node ./scripts/seedthree/bake-dev-packs.mjs",
     "_____________________site build coment": "comment",
@@ -31,7 +31,8 @@
     "release:test": "node ./scripts/release/release.test.js",
     "deploy": "npm run release",
     "deploy:site": "npm run deploy",
-    "deploy:hosting": "firebase deploy --only hosting"
+    "deploy:hosting": "firebase deploy --only hosting",
+    "deploy:spiski": "bash ./deploy/deploy.sh"
   },
   "devDependencies": {
     "@tweakpane/core": "^1.1.2",

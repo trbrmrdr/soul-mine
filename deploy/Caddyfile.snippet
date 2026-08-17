@@ -1,0 +1,46 @@
+# Блок для центрального реестра доменов: Spi.Ski/server.host/Caddyfile.
+# Вставляется туда целиком и применяется центральным скриптом:
+#   cd Spi.Ski && bash ./synch_to_server.sh --caddy
+#
+# Здесь он лежит рядом с проектом, чтобы правка ехала вместе с ним, а не
+# вспоминалась при следующем деплое.
+
+sunfly.spi.ski {
+	# Тяжёлые ассеты (модели, текстуры) — отдельный handle БЕЗ SPA-fallback:
+	# try_files превратил бы пропавшую модель в index.html с кодом 200, то есть
+	# в «битый ассет». Здесь пропажа остаётся честным 404.
+	handle /assets/* {
+		root * /srv/static/sunfly.spi.ski
+		encode zstd gzip
+		file_server
+		# Кэш ассетов инвалидируется версией проекта (`resource` в
+		# src/base/ProjectVersions.ts), поэтому URL стабильный и обязан
+		# ревалидироваться — иначе поднятая версия не дойдёт до клиента.
+		header Cache-Control "public, max-age=0, must-revalidate"
+	}
+	handle {
+		root * /srv/static/sunfly.spi.ski
+		encode zstd gzip
+		# Общий static_site пробует только `{path}` и корневой `/index.html`,
+		# из-за чего `/labs/sun-fly/` отдавал оболочку лаунчера вместо страницы
+		# сцены. Здесь каталог сначала пробует свой index.html.
+		try_files {path} {path}/index.html /index.html
+		file_server
+		header {
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+		}
+		# У проекта нет контент-хешей в именах: бандл всегда `bundle.js`,
+		# сцена — `projects/sun-fly/sun-fly.js`. Общий static_site пометил бы
+		# их immutable на год, и новый деплой не дошёл бы до пользователей.
+		# Поэтому весь код и стили ревалидируются; 304 стоит дёшево.
+		@code path *.js *.mjs *.css /runtime/*
+		header @code Cache-Control "public, max-age=0, must-revalidate"
+		# Оболочка и service worker — тем более: иначе Safari держит старую
+		# страницу и ссылается на удалённый деплоем ('--delete') бандл.
+		@media path *.png *.jpg *.jpeg *.webp *.gif *.svg *.ico *.woff *.woff2 *.ttf
+		header @media Cache-Control "public, max-age=86400"
+		@html path / *.html /soulmine-sw.js
+		header @html Cache-Control "no-cache"
+	}
+}
