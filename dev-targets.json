@@ -10,8 +10,14 @@
     "html": "public/index.html",
     "webpackConfig": "webpack/webpack.dev.js",
     "port": 3378,
-    "openUrls": ["http://localhost:3378/"],
-    "command": ["npm", "run", "dev:site"]
+    "openUrls": [
+      "http://localhost:3378/"
+    ],
+    "command": [
+      "npm",
+      "run",
+      "dev:site"
+    ]
   },
   {
     "id": "sun-fly",
@@ -25,127 +31,13 @@
     "webpackConfig": "webpack/webpack.project-dev.js",
     "storageKey": "Sun-Flay",
     "port": 3379,
-    "openUrls": ["http://127.0.0.1:3379/labs/sun-fly/"],
-    "command": ["npm", "run", "dev:sun-fly"]
-  },
-  {
-    "id": "corn-flight",
-    "name": "CornFlight",
-    "kind": "project",
-    "projectId": "corn-flight",
-    "sourceRoot": "src/projects/CornFlight",
-    "entry": "src/projects/CornFlight/index.ts",
-    "output": "projects/corn-flight/corn-flight-lab.js",
-    "html": "public/labs/corn-flight/index.html",
-    "webpackConfig": "webpack/webpack.project-dev.js",
-    "storageKey": "CornFlight-Lab",
-    "port": 3336,
-    "openUrls": ["http://localhost:3336/labs/corn-flight/"],
-    "command": ["npm", "run", "dev:corn-flight"]
-  },
-  {
-    "id": "corn-flight-corridor-lab",
-    "name": "CornFlight Corridor Lab",
-    "kind": "lab",
-    "projectId": "corn-flight",
-    "sourceRoot": "src/projects/CornFlight/Labs/FlightCorridorLab",
-    "entry": "src/projects/CornFlight/Labs/FlightCorridorLab/index.ts",
-    "output": "labs/corn-flight-corridor/corn-flight-corridor-lab.js",
-    "html": "public/labs/corn-flight-corridor/index.html",
-    "webpackConfig": "webpack/webpack.corn-flight-corridor-lab.js",
-    "storageKey": "CornCorridor-Lab",
-    "port": 3337,
-    "openUrls": ["http://localhost:3337/labs/corn-flight-corridor/"],
-    "command": ["npm", "run", "dev:corn-flight-corridor"]
-  },
-  {
-    "id": "corn-flight-world-flow-lab",
-    "name": "World Flow Movement Lab",
-    "kind": "lab",
-    "projectId": "corn-flight",
-    "sourceRoot": "src/projects/CornFlight/Labs/WorldFlowMovementLab",
-    "entry": "src/projects/CornFlight/Labs/WorldFlowMovementLab/index.ts",
-    "output": "labs/corn-flight-world-flow/corn-flight-world-flow-lab.js",
-    "html": "public/labs/corn-flight-world-flow/index.html",
-    "webpackConfig": "webpack/webpack.corn-flight-world-flow-lab.js",
-    "storageKey": "WorldFlow-Movement-Lab",
-    "port": 3338,
-    "openUrls": ["http://localhost:3338/labs/corn-flight-world-flow/"],
-    "command": ["npm", "run", "dev:corn-flight-world-flow"]
-  },
-  {
-    "id": "skybox-lab",
-    "name": "SkyBox Lab",
-    "kind": "lab",
-    "projectId": "sun-fly",
-    "sourceRoot": "src/projects/sun_fly/Labs/SkyBoxLab",
-    "entry": "src/projects/sun_fly/Labs/SkyBoxLab/index.ts",
-    "output": "labs/skybox/skybox-lab.js",
-    "html": "public/labs/skybox/index.html",
-    "webpackConfig": "webpack/webpack.skybox-lab.js",
-    "storageKey": "Sun-Flye-SkyBoxLab",
-    "port": 3332,
-    "openUrls": ["http://localhost:3332/labs/skybox/"],
-    "command": ["npm", "run", "dev:skybox"]
-  },
-  {
-    "id": "intro-lab",
-    "name": "Intro Lab",
-    "kind": "lab",
-    "projectId": "sun-fly",
-    "sourceRoot": "src/projects/sun_fly/Labs/IntroLab",
-    "entry": "src/projects/sun_fly/Labs/IntroLab/index.ts",
-    "output": "labs/intro/intro-lab.js",
-    "html": "public/labs/intro/index.html",
-    "webpackConfig": "webpack/webpack.intro-lab.js",
-    "storageKey": "Sun-Flye-IntroLab",
-    "port": 3333,
-    "openUrls": ["http://localhost:3333/labs/intro/"],
-    "command": ["npm", "run", "dev:intro"]
-  },
-  {
-    "id": "sky-layers-lab",
-    "name": "Sky Layers Lab",
-    "kind": "lab",
-    "projectId": "sun-fly",
-    "sourceRoot": "src/projects/sun_fly/Labs/SkyLayersLab",
-    "entry": "src/projects/sun_fly/Labs/SkyLayersLab/index.ts",
-    "output": "labs/sky-layers/sky-layers-lab.js",
-    "html": "public/labs/sky-layers/index.html",
-    "webpackConfig": "webpack/webpack.sky-layers-lab.js",
-    "storageKey": "Sun-Flye-SkyLayersLab",
-    "port": 3334,
-    "openUrls": ["http://localhost:3334/labs/sky-layers/"],
-    "command": ["npm", "run", "dev:sky-layers"]
-  },
-  {
-    "id": "hero-lab",
-    "name": "Hero Lab",
-    "kind": "lab",
-    "projectId": "sun-fly",
-    "sourceRoot": "src/projects/sun_fly/Labs/HeroLab",
-    "entry": "src/projects/sun_fly/Labs/HeroLab/index.ts",
-    "output": "labs/hero/hero-lab.js",
-    "html": "public/labs/hero/index.html",
-    "webpackConfig": "webpack/webpack.hero-lab.js",
-    "storageKey": "Sun-Flye-HeroLab",
-    "port": 3335,
-    "openUrls": ["http://localhost:3335/labs/hero/"],
-    "command": ["npm", "run", "dev:hero"]
-  },
-  {
-    "id": "world-map-lab",
-    "name": "World Map Lab",
-    "kind": "lab",
-    "projectId": "sun-fly",
-    "sourceRoot": "src/projects/sun_fly/Labs/WorldMapLab",
-    "entry": "src/projects/sun_fly/Labs/WorldMapLab/index.ts",
-    "output": "labs/world-map/world-map-lab.js",
-    "html": "public/labs/world-map/index.html",
-    "webpackConfig": "webpack/webpack.world-map-lab.js",
-    "storageKey": "Sun-Flye-WorldMapLab",
-    "port": 3339,
-    "openUrls": ["http://localhost:3339/labs/world-map/"],
-    "command": ["npm", "run", "dev:world-map"]
+    "openUrls": [
+      "http://127.0.0.1:3379/labs/sun-fly/"
+    ],
+    "command": [
+      "npm",
+      "run",
+      "dev:sun-fly"
+    ]
   }
 ]

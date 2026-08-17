@@ -21,16 +21,17 @@ test("обычный SunFly runtime не подключает experimental nativ
 
     const sunFly = devTargets.find((target) => target.id === "sun-fly");
     assert.ok(sunFly, "sun-fly target должен существовать");
-    assert.deepEqual(sunFly.openUrls, ["http://localhost:3379/labs/sun-fly/"]);
+    assert.deepEqual(sunFly.openUrls, ["http://127.0.0.1:3379/labs/sun-fly/"]);
     assert.equal(devTargets.some((target) => target.id === "sun-fly-native"), false);
 });
 
 test("обычные Dev Control и webpack не публикуют native runtime state", () => {
-    const server = read("scripts/dev-control/server.js");
+    // Dev Control переведён на контракт v1: супервизор и его страница живут в
+    // scripts/dev-control, панель больше не отдельный набор файлов в public.
+    const server = read("scripts/dev-control/server.cjs");
     const reloadGate = read("webpack/dev-reload-gate.js");
-    const controlApp = read("public/dev-control/app.js");
 
     assert.doesNotMatch(server, /RuntimeBridge|SOULMINE_RUNTIME_BRIDGE/);
     assert.doesNotMatch(reloadGate, /SOULMINE_RUNTIME_BRIDGE|SOULMINE_RUNTIME_TICKET/);
-    assert.doesNotMatch(controlApp, /soulmine\.project-config|renderRuntime|runtimeProfiles/);
+    assert.doesNotMatch(server, /soulmine\.project-config|renderRuntime|runtimeProfiles/);
 });

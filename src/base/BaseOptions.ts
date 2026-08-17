@@ -271,7 +271,7 @@ export default class BaseOptions {
         return ProjectSettingsManager.getProjectSaveSnapshot(this.getProjectSettingsHost(), saveId);
     }
 
-    static importProjectJson(value: unknown): boolean {
+    static importProjectJson(value: unknown): Promise<boolean> {
         return ProjectSettingsManager.importProjectJson(
             this.getProjectSettingsHost(),
             value,
