@@ -2,50 +2,15 @@
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <base href="/">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Sun Fly Lab</title>
-    <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="/runtime/soulmine-loader.css">
-    <style>
-        html,
-        body,
-        #sun-fly-lab-root,
-        #sun-fly-lab-canvas {
-            width: 100%;
-            height: 100%;
-            margin: 0;
-        }
-
-        html,
-        body {
-            overflow: hidden;
-            background: #000;
-        }
-
-        #sun-fly-lab-root {
-            position: relative;
-        }
-
-        #sun-fly-lab-canvas {
-            display: block;
-            touch-action: none;
-        }
-
-        @supports (height: 100dvh) {
-            html,
-            body,
-            #sun-fly-lab-root {
-                height: 100dvh;
-            }
-        }
-    </style>
-    <script src="/runtime/soulmine-loader.js"></script>
-    <script src="/projects/sun-fly/sun-fly-lab.js" defer></script>
+    <title>SunFly</title>
+    <link rel="canonical" href="/">
+    <!-- SunFly переехал в корень: проект в репозитории один, и отдельный путь
+         для него больше не нужен. Страница оставлена ради закладок и QR-кодов
+         на телефонах — они не должны ломаться. -->
+    <meta http-equiv="refresh" content="0; url=/">
+    <script>location.replace("/" + location.search + location.hash);</script>
 </head>
 <body>
-    <main id="sun-fly-lab-root">
-        <canvas id="sun-fly-lab-canvas"></canvas>
-    </main>
+    <p>SunFly теперь открывается по адресу <a href="/">/</a>.</p>
 </body>
 </html>

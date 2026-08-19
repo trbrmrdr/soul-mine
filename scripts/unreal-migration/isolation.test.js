@@ -21,7 +21,8 @@ test("обычный SunFly runtime не подключает experimental nativ
 
     const sunFly = devTargets.find((target) => target.id === "sun-fly");
     assert.ok(sunFly, "sun-fly target должен существовать");
-    assert.deepEqual(sunFly.openUrls, ["http://127.0.0.1:3379/labs/sun-fly/"]);
+    // Приложение открывается в корне: отдельного пути у единственного проекта нет.
+    assert.deepEqual(sunFly.openUrls, ["http://127.0.0.1:3379/"]);
     assert.equal(devTargets.some((target) => target.id === "sun-fly-native"), false);
 });
 

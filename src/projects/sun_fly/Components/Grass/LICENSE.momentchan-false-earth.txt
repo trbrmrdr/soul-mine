@@ -1,0 +1,39 @@
+False Earth
+Author: Ming-Jyun Hung (https://mingjyunhung.com/)
+Repository: https://github.com/momentchan/false-earth
+Live demo: https://false-earth.mingjyunhung.com/
+Local copy of the source: Resources/false-earth-main.zip
+(the archive deliberately omits public/models/* and the astronaut suit textures:
+the README states the Astronaut model was purchased on CGTrader and must not be
+used without an own licence; the README also asks to credit the author).
+
+Borrowed into Sun-Fly (Components/Grass, GLSL block "Grass Variation"): the
+WebGPU/TSL grass helpers were used as the reference for the sway/flutter
+formulas (applyWindSway / applyVertexSway), the view-dependent tilt idea and
+the AO-driven roughness ("velvet" sheen) of grassMaterial.ts, plus the
+"emissive strength → tip glow" idea of the wave effect. Formulas were rewritten
+in GLSL for the RawShaderMaterial pipeline of Sun-Fly; no files were copied
+verbatim. Rose VAT lifecycle logic is credited separately in
+Components/Roses/LICENSE.momentchan-false-earth.txt.
+
+MIT License
+
+Copyright (c) 2024
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

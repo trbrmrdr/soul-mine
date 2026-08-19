@@ -85,6 +85,36 @@ production trail-memory.
   `restPose → loaded/direct windPose → mix(windPose, trailPose, contactStrength)`.
   Поэтому уход контакта возвращает траву к текущей ветровой позе, а не к вертикали.
 
+### 2.1 Grass Variation (`tree.variation`)
+
+- Material-only слой поверх размещённой травы: `clumps` (Voronoi по canonical
+  root XZ), `micro_wind` (второй масштаб ветра: качка кончиков low+high
+  гармоника, поперечная составляющая, «дыхание», бегущая волна, поворот плоскости
+  к ветру), `velvet` (псевдообъёмная нормаль жилка/края, нормаль куста,
+  half-lambert, блик, бархатный rim, просвечивание, сияние кончиков), `color`
+  (три слоя вариации яркости + оттенок куста), `far` (обесцвечивание и подмес
+  цвета земли по view depth). Config/normalize/uniforms — `GrassVariationConfig.ts`,
+  GUI — `GrassVariationGui.ts` + `GrassVariationGuiMeta.ts`, свет —
+  `GrassLightContext.ts`.
+- Ни один параметр не входит в root/layout key и не создаёт instance attribute:
+  кусты и seed травинки выводятся из canonical root XZ, `offset`, `stretch`,
+  `halfRootAngle`; всё применяется uniforms.
+- Микроветер читает тот же крупный порыв (`windNoise01`) и уже применённую
+  активность ветра (`uWindGlowActivity`): второго wind owner/поля нет; без
+  активности блок не делает sin/noise.
+- Velvet — вычисление Grass fragment: не Light сцены, не shadow map, не второй
+  pass. Свет — `GrassLightContext` (`grass.setLightInput`) или manual азимут/
+  возвышение; слои bounded 0..1, screen-композиция, `fade_range` гасит их вдали,
+  `tint` подмешивает оттенок травинки. Слой применяется к базовому Texture/
+  Gradient до Ambient, Wind Glow, Pressure и Island; Outline его не получает.
+- Нормаль и ось ширины проходят те же quaternion-повороты, что позиция
+  (direction, yaw кустов/ветра, wind, contact mix), иначе блик расходится с позой.
+- Пресеты (`preset`) переписывают пять блоков in-place по образцу `curve_preset`;
+  ручная правка → `custom`; master `enabled` пресетом не меняется. `off` гасит
+  все блоки одним выбором.
+- Uniforms, общие для vertex и fragment (`uVarEnabled`, `uVarVelvetEnabled`),
+  объявляются `mediump` во vertex: fragment работает в `precision mediump`.
+
 ## 3. Color Effects
 
 Цветовые слои являются надстройками над текущим Blade Renderer и никогда не меняют
@@ -135,6 +165,21 @@ production trail-memory.
 Корневая структура Grass:
 
 - `Blade Renderer` → `Geometry`, явный `Base Style` и только настройки активного типа;
+- `Look presets (Образы)` → кнопки-макросы (`GrassLookPresets.ts`), которые
+  один раз переписывают `w/h`, цвета, `visual_depth`, `wind`, `wind_glow`,
+  `variation` и применяют через `applyRuntimePresetConfig`; состояния не хранят;
+- `Variation (Вариативность)` → master `⏻`, `preset`, вложенные `Clumps`,
+  `Micro Wind`, `Velvet Light`, `Color Variation`, `Far Simplify` — у каждой
+  собственный `⏻`, `ⓘ`, `↺` (см. §2.1);
+- Порты наружу (read-only, consumer-ы ничего не пишут в траву): `energySurfacePort`
+  (контакт/stamp), `energyTargetPort`, `pulseFrontPort` (`GrassPulseFrontPort.ts` —
+  клетки прихода фронта Island Influence; читают розы для роста «волной»),
+  `getSmoothedWindDirectionRad()`;
+- `Reference Grass (Эталонная трава)` — **не** часть Grass: самостоятельный
+  owner `GrassReferenceLayer` (`grass_reference_config`, папка-сосед в Content,
+  `⏻` по умолчанию Off, независим от Grass `⏻`): порт r3f-procedural-grass с
+  кольцами N/M/F и compute-pass для сравнения вместо/рядом с нашей травой;
+  production-траву не меняет (см. `NOTES.ru.md` §2.3);
 - `Energy Transfer` → канонические `duration / flow / meet_at` для встречи
   energy-частицы с фронтом окраски травинки;
 - `Color Effects` → `Ambient Pulse (Legacy)`, `Wind Glow`, `Pressure Pulse`,

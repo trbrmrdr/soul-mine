@@ -5,10 +5,9 @@ const { spawn } = require("child_process");
 const { ROOT } = require("./manifest.js");
 
 const MANIFEST_PATH = path.join(__dirname, "release-builds.json");
-// Сцена в проекте одна: CornFlight вынесен в HTML-Games, лаборатории — в SMLabs.
-// Агрегат «собрать обе сцены» вместе с ними потерял смысл.
+// Проект один и собирается одним скриптом: CornFlight вынесен в HTML-Games,
+// лаборатории — в SMLabs, лаунчер с выбором проектов удалён.
 const ALLOWED_BUILD_SCRIPTS = new Set([
-    "build:launcher",
     "build:sun-fly",
 ]);
 const RELEVANT_DIRECTORY_EXTENSIONS = new Set([

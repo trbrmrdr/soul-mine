@@ -32,7 +32,7 @@ h1,h2{font-size:17px;margin:0 0 12px}.row{display:flex;gap:8px;flex-wrap:wrap;al
 </style></head><body><header><h1>${manifest.title} Dev Control</h1><div>Порты постоянные, объявлены в <code>dev-control.config.cjs</code>; адреса лежат в <code>tmp/dev-control/session.json</code>. Неопознанный владелец порта не завершается никогда.</div></header>
 <section><h2>Target</h2><div class="row"><button id="start">Start</button><button id="restart">Restart managed</button><button id="stop">Stop managed</button><button id="stopall">Stop all</button><a id="open" href="${urls.local.app}" target="_blank" rel="noopener">Открыть ${manifest.title}</a></div>
 <p>state=<b id="state">loading</b> · pid=<span id="pid">—</span> · listening=<span id="listening">—</span> · сборка=<b id="build">—</b></p>
-<p class="row"><label><input type="checkbox" id="autostart"> Запускать target при следующем старте</label><label><input type="checkbox" id="openbrowser"> Открывать браузер при запуске</label></p>
+<p class="row"><label><input type="checkbox" id="autostart"> Запускать target при следующем старте</label><label><input type="checkbox" id="openbrowser"> Открывать браузер при запуске</label><label><input type="checkbox" id="consolelog"> Писать сборку в консоль</label></p>
 <pre id="builderr" hidden></pre><div id="error"></div></section>
 <section><h2>Журнал <button id="reload-logs">Обновить</button></h2><pre id="logs">нажмите «Обновить»</pre></section>
 <section><h2>Адреса</h2><pre id="lan"></pre></section>
@@ -45,13 +45,15 @@ q('builderr').hidden=!b.errorText;q('builderr').textContent=b.errorText?((b.firs
 q('start').disabled=['starting','running','stopping'].includes(t.state);q('restart').disabled=t.pid==null;q('stop').disabled=t.pid==null;
 const ui=s.uiState||{};
 if(document.activeElement!==q('autostart'))q('autostart').checked=!!(ui.autoStart&&ui.autoStart[t.id]);
-if(document.activeElement!==q('openbrowser'))q('openbrowser').checked=ui.openBrowser!==false;}
+if(document.activeElement!==q('openbrowser'))q('openbrowser').checked=ui.openBrowser!==false;
+if(document.activeElement!==q('consolelog'))q('consolelog').checked=!!(ui.consoleLog&&ui.consoleLog[t.id]);}
 async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'x-dev-control-token':boot.token,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const p=await r.json();if(!r.ok)throw new Error(p.error||('HTTP '+r.status));return p;}
 async function mutate(action){q('error').textContent='';await post('/api/target/'+action);await refresh();}
 ['start','restart','stop'].forEach(id=>q(id).onclick=()=>mutate(id).catch(e=>q('error').textContent=e.message));
 q('stopall').onclick=()=>post('/api/stop-all').catch(e=>q('error').textContent=e.message);
 q('autostart').onchange=()=>post('/api/ui-state',{autoStart:{app:q('autostart').checked}}).catch(e=>q('error').textContent=e.message);
 q('openbrowser').onchange=()=>post('/api/ui-state',{openBrowser:q('openbrowser').checked}).catch(e=>q('error').textContent=e.message);
+q('consolelog').onchange=()=>post('/api/ui-state',{consoleLog:{'${manifest.target.id}':q('consolelog').checked}}).catch(e=>q('error').textContent=e.message);
 q('reload-logs').onclick=async()=>{const r=await fetch('/api/logs?target=app&limit=120',{cache:'no-store'});const p=await r.json();q('logs').textContent=p.entries.map(e=>'['+e.at+'] '+e.stream+': '+e.text).join('\\n')||'пусто';};
 refresh().catch(e=>q('error').textContent=e.message);setInterval(()=>refresh().catch(()=>{}),1000);</script></body></html>`;
 }

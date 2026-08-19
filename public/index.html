@@ -1,243 +1,51 @@
+<!doctype html>
+<html lang="ru">
 <head>
-
-
-
-    <meta http-equiv="Content-Security-Policy" content="
-default-src 'self' 'unsafe-eval' 'unsafe-inline' data: gap: http://localhost:8080/ static: blob:;
-connect-src 'self'  https://www.googleapis.com/ http://localhost:8080 blob:
-https://cloud-api.yandex.net/ 
-https://*.disk.yandex.net
-'self' data:
-https://uploader70j.disk.yandex.net;
-img-src 'self' http://localhost:8080/ data: blob: https://loremflickr.com;
-media-src *" />
-
-
-    <!-- <meta http-equiv="Content-Security-Policy" content="default-src 'self'  https://ssl.gstatic.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; media-src *"> -->
-
-    <meta http-equiv="Cross-Origin-Embedder-Policy" content="require-corp" />
-    <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin" />
-
-
-    <meta property="og:title" content="Mountains">
-    <meta name="description" content="Mountains">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="viewport" content="width=device-width">
     <meta charset="utf-8">
-
-    <link rel="stylesheet" href="css/main.css">
-
-    <link rel="stylesheet" href="fonts/stylesheet.css">
+    <base href="/">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>SunFly</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/runtime/soulmine-loader.css">
     <style>
-        html, body { background: #02070f; }
-        #loader[data-initial="true"] { display: flex; background: #02070f; }
-    </style>
-    <!-- <link rel="stylesheet" href="style.css"> -->
+        html,
+        body,
+        #sun-fly-lab-root,
+        #sun-fly-lab-canvas {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+        }
 
-    <script src="/runtime/soulmine-release-policy.js"></script>
-    <script src="bundle.js?v=2.15" onload="window.initApp();" defer></script>
+        html,
+        body {
+            overflow: hidden;
+            background: #000;
+        }
 
-</head>
+        #sun-fly-lab-root {
+            position: relative;
+        }
 
+        #sun-fly-lab-canvas {
+            display: block;
+            touch-action: none;
+        }
 
-
-<body><!-- unselectable="on" oncopy="return false" -->
-    <div id="projects" class="projects">
-
-        <div data-name="WorkParticles">
-
-            <div class="canvas-container">
-                <canvas class="canvas"></canvas>
-            </div>
-        </div>
-        <div data-name="Sun-Flye">
-
-            <div class="canvas-container">
-                <canvas class="canvas"></canvas>
-            </div>
-        </div>
-        <div data-name="Полёт туда">
-            <div class="canvas-container">
-                <canvas class="canvas"></canvas>
-            </div>
-        </div>
-
-        <div data-name="RSpace">
-
-            <div class="canvas-container">
-                <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div>
-                <canvas class="canvas"></canvas>
-            </div>
-        </div>
-
-        <div data-name="Letaiz">
-            <div class="canvas-container">
-                <canvas class="canvas">
-            </div>
-        </div>
-
-        <div data-name="Octopus">
-
-            <div class="body">
-                <div class="loading" style="display: none;">Loading_100%
-                </div>
-
-
-                <div id="orbitControl">
-                    <div id="canvas_container">
-                        <canvas id="canvas"></canvas>
-                        <!-- <div id="example"></div> -->
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div data-name="Mountains">
-
-            <div class="canvas-container">
-                <canvas class="canvas">
-            </div>
-
-            <div id="ui-pane" style="display: none;">
-                <input id="range-1" type="range" min="0" max="100" />
-                <input id="range-1-control" type="range" class="vertical" orient="vertical" style="opacity: 0;" min="0"
-                    max="100" step="0.1" value="50" />
-            </div>
-        </div>
-
-        <div data-name="Work">
-            <div class="canvas-container">
-                <canvas class="canvas">
-            </div>
-        </div>
-        <div data-name="WorkAtr">
-            <div class="canvas-container">
-                <canvas class="canvas">
-            </div>
-        </div>
-
-        <div data-name="Models">
-
-            <div class="canvas-container">
-                <canvas class="canvas">
-            </div>
-
-        </div>
-
-        <div data-name="GalleryApp">
-
-            <div class="canvas-container">
-                <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div>
-                <canvas class="canvas"></canvas>
-                <canvas class="canvas" id="gallery-app"></canvas>
-            </div>
-
-        </div>
-
-        <div data-name="ShadowFluid">
-
-        
-
-        </div>
-    </div>
-
-    <div class="full_back" id="desc_err" style="display: none;">
-        <div class="desc"></div>
-    </div>
-
-    <div class="buttons-proj">
-
-        <!-- <div class="_btn" data-name="Octopus">
-            Octopus
-            <div class="stroke"></div>
-            <div class="blur"></div>
-        </div>
-
-        <div class="_btn" data-name="Letaiz">
-            <div class="stroke"></div>
-            <div class="blur"></div>
-            Letaiz
-        </div>
-        <div class="_btn" data-name="Mountains">
-            Mountains
-            <div class="stroke"></div>
-            <div class="blur"></div>
-        </div>
-        <div class="_btn" data-name="Sun-Flye">
-            <div class="stroke"></div>
-            <div class="blur"></div>
-            Sun-Flye
-        </div>
-        <div class="_btn" data-name="RSpace">
-            RSpace
-            <div class="stroke"></div>
-            <div class="blur"></div>
-        </div>
-        <div class="_btn" data-name="Work">
-            Work
-            <div class="stroke"></div>
-            <div class="blur"></div>
-        </div> -->
-    </div>
-
-    <style>
-        .loading {
-
-            font-family: 'DotGothic16';
-            padding-top: 20px;
-            overflow-x: hidden;
-            overflow-y: hidden;
-            padding-left: 20px;
-            padding-right: 20px;
-
-            font-size: 60px;
-            white-space: normal;
-
-            @media screen and (min-width: 1920px) {
-                font-size: 90px;
+        @supports (height: 100dvh) {
+            html,
+            body,
+            #sun-fly-lab-root {
+                height: 100dvh;
             }
-
-            @media screen and (max-width: 600px) {
-                font-size: 10vw;
-            }
-
         }
     </style>
-
-   
-    <div id="loader" class="full_back show" data-initial="true" style="display: flex;">
-        <div class="project-loader-panel">
-            <button id="loader-retry" class="project-loader-retry" type="button" aria-label="Повторить загрузку">
-                <svg class="project-loader-mark" width="300" height="200" viewBox="0 0 187.3 93.7"
-                    preserveAspectRatio="xMidYMid meet" role="progressbar" aria-label="Загрузка проекта"
-                    aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                    <defs>
-                        <linearGradient id="loader-progress-gradient" x1="45" y1="28" x2="143" y2="66" gradientUnits="userSpaceOnUse">
-                            <stop id="loader-gradient-start" offset="0" stop-color="#ededed" />
-                            <stop id="loader-gradient-middle" offset="0.52" stop-color="#bfe9e7" />
-                            <stop id="loader-gradient-end" offset="1" stop-color="#f3dfbd" />
-                        </linearGradient>
-                        <filter id="loader-soft-bloom" x="-40%" y="-80%" width="180%" height="260%">
-                            <feGaussianBlur stdDeviation="2.2" result="loaderBlur" />
-                            <feMerge>
-                                <feMergeNode in="loaderBlur" />
-                                <feMergeNode in="SourceGraphic" />
-                            </feMerge>
-                        </filter>
-                    </defs>
-                    <path id="outline-bg" fill="none" stroke="#ededed" stroke-width="4" stroke-linecap="round"
-                        stroke-linejoin="round" stroke-miterlimit="10" opacity="0.08"
-                        d="M93.9,46.4c9.3,9.5,13.8,17.9,23.5,17.9s17.5-7.8,17.5-17.5s-7.8-17.6-17.5-17.5c-9.7,0.1-13.3,7.2-22.1,17.1 c-8.9,8.8-15.7,17.9-25.4,17.9s-17.5-7.8-17.5-17.5s7.8-17.5,17.5-17.5S86.2,38.6,93.9,46.4z" />
-                    <path id="loader-progress" pathLength="100" fill="none" stroke="url(#loader-progress-gradient)"
-                        stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="10"
-                        stroke-dasharray="0 100"
-                        d="M93.9,46.4c9.3,9.5,13.8,17.9,23.5,17.9s17.5-7.8,17.5-17.5s-7.8-17.6-17.5-17.5c-9.7,0.1-13.3,7.2-22.1,17.1 c-8.9,8.8-15.7,17.9-25.4,17.9s-17.5-7.8-17.5-17.5s7.8-17.5,17.5-17.5S86.2,38.6,93.9,46.4z" />
-                </svg>
-            </button>
-            <div class="project-loader-retry-caption">Повторить загрузку</div>
-        </div>
-    </div>
-
-
-
+    <script src="/runtime/soulmine-loader.js"></script>
+    <script src="/projects/sun-fly/sun-fly.js" defer></script>
+</head>
+<body>
+    <main id="sun-fly-lab-root">
+        <canvas id="sun-fly-lab-canvas"></canvas>
+    </main>
 </body>
+</html>

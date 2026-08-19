@@ -117,6 +117,38 @@ uniform vec2 uNaturalEdgeDensityRange;
 uniform float uNaturalEdgeMinHeight;
 uniform mediump float uSideLightStrength;
 uniform vec2 uSideLightDirection;
+// ---- Grass Variation (кусты, микроветер, бархатный свет) ----
+// Формулы кластеров/качки/поворота к ветру адаптированы из r3f-procedural-grass
+// и False Earth (Ming-Jyun Hung, MIT — LICENSE.momentchan-*.txt рядом с Grass).
+uniform mediump float uVarEnabled;
+uniform mediump float uVarVelvetEnabled;
+uniform mediump float uVarClumpEnabled;
+uniform float uVarClumpCellSize;
+uniform float uVarClumpRadius;
+uniform vec2 uVarClumpHeightRange;
+uniform vec2 uVarClumpWidthRange;
+uniform vec2 uVarClumpBendRange;
+uniform float uVarClumpCenterYaw;
+uniform float uVarClumpYaw;
+uniform float uVarClumpEdgeFade;
+uniform mediump float uVarMicroWindEnabled;
+uniform float uVarFlutterStrength;
+uniform vec2 uVarSwayFreq;
+uniform float uVarHighFreqMul;
+uniform float uVarCrossWind;
+uniform float uVarGustBreath;
+uniform float uVarTravelWave;
+uniform float uVarWindFacing;
+uniform float uVarTime;
+uniform float uVarWindActivity;
+// xyz: мировая нормаль травинки после всех изгибов, w: активность flutter 0..1.
+varying vec4 vVarNormalFlutter;
+// xyz: мировая ось ширины травинки, w: view depth для Far Simplify.
+varying vec4 vVarSideDepth;
+// xyz: мировая позиция вершины, w: стабильный seed травинки 0..1.
+varying vec4 vVarWorldSeed;
+// xy: направление к центру куста (XZ), z: 0 центр → 1 край, w: seed куста.
+varying vec4 vVarClump;
 #ifdef ISLAND_SURFACE
 uniform float uIslandInteractionEnabled;
 uniform vec2 uIslandInteractionCenter;
@@ -145,6 +177,56 @@ vec2 hash21(float n) {
         hash11(n + 0.173),
         hash11(n + 4.731)
     );
+}
+
+// ---- Grass Variation helpers ----
+// Поворот вокруг Y на угол a: угол нормали травинки «от +Z к +X» растёт на a,
+// то есть согласован с корневым quaternion vec4(0, sin(a/2), 0, cos(a/2)).
+vec3 varRotateY(vec3 v, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+// Hash по клеткам Voronoi. Период 512 клеток делает узор бесшовно
+// повторяющимся и защищает sin-hash от потери точности на больших координатах.
+const float VAR_CLUMP_HASH_PERIOD = 512.0;
+vec2 varHash2(vec2 p) {
+    p = mod(p, VAR_CLUMP_HASH_PERIOD);
+    return fract(sin(vec2(
+        dot(p, vec2(127.1, 311.7)),
+        dot(p, vec2(269.5, 183.3))
+    )) * 43758.5453);
+}
+
+float varHash1(vec2 p) {
+    p = mod(p, VAR_CLUMP_HASH_PERIOD);
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float varWrapAngle(float a) {
+    return atan(sin(a), cos(a));
+}
+
+// Ближайшая клетка Voronoi по canonical root XZ. out: distToCenter (world), cellId.
+vec3 varClumpInfo(vec2 worldXZ, float cellSize) {
+    vec2 cell = worldXZ / cellSize;
+    vec2 baseCell = floor(cell);
+    float minDist = 1e9;
+    vec2 bestCell = baseCell;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 neighbor = baseCell + vec2(float(i), float(j));
+            vec2 seedCoord = neighbor + varHash2(neighbor);
+            vec2 diff = cell - seedCoord;
+            float d2 = dot(diff, diff);
+            if (d2 < minDist) {
+                minDist = d2;
+                bestCell = neighbor;
+            }
+        }
+    }
+    return vec3(sqrt(minDist) * cellSize, bestCell);
 }
 
 float windEnvelopeFromSample(float sampleValue) {
@@ -530,7 +612,14 @@ void main() {
         && loadedPoseMaxLean > 0.00001;
     bool legacyWindActive = loadedPoseEnabled < 0.5
         && abs(uWindBendStrength) > 0.00001;
-    if(legacyWindActive || loadedPoseActive || uWindGlowEnabled > 0.5) {
+    // Grass Variation: микроветер читает тот же крупный порыв (windNoise01), а не
+    // второе поле; без активности ветра он не делает noise-выборок.
+    bool varActive = uVarEnabled > 0.5;
+    bool varMicroWindActive = varActive
+        && uVarMicroWindEnabled > 0.5
+        && uVarWindActivity > 0.0001;
+    float varWindNoise01 = 0.5;
+    if(legacyWindActive || loadedPoseActive || uWindGlowEnabled > 0.5 || varMicroWindActive) {
         float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
         vec2 windSide = vec2(-windDir.y, windDir.x);
         vec2 windUv = vec2(
@@ -539,6 +628,7 @@ void main() {
         );
         float windSample = snoise(windUv);
         float windNoise01 = windNoise01FromSample(windSample);
+        varWindNoise01 = windNoise01;
         windEnvelope = windEnvelopeFromSample(windSample);
 
         if(loadedPoseEnabled > 0.5) {
@@ -612,6 +702,64 @@ void main() {
         }
     }
 
+    // ---- Grass Variation: кусты (Voronoi по canonical root) и поворот к ветру ----
+    // Всё выводится из уже существующих стабильных данных root (canonical XZ,
+    // stretch, halfRootAngle): нового instance attribute и кадрового random нет.
+    float varClumpHeightMul = 1.0;
+    float varClumpWidthMul = 1.0;
+    float varClumpBendMul = 1.0;
+    float varPresence = 1.0;
+    float varYawDelta = 0.0;
+    vec2 varToCenter = vec2(0.0);
+    float varClumpInner = 0.0;
+    float varClumpSeed = 0.5;
+    float varFlutter = 0.0;
+    float varBladeSeed = fract(
+        hash11(offset.x * 12.9898 + offset.z * 78.233 + halfRootAngleCos * 3.17)
+        + stretch * 0.618034
+    );
+    // Угол нормали травинки «от +Z к +X»: rootNormal = (sin a, cos a).
+    float varRootAngle = 2.0 * atan(halfRootAngleSin, halfRootAngleCos);
+    if(varActive && uVarClumpEnabled > 0.5) {
+        float clumpCell = max(0.05, uVarClumpCellSize);
+        vec3 clumpInfo = varClumpInfo(tOffset, clumpCell);
+        vec2 cellId = clumpInfo.yz;
+        vec2 clumpCenter = (cellId + varHash2(cellId)) * clumpCell;
+        vec2 toCenter = clumpCenter - tOffset;
+        float toCenterLen = length(toCenter);
+        varToCenter = toCenterLen > 0.00001 ? toCenter / toCenterLen : vec2(1.0, 0.0);
+        float clumpRadiusWorld = max(0.01, uVarClumpRadius) * clumpCell;
+        varClumpInner = clamp(clumpInfo.x / clumpRadiusWorld, 0.0, 1.0);
+        float presenceT = clamp((varClumpInner - 0.7) / 0.3, 0.0, 1.0);
+        varPresence = 1.0 - presenceT * presenceT * (3.0 - 2.0 * presenceT);
+        vec2 c1 = varHash2(cellId * 11.0 + 3.1);
+        vec2 c2 = varHash2(cellId * 23.0 + 7.9);
+        varClumpHeightMul = mix(uVarClumpHeightRange.x, uVarClumpHeightRange.y, c1.x);
+        varClumpWidthMul = mix(uVarClumpWidthRange.x, uVarClumpWidthRange.y, c1.y);
+        varClumpBendMul = mix(uVarClumpBendRange.x, uVarClumpBendRange.y, c2.x);
+        varClumpSeed = varHash1(cellId + 17.3);
+        // Три уровня поворота: к центру куста, общий поворот куста; индивидуальный
+        // поворот уже задан корневым углом травинки.
+        float centerAngle = atan(varToCenter.x, varToCenter.y);
+        float centerDelta = varWrapAngle(centerAngle - varRootAngle);
+        // Плоскость травинки симметрична: достаточно ближайшей из двух граней.
+        if(centerDelta > 1.5707963) centerDelta -= 3.14159265;
+        if(centerDelta < -1.5707963) centerDelta += 3.14159265;
+        varYawDelta += centerDelta * clamp(uVarClumpCenterYaw, 0.0, 1.0)
+            + (c2.y - 0.5) * uVarClumpYaw;
+    }
+    if(varMicroWindActive && uVarWindFacing > 0.0001) {
+        // Ghost-style wind facing: сильный порыв постепенно разворачивает
+        // плоскость травинки поперёк потока, ближайшей гранью.
+        float windAngle = atan(windDir.x, windDir.y);
+        float facingDelta = varWrapAngle(windAngle - varRootAngle - varYawDelta);
+        if(facingDelta > 1.5707963) facingDelta -= 3.14159265;
+        if(facingDelta < -1.5707963) facingDelta += 3.14159265;
+        float facingStrength = clamp(uVarWindActivity * mix(0.35, 1.0, varWindNoise01), 0.0, 1.0);
+        varYawDelta += facingDelta * clamp(uVarWindFacing, 0.0, 1.0) * facingStrength;
+    }
+    windBendAngle *= varClumpBendMul;
+
     // Define the direction of an unbent blade of grass rotated around the Y axis
     vec4 direction = vec4(0.0, halfRootAngleSin, 0.0, halfRootAngleCos);
 
@@ -654,6 +802,12 @@ void main() {
             );
         }
     }
+    if(varActive && uVarClumpEnabled > 0.5) {
+        // Кусты меняют только uniforms-множители формы; roots и LOD не трогаются.
+        bladeHeightScale *= varClumpHeightMul
+            * mix(1.0, varPresence, clamp(uVarClumpEdgeFade, 0.0, 1.0));
+        bladeWidthScale *= varClumpWidthMul;
+    }
 
     if(visualDepthEnabled > 0.5 && uSideLightStrength > 0.0001) {
         vec2 lightDirection = length(uSideLightDirection) > 0.0001
@@ -663,6 +817,15 @@ void main() {
             2.0 * halfRootAngleSin * halfRootAngleCos,
             halfRootAngleCos * halfRootAngleCos - halfRootAngleSin * halfRootAngleSin
         );
+        if(abs(varYawDelta) > 0.00001) {
+            // Тот же поворот, что получит плоскость травинки ниже.
+            float yawC = cos(varYawDelta);
+            float yawS = sin(varYawDelta);
+            rootNormal = vec2(
+                rootNormal.x * yawC + rootNormal.y * yawS,
+                -rootNormal.x * yawS + rootNormal.y * yawC
+            );
+        }
         vSideLightFacing = dot(rootNormal, lightDirection);
     }
 
@@ -730,6 +893,25 @@ void main() {
 #endif
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
+    if(abs(varYawDelta) > 0.00001) {
+        // Кусты/поворот к ветру: вся плоскость травинки вместе с CPU-изгибом.
+        restPosition = varRotateY(restPosition, varYawDelta);
+    }
+    // Нормаль и ось ширины проходят те же повороты, что и позиция: без этого
+    // бархатный свет читал бы неверную ориентацию согнутой травинки.
+    bool varVelvetActive = varActive && uVarVelvetEnabled > 0.5;
+    vec3 varNormalRest = vec3(0.0, 1.0, 0.0);
+    vec3 varSideRest = vec3(1.0, 0.0, 0.0);
+    if(varVelvetActive) {
+        varNormalRest = rotateVectorByQuaternion(vec3(0.0, 0.0, 1.0), direction);
+        varSideRest = rotateVectorByQuaternion(vec3(1.0, 0.0, 0.0), direction);
+        if(abs(varYawDelta) > 0.00001) {
+            varNormalRest = varRotateY(varNormalRest, varYawDelta);
+            varSideRest = varRotateY(varSideRest, varYawDelta);
+        }
+    }
+    vec3 varNormal = varNormalRest;
+    vec3 varSide = varSideRest;
 
     vec3 windPosition = restPosition;
     if(abs(windBendAngle) > 0.00001) {
@@ -760,6 +942,32 @@ void main() {
         vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
         vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
         windPosition = rotateVectorByQuaternion(restPosition, windQuat);
+        if(varVelvetActive) {
+            varNormal = rotateVectorByQuaternion(varNormalRest, windQuat);
+            varSide = rotateVectorByQuaternion(varSideRest, windQuat);
+        }
+    }
+    if(varMicroWindActive && uVarFlutterStrength > 0.0001) {
+        // Второй масштаб ветра: индивидуальная качка кончика (низкая + высокая
+        // гармоника) с поперечной составляющей и медленным «дыханием» порыва.
+        // Амплитуда следует крупному порыву (varWindNoise01) и общей активности.
+        vec3 windAlong = vec3(windDir.x, 0.0, windDir.y);
+        vec3 windCross = vec3(-windDir.y, 0.0, windDir.x);
+        float gust = 1.0 - clamp(uVarGustBreath, 0.0, 1.0)
+            * (0.5 - 0.5 * sin(uVarTime * 0.35 + varBladeSeed * 6.2831853));
+        float wave = dot(tOffset, windDir) * uVarTravelWave;
+        float baseFreq = mix(uVarSwayFreq.x, uVarSwayFreq.y, varBladeSeed) * 6.2831853;
+        float phase = varBladeSeed * 6.2831853 + wave;
+        float low = sin(uVarTime * baseFreq + phase + frc * 2.2);
+        float high = sin(uVarTime * baseFreq * max(1.0, uVarHighFreqMul) + phase * 1.7 + frc * 5.0);
+        float amp = _h * bladeHeightScale * naturalEdgeHeight
+            * uVarFlutterStrength
+            * uVarWindActivity
+            * mix(0.35, 1.0, varWindNoise01);
+        vec3 flutterDir = normalize(windAlong + windCross * (high * clamp(uVarCrossWind, 0.0, 1.0)));
+        float swaySignal = low * gust + high * 0.45;
+        windPosition += flutterDir * (swaySignal * amp * frc * frc);
+        varFlutter = clamp(abs(swaySignal) * uVarWindActivity, 0.0, 1.0);
     }
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;
@@ -804,6 +1012,10 @@ void main() {
             trailPosition = rotateVectorByQuaternion(restPosition, contactQuat);
             finalBladePosition = mix(windPosition, trailPosition, contactStrength);
             vInteractionStrength = contactStrength;
+            if(varVelvetActive) {
+                varNormal = mix(varNormal, rotateVectorByQuaternion(varNormalRest, contactQuat), contactStrength);
+                varSide = mix(varSide, rotateVectorByQuaternion(varSideRest, contactQuat), contactStrength);
+            }
         }
     }
 #endif
@@ -924,6 +1136,11 @@ void main() {
                 cos(bendAngle * 0.5)
             ));
             trailPosition = rotateVectorByQuaternion(restPosition, interactionQuat);
+            if(varVelvetActive) {
+                float interactionNormalMix = clamp(interactionApply, 0.0, 1.0);
+                varNormal = mix(varNormal, rotateVectorByQuaternion(varNormalRest, interactionQuat), interactionNormalMix);
+                varSide = mix(varSide, rotateVectorByQuaternion(varSideRest, interactionQuat), interactionNormalMix);
+            }
         }
 
         float interactionPoseMix = clamp(interactionApply, 0.0, 1.0);
@@ -969,4 +1186,26 @@ void main() {
 
     // Calculate final position of the vertex from the world offset and the above shenanigans
     gl_Position = projectionMatrix * modelViewMatrix * vec4(d_pos, 1.0);
+
+    // ---- Grass Variation: данные для fragment (бархатный свет, цвет, даль) ----
+    // При выключенной вариации varyings получают нейтральные значения без работы,
+    // а строка gl_Position выше остаётся исходной — картинка бит-в-бит прежняя.
+    if(varActive) {
+        vec4 varMvPosition = modelViewMatrix * vec4(d_pos, 1.0);
+        vec3 varNormalWorld = varVelvetActive
+            ? normalize(mat3(modelMatrix) * varNormal)
+            : vec3(0.0, 1.0, 0.0);
+        vec3 varSideWorld = varVelvetActive
+            ? normalize(mat3(modelMatrix) * varSide)
+            : vec3(1.0, 0.0, 0.0);
+        vVarNormalFlutter = vec4(varNormalWorld, varFlutter);
+        vVarSideDepth = vec4(varSideWorld, -varMvPosition.z);
+        vVarWorldSeed = vec4((modelMatrix * vec4(d_pos, 1.0)).xyz, varBladeSeed);
+        vVarClump = vec4(varToCenter, varClumpInner, varClumpSeed);
+    } else {
+        vVarNormalFlutter = vec4(0.0, 1.0, 0.0, 0.0);
+        vVarSideDepth = vec4(1.0, 0.0, 0.0, 0.0);
+        vVarWorldSeed = vec4(0.0, 0.0, 0.0, 0.5);
+        vVarClump = vec4(1.0, 0.0, 0.0, 0.5);
+    }
 }

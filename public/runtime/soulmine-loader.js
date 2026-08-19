@@ -15,6 +15,7 @@
     var pageWasLoaded = document.readyState === "complete";
     var state = {
         activeRequests: new Map(),
+        abandonedRequests: [],
         criticalTasks: new Map(),
         manualTasks: new Map(),
         requestSequence: 0,
@@ -81,14 +82,22 @@
             + (state.pageLoaded ? 0 : 1);
     }
 
+    // Имя для плашки. Последнего сегмента мало: `lod0.glb` и `albedo.png`
+    // встречаются у десятка объектов, а числовой сегмент вообще ничего не
+    // говорит. Поэтому берём папку и файл — «white-oak/lod0.glb».
     function cleanResourceName(value) {
         if (!value) return "resource";
+        var raw = String(value);
+        // Метка задачи приложения («World generation 3/12») — не URL, не режем.
+        if (/\s/.test(raw)) return raw.slice(0, 64);
         try {
-            var url = new URL(String(value), global.location.href);
-            var parts = url.pathname.split("/").filter(Boolean);
-            return decodeURIComponent(parts[parts.length - 1] || url.hostname).slice(0, 64);
+            var url = new URL(raw, global.location.href);
+            var parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+            if (parts.length === 0) return url.hostname.slice(0, 64);
+            return parts.slice(-2).join("/").slice(0, 64);
         } catch (_error) {
-            return String(value).split("?")[0].split("/").pop().slice(0, 64) || "resource";
+            var tail = raw.split("?")[0].split("/").filter(Boolean).slice(-2).join("/");
+            return tail.slice(0, 64) || "resource";
         }
     }
 
@@ -207,26 +216,53 @@
         }
     }
 
+    // Запрос считается завершённым только когда прочитано тело ответа. Код,
+    // который сделал fetch и тело не прочитал (проверил response.ok и забыл,
+    // или ответ так и не пришёл), навсегда оставлял бы +1 на бэдже — со
+    // стороны это выглядит как бесконечная загрузка. Сторож закрывает такие
+    // запросы и называет их в консоли: тихо висеть они больше не могут.
+    var REQUEST_WATCHDOG_MS = 30000;
+
     function beginRequest(resource) {
         if (state.initialReady && getActiveCount() === 0) {
             resetBatch();
         }
         var id = ++state.requestSequence;
+        var name = resource || "ресурсы мира";
         state.requestsStarted += 1;
         state.batchStarted += 1;
         state.lastResource = resource || state.lastResource;
-        state.activeRequests.set(id, resource || "ресурсы мира");
+        state.activeRequests.set(id, name);
         updateUi();
 
         var finished = false;
-        return function finishRequest() {
+        var finishRequest = function finishRequest() {
             if (finished) return;
             finished = true;
+            global.clearTimeout(watchdog);
             state.activeRequests.delete(id);
             state.requestsFinished += 1;
             state.batchFinished += 1;
             updateUi();
         };
+
+        var watchdog = global.setTimeout(function abandonRequest() {
+            if (finished) return;
+            state.abandonedRequests.push({ resource: name, at: Date.now() });
+            if (state.abandonedRequests.length > 20) state.abandonedRequests.shift();
+            console.warn(
+                "[Soulmine Loader] Запрос не завершился за "
+                + Math.round(REQUEST_WATCHDOG_MS / 1000) + " с и снят со счётчика: "
+                + name
+                + ". Обычная причина — тело ответа никто не прочитал.",
+            );
+            finishRequest();
+        }, REQUEST_WATCHDOG_MS);
+        if (typeof watchdog === "object" && watchdog && typeof watchdog.unref === "function") {
+            watchdog.unref();
+        }
+
+        return finishRequest;
     }
 
     function getRequestUrl(input) {
@@ -613,6 +649,18 @@
         getStatus: function getStatus() {
             return {
                 active: getActiveCount(),
+                // Что именно висит прямо сейчас. Раньше это можно было узнать
+                // только по плашке, где помещалось три имени из любого числа.
+                pending: [].concat(
+                    Array.from(state.criticalTasks.values(), function criticalName(task) {
+                        return task.label;
+                    }),
+                    Array.from(state.activeRequests.values()),
+                    Array.from(state.manualTasks.values(), function manualName(task) {
+                        return task.label;
+                    }),
+                ),
+                abandoned: state.abandonedRequests.slice(),
                 requestsStarted: state.requestsStarted,
                 requestsFinished: state.requestsFinished,
                 transferredBytes: state.transferredBytes,

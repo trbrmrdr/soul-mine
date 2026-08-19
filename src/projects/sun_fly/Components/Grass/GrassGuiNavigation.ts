@@ -17,6 +17,8 @@ export const GRASS_GUI_TARGETS = {
     grassFill: "sunfly.grass.blade.fill",
     grassBottomColor: "sunfly.grass.blade.bottom_color",
     grassTopColor: "sunfly.grass.blade.top_color",
+    grassVariationEnabled: "sunfly.grass.variation.enabled",
+    grassVariationPreset: "sunfly.grass.variation.preset",
     grassEnergyTransferRoot: "sunfly.grass.energy_transfer.root",
     grassEnergyTransferDuration: "sunfly.grass.energy_transfer.duration",
     grassEnergyTransferFlow: "sunfly.grass.energy_transfer.flow",

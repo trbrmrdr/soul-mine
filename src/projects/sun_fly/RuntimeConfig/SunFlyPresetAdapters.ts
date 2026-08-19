@@ -13,6 +13,20 @@ import {
 } from "../Components/EnergyFlow/EnergyFlowConfig";
 import type Grass from "../Components/Grass/Grass";
 import { normalizeGrassConfig } from "../Components/Grass/GrassConfig";
+import {
+    createGrassReferenceDefaults,
+    GRASS_REFERENCE_CONFIG_STORAGE_KEY,
+    normalizeGrassReferenceConfigInPlace,
+    type GrassReferenceConfig,
+} from "../Components/Grass/GrassReferenceConfig";
+import type { GrassReferenceLayer } from "../Components/Grass/GrassReferenceLayer";
+import type { Roses } from "../Components/Roses/Roses";
+import {
+    createRosesConfigDefaults,
+    normalizeRosesConfigInPlace,
+    ROSES_CONFIG_STORAGE_KEY,
+    type RosesConfig,
+} from "../Components/Roses/RosesConfig";
 import type { Hero } from "../Components/Hero/Hero";
 import type { HeroSpirit } from "../Components/HeroSpirit/HeroSpirit";
 import {
@@ -69,6 +83,8 @@ export type SunFlyPresetAdapterOwners = {
     worldWind: WorldWind | null;
     worldMap: WorldMapRuntime | null;
     energyFlow: EnergyFlow | null;
+    grassReference?: GrassReferenceLayer | null;
+    roses?: Roses | null;
     register: (adapter: RuntimeConfigAdapter) => () => void;
 };
 
@@ -192,6 +208,50 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
             ) as unknown as Record<string, any>,
             apply: () => energyFlow.applyConfig(),
             rollback: () => energyFlow.applyConfig(),
+            refreshGui: refreshProjectGui,
+        }));
+    }
+
+    if (owners.grassReference) {
+        const layer = owners.grassReference;
+        const target = layer.config as unknown as Record<string, any>;
+        release.push(owners.register({
+            id: "sunfly.grass-reference",
+            storageKey: GRASS_REFERENCE_CONFIG_STORAGE_KEY,
+            target,
+            priority: 46,
+            capabilities: {},
+            defaultCapability: "discrete",
+            normalize: (value) => normalizeGrassReferenceConfigInPlace(
+                overlayDefinedProjectSaveConfig(
+                    createGrassReferenceDefaults() as unknown as Record<string, any>,
+                    value,
+                ) as GrassReferenceConfig,
+            ) as unknown as Record<string, any>,
+            apply: () => layer.applyConfig(),
+            rollback: () => layer.applyConfig(),
+            refreshGui: refreshProjectGui,
+        }));
+    }
+
+    if (owners.roses) {
+        const roses = owners.roses;
+        const target = roses.config as unknown as Record<string, any>;
+        release.push(owners.register({
+            id: "sunfly.roses",
+            storageKey: ROSES_CONFIG_STORAGE_KEY,
+            target,
+            priority: 45,
+            capabilities: {},
+            defaultCapability: "discrete",
+            normalize: (value) => normalizeRosesConfigInPlace(
+                overlayDefinedProjectSaveConfig(
+                    createRosesConfigDefaults() as unknown as Record<string, any>,
+                    value,
+                ) as RosesConfig,
+            ) as unknown as Record<string, any>,
+            apply: () => roses.applyConfig(),
+            rollback: () => roses.applyConfig(),
             refreshGui: refreshProjectGui,
         }));
     }

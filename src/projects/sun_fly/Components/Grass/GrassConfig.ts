@@ -16,6 +16,11 @@ import {
     normalizeSurfaceVerticalLodConfig,
     type SurfaceVerticalLodConfig,
 } from "../WorldField/SurfaceVerticalLodPolicy";
+import {
+    createGrassVariationDefaults,
+    normalizeGrassVariationConfig,
+    type GrassVariationConfig,
+} from "./GrassVariationConfig";
 
 // UI safety rails. Current production presets stay below 1k / chunk and about
 // 250k total. These limits leave tuning headroom without allowing one slider
@@ -212,6 +217,8 @@ export type GrassTreeConfig = {
     color_t: string;
     outline: GrassOutlineConfig;
     visual_depth: GrassVisualDepthConfig;
+    /** Material-only вариативность (кусты, микроветер, бархат, цвет, даль). */
+    variation: GrassVariationConfig;
     energy_transfer: GrassEnergyTransferConfig;
     animation: GrassAnimationConfig;
     wind_glow: GrassWindGlowConfig;
@@ -458,6 +465,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
                 width_scale: { ...DEFAULT_VISUAL_DEPTH.width_scale },
                 natural_edge_density: { ...DEFAULT_VISUAL_DEPTH.natural_edge_density },
             },
+            variation: createGrassVariationDefaults(),
             energy_transfer: { ...DEFAULT_ENERGY_TRANSFER },
             animation: { ...DEFAULT_ANIMATION },
             wind_glow: { ...DEFAULT_WIND_GLOW },
@@ -546,6 +554,10 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             GRASS_VISUAL_DEPTH_LIMITS.side_light_direction_deg,
         ),
     } as GrassVisualDepthConfig;
+
+    // Отсутствие блока в старом save означает code defaults (пресет meadow), а
+    // не выключенную систему: так legacy Project JSON получает вариативность.
+    tree.variation = normalizeGrassVariationConfig(treeRaw.variation);
 
     const energyTransferRaw = asRecord(treeRaw.energy_transfer);
     tree.energy_transfer = {

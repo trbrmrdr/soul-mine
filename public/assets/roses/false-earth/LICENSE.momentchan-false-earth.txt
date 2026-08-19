@@ -1,0 +1,15 @@
+Rose assets from False Earth (https://github.com/momentchan/false-earth)
+Author: Ming-Jyun Hung — https://mingjyunhung.com/
+License: MIT (see repository LICENSE). Attribution to the author is required
+when these assets are used.
+
+Files (public/vat, public/textures/Rose of the original repository):
+  Rose.glb, RoseLowPoly.glb, *_meta.json     — VAT rose meshes (LOD0 / LOD1)
+  Rose_pos.exr, RoseLowPoly_pos.exr           — VAT position textures (142 frames)
+  Rose_nrm.png, RoseLowPoly_nrm.png           — VAT oct-encoded normal textures
+  Rose_Petal_Diff.png, Rose_Petal_Normal.png  — petal albedo / normal map
+  Rose_Outline.png, Rose_Petal_Translucent.png
+
+Used in SunFly only as a test source for the Roses layer
+(src/projects/sun_fly/Components/Roses, source = false_earth_vat).
+The astronaut model of the original project (CGTrader) is NOT included.

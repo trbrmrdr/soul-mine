@@ -4,8 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createBuildStatus } = require('./build-status.cjs');
+const { createConsoleFeed } = require('./console-feed.cjs');
 const { DEV_CONTROL_MANIFEST, RUNTIME } = require('./manifest.cjs');
 const { describePortOwner, isPortListening } = require('./network.cjs');
+const { shouldLogToConsole } = require('./ui-state.cjs');
+
+// Хвост журнала, который печатается вместе с ненулевым выходом процесса:
+// причина падения почти всегда в последних строках.
+const EXIT_TAIL_LINES = 20;
 
 class FixedPortInUseError extends Error {
     constructor(port, owner) {
@@ -53,7 +59,7 @@ function signalProcessGroup(child, signal) {
 }
 
 class ManagedTarget {
-    constructor(manifest = DEV_CONTROL_MANIFEST) {
+    constructor(manifest = DEV_CONTROL_MANIFEST, options = {}) {
         this.manifest = manifest;
         this.child = null;
         this.state = 'idle';
@@ -62,14 +68,47 @@ class ManagedTarget {
         this.logs = [];
         this.pending = new Map();
         this.restartPromise = null;
+        // Консольная лента: то, что человек видит в терминале супервизора.
+        // Галочка читается на лету из ui-state, дефолт первого запуска —
+        // из конфига проекта. Корень проекта берём из cwd target-а, чтобы
+        // модуль не зависел от имени константы в manifest конкретного форка.
+        const consoleDefault = this.manifest.target.consoleLog;
+        this.feed = options.feed || createConsoleFeed({
+            projectId: this.manifest.id,
+            targetId: this.manifest.target.id,
+            mode: consoleDefault === 'raw' ? 'raw' : 'events',
+            readEnabled: () => shouldLogToConsole(
+                this.manifest.target.cwd,
+                this.manifest.target.id,
+                consoleDefault === true || consoleDefault === 'raw',
+            ),
+        });
         // Контракт v1: статус сборки — первоклассный объект, а не строка в логе.
-        this.build = createBuildStatus();
+        this.build = this.createBuild();
+        this.feed.setSnapshotReader(() => this.build.snapshot());
         if (this.manifest.target.kind === 'static') this.build.markStatic();
         // Журнал переживает перезапуск панели: ring в памяти для быстрой отдачи,
         // ndjson на диске — чтобы после падения было что читать.
         this.logRelPath = path.join('tmp', 'dev-control', 'logs', `${this.manifest.target.id}.ndjson`);
         this.logFile = path.join(this.manifest.target.cwd, this.logRelPath);
         fs.mkdirSync(path.dirname(this.logFile), { recursive: true });
+    }
+
+    // Лента слушает только переходы статуса: разбор вывода остаётся чистой
+    // функцией, а решение «печатать или нет» живёт в ленте.
+    createBuild() {
+        return createBuildStatus({
+            onChange: (status) => this.feed.buildChanged(status, () => this.build.snapshot()),
+        });
+    }
+
+    // Системная строка идёт и в журнал, и в терминал: перезапуск сцены
+    // пользователь обязан видеть независимо от галочки.
+    system(text) {
+        const entry = { at: new Date().toISOString(), stream: 'system', text };
+        this.logs.push(entry);
+        this.persist(entry);
+        this.feed.system(text);
     }
 
     persist(entry) {
@@ -94,7 +133,12 @@ class ManagedTarget {
             const entry = { at: new Date().toISOString(), stream, text: text.slice(0, 16000) };
             this.logs.push(entry);
             this.persist(entry);
-            if (stream === 'stdout' || stream === 'stderr') this.build.feed(text);
+            if (stream === 'stdout' || stream === 'stderr') {
+                this.build.feed(text);
+                this.feed.line(stream, text);
+            } else {
+                this.feed.system(text);
+            }
         }
         if (this.logs.length > 200) this.logs.splice(0, this.logs.length - 200);
     }
@@ -107,6 +151,10 @@ class ManagedTarget {
     }
 
     status() {
+        // Пульс галочки: `/api/status` опрашивают панель и публикация
+        // session-файла раз в секунду, поэтому её щелчок виден и тогда,
+        // когда target молчит и строк сборки нет.
+        this.feed.isEnabled();
         return {
             id: this.manifest.target.id,
             kind: this.manifest.target.kind,
@@ -140,10 +188,10 @@ class ManagedTarget {
         }
         this.state = 'starting';
         this.startedAt = new Date().toISOString();
-        this.build = createBuildStatus();
+        this.build = this.createBuild();
         const command = this.manifest.target.command;
         const args = command.args.map((arg) => String(arg).replace('{port}', String(port)));
-        this.logs.push({ at: this.startedAt, stream: 'system', text: `Starting ${command.executable} ${args.join(' ')}` });
+        this.system(`Запуск: ${command.executable} ${args.join(' ')}`);
         const child = spawn(command.executable, args, {
             cwd: this.manifest.target.cwd,
             env: process.env,
@@ -162,9 +210,18 @@ class ManagedTarget {
         });
         child.once('exit', (code, signal) => {
             if (this.child !== child) return;
+            // Штатная остановка хвоста журнала не печатает: её причина —
+            // команда пользователя, а не содержимое лога.
+            const graceful = this.state === 'stopping';
             this.lastExit = { code, signal };
-            this.state = code === 0 || this.state === 'stopping' ? 'idle' : 'failed';
+            this.state = code === 0 || graceful ? 'idle' : 'failed';
             this.child = null;
+            this.feed.exited({
+                code,
+                signal,
+                graceful,
+                tail: graceful ? [] : this.tail(EXIT_TAIL_LINES).map((entry) => entry.text),
+            });
         });
         return this.status();
     }
@@ -188,7 +245,7 @@ class ManagedTarget {
         if (this.restartPromise) return this.restartPromise;
         if (!this.child) return { restarted: false, reason: 'target-not-managed', target: this.status() };
         this.restartPromise = (async () => {
-            this.logs.push({ at: new Date().toISOString(), stream: 'system', text: `Restart: ${reason}` });
+            this.system(`Перезапуск: ${reason}`);
             await this.stop();
             await this.start();
             return { restarted: true, reason: 'restarted', target: this.status() };

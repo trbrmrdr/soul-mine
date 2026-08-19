@@ -6,6 +6,10 @@
 //
 // Использование: на каждую строку stdout/stderr процесса вызвать `feed(line)`,
 // а в `/api/status` и session-файл класть `snapshot()`.
+//
+// `onChange` необязателен и вызывается только на смене статуса: его слушает
+// консольная лента (`console-feed.cjs`). Сам распознаватель ничего не печатает
+// и о терминале не знает — иначе он перестал бы быть чистой функцией разбора.
 
 const MAX_ERROR_TEXT = 4000;
 const MAX_ERROR_LINES = 40;
@@ -40,7 +44,8 @@ const FILE_PATTERNS = [
     /Module build failed \(from (\S+)\)/,
 ];
 
-function createBuildStatus() {
+function createBuildStatus(options = {}) {
+    const onChange = typeof options.onChange === 'function' ? options.onChange : null;
     let status = 'building';
     let at = null;
     let errorLines = [];
@@ -49,6 +54,27 @@ function createBuildStatus() {
 
     function nowIso() {
         return new Date().toISOString();
+    }
+
+    // Статус меняется в пяти местах; подписчика зовём из одного и только на
+    // фактическом переходе: повторный `failed` на каждой строке ошибки —
+    // не событие.
+    function setStatus(next) {
+        if (status === next) return;
+        status = next;
+        if (onChange) onChange(next);
+    }
+
+    // Начало сборки — событие само по себе, даже если предыдущая ещё шла:
+    // сохранение во время компиляции запускает новую, и в терминале это две
+    // строки, а не одна. Поэтому здесь не setStatus, который молчит на
+    // совпадающем значении.
+    function startBuild() {
+        status = 'building';
+        errorLines = [];
+        firstErrorFile = null;
+        collecting = false;
+        if (onChange) onChange('building');
     }
 
     function matchFile(line) {
@@ -64,15 +90,12 @@ function createBuildStatus() {
         if (!line.trim()) return;
 
         if (START_PATTERNS.some((p) => p.test(line))) {
-            status = 'building';
-            errorLines = [];
-            firstErrorFile = null;
-            collecting = false;
+            startBuild();
             return;
         }
 
         if (FAIL_PATTERNS.some((p) => p.test(line))) {
-            status = 'failed';
+            setStatus('failed');
             at = nowIso();
             collecting = true;
             if (!firstErrorFile) firstErrorFile = matchFile(line);
@@ -85,7 +108,7 @@ function createBuildStatus() {
 
         if (OK_PATTERNS.some((p) => p.test(line))) {
             // "compiled with N errors" уже перехвачен выше и сюда не доходит.
-            status = 'ok';
+            setStatus('ok');
             at = nowIso();
             errorLines = [];
             firstErrorFile = null;
@@ -106,15 +129,12 @@ function createBuildStatus() {
     // Новый запуск target-а начинает сборку заново: прежняя ошибка не должна
     // висеть в статусе после перезапуска.
     function reset() {
-        status = 'building';
         at = null;
-        errorLines = [];
-        firstErrorFile = null;
-        collecting = false;
+        startBuild();
     }
 
     function markStatic() {
-        status = 'ok';
+        setStatus('ok');
         at = nowIso();
         errorLines = [];
         firstErrorFile = null;

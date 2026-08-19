@@ -23,6 +23,9 @@ const DEV_CONTROL_MANIFEST = Object.freeze({
         cwd: PROJECT_ROOT,
         autoStart: process.env.DEV_CONTROL_AUTOSTART !== '0' && primaryTarget.autoStart !== false,
         browserReload: primaryTarget.browserReload || 'auto',
+        // Дефолт первого запуска консольной ленты; дальше решает галочка
+        // панели. `'raw'` означает весь поток сборщика вместо событий.
+        consoleLog: primaryTarget.consoleLog === undefined ? false : primaryTarget.consoleLog,
         command: Object.freeze({
             executable: process.platform === 'win32' ? 'npm.cmd' : 'npm',
             args: Object.freeze(primaryTarget.command.slice(1)),

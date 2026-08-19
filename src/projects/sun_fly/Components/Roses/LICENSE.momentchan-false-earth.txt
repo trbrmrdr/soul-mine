@@ -1,0 +1,39 @@
+False Earth
+Author: Ming-Jyun Hung (https://mingjyunhung.com/)
+Repository: https://github.com/momentchan/false-earth
+Live demo: https://false-earth.mingjyunhung.com/
+Local copy of the source: Resources/false-earth-main.zip
+(the archive deliberately omits public/models/* and the astronaut suit textures:
+the README states the Astronaut model was purchased on CGTrader and must not be
+used without an own licence; the README also asks to credit the author).
+
+Borrowed into Sun-Fly (Components/Roses): the VAT rose lifecycle model
+(delay → grow → hold → die with per-instance seed-driven durations, progress →
+frame), the ring-pool spawn/burst scheme (src/components/Rose/core/vatCompute.ts,
+useRoseCompute), the character push / flatten formula and the fresnel + moving
+wave emissive of vatMaterial.ts, and the wind sway idea (heightFactor × wind
+strength). Everything was rewritten for WebGL2 / RawShaderMaterial with a
+procedural rose geometry (Components/Roses/RosesGeometry.ts); no VAT textures,
+rose meshes, HDR or other assets of False Earth are used.
+
+MIT License
+
+Copyright (c) 2024
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

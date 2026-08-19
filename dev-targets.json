@@ -1,38 +1,18 @@
 [
   {
-    "id": "site",
-    "name": "Soulmine Site",
-    "kind": "launcher",
-    "projectId": "soulmine",
-    "sourceRoot": "src",
-    "entry": "src/index.ts",
-    "output": "bundle.js",
-    "html": "public/index.html",
-    "webpackConfig": "webpack/webpack.dev.js",
-    "port": 3378,
-    "openUrls": [
-      "http://localhost:3378/"
-    ],
-    "command": [
-      "npm",
-      "run",
-      "dev:site"
-    ]
-  },
-  {
     "id": "sun-fly",
     "name": "SunFly",
     "kind": "project",
     "projectId": "sun-fly",
     "sourceRoot": "src/projects/sun_fly",
     "entry": "src/projects/sun_fly/standalone.ts",
-    "output": "projects/sun-fly/sun-fly-lab.js",
-    "html": "public/labs/sun-fly/index.html",
+    "output": "projects/sun-fly/sun-fly.js",
+    "html": "public/index.html",
     "webpackConfig": "webpack/webpack.project-dev.js",
     "storageKey": "Sun-Flay",
     "port": 3379,
     "openUrls": [
-      "http://127.0.0.1:3379/labs/sun-fly/"
+      "http://127.0.0.1:3379/"
     ],
     "command": [
       "npm",

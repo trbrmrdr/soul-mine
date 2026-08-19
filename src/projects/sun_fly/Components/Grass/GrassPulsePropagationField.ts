@@ -246,6 +246,43 @@ export class GrassPulsePropagationField {
         return this._resolution > 0 && this._texture !== this._emptyTexture;
     }
 
+    /** Сторона клетки поля фронта, world units (0, пока поле не построено). */
+    get cellSize() {
+        return this._cellSize;
+    }
+
+    /**
+     * Обход клеток, до которых фронт Island Influence дошёл в окне времени
+     * (sinceElapsed, untilElapsed]: consumer (например, розы) видит волну
+     * закраски по мере её прихода. Сила = запись фронта × edge-профиль по
+     * дистанции (0..1). Возвращает число посещённых клеток.
+     */
+    forEachArrivedBetween(
+        sinceElapsed: number,
+        untilElapsed: number,
+        visit: (fieldX: number, fieldZ: number, strength: number) => void,
+    ) {
+        if (!this.ready || untilElapsed <= sinceElapsed) return 0;
+        const resolution = this._resolution;
+        const cellSize = this._cellSize;
+        const minX = this._windowCenterX - this._windowSize * 0.5;
+        const minZ = this._windowCenterZ - this._windowSize * 0.5;
+        const arrivalArray = this._arrival;
+        let visited = 0;
+        for (let index = 0; index < arrivalArray.length; index++) {
+            const arrival = arrivalArray[index];
+            if (arrival < 0 || arrival <= sinceElapsed || arrival > untilElapsed) continue;
+            if (this._epoch[index] === 0) continue;
+            const strength = this._strength[index] * this._edgeStrengthAtDistance(this._distance[index]);
+            if (strength <= EPS) continue;
+            const x = index % resolution;
+            const z = (index - x) / resolution;
+            visit(minX + (x + 0.5) * cellSize, minZ + (z + 0.5) * cellSize, strength);
+            visited++;
+        }
+        return visited;
+    }
+
     setMetricsEnabled(enabled: boolean) {
         this._collectMetrics = enabled === true;
         if (this._collectMetrics) return;

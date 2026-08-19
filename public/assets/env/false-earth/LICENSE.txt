@@ -1,0 +1,4 @@
+potsdamer_platz_1k_nb.hdr — HDR environment used by False Earth
+(https://github.com/momentchan/false-earth, Ming-Jyun Hung, MIT). The panorama
+itself is "Potsdamer Platz" from Poly Haven (CC0). Used in SunFly only as an
+optional environment map for the Reference Grass / Roses test layers.

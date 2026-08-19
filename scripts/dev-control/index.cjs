@@ -66,6 +66,10 @@ async function main() {
         console.log('Панель открыта в браузере.');
     }
 
+    // Молчащая лента не должна выглядеть поломкой: её состояние объявляется
+    // строкой при каждом старте.
+    app.manager.feed.announce();
+
     // Дефолт конфига действует только пока нет пользовательской галочки.
     if (shouldAutoStart(PROJECT_ROOT, DEV_CONTROL_MANIFEST.target.id, DEV_CONTROL_MANIFEST.target.autoStart)) {
         try {

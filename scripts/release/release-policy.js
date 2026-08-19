@@ -29,18 +29,44 @@ function nextRevision(value, fieldName) {
     return `v${Number(normalized.slice(1)) + 1}`;
 }
 
+// Единственный источник истины по версиям — src/config/ProjectVersions.ts.
+// Здесь он читается текстом: полноценный разбор TypeScript ради двух строк не
+// нужен, а формат файла фиксирован его собственным комментарием.
+const PROJECT_VERSIONS_PATH = path.resolve(__dirname, "..", "..", "src", "config", "ProjectVersions.ts");
+
+function readProjectVersions() {
+    const source = fs.readFileSync(PROJECT_VERSIONS_PATH, "utf8");
+    const block = source.match(/export const PROJECT_VERSIONS[^{]*\{([\s\S]*?)\}/);
+    if (!block) {
+        throw new Error(`В ${PROJECT_VERSIONS_PATH} не найден объект PROJECT_VERSIONS.`);
+    }
+    const read = (field) => {
+        const found = block[1].match(new RegExp(`${field}\\s*:\\s*"([^"]+)"`));
+        if (!found) throw new Error(`В PROJECT_VERSIONS отсутствует поле ${field}.`);
+        return found[1];
+    };
+    return {
+        application: read("application"),
+        resource: read("resource"),
+        config: read("config"),
+    };
+}
+
 function readReleaseManifest() {
     const source = readJson(MANIFEST_PATH);
     if (source.schemaVersion !== 1) {
         throw new Error(`Неизвестная схема release-manifest.json: ${String(source.schemaVersion)}`);
     }
+    // Версии приходят из исходников проекта; в манифесте остаётся только
+    // состояние выпуска — какой релиз и когда собран.
+    const versions = readProjectVersions();
 
     return {
         schemaVersion: 1,
         releaseId: String(source.releaseId || "bootstrap"),
         generatedAt: source.generatedAt == null ? null : String(source.generatedAt),
-        assetCacheRevision: requireRevision(source.assetCacheRevision, "assetCacheRevision"),
-        settingsRevision: requireRevision(source.settingsRevision, "settingsRevision"),
+        assetCacheRevision: requireRevision(versions.resource, "resource"),
+        settingsRevision: requireRevision(versions.config, "config"),
     };
 }
 
@@ -65,6 +91,25 @@ function createNextManifest(current, options, date = new Date()) {
 
 function serializeManifest(manifest) {
     return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/**
+ * Поднятая ревизия возвращается в источник истины — `ProjectVersions.ts`,
+ * а не остаётся только в манифесте. Иначе следующий запуск прочитает старое
+ * значение из исходников и молча откатит сброс.
+ */
+function updateProjectVersionsSource(source, { resource, config }) {
+    let next = source;
+    const replaceField = (field, value) => {
+        const pattern = new RegExp(`(${field}\\s*:\\s*")([^"]+)(")`);
+        if (!pattern.test(next)) {
+            throw new Error(`В ProjectVersions.ts не найдено поле ${field}.`);
+        }
+        next = next.replace(pattern, `$1${value}$3`);
+    };
+    if (resource) replaceField("resource", resource);
+    if (config) replaceField("config", config);
+    return next;
 }
 
 function updateServiceWorkerSource(source, assetCacheRevision) {
@@ -106,7 +151,9 @@ function assertServiceWorkerRevision(manifest) {
     const actual = match ? match[0].match(/"([^"]+)"/)[1] : null;
     if (actual !== manifest.assetCacheRevision) {
         throw new Error(
-            `Ревизия Service Worker (${String(actual)}) не совпадает с manifest (${manifest.assetCacheRevision}).`,
+            `Ревизия Service Worker (${String(actual)}) не совпадает с версией из src/config/ProjectVersions.ts (${manifest.assetCacheRevision}).\n`
+            + `Это нормальное состояние сразу после правки версии руками: генераты ещё не обновлены.\n`
+            + `Выполните релиз (например, npm run release:build-only), чтобы пересобрать loader, release-policy и Service Worker.`,
         );
     }
 
@@ -156,6 +203,16 @@ function writeReleaseState(manifest) {
         "soulmine-release-policy.js",
     );
     const writes = [[MANIFEST_PATH, serializeManifest(manifest)]];
+    // Источник истины обновляется вместе с генератами, иначе поднятая ревизия
+    // потеряется: следующий запуск прочитает старое значение из исходников.
+    const versionsSource = fs.readFileSync(PROJECT_VERSIONS_PATH, "utf8");
+    const nextVersionsSource = updateProjectVersionsSource(versionsSource, {
+        resource: manifest.assetCacheRevision,
+        config: manifest.settingsRevision,
+    });
+    if (nextVersionsSource !== versionsSource) {
+        writes.push([PROJECT_VERSIONS_PATH, nextVersionsSource]);
+    }
     if (nextWorkerSource !== workerSource) {
         writes.push([SERVICE_WORKER_PATH, nextWorkerSource]);
     }

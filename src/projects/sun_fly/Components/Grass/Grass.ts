@@ -121,6 +121,15 @@ import {
 	GRASS_VERTEX_SRC,
 } from "./GrassBladeMaterial";
 import {
+	applyGrassVariationUniforms,
+	assignGrassVariationConfigInPlace,
+	createGrassVariationDefaults,
+	createGrassVariationRuntimeState,
+	createGrassVariationUniforms,
+} from "./GrassVariationConfig";
+import { addGrassVariationGui } from "./GrassVariationGui";
+import type { GrassLightInput } from "./GrassLightContext";
+import {
 	GRASS_GUI_TARGETS,
 	type GrassGuiFolderHandle,
 	type GrassGuiTargetId,
@@ -135,6 +144,8 @@ import {
 	type GrassEnergyTargetPort,
 	type GrassEnergyTargetRequest,
 } from "./GrassEnergyPorts";
+import { createGrassPulseFrontPort, type GrassPulseFrontPort } from "./GrassPulseFrontPort";
+import { addGrassLookPresetsGui } from "./GrassLookPresets";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import {
 	createChunkTraceEffectiveField,
@@ -313,6 +324,18 @@ export default class Grass extends Group {
 		findTarget: (request, out) => this._findEnergyTarget(request, out),
 		resolveTarget: (handle, out) => this._resolveEnergyTarget(handle, out),
 	});
+	/** Read-only фронт закраски Island Influence для внешних consumer-ов (розы «волной»). */
+	readonly pulseFrontPort: GrassPulseFrontPort = createGrassPulseFrontPort({
+		getField: () => this._pulsePropagationField,
+		getUnavailableReason: () => {
+			if (this.config.tree.enabled === false) return "Grass выключен";
+			const interaction = this.config.tree.interaction;
+			if (!interaction?.enabled) return "Grass Interaction выключен";
+			if (!interaction.pulse?.enabled) return "Pressure Pulse выключен";
+			if (!interaction.pulse.island?.enabled) return "Island Influence выключен";
+			return null;
+		},
+	});
 	readonly worldLayerSnapshotProviders: readonly WorldLayerSnapshotProvider[];
 	readonly debugGizmoProvider: DebugGizmoOwnerProvider;
 	private _guiFolder: FolderApi | null = null;
@@ -324,6 +347,24 @@ export default class Grass extends Group {
 	private _islandSurfaceGuiHandle: GrassGuiFolderHandle | null = null;
 	private _energyTransferGuiHandle: GrassGuiFolderHandle | null = null;
 	private _syncWindGuiMode = () => {};
+	// Grass Variation: light-port и runtime-диагностика для GUI-мониторов.
+	private _lightInput: GrassLightInput = null;
+	private readonly _variationRuntimeState = createGrassVariationRuntimeState();
+	private _variationGuiRefresh = () => {};
+
+	/** Направленный свет для Velvet Light; без провайдера работает manual-направление. */
+	setLightInput(input: GrassLightInput) {
+		this._lightInput = input ?? null;
+	}
+
+	/**
+	 * Сглаженное направление ветра травы (radians, куда дует) для внешних
+	 * consumer-ов (Reference Grass, Roses); null — трава или её ветер выключены.
+	 */
+	getSmoothedWindDirectionRad(): number | null {
+		if (!this._isEnabled() || this.config.tree.wind.enabled !== true) return null;
+		return this._smoothedWindDirectionRad;
+	}
 
 	saveConfig() {
 		this._normalizeConfig();
@@ -348,6 +389,10 @@ export default class Grass extends Group {
 		this._normalizeConfig();
 		if (touches("tree.wind")) {
 			this._syncWindGuiMode();
+		}
+		if (touches("tree.variation")) {
+			// Uniform-only блок: достаточно обновить disabled-состояние GUI.
+			this._variationGuiRefresh();
 		}
 
 		if (touches("tree.w", "tree.h")) {
@@ -392,6 +437,7 @@ export default class Grass extends Group {
 		const visualDepthWidthScale = visualDepth.width_scale ?? { ...nextTree.visual_depth.width_scale };
 		const visualDepthNaturalEdgeDensity = visualDepth.natural_edge_density
 			?? { ...nextTree.visual_depth.natural_edge_density };
+		const variation = tree.variation;
 		const energyTransfer = tree.energy_transfer ?? { ...nextTree.energy_transfer };
 		const animation = tree.animation;
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
@@ -429,6 +475,9 @@ export default class Grass extends Group {
 		visualDepth.width_scale = visualDepthWidthScale;
 		visualDepth.natural_edge_density = visualDepthNaturalEdgeDensity;
 		tree.visual_depth = visualDepth;
+		// Вложенные объекты variation сохраняют identity: на них держат ссылки
+		// Tweakpane bindings и per-frame uniform apply.
+		tree.variation = assignGrassVariationConfigInPlace(variation, nextTree.variation);
 		Object.assign(energyTransfer, nextTree.energy_transfer);
 		tree.energy_transfer = energyTransfer;
 		Object.assign(animation, nextTree.animation);
@@ -1696,6 +1745,31 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassBottomColor, bladeStyleAncestors, bottomColorInput);
 		this._registerQuickControlTarget(GRASS_GUI_TARGETS.grassTopColor, bladeStyleAncestors, topColorInput);
 
+		// Grass Variation: собственный builder (GrassVariationGui.ts), один owner
+		// save-path через saveConfig; runtime читает тот же config.tree.variation.
+		const variationGui = addGrassVariationGui({
+			parent: gui,
+			config: this.config.tree.variation,
+			getDefaults: () => createGrassVariationDefaults(),
+			runtimeState: this._variationRuntimeState,
+			onCommit: () => this.saveConfig(),
+			registerTarget: (id, ancestors, target) => this._registerQuickControlTarget(id, [gui, ...ancestors], target),
+		});
+		this._variationGuiRefresh = () => variationGui.refresh();
+		// Look presets: макро-образы production-травы (кнопки, без сохраняемого состояния);
+		// применение идёт тем же путём, что Project Save preset (applyRuntimePresetConfig).
+		addGrassLookPresetsGui({
+			parent: gui,
+			config: this.config,
+			onApplied: (preset) => {
+				this._normalizeConfig();
+				this.applyRuntimePresetConfig([...preset.paths]);
+				this.saveConfig();
+				(gui as any).refresh?.();
+				variationGui.refresh();
+			},
+		});
+
 		const energyTransferFolder = gui.addFolder({
 			title: GRASS_GUI.energyTransferFolder,
 			expanded: false,
@@ -2670,6 +2744,7 @@ export default class Grass extends Group {
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
 					_h: { value: this.config.tree.h },
 					...createGrassVisualDepthUniforms(this.config.tree.visual_depth),
+					...createGrassVariationUniforms(this.config.tree.variation),
 
 					uInteractionRootOffset: { value: new Vector2() },
 					uInteractionWindowCenter: { value: new Vector2() },
@@ -3294,6 +3369,18 @@ export default class Grass extends Group {
 				this.green_mat.uniforms.uInteractionPulseElapsed.value = elapsed;
 
 		this._updateWindUniforms(this.green_mat, delta, world, heroInteraction, wind);
+		// Grass Variation читает уже применённую активность ветра (uWindGlowActivity
+		// = нагрузка Loaded Pose или нормированный direct bend), а не второе поле.
+		applyGrassVariationUniforms(
+			this.green_mat,
+			this.config.tree.variation,
+			{
+				elapsed,
+				windActivity: this.green_mat.uniforms.uWindGlowActivity.value,
+				lightInput: this._lightInput,
+			},
+			this._variationRuntimeState,
+		);
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;

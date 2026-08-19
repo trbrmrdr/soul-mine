@@ -32,6 +32,9 @@ function writeUiState(projectRoot, patch) {
         ...current,
         ...patch,
         autoStart: { ...(current.autoStart || {}), ...(patch?.autoStart || {}) },
+        // Вложенные словари сливаются по target: панель шлёт патч на один
+        // target, и он не должен затирать остальные.
+        consoleLog: { ...(current.consoleLog || {}), ...(patch?.consoleLog || {}) },
     };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
@@ -55,4 +58,14 @@ function shouldOpenBrowser(projectRoot, configDefault) {
     return typeof stored === 'boolean' ? stored : Boolean(configDefault);
 }
 
-module.exports = { readUiState, writeUiState, shouldAutoStart, shouldOpenBrowser };
+// Третья галочка, независимая от двух первых: писать ли события сборки в
+// терминал супервизора. Она применяется на лету, без перезапуска target —
+// это выходной фильтр, а не режим работы. Ошибки печатаются всегда и от неё
+// не зависят: overlay сборщика выключен контрактом, страница под удержанием
+// молчит, и выключенная лента спрятала бы сломанную сборку целиком.
+function shouldLogToConsole(projectRoot, targetId, configDefault) {
+    const stored = readUiState(projectRoot)?.consoleLog?.[targetId];
+    return typeof stored === 'boolean' ? stored : Boolean(configDefault);
+}
+
+module.exports = { readUiState, writeUiState, shouldAutoStart, shouldOpenBrowser, shouldLogToConsole };

@@ -63,3 +63,5 @@ tmp/agent-profiles/*
 !tmp/agent-profiles/example-minimal.json
 !tmp/agent-profiles/example-iso-trees.json
 tmp/
+Resources/false-earth
+Resources/r3f-procedural-grass

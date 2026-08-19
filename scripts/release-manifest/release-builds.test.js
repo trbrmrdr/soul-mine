@@ -81,25 +81,27 @@ test("build controller не запускает второй job параллел
         spawnProcess,
     });
 
-    const first = controller.run("launcher");
+    const first = controller.run("sun-fly");
     assert.equal(first.status, "running");
+    // Вторая одноразовая сборка при активной запрещена — действие теперь одно,
+    // поэтому конфликт проверяется повторным запуском того же действия.
     assert.throws(() => controller.run("sun-fly"), (error) => error.statusCode === 409);
     children[0].stdout.end("готово\n");
     children[0].stderr.end();
     children[0].emit("close", 0, null);
-    assert.equal(controller.createState().actions.find((action) => action.id === "launcher").status, "success");
+    assert.equal(controller.createState().actions.find((action) => action.id === "sun-fly").status, "success");
 });
 
-test("release manifest отслеживает launcher runtime", () => {
+test("release manifest отслеживает единственную сцену", () => {
     const manifest = loadReleaseBuildManifest();
-    const launcher = manifest.bundles.find((bundle) => bundle.id === "launcher");
-    const inputs = launcher.inputs.map((input) => input.path);
+    const sunFly = manifest.bundles.find((bundle) => bundle.id === "sun-fly");
+    const inputs = sunFly.inputs.map((input) => input.path);
 
-    assert.ok(inputs.includes("src/launcher"));
-    assert.ok(inputs.includes("src/base/launcher"));
-    assert.ok(inputs.includes("src/base/loader"));
-    assert.ok(launcher.inputGroups.includes("tp-menu"));
-    // Сцена одна: агрегата «обе сцены» больше нет, и его отсутствие проверяется.
+    assert.ok(inputs.includes("src/projects/sun_fly"));
+    assert.ok(sunFly.inputGroups.includes("tp-menu"));
+    // Лаунчер удалён вместе с выбором проектов: ни бандла, ни действия.
+    assert.equal(manifest.bundles.some((bundle) => bundle.id === "launcher"), false);
+    assert.equal(manifest.actions.some((action) => action.id === "launcher"), false);
     assert.equal(manifest.actions.some((action) => action.id === "projects"), false);
 });
 

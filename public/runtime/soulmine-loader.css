@@ -56,21 +56,26 @@
     transform-origin: 50% 0;
     transition:
         top var(--soulmine-loader-shift-duration) cubic-bezier(0.22, 0.82, 0.24, 1),
+        left var(--soulmine-loader-shift-duration) cubic-bezier(0.22, 0.82, 0.24, 1),
         width var(--soulmine-loader-shift-duration) cubic-bezier(0.22, 0.82, 0.24, 1),
         transform var(--soulmine-loader-shift-duration) cubic-bezier(0.22, 0.82, 0.24, 1),
         opacity var(--soulmine-loader-shift-duration) cubic-bezier(0.22, 0.82, 0.24, 1);
 }
 
+/* Свёрнутый бэдж живёт в левом верхнем углу: справа стоит TP-меню, и по центру
+   бэдж его перекрывал. Полноэкранный критический loader остаётся по центру. */
 #soulmine-loader-layer[data-state="compact"] .soulmine-loader-card,
 #soulmine-loader-layer[data-state="ready"] .soulmine-loader-card {
     top: calc(env(safe-area-inset-top, 0px) + 8px);
-    width: calc(94px + min(180px, calc(50vw - 58px)));
-    transform: translate(-43px, 0);
+    left: calc(env(safe-area-inset-left, 0px) + 8px);
+    width: max-content;
+    max-width: calc(94px + min(260px, max(120px, calc(100vw - 200px))));
+    transform: translate(0, 0);
 }
 
 #soulmine-loader-layer[data-state="ready"] .soulmine-loader-card {
     opacity: 0;
-    transform: translate(-43px, -22px);
+    transform: translate(0, -22px);
 }
 
 .soulmine-loader-visual {
@@ -149,10 +154,13 @@
 
 .soulmine-loader-resources {
     display: flex;
-    width: min(180px, calc(50vw - 58px));
+    max-width: min(260px, max(120px, calc(100vw - 200px)));
     max-height: 78px;
     flex: 0 0 auto;
     flex-direction: column;
+    /* По ширине имени, а не по ширине контейнера: раньше короткое имя рисовало
+       плашку на все 180px и справа оставалась пустая полоса. */
+    align-items: flex-start;
     gap: 2px;
     box-sizing: border-box;
     margin: 4px 0 0 8px;
@@ -165,6 +173,7 @@
 }
 
 .soulmine-loader-resources li {
+    max-width: 100%;
     overflow: hidden;
     padding: 2px 6px;
     border: 1px solid rgba(181, 240, 255, 0.2);
