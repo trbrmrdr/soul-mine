@@ -1,0 +1,37 @@
+False Earth
+Author: Ming-Jyun Hung (https://mingjyunhung.com/)
+Repository: https://github.com/momentchan/false-earth
+Live demo: https://false-earth.mingjyunhung.com/
+Local copy of the source: Resources/false-earth (git clone + three-core submodule).
+The README states the Astronaut model was purchased on CGTrader and must not be
+used without an own licence — nothing of the astronaut is used here; the README
+also asks to credit the author.
+
+Borrowed into Sun-Fly (Components/FalseEarthSky): the sky of False Earth —
+src/components/background/Background.tsx (rotating equirect star map as
+background, intensity/speed/axis) and Stars.tsx (500 twinkling star sprites on
+a hemisphere shell with seed hue variation), rewritten for WebGL2 ShaderMaterial;
+the star map asset (NASA Deep Star Maps 2020, public domain, ktx2 by the author)
+is copied to public/assets/sky/false-earth with its own LICENSE file.
+
+MIT License
+
+Copyright (c) 2024
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

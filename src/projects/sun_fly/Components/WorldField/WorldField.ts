@@ -2242,6 +2242,21 @@ export class WorldField {
         this.chunkDebug.lruMisses = lruMetrics.misses;
         this.chunkDebug.lruEvictions = lruMetrics.evictions;
         this.chunkDebug.lruStatus = `${lruMetrics.entries} chunks / ${lruMetrics.bytes} B · hit ${lruMetrics.hits} / miss ${lruMetrics.misses} / evict ${lruMetrics.evictions}`;
+        // Метка бейджа показывает работу публикации, а не окно: при сдвиге на
+        // чанк строится кольцо (десятки чанков), остальное переиспользуется.
+        // Прогресс-бар ниже по-прежнему считает всё окно (монотонность).
+        const chunkWork = Math.max(0, total - this.chunkDebug.reusedChunkCount);
+        const chunkDone = Math.min(chunkWork, this.chunkDebug.builtChunkCount);
+        const textureWorkLabel = textureTotal > 0
+            ? `texture ${textureComplete}/${textureTotal}`
+            : "";
+        const generationWorkLabel = chunkWork > 0
+            ? textureWorkLabel
+                ? `World generation ${chunkDone}/${chunkWork} · ${textureWorkLabel}`
+                : `World generation ${chunkDone}/${chunkWork}`
+            : textureWorkLabel
+                ? `World ${textureWorkLabel}`
+                : "World generation";
         const loaderPlanningReserve = planningTotal;
         const loaderGenerationReserve = planning ? planningTotal : total;
         const loaderTextureReserve = planning && this._surfaceTextureConsumers.size > 0
@@ -2267,7 +2282,7 @@ export class WorldField {
             label: planning
                 ? `World planning ${planningComplete}/${planningTotal}`
                 : pending || hasSurfaceWork
-                ? `World generation ${complete + textureComplete}/${total + textureTotal}`
+                ? generationWorkLabel
                 : "World generation",
         });
     }

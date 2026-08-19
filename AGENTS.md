@@ -24,7 +24,8 @@
   `building` — жди; `failed` — читай `errorText` и `firstErrorFile`, чини, жди
   следующей сборки; `ok` — можно открывать страницу.
 - **Журнал — по запросу**: `GET /api/logs?target=<id>&limit=<n>`. Не тянуть журнал
-  целиком и не следить за ним в фоне.
+  целиком и не следить за ним в фоне. Консольная лента в терминале —
+  экран пользователя: её галочку агент не трогает.
 - **Проверка — в браузере на живом target-е**, через пресет и консоль:
   `packages/dev-control/rules/AGENT_PRESET_CONTRACT.ru.md`.
 - **Тесты** — по политике `packages/dev-control/rules/TESTING_POLICY.ru.md`:
@@ -88,7 +89,7 @@ URL с профилем:
 
 - использовать адрес из `tmp/dev-control/session.json` либо URL, предоставленный пользователем; сборочный `dev-targets.json` адресом target-а Dev Control не является;
 - один активный target и его порт могут одновременно обслуживать профили всех агентов; отдельный сервер на каждого агента не нужен;
-- текущий standalone target `sun-fly`: `http://127.0.0.1:3379/labs/sun-fly/?agent_profile=<имя>`;
+- текущий target `sun-fly` открывается в корне: `http://127.0.0.1:3379/?agent_profile=<имя>`;
 - примеры портов не являются запасными target-ами: перед проверкой сверить адрес в session-файле и использовать именно запущенный пользователем target;
 - для скриншотов из фоновой/headless вкладки добавлять `&forceRaf=1` (см. `src/helper/DevRafShim.ts`).
 
@@ -137,6 +138,9 @@ URL с профилем:
 | Ветер | `world_wind_config` | `{"enabled":false,"visualization":{"enabled":false}}` |
 | Spirit-частицы | `hero_spirit_config` | `{"enabled":false}` |
 | Energy Flow | `energy_flow_config` | `{"enabled":false}` |
+| Эталонная трава (r3f-порт, слой для сравнения) | `grass_reference_config` | `{"enabled":false}` — по умолчанию уже Off |
+| Розы | `roses_config` | `{"enabled":false}` — по умолчанию уже Off |
+| Небо False Earth (тест) | `false_earth_sky_config` | `{"enabled":false}` — по умолчанию уже Off |
 | Острова | `island_field_config` | `{"enabled":false}` |
 | Пост-эффекты | `post_effects_config` | `{"bloom":{"enabled":false},"pencil":{"enabled":false},"aqua":{"enabled":false},"streak":{"enabled":false},"recolor":{"enabled":false},"glitch":{"enabled":false}}` |
 | Morph-поверхность | `morphMesh_config` | `{"enable":false}` — обычно оставлять включённой: по ней летает герой, на её контексте строятся деревья |

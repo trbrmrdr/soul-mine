@@ -5,12 +5,10 @@
   "description": "",
   "scripts": {
     "_____________________development coment": "comment",
-    "dev": "npm run dev:sun-fly",
+    "dev": "webpack serve --config ./webpack/webpack.project-dev.js",
     "dev:control": "node ./scripts/dev-control/watch.cjs",
     "dev:control:stop": "node ./scripts/dev-control/stop.cjs",
     "dev:validate": "node ./scripts/release-manifest/validate.js",
-    "dev:project": "webpack serve --config ./webpack/webpack.project-dev.js",
-    "dev:sun-fly": "PROJECT=sun-fly npm run dev:project",
     "seedthree:bake:dev": "node ./scripts/seedthree/bake-dev-packs.mjs",
     "build": "npm run build:sun-fly",
     "build:sun-fly": "RELEASE=true webpack --config ./webpack/webpack.sun-fly-main.js",

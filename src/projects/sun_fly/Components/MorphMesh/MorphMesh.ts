@@ -1200,6 +1200,9 @@ export class MorphMesh extends THREE.Group {
             uTexture_ring_offset: shared.uTexture_ring_offset,
             uTexture_window_chunks: shared.uTexture_window_chunks,
             uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
+            // Амплитуда текстурной ветки displace_text.glsl. Без неё uniform
+            // равен нулю и вся поверхность внутри атласа высот рисуется плоской.
+            uTexture_amplitude: shared.uTexture_amplitude,
             uWorldFieldAnalyticMeta: shared.uWorldFieldAnalyticMeta,
             uWorldFieldTerrainSeedDetail: shared.uWorldFieldTerrainSeedDetail,
             uWorldFieldTerrainWarpMacro: shared.uWorldFieldTerrainWarpMacro,
@@ -1344,6 +1347,9 @@ vec2 getSurfaceNormalStep() {
             uTexture_ring_offset: shared.uTexture_ring_offset,
             uTexture_window_chunks: shared.uTexture_window_chunks,
             uTexture_chunk_resolution: shared.uTexture_chunk_resolution,
+            // Амплитуда текстурной ветки displace_text.glsl. Без неё uniform
+            // равен нулю и вся поверхность внутри атласа высот рисуется плоской.
+            uTexture_amplitude: shared.uTexture_amplitude,
             uWorldFieldAnalyticMeta: shared.uWorldFieldAnalyticMeta,
             uWorldFieldTerrainSeedDetail: shared.uWorldFieldTerrainSeedDetail,
             uWorldFieldTerrainWarpMacro: shared.uWorldFieldTerrainWarpMacro,

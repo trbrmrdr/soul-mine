@@ -46,6 +46,7 @@ uniform float uVatPushRadius;
 uniform float uVatPushAmount;
 uniform float uVatPushDown;
 uniform float uVatSlopeAlign;
+uniform float uVatFrustumCull;
 
 varying vec3 vNormalW;
 varying vec3 vTangentW;
@@ -112,9 +113,17 @@ void main() {
     float groundY = getPosInMesh(rootWorld.xz - uDpos.xz);
     vec3 baseWorld = rootWorld + vec3(0.0, groundY, 0.0);
 
-    // LOD-полоса по дистанции до камеры: чужой LOD вырождается в точку.
+    // LOD-полоса по дистанции до камеры и frustum-cull (как в compute оригинала:
+    // isInFront && |clip.xy| <= w + запас, либо ближе 5 м): чужой LOD и розы вне
+    // камеры вырождаются в точку до выборки VAT-текстур.
     float camDist = distance(cameraPosition, baseWorld);
-    if(camDist < uVatLodBand.x || camDist >= uVatLodBand.y) {
+    bool culled = camDist < uVatLodBand.x || camDist >= uVatLodBand.y;
+    if(!culled && uVatFrustumCull > 0.5 && camDist > 5.0) {
+        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(baseWorld + vec3(0.0, 0.5, 0.0), 1.0);
+        float limit = clipPos.w + 2.0;
+        culled = clipPos.w < -2.0 || abs(clipPos.x) > limit || abs(clipPos.y) > limit;
+    }
+    if(culled) {
         vNormalW = vec3(0.0, 1.0, 0.0);
         vTangentW = vec3(1.0, 0.0, 0.0);
         vWorldPos = baseWorld;

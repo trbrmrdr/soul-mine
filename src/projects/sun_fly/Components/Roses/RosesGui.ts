@@ -12,9 +12,8 @@ import type { Roses } from "./Roses";
 import {
     applyRosesPreset,
     createRosesConfigDefaults,
+    createRosesRoseDefaults,
     ROSES_LIMITS,
-    createRosesVatDefaults,
-    type RosesConfig,
     type RosesPresetName,
 } from "./RosesConfig";
 import {
@@ -22,16 +21,13 @@ import {
     ROSES_CONTACT_SPAWN_INFO,
     ROSES_CONTACT_SPAWN_MODE_OPTIONS,
     ROSES_GUI,
-    ROSES_SOURCE_OPTIONS,
-    ROSES_VAT_INFO,
-    ROSES_VAT_WIND_SOURCE_OPTIONS,
+    ROSES_ROSE_INFO,
     ROSES_WIND_SOURCE_OPTIONS,
     ROSES_LIFECYCLE_INFO,
     ROSES_MOTION_INFO,
     ROSES_PRESET_OPTIONS,
     ROSES_ROOT_INFO,
     ROSES_ROOT_MONITORS,
-    ROSES_SHAPE_INFO,
     ROSES_SPAWN_INFO,
 } from "./RosesGuiMeta";
 
@@ -53,7 +49,7 @@ export type RosesGuiCommitReason =
     | "reset.spawn"
     | "reset.contact_spawn"
     | "reset.lifecycle"
-    | "reset.shape"
+    | "reset.rose"
     | "reset.color"
     | "reset.motion";
 
@@ -195,52 +191,48 @@ export function addRosesGui({
         return input;
     };
 
-    // ---- Source: процедурная роза или VAT-розы False Earth ----
-    // Источник геометрии — не часть пресета: сам выбор не сбрасывает preset в custom.
-    const sourceInput = folder.addInput(config, "source", { label: "source", options: ROSES_SOURCE_OPTIONS })
-        .on("change", () => { runtime.applyConfig(); onCommit("field"); });
-    bindings.push(sourceInput as unknown as BindingLike);
-    const vatField = (event?: { last?: boolean }) => {
+    // ---- Rose (сама роза False Earth): не часть пресета ----
+    const roseField = (event?: { last?: boolean }) => {
         runtime.applyConfig();
         if (event?.last === false) return;
         onCommit("field");
     };
-    const vat = folder.addFolder({ title: ROSES_GUI.groups.vat.title, expanded: false });
-    decorateTweakpaneFolder(vat, ROSES_GUI.groups.vat.accent);
-    addConfigDescriptionList({ folder: vat, expanded: false, items: ROSES_VAT_INFO });
+    const rose = folder.addFolder({ title: ROSES_GUI.groups.rose.title, expanded: false });
+    decorateTweakpaneFolder(rose, ROSES_GUI.groups.rose.accent);
+    addConfigDescriptionList({ folder: rose, expanded: false, items: ROSES_ROSE_INFO });
     addConfigResetButton({
-        folder: vat,
-        target: config.vat as unknown as Record<string, any>,
-        getDefaults: () => createRosesVatDefaults() as unknown as Record<string, any>,
-        tooltip: "Reset False Earth VAT (значения оригинала)",
-        onReset: () => { refreshAll(); runtime.applyConfig(); onCommit("field"); },
+        folder: rose,
+        target: config.rose as unknown as Record<string, any>,
+        getDefaults: () => createRosesRoseDefaults() as unknown as Record<string, any>,
+        tooltip: "Reset Rose (значения оригинала False Earth)",
+        onReset: () => { refreshAll(); commit("reset.rose"); },
     });
-    const VL = ROSES_LIMITS.vat;
-    const vatTarget = config.vat as unknown as Record<string, any>;
-    bind(vat, vatTarget, "size", VL.size, vatField);
-    bind(vat, vatTarget, "mesh", { options: { "auto (LOD по дистанции)": "auto", "high (Rose.glb)": "high", "low (RoseLowPoly.glb)": "low" } }, vatField);
-    bind(vat, vatTarget, "lod_distance", VL.lod_distance, vatField);
-    bind(vat, vatTarget, "look_at", VL.look_at, vatField);
-    bind(vat, vatTarget, "slope_align", {}, vatField);
-    addConfigSectionBlade({ folder: vat, title: ROSES_GUI.sections.vatWind, accent: ROSES_GUI.groups.vat.accent });
-    bind(vat, vatTarget, "wind_source", { options: ROSES_VAT_WIND_SOURCE_OPTIONS }, vatField);
-    bind(vat, vatTarget, "sway", VL.sway, vatField);
-    bind(vat, vatTarget, "wind_scale", VL.wind_scale, vatField);
-    bind(vat, vatTarget, "wind_speed", VL.wind_speed, vatField);
-    bind(vat, vatTarget, "wind_strength", VL.wind_strength, vatField);
-    addConfigSectionBlade({ folder: vat, title: ROSES_GUI.sections.vatPush, accent: ROSES_GUI.groups.vat.accent });
-    bind(vat, vatTarget, "push_radius", VL.push_radius, vatField);
-    bind(vat, vatTarget, "push_amount", VL.push_amount, vatField);
-    bind(vat, vatTarget, "push_down", VL.push_down, vatField);
-    addConfigSectionBlade({ folder: vat, title: ROSES_GUI.sections.vatColor, accent: ROSES_GUI.groups.vat.accent });
-    bind(vat, vatTarget, "green", {}, vatField);
-    bind(vat, vatTarget, "green2", {}, vatField);
-    bind(vat, vatTarget, "hue_shift", VL.hue_shift, vatField);
-    bind(vat, vatTarget, "hue_randomness", VL.hue_randomness, vatField);
-    bind(vat, vatTarget, "value_randomness", VL.value_randomness, vatField);
-    bind(vat, vatTarget, "normal_scale", VL.normal_scale, vatField);
-    bind(vat, vatTarget, "noise_scale", { x: VL.noise_scale, y: VL.noise_scale }, vatField);
-    bind(vat, vatTarget, "emissive", VL.emissive, vatField);
+    const RL = ROSES_LIMITS.rose;
+    const roseTarget = config.rose as unknown as Record<string, any>;
+    bind(rose, roseTarget, "size", RL.size, roseField);
+    bind(rose, roseTarget, "mesh", { options: { "auto (LOD по дистанции)": "auto", "high (Rose.glb)": "high", "low (RoseLowPoly.glb)": "low" } }, roseField);
+    bind(rose, roseTarget, "lod_distance", RL.lod_distance, roseField);
+    bind(rose, roseTarget, "frustum_cull", {}, roseField);
+    bind(rose, roseTarget, "look_at", RL.look_at, roseField);
+    bind(rose, roseTarget, "slope_align", {}, roseField);
+    addConfigSectionBlade({ folder: rose, title: ROSES_GUI.sections.roseWind, accent: ROSES_GUI.groups.rose.accent });
+    bind(rose, roseTarget, "sway", RL.sway, roseField);
+    bind(rose, roseTarget, "wind_scale", RL.wind_scale, roseField);
+    bind(rose, roseTarget, "wind_speed", RL.wind_speed, roseField);
+    bind(rose, roseTarget, "wind_strength", RL.wind_strength, roseField);
+    addConfigSectionBlade({ folder: rose, title: ROSES_GUI.sections.rosePush, accent: ROSES_GUI.groups.rose.accent });
+    bind(rose, roseTarget, "push_radius", RL.push_radius, roseField);
+    bind(rose, roseTarget, "push_amount", RL.push_amount, roseField);
+    bind(rose, roseTarget, "push_down", RL.push_down, roseField);
+    addConfigSectionBlade({ folder: rose, title: ROSES_GUI.sections.roseColor, accent: ROSES_GUI.groups.rose.accent });
+    bind(rose, roseTarget, "green", {}, roseField);
+    bind(rose, roseTarget, "green2", {}, roseField);
+    bind(rose, roseTarget, "hue_shift", RL.hue_shift, roseField);
+    bind(rose, roseTarget, "hue_randomness", RL.hue_randomness, roseField);
+    bind(rose, roseTarget, "value_randomness", RL.value_randomness, roseField);
+    bind(rose, roseTarget, "normal_scale", RL.normal_scale, roseField);
+    bind(rose, roseTarget, "noise_scale", { x: RL.noise_scale, y: RL.noise_scale }, roseField);
+    bind(rose, roseTarget, "emissive", RL.emissive, roseField);
 
     // ---- Spawn ----
     const spawn = folder.addFolder({ title: ROSES_GUI.groups.spawn.title, expanded: false });
@@ -322,27 +314,6 @@ export function addRosesGui({
     bind(folder, lifecycleTarget, "hold_s", LC.hold_s);
     bind(folder, lifecycleTarget, "die_s", LC.die_s);
 
-    // ---- Shape (section) ----
-    addConfigSectionBlade({
-        folder,
-        title: ROSES_GUI.sections.shape,
-        accent: ROSES_GUI.accent,
-        info: { items: ROSES_SHAPE_INFO },
-        reset: {
-            target: config.shape as unknown as Record<string, any>,
-            getDefaults: () => defaults().shape as unknown as Record<string, any>,
-            tooltip: "Reset Roses shape",
-            onReset: () => { markCustom(); refreshAll(); commit("reset.shape"); },
-        },
-    });
-    const SH = ROSES_LIMITS.shape;
-    const shapeTarget = config.shape as unknown as Record<string, any>;
-    bind(folder, shapeTarget, "size", SH.size);
-    bind(folder, shapeTarget, "stem_height", SH.stem_height);
-    bind(folder, shapeTarget, "open_deg", SH.open_deg);
-    bind(folder, shapeTarget, "wilt_droop_deg", SH.wilt_droop_deg);
-    bind(folder, shapeTarget, "wilt_bend", SH.wilt_bend);
-
     // ---- Color & Light ----
     const color = folder.addFolder({ title: ROSES_GUI.groups.color.title, expanded: false });
     decorateTweakpaneFolder(color, ROSES_GUI.groups.color.accent);
@@ -356,14 +327,6 @@ export function addRosesGui({
     });
     const CO = ROSES_LIMITS.color;
     const colorTarget = config.color as unknown as Record<string, any>;
-    addConfigSectionBlade({ folder: color, title: ROSES_GUI.sections.petals, accent: ROSES_GUI.groups.color.accent });
-    bind(color, colorTarget, "petal_base", {});
-    bind(color, colorTarget, "petal_edge", {});
-    bind(color, colorTarget, "hue_variation", CO.hue_variation);
-    addConfigSectionBlade({ folder: color, title: ROSES_GUI.sections.stem, accent: ROSES_GUI.groups.color.accent });
-    bind(color, colorTarget, "stem", {});
-    bind(color, colorTarget, "leaf", {});
-    bind(color, colorTarget, "wilt_darken", CO.wilt_darken);
     addConfigSectionBlade({ folder: color, title: ROSES_GUI.sections.light, accent: ROSES_GUI.groups.color.accent });
     bind(color, colorTarget, "light_source", { options: { manual: "manual", world: "world" } });
     bind(color, colorTarget, "light_azimuth_deg", CO.light_azimuth_deg);
@@ -393,16 +356,12 @@ export function addRosesGui({
     addConfigSectionBlade({ folder: motion, title: ROSES_GUI.sections.wind, accent: ROSES_GUI.groups.motion.accent });
     bind(motion, motionTarget, "wind_enabled", {});
     bind(motion, motionTarget, "wind_source", { options: ROSES_WIND_SOURCE_OPTIONS });
-    bind(motion, motionTarget, "wind_sway", MO.wind_sway);
     bind(motion, motionTarget, "wind_full_speed", MO.wind_full_speed);
-    bind(motion, motionTarget, "wind_freq", MO.wind_freq);
     bind(motion, motionTarget, "local_direction_deg", MO.local_direction_deg);
     bind(motion, motionTarget, "local_speed", MO.local_speed);
     addConfigSectionBlade({ folder: motion, title: ROSES_GUI.sections.contact, accent: ROSES_GUI.groups.motion.accent });
     bind(motion, motionTarget, "contact_enabled", {});
     bind(motion, motionTarget, "contact_radius_scale", MO.contact_radius_scale);
-    bind(motion, motionTarget, "contact_push", MO.contact_push);
-    bind(motion, motionTarget, "contact_flatten", MO.contact_flatten);
 
     syncDisabled();
 

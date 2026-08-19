@@ -7,7 +7,6 @@ import {
     Mesh,
     Vector2,
     Vector3,
-    type BufferGeometry,
     type RawShaderMaterial,
 } from "three";
 
@@ -32,8 +31,8 @@ import {
     type RosesWorldContext,
     type RosesWorldInput,
 } from "./RosesContext";
-import { createRoseGeometry } from "./RosesGeometry";
-import { applyRosesStaticUniforms, applyRosesVatUniforms, createRosesMaterial, createRosesVatMaterial } from "./RosesMaterial";
+import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
+import { applyRosesStaticUniforms, applyRosesVatUniforms, createRosesSharedUniforms, createRosesVatMaterial } from "./RosesMaterial";
 import { loadRosesVatAssets, type RosesVatAssets, type RosesVatLodAssets } from "./RosesVatAssets";
 
 export type RosesOptions = {
@@ -58,8 +57,8 @@ export type RosesRuntimeState = {
     /** Рост от касания травы: состояние порта травы и число burst-ов. */
     grass_source: string;
     contact_bursts: number;
-    /** Источник геометрии: procedural / VAT False Earth (loading / ready / error). */
-    source: string;
+    /** Ассеты розы False Earth: загрузка / готово / ошибка. */
+    assets: string;
 };
 
 const ROSES_SURFACE_DEMAND_ID = "roses";
@@ -98,12 +97,10 @@ export class Roses extends Group {
     private _contact: RosesContactContext;
     private _light: RosesLightContext;
 
-    private readonly _baseGeometry: BufferGeometry;
-    private readonly _material: RawShaderMaterial;
-    private _geometry: InstancedBufferGeometry | null = null;
-    private _mesh: Mesh | null = null;
+    /** Общие uniform-объекты owner-а (мир, время, ветер, контакт, свет); материалы LOD их spread-ят. */
+    private readonly _uniforms: AnyUniformMap;
 
-    // VAT-розы False Earth: два LOD-меша делят instance-атрибуты пула.
+    // Роза False Earth: два LOD-меша делят instance-атрибуты пула.
     private _vatAssets: RosesVatAssets | null = null;
     private _vatLoading = false;
     private _vatError: string | null = null;
@@ -167,10 +164,9 @@ export class Roses extends Group {
             triangles: 0,
             grass_source: "нет порта",
             contact_bursts: 0,
-            source: "procedural",
+            assets: "загрузка…",
         };
-        this._baseGeometry = createRoseGeometry();
-        this._material = createRosesMaterial(this.config);
+        this._uniforms = createRosesSharedUniforms(this.config);
         this._rebuildPool(this.config.spawn.capacity);
         this.applyConfig();
     }
@@ -206,26 +202,21 @@ export class Roses extends Group {
         if (this._capacity !== this.config.spawn.capacity) {
             this._rebuildPool(this.config.spawn.capacity);
         }
-        applyRosesStaticUniforms(this._material, this.config);
+        applyRosesStaticUniforms(this._uniforms, this.config);
         this.visible = this.config.enabled;
-        this._syncSourceVisibility();
+        this._syncAssets();
         for (const entry of this._vatMeshes) applyRosesVatUniforms(entry.material, this.config, this._vatAssets?.maxHeightUnits ?? 1);
         this._syncSurfaceDemand();
     }
 
-    /** Какой источник рисуется: процедурный меш или VAT-меши (когда ассеты загружены). */
-    private _syncSourceVisibility() {
+    /** Ассеты грузятся при первом включении; меши видимы, когда загружены. */
+    private _syncAssets() {
         const enabled = this.config.enabled;
-        const useVat = this.config.source === "false_earth_vat";
-        if (useVat && enabled && !this._vatAssets && !this._vatLoading && !this._vatError) this._startVatLoad();
-        const vatReady = useVat && this._vatMeshes.length > 0;
-        if (this._mesh) this._mesh.visible = enabled && !vatReady;
-        for (const entry of this._vatMeshes) entry.mesh.visible = enabled && useVat;
-        this.runtimeState.source = !useVat
-            ? "procedural"
-            : this._vatError
-                ? `VAT · ошибка: ${this._vatError}`
-                : vatReady ? "VAT False Earth" : "VAT · загрузка…";
+        if (enabled && !this._vatAssets && !this._vatLoading && !this._vatError) this._startVatLoad();
+        for (const entry of this._vatMeshes) entry.mesh.visible = enabled;
+        this.runtimeState.assets = this._vatError
+            ? `ошибка: ${this._vatError}`
+            : this._vatMeshes.length > 0 ? "False Earth VAT" : "загрузка…";
     }
 
     private _startVatLoad() {
@@ -234,12 +225,12 @@ export class Roses extends Group {
             this._vatAssets = assets;
             this._vatLoading = false;
             this._buildVatMeshes();
-            this._syncSourceVisibility();
+            this._syncAssets();
         }).catch((error) => {
             this._vatLoading = false;
             this._vatError = error instanceof Error ? error.message : String(error);
             console.warn("[Roses] VAT assets load failed", error);
-            this._syncSourceVisibility();
+            this._syncAssets();
         });
     }
 
@@ -259,7 +250,7 @@ export class Roses extends Group {
             geometry.setAttribute("iSeed", this._seedAttribute);
             geometry.setAttribute("iTiming", this._timingAttribute);
             geometry.instanceCount = this._capacity;
-            const material = createRosesVatMaterial(this._material, {
+            const material = createRosesVatMaterial(this._uniforms, {
                 posTex: lod.posTex,
                 nrmTex: lod.nrmTex,
                 petalDiffuse: assets.petalDiffuse,
@@ -295,7 +286,7 @@ export class Roses extends Group {
     /** LOD-полосы по дистанции до камеры (`vat.mesh` = auto/high/low). */
     private _syncVatLod() {
         if (this._vatMeshes.length < 2) return;
-        const v = this.config.vat;
+        const v = this.config.rose;
         const split = Math.max(0, v.lod_distance);
         const high = this._vatMeshes[0].material.uniforms.uVatLodBand.value as Vector2;
         const low = this._vatMeshes[1].material.uniforms.uVatLodBand.value as Vector2;
@@ -391,8 +382,8 @@ export class Roses extends Group {
         this._elapsed = elapsed;
         const enabled = this.config.enabled;
         this.visible = enabled;
-        this._syncSourceVisibility();
-        if (!enabled || !this._mesh) {
+        this._syncAssets();
+        if (!enabled) {
             this._updateRuntimeState();
             return;
         }
@@ -400,12 +391,12 @@ export class Roses extends Group {
         const dt = Math.max(0, Math.min(0.1, delta));
         this._lastDt = dt;
         const world = this._world;
-        world.bindMaterialUniforms(this._material);
+        world.bindMaterialUniforms(this._uniforms as any);
         world.fieldToWorldPosition(0, 0, 0, this._fieldOrigin);
         world.getAnchorPosition(this._anchorWorld);
         world.worldToFieldPosition(this._anchorWorld, this._anchorField);
 
-        const u = this._material.uniforms;
+        const u = this._uniforms;
         u.uRoseTime.value = elapsed;
         u.uRoseFieldOrigin.value.copy(this._fieldOrigin);
 
@@ -430,14 +421,6 @@ export class Roses extends Group {
     dispose() {
         this._syncSurfaceDemand(false);
         this._disposeVatMeshes();
-        if (this._mesh) {
-            this.remove(this._mesh);
-            this._mesh = null;
-        }
-        this._geometry?.dispose();
-        this._geometry = null;
-        this._baseGeometry.dispose();
-        this._material.dispose();
     }
 
     // ------------------------------------------------------------------
@@ -454,11 +437,6 @@ export class Roses extends Group {
     }
 
     private _rebuildPool(capacity: number) {
-        if (this._mesh) {
-            this.remove(this._mesh);
-            this._mesh = null;
-        }
-        this._geometry?.dispose();
         this._capacity = capacity;
         this._field = new Float32Array(capacity * 2);
         this._seed = new Float32Array(capacity);
@@ -474,36 +452,17 @@ export class Roses extends Group {
         this._aliveCount = 0;
         this._ambientCount = 0;
 
-        const geometry = new InstancedBufferGeometry();
-        geometry.setIndex(this._baseGeometry.getIndex());
-        for (const name of Object.keys(this._baseGeometry.attributes)) {
-            geometry.setAttribute(name, this._baseGeometry.getAttribute(name));
-        }
+        // Instance-атрибуты пула; LOD-меши (Rose / RoseLowPoly) делят их между собой.
         this._fieldAttribute = new InstancedBufferAttribute(this._field, 2);
         this._seedAttribute = new InstancedBufferAttribute(this._seed, 1);
         this._timingAttribute = new InstancedBufferAttribute(this._timing, 4);
         this._fieldAttribute.setUsage(DynamicDrawUsage);
         this._seedAttribute.setUsage(DynamicDrawUsage);
         this._timingAttribute.setUsage(DynamicDrawUsage);
-        geometry.setAttribute("iField", this._fieldAttribute);
-        geometry.setAttribute("iSeed", this._seedAttribute);
-        geometry.setAttribute("iTiming", this._timingAttribute);
-        geometry.instanceCount = capacity;
-        this._geometry = geometry;
-
-        const mesh = new Mesh(geometry, this._material);
-        mesh.name = "Roses:Pool";
-        // Розы разбросаны вокруг якоря; один draw без per-instance culling.
-        mesh.frustumCulled = false;
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-        mesh.visible = this.config.enabled;
-        this.add(mesh);
-        this._mesh = mesh;
         this._attributesDirty = true;
         this.runtimeState.capacity = capacity;
         if (this._vatAssets) this._buildVatMeshes();
-        this._syncSourceVisibility();
+        this._syncAssets();
     }
 
     private _activateSlot(fieldX: number, fieldZ: number, now: number, ambient: boolean) {
@@ -640,7 +599,7 @@ export class Roses extends Group {
             this._windDirRad += delta * k;
             this._windLoad = mixNumber(this._windLoad, targetLoad, k);
         }
-        const u = this._material.uniforms;
+        const u = this._uniforms;
         u.uRoseWindDir.value.set(Math.cos(this._windDirRad), Math.sin(this._windDirRad));
         u.uRoseWindLoad.value = this._windLoad;
         this.runtimeState.wind_source = source;
@@ -648,7 +607,7 @@ export class Roses extends Group {
 
     private _updateContact() {
         const motion = this.config.motion;
-        const u = this._material.uniforms;
+        const u = this._uniforms;
         const active = motion.contact_enabled
             && this._contact.available
             && this._contact.readContact(this._contactState);
@@ -679,7 +638,7 @@ export class Roses extends Group {
 
     private _updateLight() {
         const color = this.config.color;
-        const u = this._material.uniforms;
+        const u = this._uniforms;
         let source = "manual";
         let hasWorld = false;
         if (color.light_source === "world" && this._light.available && this._light.getSunDirectionWorld(this._lightDir)
@@ -710,8 +669,7 @@ export class Roses extends Group {
         state.ambient = this._ambientCount;
         state.capacity = this._capacity;
         state.world_source = this._world.available ? "world field" : (this._world.unavailableReason ?? "static plane");
-        const useVat = this.config.source === "false_earth_vat" && this._vatMeshes.length > 0;
-        const index = useVat ? this._vatMeshes[0].lod.geometry.getIndex() : this._baseGeometry.getIndex();
+        const index = this._vatMeshes.length > 0 ? this._vatMeshes[0].lod.geometry.getIndex() : null;
         state.triangles = this.config.enabled && index ? (index.count / 3) * this._aliveCount : 0;
     }
 }

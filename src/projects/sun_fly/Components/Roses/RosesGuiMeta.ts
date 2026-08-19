@@ -7,7 +7,7 @@ export const ROSES_GUI = {
     folder: "Roses (Розы)",
     accent: "#ff7aa8",
     groups: {
-        vat: { title: "False Earth VAT (Розы оригинала)", accent: "#ff8fb8" },
+        rose: { title: "Rose (Роза False Earth · VAT)", accent: "#ff8fb8" },
         spawn: { title: "Spawn (Появление)", accent: "#ffb3cf" },
         contactSpawn: { title: "Grass Touch Growth (Рост от касания травы)", accent: "#ff9ec6" },
         color: { title: "Color & Light (Цвет и свет)", accent: "#ffd27a" },
@@ -15,18 +15,15 @@ export const ROSES_GUI = {
     },
     sections: {
         lifecycle: "Lifecycle (Жизненный цикл)",
-        shape: "Shape (Форма)",
-        petals: "Petals (Лепестки)",
-        stem: "Stem & Leaves (Стебель и листья)",
         light: "Light (Свет)",
         glow: "Glow (Сияние)",
         wind: "Wind (Ветер)",
         contact: "Contact (Контакт)",
         wave: "Wave (По фронту закраски)",
         touch: "Touch (В точке касания)",
-        vatWind: "Wind (Ветер оригинала)",
-        vatPush: "Hero push (Толчок героя)",
-        vatColor: "Color (Цвет оригинала)",
+        roseWind: "Wind sway (Качание по полю ветра)",
+        rosePush: "Hero push (Толчок героя)",
+        roseColor: "Color (Цвет оригинала)",
     },
     actions: {
         burst: "Burst at anchor (Всплеск у якоря)",
@@ -34,34 +31,24 @@ export const ROSES_GUI = {
     },
 } as const;
 
-export const ROSES_SOURCE_OPTIONS: Record<string, "procedural" | "false_earth_vat"> = {
-    "false_earth_vat (розы оригинала, VAT)": "false_earth_vat",
-    "procedural (наша процедурная роза)": "procedural",
-};
-
-export const ROSES_VAT_WIND_SOURCE_OPTIONS: Record<string, "world" | "local"> = {
-    "local (fbm-поле ветра оригинала)": "local",
-    "world (нагрузка World Wind)": "world",
-};
-
-export const ROSES_VAT_INFO: ConfigDescriptionItem[] = [
+export const ROSES_ROSE_INFO: ConfigDescriptionItem[] = [
     group(
-        "False Earth VAT",
-        "Розы оригинала False Earth (Ming-Jyun Hung, MIT): mesh Rose.glb / RoseLowPoly.glb с VAT-анимацией раскрытия (142 кадра: бутон → цветок), текстуры лепестка/outline/normal map, hue-shift по seed, поворот с довортом к герою, наклон по рельефу, качание верхней части по полю ветра и плавный толчок героя — как в vatMaterial.ts оригинала. Ассеты: public/assets/roses/false-earth (LICENSE рядом).",
+        "Rose (False Earth)",
+        "Роза оригинала False Earth (Ming-Jyun Hung, MIT): mesh Rose.glb / RoseLowPoly.glb с VAT-анимацией раскрытия (142 кадра: точка → бутон → цветок), текстуры лепестка/outline/normal map, hue-shift по seed, поворот с довортом к герою, наклон по рельефу, качание верхней части по полю ветра и плавный толчок героя — как в vatMaterial.ts оригинала. Ассеты: public/assets/roses/false-earth (LICENSE рядом). Этот блок пресеты не трогают.",
         [
             "Раскрытие идёт по нашему lifecycle: grow — кадры 0→1, hold — 1, die — назад 1→0 (как в оригинале), затухание цвета в конце.",
-            "size — высота полностью раскрытой розы в метрах (масштаб world/VAT считается из меша); в оригинале scale 8–20 их единиц.",
-            "wind_source local — fbm-поле ветра оригинала (scale/speed/strength), world — сила = нагрузка World Wind; направление — из Wind & Contact.",
+            "size — высота полностью раскрытой розы в метрах (масштаб world/VAT считается из меша); в оригинале scale 8–20 их единиц (0.8–2 м).",
+            "Ветер: направление и режим — в Wind & Contact (wind_source): local — fbm-поле оригинала (scale/speed/strength ниже), world — сила = нагрузка World Wind.",
             "Толчок героя: в push_radius цветок отклоняется от героя и вниз (push_amount, push_down), плавно по расстоянию; сила гасится высотой птицы над травой.",
-            "LOD: Rose.glb до lod_distance от камеры, дальше RoseLowPoly.glb; mesh — принудительно один из них.",
+            "LOD: Rose.glb до lod_distance от камеры, дальше RoseLowPoly.glb; frustum_cull — розы вне камеры (дальше 5 м) схлопываются до выборки VAT.",
         ],
     ),
     field("size", "высота, м", "Высота раскрытой розы, world units (min..max по seed)."),
     field("mesh", "меш", "auto — LOD по дистанции; high/low — один меш всегда."),
     field("lod_distance", "дистанция LOD", "До этой дистанции от камеры — Rose.glb, дальше — RoseLowPoly.glb."),
+    field("frustum_cull", "cull по камере", "Розы вне frustum камеры (дальше 5 м) не считаются в vertex shader."),
     field("look_at", "доворот к герою", "Доля поворота цветка к герою в 3 м (оригинал 0.2)."),
     field("slope_align", "наклон по рельефу", "Наклон розы по нормали рельефа (2 доп. выборки высоты)."),
-    field("wind_source", "источник ветра", "local — fbm-поле оригинала; world — нагрузка World Wind."),
     field("sway", "качание", "Сдвиг верхней части по ветру при полной силе поля, world units (оригинал 0.2)."),
     field("wind_scale", "масштаб поля", "Частота fbm-поля ветра по миру (оригинал 0.1)."),
     field("wind_speed", "скорость поля", "Скорость прокрутки поля ветра (оригинал 0.35)."),
@@ -91,6 +78,7 @@ export const ROSES_WIND_SOURCE_OPTIONS: Record<string, "world" | "local"> = {
 
 export const ROSES_PRESET_OPTIONS: Record<string, RosesPresetName> = {
     "custom (вручную)": "custom",
+    "false_earth (как в оригинале)": "false_earth",
     "meadow_roses (луговые розы)": "meadow_roses",
     "dense_bed (густая клумба)": "dense_bed",
     "night_neon (ночной неон)": "night_neon",
@@ -109,18 +97,19 @@ function field(name: string, label: string, desc: string, bullets: readonly stri
 export const ROSES_ROOT_INFO: ConfigDescriptionItem[] = [
     group(
         "Roses",
-        "Самостоятельный owner роз среди травы: один instanced draw на пул, процедурная роза без ассетов, lifecycle delay → grow → hold → die во vertex shader. Позиции живут в canonical data-field XZ порта мира и переживают WORLD_SCROLL; высота берётся из WorldField на GPU.",
+        "Самостоятельный owner роз False Earth среди травы: mesh + VAT-анимация раскрытия оригинала (Rose.glb / RoseLowPoly.glb, два LOD-меша поверх одного пула), lifecycle delay → grow → hold → die во vertex shader. Позиции живут в canonical data-field XZ порта мира и переживают WORLD_SCROLL; высота берётся из WorldField на GPU.",
         [
-            "Порты: мир (якорь, field↔world, spawn-маска, uniforms высоты), ветер, контакт actor, свет. Без порта — плоскость y=0, безветрие, без контакта, manual свет.",
-            "Ambient-посев поддерживает target_count живых роз в кольце radius вокруг якоря; за despawn_radius роза увядает досрочно. Burst через порт/кнопку сеет пачку вокруг точки.",
-            "Пресет переписывает Spawn/Lifecycle/Shape/Color/Motion in-place; ручная правка переводит в custom. Master ⏻ пресетом не меняется, по умолчанию Off.",
-            "Стоимость: capacity × ~150 треугольников максимум (мёртвые слоты вырождены), CPU — throttled tick посева раз в spawn_interval_s. Debug-каналов нет: диагностика — мониторы в ⓘ.",
-            "Lifecycle и ring-pool адаптированы из VAT-роз False Earth (Ming-Jyun Hung, MIT — LICENSE.momentchan-false-earth.txt).",
+            "Порты: мир (якорь, field↔world, spawn-маска, uniforms высоты), ветер, контакт actor, свет, фронт закраски травы. Без порта — плоскость y=0, безветрие, без контакта, manual свет.",
+            "Рост: по фронту закраски травы (Grass Touch Growth) или постоянный ambient-посев вокруг якоря; за despawn_radius роза увядает досрочно. Burst через кнопку/API сеет пачку вокруг точки.",
+            "Пресет переписывает Spawn/Touch/Lifecycle/Light/Motion in-place; блок Rose (сама роза) и master ⏻ пресетом не меняются; по умолчанию Off. Ручная правка → custom.",
+            "Стоимость: capacity × 2236 (Rose.glb) или 1014 (LowPoly) треугольников максимум; мёртвые слоты и розы вне камеры вырождены до выборки VAT; CPU — throttled tick посева.",
+            "Ассеты и материал — False Earth (Ming-Jyun Hung, MIT — LICENSE.momentchan-false-earth.txt).",
         ],
     ),
     field("preset", "пресет", "Последний применённый набор значений блоков; выбор мгновенно переписывает блоки и сохраняет их.", [
+        "false_earth — как в оригинале: розы только от касания/волны закраски, lifecycle 2–5 с.",
         "custom — значения как есть; любая ручная правка возвращает сюда.",
-        "burst_only — ambient выключен, розы появляются только всплесками.",
+        "burst_only — рост от касания выключен, розы появляются только всплесками.",
     ]),
 ];
 
@@ -136,6 +125,7 @@ export const ROSES_ROOT_MONITORS: MonitorListItem[] = [
     { key: "last_burst", label: "последний burst" },
     { key: "grass_source", label: "трава · порт" },
     { key: "contact_bursts", label: "роз/burst-ов от касания" },
+    { key: "assets", label: "ассеты розы" },
 ];
 
 export const ROSES_SPAWN_INFO: ConfigDescriptionItem[] = [
@@ -192,30 +182,15 @@ export const ROSES_LIFECYCLE_INFO: ConfigDescriptionItem[] = [
     field("die_s", "увядание", "Длительность увядания: поникание, потемнение, схлопывание, с."),
 ];
 
-export const ROSES_SHAPE_INFO: ConfigDescriptionItem[] = [
-    group("Shape", "Множители процедурной розы. Геометрия одна на пул: 15 лепестков в трёх кольцах, бутон, два листа, стебель из двух лент."),
-    field("size", "масштаб бутона", "Масштаб бутона, лепестков, листьев и толщины стебля: лепесток = 0.5 × size world units (0.3 ≈ головка 15 см). Стебель не масштабирует."),
-    field("stem_height", "высота стебля", "Высота стебля в world units (не зависит от size); выбирается seed."),
-    field("open_deg", "раскрытие", "Максимальный угол раскрытия внешних лепестков, градусы; внутренние кольца открываются меньше и позже."),
-    field("wilt_droop_deg", "поникание", "Дополнительный наклон лепестков и листьев при увядании, градусы."),
-    field("wilt_bend", "изгиб при увядании", "Наклон всего стебля при увядании, 0..1."),
-];
-
 export const ROSES_COLOR_INFO: ConfigDescriptionItem[] = [
     group(
-        "Colour & light",
-        "Градиент лепестка основание→край, оттенок по seed, стебель/лист, направленная half-lambert светотень, просвечивание, потемнение при увядании и fresnel-сияние контура с бегущей волной. Не Light сцены и не второй pass; слои bounded и screen-композиция.",
+        "Light & glow",
+        "Направленная half-lambert светотень, просвечивание лепестков и fresnel-сияние контура с бегущей волной (emissive оригинала: fresnelPower 4.2 × 0.2 + белая волна 0.4). Цвет лепестка и стебля — в Rose (текстура и зелёные оригинала). Не Light сцены и не второй pass; слои bounded и screen-композиция.",
         [
             "Свет: world — через light-port (солнце сцены), manual — азимут/возвышение здесь; без провайдера world молча падает в manual (монитор «свет» в ⓘ корня).",
             "Сияние питает Bloom, если он включён.",
         ],
     ),
-    field("petal_base", "лепесток · основание", "Цвет основания лепестка."),
-    field("petal_edge", "лепесток · край", "Цвет края/кончика лепестка."),
-    field("hue_variation", "разброс оттенка", "Разброс оттенка лепестков между розами, доля цветового круга."),
-    field("stem", "стебель", "Цвет стебля."),
-    field("leaf", "лист", "Цвет листьев."),
-    field("wilt_darken", "потемнение", "Насколько увядшая роза темнеет и сереет."),
     field("light_source", "источник света", "world — читать sun через light-port; manual — азимут/возвышение ниже."),
     field("light_azimuth_deg", "азимут", "Направление на свет в плоскости XZ, градусы; 0 = +X, 90 = +Z."),
     field("light_elevation_deg", "возвышение", "Угол света над горизонтом, градусы."),
@@ -231,21 +206,17 @@ export const ROSES_COLOR_INFO: ConfigDescriptionItem[] = [
 export const ROSES_MOTION_INFO: ConfigDescriptionItem[] = [
     group(
         "Wind & contact",
-        "Качание верхушки по ветру (порт или local-параметры) и приминание/отталкивание от actor через contact-порт. Всё во vertex shader, без физики и коллайдеров.",
+        "Откуда розы берут ветер и контакт героя. Само качание (сдвиг верхней части по полю ветра) и толчок (radial push от героя, как космонавт в оригинале) — во vertex shader, параметры — в Rose.",
         [
-            "Ветер: качание ∝ высота², амплитуда wind_sway при скорости ≥ wind_full_speed; направление и скорость сглаживаются 0.35 с.",
-            "Контакт: внутри радиуса actor × contact_radius_scale верхушка уходит от actor и прижимается по высоте.",
+            "Ветер: world — направление и нагрузка World Wind (нагрузка = скорость / wind_full_speed), local — fbm-поле оригинала по local_direction; направление сглаживается 0.35 с.",
+            "Контакт: радиус героя × contact_radius_scale задаёт радиус доворота; сила толчка — по близости героя к земле, сглажена 0.12 с.",
         ],
     ),
     field("wind_enabled", "ветер", "Включает качание от ветра."),
-    field("wind_source", "источник ветра", "local — собственное качание False Earth по local_direction/local_speed; world — направление и скорость World Wind."),
-    field("wind_sway", "амплитуда", "Смещение верхушки при полной скорости ветра, world units."),
-    field("wind_full_speed", "полная скорость", "Скорость ветра, при которой качание достигает полной амплитуды."),
-    field("wind_freq", "частота", "Базовая частота качания, Гц."),
+    field("wind_source", "источник ветра", "local — fbm-поле ветра оригинала по local_direction (сила — Rose → wind_*); world — направление и нагрузка World Wind."),
+    field("wind_full_speed", "полная скорость", "Скорость World Wind, при которой нагрузка качания = 1 (режим world)."),
     field("local_direction_deg", "local · направление", "Направление ветра без провайдера, градусы (0 = +X, 90 = +Z)."),
     field("local_speed", "local · скорость", "Скорость ветра без провайдера, world units/s."),
     field("contact_enabled", "контакт", "Включает реакцию на actor через contact-порт."),
     field("contact_radius_scale", "множитель радиуса", "Радиус контакта = радиус actor × множитель."),
-    field("contact_push", "отталкивание", "Сдвиг верхушки от actor, world units."),
-    field("contact_flatten", "приминание", "Уменьшение высоты розы у actor, 0..1."),
 ];

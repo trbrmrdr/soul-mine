@@ -24,13 +24,13 @@ instanced draw на весь пул. Retro-заметки и ход решени
   пятне с cooldown/min_distance/pool_share. Grass о розах не знает; adapter
   создаёт интегратор (`Sun-FlayApp`) и вызывает `update(delta)` после
   `roses.update`. Пороги и лимиты — только в `roses_config.contact_spawn`.
-- Источник геометрии `source`: `procedural` (наша роза, `RosesGeometry.ts`) или
-  `false_earth_vat` (mesh + VAT-анимация оригинала False Earth:
+- Геометрия — только роза False Earth (mesh + VAT-анимация оригинала:
   `RosesVatAssets.ts`, `shaders/roses_vat.*`, ассеты в
-  `public/assets/roses/false-earth/` с LICENSE). Оба источника делят пул,
-  instance-атрибуты, lifecycle, порты и per-frame uniforms (VAT-материалы
-  строятся spread-ом uniform-объектов процедурного); VAT — два LOD-меша с
-  полосой по дистанции до камеры. Пресеты `source`/`vat` не трогают.
+  `public/assets/roses/false-earth/` с LICENSE); ассеты грузятся при первом
+  включении (кэш модуля). Два LOD-меша (Rose / RoseLowPoly) делят один пул и
+  instance-атрибуты; LOD-полоса и frustum-cull — в vertex shader по дистанции до
+  камеры (`rose.lod_distance`, `rose.frustum_cull`). Блок `rose` (сама роза)
+  пресеты не трогают.
 - Группа `Roses` остаётся в начале координат: vertex shader переводит canonical
   data-field XZ в world (`uRoseFieldOrigin = fieldToWorld(0,0,0)`) и берёт высоту
   через `getPosInMesh` теми же WorldField GLSL-партиалами, что трава. Поэтому
@@ -55,15 +55,20 @@ instanced draw на весь пул. Retro-заметки и ход решени
 
 ## 3. Геометрия и материал
 
-- Роза процедурная (`RosesGeometry.ts`): стебель из двух скрещённых лент, два
-  листа, бутон, 15 лепестков в трёх кольцах в ЗАКРЫТОЙ позе. Раскрытие,
-  поникание, ветер и контакт — вращения частей вокруг per-vertex оси через pivot
-  во vertex shader (`aPart/aHeightT/aAxis/aPivot/aOrder/aOpenAngle`). Никаких
-  ассетов False Earth не используется.
-- Материал — `RawShaderMaterial` без света сцены и shadow map: half-lambert по
-  направлению `RosesLightContext`/manual, просвечивание, потемнение при увядании,
-  fresnel-сияние контура и бегущая волна (питают Bloom). Все слои bounded 0..1,
-  screen-композиция.
+- Роза — `Rose.glb`/`RoseLowPoly.glb` с VAT-позицией и oct-нормалью по `uv1` +
+  кадр (грузятся `GLTFLoader`/`EXRLoader`(HalfFloat)/`TextureLoader`); кадр из
+  lifecycle: grow 0→1, hold 1, die назад; масштаб `rose.size` в метрах через
+  max Y VAT; yaw по seed с довортом к герою, наклон по рельефу, качание верхней
+  части по полю ветра, radial push героя — порт `vatMaterial.ts`. Ловушки:
+  строки VAT читаются как `1 - uv1.y`; `snoise` во fragment только highp;
+  вершины GLB лежат в нуле (позиция целиком из VAT); мусорные texel-ы
+  схлопываются.
+- Материал — `RawShaderMaterial` (по одному на LOD, общие uniform-объекты
+  owner-а): petal texture × outline × noise с hue/value-shift по seed,
+  стебель/лист — шум между двумя зелёными, normal map через TBN, наш half-lambert
+  по направлению `RosesLightContext`/manual, просвечивание, fresnel-сияние
+  контура и бегущая волна оригинала (питают Bloom), затухание в конце жизни.
+  Все слои bounded 0..1, screen-композиция.
 - Uniform `uRoseTime` объявлен `highp` в обеих стадиях: точность общего uniform
   обязана совпадать.
 

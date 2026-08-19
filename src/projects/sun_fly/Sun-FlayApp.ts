@@ -66,6 +66,9 @@ import {
 	createWorldWindRosesContext,
 } from './Components/Roses/RosesWorldAdapters';
 import { createRosesGrassContactSpawner, type RosesGrassContactSpawner } from './Components/Roses/RosesGrassSpawnAdapter';
+import { FalseEarthSky } from './Components/FalseEarthSky/FalseEarthSky';
+import { addFalseEarthSkyGui } from './Components/FalseEarthSky/FalseEarthSkyGui';
+import { createFalseEarthSkyDefaults, FALSE_EARTH_SKY_STORAGE_KEY } from './Components/FalseEarthSky/FalseEarthSkyConfig';
 import { Water } from './Components/Water/Water';
 import { addWaterGui, type WaterGuiControl } from './Components/Water/WaterGui';
 import { createWaterConfigDefaults, WATER_CONFIG_STORAGE_KEY } from './Components/Water/WaterConfig';
@@ -340,6 +343,9 @@ export default class SunFlyApp extends BaseApp {
 	private _waterGui: WaterGuiControl | null = null;
 	private _grassReferenceGui: GrassReferenceGuiControl | null = null;
 	private _rosesGui: RosesGuiControl | null = null;
+	/** Небо оригинала False Earth (тестовый слой, Off по умолчанию). */
+	falseEarthSky: FalseEarthSky | null = null;
+	private _falseEarthSkyGui: { dispose(): void } | null = null;
 	worldVisualLab: WorldVisualLab | null;
 	worldWind: WorldWind | null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
@@ -497,6 +503,9 @@ export default class SunFlyApp extends BaseApp {
 				this.grass?.energySurfacePort ?? null,
 				this.grass?.pulseFrontPort ?? null,
 			);
+			this.falseEarthSky = new FalseEarthSky(
+				options.Read(FALSE_EARTH_SKY_STORAGE_KEY, createFalseEarthSkyDefaults(), true),
+			);
 			// Water — отдельный слой воды рядом с землёй: свой ⏻ (Off по умолчанию),
 			// storage key, update и culling; порты — те же соседи через адаптеры.
 			// Контракт: Components/Water/WATER_RULES.ru.md.
@@ -542,6 +551,7 @@ export default class SunFlyApp extends BaseApp {
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.grassReference && this.mainGroup.add(this.grassReference);
 			this.roses && this.mainGroup.add(this.roses);
+			this.falseEarthSky && this.mainGroup.add(this.falseEarthSky);
 			this.water && this.mainGroup.add(this.water);
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
@@ -837,6 +847,7 @@ export default class SunFlyApp extends BaseApp {
 				energyFlow: this.energyFlow,
 				grassReference: this.grassReference,
 				roses: this.roses,
+				falseEarthSky: this.falseEarthSky,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
 			});
 		}
@@ -2000,6 +2011,7 @@ export default class SunFlyApp extends BaseApp {
 			this.grass,
 			this.grassReference,
 			this.roses,
+			this.falseEarthSky,
 			this.worldVisualLab,
 			this.worldWind,
 			this.hero,
@@ -2037,6 +2049,8 @@ export default class SunFlyApp extends BaseApp {
 		this._grassReferenceGui = null;
 		this._rosesGui?.dispose();
 		this._rosesGui = null;
+		this._falseEarthSkyGui?.dispose();
+		this._falseEarthSkyGui = null;
 		this._waterGui?.dispose();
 		this._waterGui = null;
 		this._disposePresetAdapters?.();
@@ -2110,6 +2124,8 @@ export default class SunFlyApp extends BaseApp {
 			this.roses?.dispose();
 			this.roses = null;
 			this._rosesSpawner = null;
+			this.falseEarthSky?.dispose();
+			this.falseEarthSky = null;
 			this.water?.dispose();
 			this.water = null;
 			this._gameHudRoot?.dispose();
@@ -2304,6 +2320,14 @@ export default class SunFlyApp extends BaseApp {
 				parent: surfaceContentFolder,
 				runtime: this.roses,
 				onCommit: () => options.Set(ROSES_CONFIG_STORAGE_KEY, this.roses!.config),
+			})
+			: null;
+		this._falseEarthSkyGui?.dispose();
+		this._falseEarthSkyGui = this.falseEarthSky
+			? addFalseEarthSkyGui({
+				parent: visualWorldFolder,
+				runtime: this.falseEarthSky,
+				onCommit: () => options.Set(FALSE_EARTH_SKY_STORAGE_KEY, this.falseEarthSky!.config),
 			})
 			: null;
 		// Water — соседняя папка Content со своим ⏻; вода Off по умолчанию.
@@ -3181,6 +3205,7 @@ export default class SunFlyApp extends BaseApp {
 		this.grassReference?.update(this.webGLRenderer, ownerFrameDelta, frameElapsed);
 		this.roses?.update(ownerFrameDelta, frameElapsed);
 		this._rosesSpawner?.update(ownerFrameDelta, frameElapsed);
+		this.falseEarthSky?.update(this.webGLRenderer, ownerFrameDelta, frameElapsed, frameCamera);
 		this.water?.update(ownerFrameDelta, frameElapsed);
 		this._placementOwnerTickPending = false;
 		this.energyFlow?.update(frameDelta);

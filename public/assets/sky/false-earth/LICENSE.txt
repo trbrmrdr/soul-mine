@@ -1,0 +1,5 @@
+starmap_2020_4k.ktx2 — star map used by False Earth (https://github.com/momentchan/false-earth,
+Ming-Jyun Hung, MIT). The map is NASA SVS "Deep Star Maps 2020" (public domain),
+compressed to KTX2 by the original author. Used in SunFly only as the optional
+"False Earth Sky" test layer. Basis transcoder (public/assets/basis) — Binomial LLC,
+Apache-2.0, shipped with three.js examples.

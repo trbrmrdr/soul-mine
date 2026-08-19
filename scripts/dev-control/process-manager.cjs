@@ -194,7 +194,9 @@ class ManagedTarget {
         this.system(`Запуск: ${command.executable} ${args.join(' ')}`);
         const child = spawn(command.executable, args, {
             cwd: this.manifest.target.cwd,
-            env: process.env,
+            // Managed target не должен самостоятельно открывать браузер:
+            // открытием панели управляет отдельная галочка Dev Control.
+            env: { ...process.env, SOULMINE_CONTROLLED: 'true' },
             shell: false,
             detached: process.platform !== 'win32',
             stdio: ['ignore', 'pipe', 'pipe'],

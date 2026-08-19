@@ -140,6 +140,38 @@ layout↔world transform с учётом `WORLD_SCROLL`, Hero velocity и (ес�
   используется;
 - второй camera selector, camera lifecycle или CameraCoordinator для focus не
   создаётся; существующий выбор `optimizationCamera` не меняется;
+
+#### 3.1.1 Камера render-visibility / frustum-culling
+
+`optimizationCamera` выбирается по явному runtime-контракту, а не по факту
+существования Development Camera:
+
+```text
+Gameplay:
+  culling = камера персонажа.
+
+Development + Hero Preview:
+  culling = Hero Preview Camera;
+  Development Camera только наблюдает результат.
+
+Development без Hero Preview:
+  culling = frameCamera.
+
+Просмотр полного мира для редактирования:
+  отдельный явный override, а не автоматическое поведение.
+```
+
+- В `Development + Hero Preview` отсутствие за пределами frustum персонажа в
+  ракурсе Development Camera ожидаемо: это God/observer-view результата
+  production culling, а не второй источник render-visibility.
+- Override полного мира является временным editor/debug-запросом. Он не
+  включается самим входом в Development, не меняет camera/input ownership,
+  `ProductionFocus`, residency, topology, stable IDs или seed и не создаёт
+  вторую production-камеру.
+- Все world-owner-ы, заявляющие camera-culling, используют один разрешённый для
+  кадра `optimizationCamera`. Shader-only shrink/discard может быть дополнительной
+  защитой, но не считается заменой owner-side visible/submitted culling.
+
 - **амендмент (этап 1.3): вертикальный LOD surface-владельцев — hero-driven
   geometry policy.** Метрика tier-а — |дистанция по Y| между canonical Hero и
   фактической поверхностью (общий `surfaceVerticalDistanceCells`), НЕ камера:

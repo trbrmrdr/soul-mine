@@ -9,6 +9,7 @@ import {
     addTweakpaneCanonicalFolderToggle,
     addTweakpaneFolderLink,
     addTweakpaneFolderNavigationButton,
+    revealTweakpaneFolderTarget,
     addTweakpaneTextRow,
     decorateTweakpaneFolder,
     refreshTweakpaneBindings,
@@ -1042,16 +1043,20 @@ export function addWorldRecipeFolder({
     // Секции по владельцам: цвет секции = accent владельца, ссылка `↗` ведёт к
     // его канонической папке — видно по цвету, чьё поле и где его дом.
     const ownerSection = (title: string, accent: string, link?: WorldRecipeOwnerLink) => {
-        addLabeledSectionBlade({ folder, title, accent });
-        if (link) {
-            addTweakpaneFolderNavigationButton({
-                folder,
-                target: link.target,
-                targetAncestors: link.ancestors ?? [],
-                title: `↗ ${link.label}`,
-                compact: true,
-            });
-        }
+        addConfigSectionBlade({
+            folder,
+            title,
+            accent,
+            // `↗` живёт в самом заголовке секции: имя владельца уже написано в
+            // нём, и отдельная строка-кнопка только дублировала его и съедала
+            // высоту. Глиф, тултип и площадь нажатия принадлежат пакету.
+            target: link
+                ? {
+                    name: link.label,
+                    open: () => revealTweakpaneFolderTarget(link.target, link.ancestors ?? []),
+                }
+                : undefined,
+        });
     };
 
     ownerSection("Terrain · MorphMesh", CHUNK_GUI_COLORS.morph, ownerLinks?.morph);

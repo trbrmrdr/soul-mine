@@ -21,6 +21,13 @@ import {
 } from "../Components/Grass/GrassReferenceConfig";
 import type { GrassReferenceLayer } from "../Components/Grass/GrassReferenceLayer";
 import type { Roses } from "../Components/Roses/Roses";
+import type { FalseEarthSky } from "../Components/FalseEarthSky/FalseEarthSky";
+import {
+    createFalseEarthSkyDefaults,
+    FALSE_EARTH_SKY_STORAGE_KEY,
+    normalizeFalseEarthSkyConfigInPlace,
+    type FalseEarthSkyConfig,
+} from "../Components/FalseEarthSky/FalseEarthSkyConfig";
 import {
     createRosesConfigDefaults,
     normalizeRosesConfigInPlace,
@@ -85,6 +92,7 @@ export type SunFlyPresetAdapterOwners = {
     energyFlow: EnergyFlow | null;
     grassReference?: GrassReferenceLayer | null;
     roses?: Roses | null;
+    falseEarthSky?: FalseEarthSky | null;
     register: (adapter: RuntimeConfigAdapter) => () => void;
 };
 
@@ -252,6 +260,28 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
             ) as unknown as Record<string, any>,
             apply: () => roses.applyConfig(),
             rollback: () => roses.applyConfig(),
+            refreshGui: refreshProjectGui,
+        }));
+    }
+
+    if (owners.falseEarthSky) {
+        const sky = owners.falseEarthSky;
+        const target = sky.config as unknown as Record<string, any>;
+        release.push(owners.register({
+            id: "sunfly.false-earth-sky",
+            storageKey: FALSE_EARTH_SKY_STORAGE_KEY,
+            target,
+            priority: 44,
+            capabilities: {},
+            defaultCapability: "discrete",
+            normalize: (value) => normalizeFalseEarthSkyConfigInPlace(
+                overlayDefinedProjectSaveConfig(
+                    createFalseEarthSkyDefaults() as unknown as Record<string, any>,
+                    value,
+                ) as FalseEarthSkyConfig,
+            ) as unknown as Record<string, any>,
+            apply: () => sky.applyConfig(),
+            rollback: () => sky.applyConfig(),
             refreshGui: refreshProjectGui,
         }));
     }

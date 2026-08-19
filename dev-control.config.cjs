@@ -27,7 +27,7 @@ module.exports = {
             kind: 'command',
             // Постоянный порт SunFly: от него зависят localStorage и кэш ассетов.
             port: 3379,
-            command: ['npm', 'run', 'dev:sun-fly'],
+            command: ['npm', 'run', 'dev'],
             entry: '/',
 
             autoStart: true,

@@ -2,6 +2,7 @@ export const SUN_FLY_STORAGE_KEYS = {
     cloudField: "cloud_field_config",
     debugMapDock: "debug_map_dock_config",
     energyFlow: "energy_flow_config",
+    falseEarthSky: "false_earth_sky_config",
     grass: "gras_config",
     grassReference: "grass_reference_config",
     heroSpirit: "hero_spirit_config",

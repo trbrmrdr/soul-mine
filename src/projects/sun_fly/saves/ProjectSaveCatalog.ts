@@ -30,6 +30,10 @@ import {
     createRosesConfigDefaults,
     ROSES_CONFIG_STORAGE_KEY,
 } from "../Components/Roses/RosesConfig";
+import {
+    createFalseEarthSkyDefaults,
+    FALSE_EARTH_SKY_STORAGE_KEY,
+} from "../Components/FalseEarthSky/FalseEarthSkyConfig";
 import { normalizeSunFlyStorageKeys } from "../RuntimeConfig/SunFlyStorageKeys";
 
 export const SUN_FLY_SAVE_DIRECTORY = "src/projects/sun_fly/saves";
@@ -54,6 +58,7 @@ export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) 
     prepared[WORLD_RECIPE_STORAGE_KEY] ??= JSON.stringify(createWorldRecipeConfig());
     prepared[GRASS_REFERENCE_CONFIG_STORAGE_KEY] ??= JSON.stringify(createGrassReferenceDefaults());
     prepared[ROSES_CONFIG_STORAGE_KEY] ??= JSON.stringify(createRosesConfigDefaults());
+    prepared[FALSE_EARTH_SKY_STORAGE_KEY] ??= JSON.stringify(createFalseEarthSkyDefaults());
     return prepared;
 }
 
