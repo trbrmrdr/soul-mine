@@ -22,6 +22,14 @@ import {
     createWorldRecipeConfig,
     WORLD_RECIPE_STORAGE_KEY,
 } from "../Components/WorldMap/WorldRecipe";
+import {
+    createGrassReferenceDefaults,
+    GRASS_REFERENCE_CONFIG_STORAGE_KEY,
+} from "../Components/Grass/GrassReferenceConfig";
+import {
+    createRosesConfigDefaults,
+    ROSES_CONFIG_STORAGE_KEY,
+} from "../Components/Roses/RosesConfig";
 import { normalizeSunFlyStorageKeys } from "../RuntimeConfig/SunFlyStorageKeys";
 
 export const SUN_FLY_SAVE_DIRECTORY = "src/projects/sun_fly/saves";
@@ -44,6 +52,8 @@ export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) 
     prepared[ISLAND_FIELD_CONFIG_STORAGE_KEY] ??= JSON.stringify(createIslandFieldConfig());
     prepared[WORLD_MAP_CONFIG_STORAGE_KEY] ??= JSON.stringify(createWorldMapConfig());
     prepared[WORLD_RECIPE_STORAGE_KEY] ??= JSON.stringify(createWorldRecipeConfig());
+    prepared[GRASS_REFERENCE_CONFIG_STORAGE_KEY] ??= JSON.stringify(createGrassReferenceDefaults());
+    prepared[ROSES_CONFIG_STORAGE_KEY] ??= JSON.stringify(createRosesConfigDefaults());
     return prepared;
 }
 

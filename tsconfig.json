@@ -44,6 +44,10 @@
     },
     "exclude": [
         // "Resources/ExamplePencilLines",
+        // Исходники False Earth / r3f-procedural-grass лежат рядом для изучения (TSX/TSL под vite),
+        // в наш typecheck они попадать не должны.
+        "Resources/false-earth",
+        "Resources/r3f-procedural-grass",
         "helper_mounth",
         "src/projects/_*",
         "./../libs",

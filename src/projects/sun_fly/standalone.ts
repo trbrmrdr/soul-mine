@@ -5,8 +5,12 @@ import {
     prepareAgentSessionProfile,
 } from "../../base/settings/AgentSessionProfile";
 import { SunFlyApp } from "./bundle";
+import { registerAssetCache } from "../../base/AssetCacheRegistration";
 
 installDevRafShimFromQuery();
+// Кэш ассетов включается до старта приложения: раньше это делал лаунчер,
+// и на публикуемой странице кэша не было вовсе.
+registerAssetCache();
 
 declare global {
     interface Window {

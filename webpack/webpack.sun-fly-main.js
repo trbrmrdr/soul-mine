@@ -4,9 +4,8 @@ const common = require("./webpack.common.js");
 const config = merge(common, {
     mode: "production",
     devtool: false,
-    externals: {
-        three: "THREE",
-    },
+    // three больше не external: глобал `THREE` клал лаунчер, а он удалён.
+    // Страница загружает один самодостаточный бандл.
     optimization: {
         minimize: true,
         splitChunks: false,
@@ -14,7 +13,9 @@ const config = merge(common, {
     },
 });
 
-config.entry = ["./src/projects/sun_fly/bundle.ts"];
+// Вход тот же, что у dev: bundle.ts только реэкспортировал класс и сам себя
+// не запускал — запускал его лаунчер. Страница должна стартовать сама.
+config.entry = ["./src/projects/sun_fly/standalone.ts"];
 config.output = {
     ...config.output,
     filename: "projects/sun-fly/sun-fly.js",

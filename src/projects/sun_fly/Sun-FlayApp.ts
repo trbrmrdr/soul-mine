@@ -48,6 +48,34 @@ import Particle from './Components/Particle';
 import AssetLoader_sf from './AssetLoader_sf';
 import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass/Grass';
+import { GrassReferenceLayer } from './Components/Grass/GrassReferenceLayer';
+import { addGrassReferenceGui, type GrassReferenceGuiControl } from './Components/Grass/GrassReferenceGui';
+import {
+	createGrassReferenceDefaults,
+	GRASS_REFERENCE_CONFIG_STORAGE_KEY,
+	type GrassReferenceGrassBudgets,
+} from './Components/Grass/GrassReferenceConfig';
+import { createGrassLightContext } from './Components/Grass/GrassLightContext';
+import { Roses } from './Components/Roses/Roses';
+import { addRosesGui, type RosesGuiControl } from './Components/Roses/RosesGui';
+import { createRosesConfigDefaults, ROSES_CONFIG_STORAGE_KEY } from './Components/Roses/RosesConfig';
+import {
+	createHeroRosesContactContext,
+	createMorphMeshRosesWorldContext,
+	createRosesLightContext,
+	createWorldWindRosesContext,
+} from './Components/Roses/RosesWorldAdapters';
+import { createRosesGrassContactSpawner, type RosesGrassContactSpawner } from './Components/Roses/RosesGrassSpawnAdapter';
+import { Water } from './Components/Water/Water';
+import { addWaterGui, type WaterGuiControl } from './Components/Water/WaterGui';
+import { createWaterConfigDefaults, WATER_CONFIG_STORAGE_KEY } from './Components/Water/WaterConfig';
+import {
+	createCloudFieldWaterLightContext,
+	createHeroWaterContactContext,
+	createMorphMeshWaterWorldContext,
+	createWaterLightContext,
+	createWorldWindWaterContext,
+} from './Components/Water/WaterWorldAdapters';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
 import { WorldLayerSnapshotRegistry } from './Components/WorldField/WorldLayerSnapshotRegistry';
@@ -303,6 +331,15 @@ export default class SunFlyApp extends BaseApp {
 	skyBox: SkyBox | null;
 	cloudField: CloudField | null;
 	grass: Grass | null;
+	/** Эталонная трава r3f-procedural-grass отдельным слоем (независимый owner, Off по умолчанию). */
+	grassReference: GrassReferenceLayer | null = null;
+	/** Розы среди травы (независимый owner, Off по умолчанию); рост от касания через Grass energy port. */
+	roses: Roses | null = null;
+	private _rosesSpawner: RosesGrassContactSpawner | null = null;
+	water: Water | null = null;
+	private _waterGui: WaterGuiControl | null = null;
+	private _grassReferenceGui: GrassReferenceGuiControl | null = null;
+	private _rosesGui: RosesGuiControl | null = null;
 	worldVisualLab: WorldVisualLab | null;
 	worldWind: WorldWind | null;
 	/** Единственный scene host Debug Gizmo Contract; owner adapters только регистрируют provider. */
@@ -429,6 +466,54 @@ export default class SunFlyApp extends BaseApp {
 			}
 			this.hero?.setClosedSolidFieldSource(this.islandField);
 
+			// Reference Grass и Roses — независимые слои рядом с Grass: свои ⏻,
+			// storage keys и update; Grass ⏻ их не трогает. Оба Off по умолчанию.
+			const sceneSunLight = this._createSceneSunLightSource();
+			this.grassReference = new GrassReferenceLayer({
+				config: options.Read(GRASS_REFERENCE_CONFIG_STORAGE_KEY, createGrassReferenceDefaults(), true),
+				world: this._grassWorldContext,
+				light: createGrassLightContext(sceneSunLight),
+				contact: this.hero
+					? { getGrassInteractionState: () => this.hero!.getGrassInteractionState(this.morph_mesh?.worldField) }
+					: null,
+				getGrassWindDirectionRad: () => this.grass?.getSmoothedWindDirectionRad() ?? null,
+				getGrassBudgets: () => this._readGrassBudgetsForReference(),
+			});
+			this.roses = new Roses({
+				config: options.Read(ROSES_CONFIG_STORAGE_KEY, createRosesConfigDefaults(), true),
+				world: this.morph_mesh
+					? createMorphMeshRosesWorldContext(this.morph_mesh, { grass: this.grass })
+					: null,
+				wind: this.worldWind ? createWorldWindRosesContext(this.worldWind) : null,
+				contact: this.hero
+					? createHeroRosesContactContext({
+						getGrassInteractionState: () => this.hero!.getGrassInteractionState(this.morph_mesh?.worldField),
+					})
+					: null,
+				light: createRosesLightContext(sceneSunLight),
+			});
+			this._rosesSpawner = createRosesGrassContactSpawner(
+				this.roses,
+				this.grass?.energySurfacePort ?? null,
+				this.grass?.pulseFrontPort ?? null,
+			);
+			// Water — отдельный слой воды рядом с землёй: свой ⏻ (Off по умолчанию),
+			// storage key, update и culling; порты — те же соседи через адаптеры.
+			// Контракт: Components/Water/WATER_RULES.ru.md.
+			this.water = new Water({
+				config: options.Read(WATER_CONFIG_STORAGE_KEY, createWaterConfigDefaults(), true),
+				world: this.morph_mesh ? createMorphMeshWaterWorldContext(this.morph_mesh) : null,
+				wind: this.worldWind ? createWorldWindWaterContext(this.worldWind) : null,
+				contact: this.hero
+					? createHeroWaterContactContext({
+						getGrassInteractionState: () => this.hero!.getGrassInteractionState(this.morph_mesh?.worldField),
+					})
+					: null,
+				light: this.cloudField
+					? createCloudFieldWaterLightContext(this.cloudField)
+					: createWaterLightContext(sceneSunLight),
+			});
+
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 			this.islandField && this.mainGroup.add(this.islandField);
 			this.worldWind && this.mainGroup.add(this.worldWind);
@@ -455,6 +540,9 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
+			this.grassReference && this.mainGroup.add(this.grassReference);
+			this.roses && this.mainGroup.add(this.roses);
+			this.water && this.mainGroup.add(this.water);
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
 		} catch (ex) {
@@ -747,6 +835,8 @@ export default class SunFlyApp extends BaseApp {
 				worldWind: this.worldWind,
 				worldMap: this._worldMap,
 				energyFlow: this.energyFlow,
+				grassReference: this.grassReference,
+				roses: this.roses,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
 			});
 		}
@@ -1155,6 +1245,56 @@ export default class SunFlyApp extends BaseApp {
 				islandCameraVisible: pass.islandCameraVisible,
 				cloudMarchCulled: pass.cloudMarchCulled,
 			});
+	}
+
+	/**
+	 * Направление и цвет «солнца» для light-портов Reference Grass и Roses:
+	 * первый включённый Scene Light (SpotLight position → target).
+	 */
+	private _createSceneSunLightSource() {
+		const direction = new Vector3();
+		const pickLight = () => {
+			const controls = this.lights?.lights ?? [];
+			for (let i = 0; i < controls.length; i++) {
+				const control = controls[i];
+				if (!control?.light || control.param?.enabled === false) continue;
+				return control.light;
+			}
+			return null;
+		};
+		return {
+			getSunDirectionWorld: (out: Vector3) => {
+				const light = pickLight();
+				if (!light) return false;
+				direction.copy(light.position).sub(light.target.position);
+				if (direction.lengthSq() < 1e-8) return false;
+				out.copy(direction.normalize());
+				return true;
+			},
+			getSunColor: (out: Color) => {
+				const light = pickLight();
+				if (!light) return false;
+				out.copy(light.color);
+				return true;
+			},
+		};
+	}
+
+	/** Бюджеты production-травы для кнопки «Sync rings from Grass» эталона. */
+	private _readGrassBudgetsForReference(): GrassReferenceGrassBudgets | null {
+		const grass = this.grass;
+		if (!grass) return null;
+		const tree = grass.config.tree;
+		const chunkWorld = Math.max(1, Number(this.worldField?.chunkConfig?.chunkSize ?? getChunkMainSize()) || 1);
+		return {
+			chunkWorld,
+			nearChunks: tree.ch_size_c,
+			midChunks: tree.camera_tiles.mid_ch_size,
+			farChunks: tree.ch_size,
+			nearPerChunk: tree.camera_tiles.near_per_chunk,
+			midPerChunk: tree.camera_tiles.mid_per_chunk,
+			farPerChunk: tree.camera_tiles.far_per_chunk,
+		};
 	}
 
 	private _registerWorldLayerProviders(providers: readonly WorldLayerSnapshotProvider[] | null | undefined) {
@@ -1660,6 +1800,8 @@ export default class SunFlyApp extends BaseApp {
 
 	private _notifyPlacementDiscontinuity() {
 		this.grass?.markHeroPlacementDiscontinuity();
+		this._rosesSpawner?.reset();
+		this.water?.markHeroPlacementDiscontinuity();
 		this.morph_mesh?.markHeroPlacementDiscontinuity();
 		this.worldVisualLab?.markHeroPlacementDiscontinuity();
 	}
@@ -1856,6 +1998,8 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh,
 			this.islandField,
 			this.grass,
+			this.grassReference,
+			this.roses,
 			this.worldVisualLab,
 			this.worldWind,
 			this.hero,
@@ -1889,6 +2033,12 @@ export default class SunFlyApp extends BaseApp {
 		this._unrealConfigBridge = null;
 		this._energyFlowGui?.dispose();
 		this._energyFlowGui = null;
+		this._grassReferenceGui?.dispose();
+		this._grassReferenceGui = null;
+		this._rosesGui?.dispose();
+		this._rosesGui = null;
+		this._waterGui?.dispose();
+		this._waterGui = null;
 		this._disposePresetAdapters?.();
 		this._disposePresetAdapters = null;
 		this._disposeIslandConfigPersistence?.();
@@ -1955,6 +2105,13 @@ export default class SunFlyApp extends BaseApp {
 			this.particle?.dispose?.();
 			this.particle2?.dispose?.();
 			this.grass?.dispose?.();
+			this.grassReference?.dispose();
+			this.grassReference = null;
+			this.roses?.dispose();
+			this.roses = null;
+			this._rosesSpawner = null;
+			this.water?.dispose();
+			this.water = null;
 			this._gameHudRoot?.dispose();
 			this._gameHudRoot = null;
 			this.skyBox?.dispose?.();
@@ -2131,6 +2288,33 @@ export default class SunFlyApp extends BaseApp {
 				...registration,
 			}),
 		) ?? null;
+		// Reference Grass и Roses — папки-соседи Grass в Content со своими ⏻.
+		this._grassReferenceGui?.dispose();
+		this._grassReferenceGui = this.grassReference
+			? addGrassReferenceGui({
+				parent: surfaceContentFolder,
+				runtime: this.grassReference,
+				ancestors: [visualWorldFolder, surfaceContentFolder],
+				onCommit: () => options.Set(GRASS_REFERENCE_CONFIG_STORAGE_KEY, this.grassReference!.config),
+			})
+			: null;
+		this._rosesGui?.dispose();
+		this._rosesGui = this.roses
+			? addRosesGui({
+				parent: surfaceContentFolder,
+				runtime: this.roses,
+				onCommit: () => options.Set(ROSES_CONFIG_STORAGE_KEY, this.roses!.config),
+			})
+			: null;
+		// Water — соседняя папка Content со своим ⏻; вода Off по умолчанию.
+		this._waterGui?.dispose();
+		this._waterGui = this.water
+			? addWaterGui({
+				parent: surfaceContentFolder,
+				runtime: this.water,
+				onCommit: () => options.Set(WATER_CONFIG_STORAGE_KEY, this.water!.config),
+			})
+			: null;
 		const heroSurfaceContactGui = this.hero?.getSurfaceContactGuiHandle() ?? null;
 		const grassActorContactGui = this.grass?.getInteractionActorGuiHandle() ?? null;
 		if (this.energyFlow) {
@@ -2994,6 +3178,10 @@ export default class SunFlyApp extends BaseApp {
 			this._grassWindContext,
 			this.islandField,
 		);
+		this.grassReference?.update(this.webGLRenderer, ownerFrameDelta, frameElapsed);
+		this.roses?.update(ownerFrameDelta, frameElapsed);
+		this._rosesSpawner?.update(ownerFrameDelta, frameElapsed);
+		this.water?.update(ownerFrameDelta, frameElapsed);
 		this._placementOwnerTickPending = false;
 		this.energyFlow?.update(frameDelta);
 		if (this._energyFlowParticles) {
