@@ -22,7 +22,9 @@ import type { WaterWake } from "./WaterWake";
  * Показывает реальные данные culling/wake, а не отдельную картинку.
  */
 
-const MAX_TILE_VERTS = WATER_RADIUS_TILES_MAX * 2 * WATER_RADIUS_TILES_MAX * 2 * 8;
+const MAX_TILE_SIDE = WATER_RADIUS_TILES_MAX * 2 + 1;
+const MAX_TILE_RECORDS = MAX_TILE_SIDE * MAX_TILE_SIDE + MAX_TILE_SIDE * 2;
+const MAX_TILE_VERTS = MAX_TILE_RECORDS * 8;
 const MAX_CULLED_VERTS = MAX_TILE_VERTS + MAX_TILE_VERTS / 2;
 const MAX_WAKE_VERTS = WATER_WAKE_CAPACITY_MAX * 8;
 const MAX_ANCHOR_VERTS = 6;

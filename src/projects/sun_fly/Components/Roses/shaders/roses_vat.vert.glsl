@@ -8,7 +8,6 @@ precision highp float;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat4 modelMatrix;
-uniform highp vec3 cameraPosition;
 
 attribute vec3 position;
 attribute vec3 normal;
@@ -35,7 +34,6 @@ uniform float uVatCompressNormal;
 uniform float uVatMaxHeight;
 // Масштаб world/VAT-единица: min..max по seed.
 uniform vec2 uVatScale;
-uniform vec2 uVatLodBand;
 uniform float uVatLookAt;
 uniform float uVatSway;
 uniform float uVatWindMode;
@@ -46,7 +44,6 @@ uniform float uVatPushRadius;
 uniform float uVatPushAmount;
 uniform float uVatPushDown;
 uniform float uVatSlopeAlign;
-uniform float uVatFrustumCull;
 
 varying vec3 vNormalW;
 varying vec3 vTangentW;
@@ -113,27 +110,8 @@ void main() {
     float groundY = getPosInMesh(rootWorld.xz - uDpos.xz);
     vec3 baseWorld = rootWorld + vec3(0.0, groundY, 0.0);
 
-    // LOD-полоса по дистанции до камеры и frustum-cull (как в compute оригинала:
-    // isInFront && |clip.xy| <= w + запас, либо ближе 5 м): чужой LOD и розы вне
-    // камеры вырождаются в точку до выборки VAT-текстур.
-    float camDist = distance(cameraPosition, baseWorld);
-    bool culled = camDist < uVatLodBand.x || camDist >= uVatLodBand.y;
-    if(!culled && uVatFrustumCull > 0.5 && camDist > 5.0) {
-        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(baseWorld + vec3(0.0, 0.5, 0.0), 1.0);
-        float limit = clipPos.w + 2.0;
-        culled = clipPos.w < -2.0 || abs(clipPos.x) > limit || abs(clipPos.y) > limit;
-    }
-    if(culled) {
-        vNormalW = vec3(0.0, 1.0, 0.0);
-        vTangentW = vec3(1.0, 0.0, 0.0);
-        vWorldPos = baseWorld;
-        vUv = uv;
-        vPart = color.r;
-        vSeed = iSeed;
-        vProgress = 0.0;
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        return;
-    }
+    // Residency, frustum и LOD уже разрешены owner-side по optimizationCamera:
+    // render-pass camera здесь только проецирует выбранные compact instances.
 
     // ---- lifecycle → кадр VAT (die = раскрытие назад, как в оригинале) ----
     float growDur = max(growEnd - growStart, 0.001);

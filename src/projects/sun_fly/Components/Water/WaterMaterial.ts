@@ -1,4 +1,4 @@
-import { Color, DoubleSide, FrontSide, RawShaderMaterial, Vector2, Vector3, Vector4 } from "three";
+import { Color, FrontSide, RawShaderMaterial, Vector2, Vector3, Vector4 } from "three";
 
 import { createWorldFieldAnalyticHeightUniforms } from "../WorldField/WorldFieldAnalyticHeightUniforms";
 import type { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
@@ -78,11 +78,25 @@ export function createWaterMaterial(config: WaterConfig) {
             // uTexture_amplitude и analytic height приходят из общей фабрики.
             ...createWorldFieldAnalyticHeightUniforms(),
 
+            uGroundHeightMaskEnabled: { value: 0 },
+            uGroundHeightMaskMode: { value: 1 },
+            uGroundHeightMaskMin: { value: -0.1 },
+            uGroundHeightMaskMax: { value: 0.1 },
+            uGroundHeightMaskInvert: { value: 0 },
+            uGroundHeightMaskStrength: { value: 1 },
+            uGroundHeightMaskCutoff: { value: 0.5 },
+            uGroundHeightMaskSoftness: { value: 0.08 },
+
             uWaterTime: { value: 0 },
             uWaterFieldOrigin: { value: new Vector3() },
             uWaterLevel: { value: config.surface.level },
             uWaterAnchor: { value: new Vector2() },
             uWaterWaveFade: { value: new Vector2(0, 1) },
+            // Global dli/waves textures; ready=0 keeps the existing Gerstner path.
+            uWaterSpectralReady: { value: 0 },
+            uWaterSpectralSize: { value: Math.max(1, config.waves.size * 500) },
+            uWaterDisplacementMap: { value: null },
+            uWaterNormalMap: { value: null },
 
             uWaveCount: { value: 0 },
             uWaveParams: { value: makeVector4Array(WATER_WAVE_COUNT_MAX) },
@@ -177,7 +191,7 @@ export function applyWaterStaticUniforms(material: RawShaderMaterial, config: Wa
 
     const render = config.render;
     material.depthWrite = render.depth_write;
-    material.side = render.double_sided ? DoubleSide : FrontSide;
+    material.side = FrontSide;
     material.polygonOffset = render.polygon_offset;
     material.polygonOffsetFactor = render.polygon_offset ? -1 : 0;
     material.polygonOffsetUnits = render.polygon_offset ? -1 : 0;
@@ -242,4 +256,19 @@ export function applyWaterWaveUniforms(
     out.amplitude = sumA;
     out.drift = sumDrift;
     return out;
+}
+
+/** Uniform-only switch between the shared FFT textures and Gerstner fallback. */
+export function applyWaterSpectralUniforms(
+    material: RawShaderMaterial,
+    displacement: unknown,
+    normal: unknown,
+    physicalSize: number,
+    ready: boolean,
+) {
+    const u = material.uniforms;
+    u.uWaterSpectralReady.value = ready ? 1 : 0;
+    u.uWaterSpectralSize.value = Math.max(1, physicalSize);
+    u.uWaterDisplacementMap.value = displacement;
+    u.uWaterNormalMap.value = normal;
 }

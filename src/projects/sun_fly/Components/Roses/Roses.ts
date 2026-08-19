@@ -1,10 +1,14 @@
 import {
+    Camera,
     Color,
     DynamicDrawUsage,
+    Frustum,
     Group,
     InstancedBufferAttribute,
     InstancedBufferGeometry,
+    Matrix4,
     Mesh,
+    Sphere,
     Vector2,
     Vector3,
     type RawShaderMaterial,
@@ -48,12 +52,26 @@ export type RosesRuntimeState = {
     alive: number;
     ambient: number;
     capacity: number;
+    /** Alive records внутри опубликованного окна WorldField.activeChunks. */
+    resident: number;
+    /** Alive records вне опубликованного chunk window. */
+    chunk_culled: number;
+    /** Resident records вне frustum единственной optimizationCamera. */
+    frustum_culled: number;
+    /** Компактные instanceCount High / Low. */
+    high_submitted: number;
+    low_submitted: number;
+    /** Сумма компактных instanceCount активных LOD draw calls. */
+    submitted_instances: number;
+    /** Число реально отправляемых LOD draw calls (0 / 1 / 2). */
+    draw_calls: number;
+    /** Треугольники реально compacted High + Low до обычного rasterization. */
+    candidate_triangles: number;
     world_source: string;
     wind_source: string;
     contact_source: string;
     light_source: string;
     last_burst: number;
-    triangles: number;
     /** Рост от касания травы: состояние порта травы и число burst-ов. */
     grass_source: string;
     contact_bursts: number;
@@ -64,6 +82,22 @@ export type RosesRuntimeState = {
 const ROSES_SURFACE_DEMAND_ID = "roses";
 const WIND_SMOOTHING_S = 0.35;
 const degToRad = Math.PI / 180;
+
+type RosesVatMeshLevel = "high" | "low";
+
+type RosesVatMeshEntry = {
+    mesh: Mesh;
+    material: RawShaderMaterial;
+    geometry: InstancedBufferGeometry;
+    lod: RosesVatLodAssets;
+    level: RosesVatMeshLevel;
+    fieldData: Float32Array;
+    seedData: Float32Array;
+    timingData: Float32Array;
+    fieldAttribute: InstancedBufferAttribute;
+    seedAttribute: InstancedBufferAttribute;
+    timingAttribute: InstancedBufferAttribute;
+};
 
 /** Детерминированный PRNG сессии (mulberry32): посев воспроизводим при одном seed. */
 function createRandom(seed: number) {
@@ -80,7 +114,7 @@ function createRandom(seed: number) {
 const mixNumber = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
- * Roses — owner роз среди травы. Один instanced draw на весь пул; lifecycle
+ * Roses — owner роз среди травы. Два LOD instanced draw делят один пул; lifecycle
  * (delay → grow → hold → die) вычисляет vertex shader по абсолютным секундам
  * фаз в instance-атрибутах, CPU только сеет, гасит далёкие и освобождает слоты.
  * Позиции хранятся в canonical data-field XZ порта мира: при WORLD_SCROLL
@@ -100,11 +134,11 @@ export class Roses extends Group {
     /** Общие uniform-объекты owner-а (мир, время, ветер, контакт, свет); материалы LOD их spread-ят. */
     private readonly _uniforms: AnyUniformMap;
 
-    // Роза False Earth: два LOD-меша делят instance-атрибуты пула.
+    // Роза False Earth: два LOD-меша получают независимые compact attributes.
     private _vatAssets: RosesVatAssets | null = null;
     private _vatLoading = false;
     private _vatError: string | null = null;
-    private _vatMeshes: Array<{ mesh: Mesh; material: RawShaderMaterial; geometry: InstancedBufferGeometry; lod: RosesVatLodAssets }> = [];
+    private _vatMeshes: RosesVatMeshEntry[] = [];
     private _contactSmoothed = false;
     private _lastDt = 0.016;
     private readonly _contactSmoothPos = new Vector3();
@@ -118,10 +152,6 @@ export class Roses extends Group {
     private _alive = new Uint8Array(0);
     private _ambient = new Uint8Array(0);
     private _freeSlots: number[] = [];
-    private _fieldAttribute: InstancedBufferAttribute | null = null;
-    private _seedAttribute: InstancedBufferAttribute | null = null;
-    private _timingAttribute: InstancedBufferAttribute | null = null;
-    private _attributesDirty = false;
 
     private _aliveCount = 0;
     private _ambientCount = 0;
@@ -139,6 +169,10 @@ export class Roses extends Group {
     private readonly _contactState: RosesContactState = { position: new Vector3(), radius: 0, strength: 0 };
     private readonly _lightDir = new Vector3();
     private readonly _lightColor = new Color();
+    private readonly _optimizationCameraWorld = new Vector3();
+    private readonly _frustum = new Frustum();
+    private readonly _projectionScreen = new Matrix4();
+    private readonly _roseBounds = new Sphere();
     private _windDirRad = 0;
     private _windLoad = 0;
     private _windInitialized = false;
@@ -156,12 +190,19 @@ export class Roses extends Group {
             alive: 0,
             ambient: 0,
             capacity: 0,
+            resident: 0,
+            chunk_culled: 0,
+            frustum_culled: 0,
+            high_submitted: 0,
+            low_submitted: 0,
+            submitted_instances: 0,
+            draw_calls: 0,
+            candidate_triangles: 0,
             world_source: "static plane",
             wind_source: "local",
             contact_source: "none",
             light_source: "manual",
             last_burst: 0,
-            triangles: 0,
             grass_source: "нет порта",
             contact_bursts: 0,
             assets: "загрузка…",
@@ -209,11 +250,11 @@ export class Roses extends Group {
         this._syncSurfaceDemand();
     }
 
-    /** Ассеты грузятся при первом включении; меши видимы, когда загружены. */
+    /** Ассеты грузятся при первом включении; submission синхронизируется централизованно. */
     private _syncAssets() {
         const enabled = this.config.enabled;
         if (enabled && !this._vatAssets && !this._vatLoading && !this._vatError) this._startVatLoad();
-        for (const entry of this._vatMeshes) entry.mesh.visible = enabled;
+        if (!enabled) this._clearSubmission();
         this.runtimeState.assets = this._vatError
             ? `ошибка: ${this._vatError}`
             : this._vatMeshes.length > 0 ? "False Earth VAT" : "загрузка…";
@@ -234,22 +275,31 @@ export class Roses extends Group {
         });
     }
 
-    /** Два LOD-меша поверх тех же instance-атрибутов пула (пересобираются с пулом). */
+    /** Два LOD-меша с независимыми compact instance-буферами поверх одного logical pool. */
     private _buildVatMeshes() {
         this._disposeVatMeshes();
         const assets = this._vatAssets;
-        if (!assets || !this._fieldAttribute || !this._seedAttribute || !this._timingAttribute) return;
-        const lods: Array<[RosesVatLodAssets, string]> = [[assets.high, "high"], [assets.low, "low"]];
+        if (!assets) return;
+        const lods: Array<[RosesVatLodAssets, RosesVatMeshLevel]> = [[assets.high, "high"], [assets.low, "low"]];
         for (const [lod, label] of lods) {
             const geometry = new InstancedBufferGeometry();
             geometry.setIndex(lod.geometry.getIndex());
             for (const name of Object.keys(lod.geometry.attributes)) {
                 geometry.setAttribute(name, lod.geometry.getAttribute(name));
             }
-            geometry.setAttribute("iField", this._fieldAttribute);
-            geometry.setAttribute("iSeed", this._seedAttribute);
-            geometry.setAttribute("iTiming", this._timingAttribute);
-            geometry.instanceCount = this._capacity;
+            const fieldData = new Float32Array(this._capacity * 2);
+            const seedData = new Float32Array(this._capacity);
+            const timingData = new Float32Array(this._capacity * 4);
+            const fieldAttribute = new InstancedBufferAttribute(fieldData, 2);
+            const seedAttribute = new InstancedBufferAttribute(seedData, 1);
+            const timingAttribute = new InstancedBufferAttribute(timingData, 4);
+            fieldAttribute.setUsage(DynamicDrawUsage);
+            seedAttribute.setUsage(DynamicDrawUsage);
+            timingAttribute.setUsage(DynamicDrawUsage);
+            geometry.setAttribute("iField", fieldAttribute);
+            geometry.setAttribute("iSeed", seedAttribute);
+            geometry.setAttribute("iTiming", timingAttribute);
+            geometry.instanceCount = 0;
             const material = createRosesVatMaterial(this._uniforms, {
                 posTex: lod.posTex,
                 nrmTex: lod.nrmTex,
@@ -270,8 +320,21 @@ export class Roses extends Group {
             mesh.receiveShadow = false;
             mesh.visible = false;
             this.add(mesh);
-            this._vatMeshes.push({ mesh, material, geometry, lod });
+            this._vatMeshes.push({
+                mesh,
+                material,
+                geometry,
+                lod,
+                level: label,
+                fieldData,
+                seedData,
+                timingData,
+                fieldAttribute,
+                seedAttribute,
+                timingAttribute,
+            });
         }
+        this._clearSubmission();
     }
 
     private _disposeVatMeshes() {
@@ -283,23 +346,20 @@ export class Roses extends Group {
         this._vatMeshes = [];
     }
 
-    /** LOD-полосы по дистанции до камеры (`vat.mesh` = auto/high/low). */
-    private _syncVatLod() {
-        if (this._vatMeshes.length < 2) return;
-        const v = this.config.rose;
-        const split = Math.max(0, v.lod_distance);
-        const high = this._vatMeshes[0].material.uniforms.uVatLodBand.value as Vector2;
-        const low = this._vatMeshes[1].material.uniforms.uVatLodBand.value as Vector2;
-        if (v.mesh === "high") {
-            high.set(0, 1e9);
-            low.set(1e9, 1e9);
-        } else if (v.mesh === "low") {
-            high.set(1e9, 1e9);
-            low.set(0, 1e9);
-        } else {
-            high.set(0, split);
-            low.set(split, 1e9);
+    private _clearSubmission() {
+        for (const entry of this._vatMeshes) {
+            entry.geometry.instanceCount = 0;
+            entry.mesh.visible = false;
         }
+        const state = this.runtimeState;
+        state.resident = 0;
+        state.chunk_culled = 0;
+        state.frustum_culled = 0;
+        state.high_submitted = 0;
+        state.low_submitted = 0;
+        state.submitted_instances = 0;
+        state.draw_calls = 0;
+        state.candidate_triangles = 0;
     }
 
     // ------------------------------------------------------------------
@@ -324,6 +384,7 @@ export class Roses extends Group {
             const r = Math.sqrt(this._random()) * Math.max(0.01, radius);
             const fx = centerX + Math.cos(angle) * r;
             const fz = centerZ + Math.sin(angle) * r;
+            if (!this._world.isFieldRenderResident(fx, fz)) continue;
             if (this._world.sampleSpawnMask(fx, fz) < this.config.spawn.mask_threshold * 0.5) continue;
             this._activateSlot(fx, fz, this._elapsed, false);
             spawned++;
@@ -343,6 +404,7 @@ export class Roses extends Group {
             if (this._freeSlots.length === 0) return false;
         }
         const spawn = this.config.spawn;
+        if (!this._world.isFieldRenderResident(fieldX, fieldZ)) return false;
         if (this._world.sampleSpawnMask(fieldX, fieldZ) < spawn.mask_threshold * 0.5) return false;
         const spacingSq = spawn.min_spacing * spawn.min_spacing;
         if (spacingSq > 0 && this._isTooClose(fieldX, fieldZ, spacingSq)) return false;
@@ -367,7 +429,7 @@ export class Roses extends Group {
         for (let slot = 0; slot < this._capacity; slot++) {
             if (this._alive[slot]) this._releaseSlot(slot);
         }
-        this._attributesDirty = true;
+        this._clearSubmission();
     }
 
     // ------------------------------------------------------------------
@@ -377,17 +439,18 @@ export class Roses extends Group {
     /**
      * @param delta   секунды кадра;
      * @param elapsed непрерывные секунды приложения (общая шкала фаз роз).
+     * @param optimizationCamera единственная camera frustum/LOD этого owner-frame.
      */
-    update(delta: number, elapsed: number) {
+    update(delta: number, elapsed: number, optimizationCamera: Camera | null) {
         this._elapsed = elapsed;
         const enabled = this.config.enabled;
         this.visible = enabled;
         this._syncAssets();
         if (!enabled) {
+            this._clearSubmission();
             this._updateRuntimeState();
             return;
         }
-        this._syncVatLod();
         const dt = Math.max(0, Math.min(0.1, delta));
         this._lastDt = dt;
         const world = this._world;
@@ -411,10 +474,11 @@ export class Roses extends Group {
         if (this._spawnAccumulator >= interval) {
             this._spawnAccumulator = Math.min(this._spawnAccumulator - interval, interval);
             this._freeDeadSlots(elapsed);
+            this._retireNonResident(elapsed);
             this._despawnFar(elapsed);
             if (this.config.spawn.ambient_enabled) this._spawnAmbient(elapsed);
         }
-        if (this._attributesDirty) this._uploadAttributes();
+        this._compactSubmission(optimizationCamera);
         this._updateRuntimeState();
     }
 
@@ -451,15 +515,6 @@ export class Roses extends Group {
         }
         this._aliveCount = 0;
         this._ambientCount = 0;
-
-        // Instance-атрибуты пула; LOD-меши (Rose / RoseLowPoly) делят их между собой.
-        this._fieldAttribute = new InstancedBufferAttribute(this._field, 2);
-        this._seedAttribute = new InstancedBufferAttribute(this._seed, 1);
-        this._timingAttribute = new InstancedBufferAttribute(this._timing, 4);
-        this._fieldAttribute.setUsage(DynamicDrawUsage);
-        this._seedAttribute.setUsage(DynamicDrawUsage);
-        this._timingAttribute.setUsage(DynamicDrawUsage);
-        this._attributesDirty = true;
         this.runtimeState.capacity = capacity;
         if (this._vatAssets) this._buildVatMeshes();
         this._syncAssets();
@@ -486,7 +541,6 @@ export class Roses extends Group {
         this._ambient[slot] = ambient ? 1 : 0;
         this._aliveCount++;
         if (ambient) this._ambientCount++;
-        this._attributesDirty = true;
         return slot;
     }
 
@@ -498,12 +552,33 @@ export class Roses extends Group {
         this._aliveCount--;
         this._timing[slot * 4] = -1;
         this._freeSlots.push(slot);
-        this._attributesDirty = true;
     }
 
     private _freeDeadSlots(now: number) {
         for (let slot = 0; slot < this._capacity; slot++) {
             if (this._alive[slot] && now >= this._timing[slot * 4 + 3]) this._releaseSlot(slot);
+        }
+    }
+
+    /**
+     * Chunk exit не меняет identity и не освобождает запись скачком: запись
+     * сразу пропадает из submission, а здесь укорачивается до обычной die-фазы.
+     */
+    private _retireNonResident(now: number) {
+        for (let slot = 0; slot < this._capacity; slot++) {
+            if (!this._alive[slot]) continue;
+            const fx = this._field[slot * 2];
+            const fz = this._field[slot * 2 + 1];
+            if (this._world.isFieldRenderResident(fx, fz)) continue;
+            const base = slot * 4;
+            const growEnd = this._timing[base + 1];
+            if (now < growEnd) {
+                this._timing[base + 2] = Math.min(this._timing[base + 2], growEnd);
+                this._timing[base + 3] = Math.min(this._timing[base + 3], growEnd + this._dieDuration[slot]);
+            } else if (this._timing[base + 2] > now) {
+                this._timing[base + 2] = now;
+                this._timing[base + 3] = Math.min(this._timing[base + 3], now + this._dieDuration[slot]);
+            }
         }
     }
 
@@ -526,7 +601,6 @@ export class Roses extends Group {
             if (this._timing[base + 2] > now) {
                 this._timing[base + 2] = now;
                 this._timing[base + 3] = now + this._dieDuration[slot];
-                this._attributesDirty = true;
             }
         }
     }
@@ -546,6 +620,7 @@ export class Roses extends Group {
             const r = Math.sqrt(mixNumber(rMin * rMin, rMax * rMax, this._random()));
             const fx = ax + Math.cos(angle) * r;
             const fz = az + Math.sin(angle) * r;
+            if (!this._world.isFieldRenderResident(fx, fz)) continue;
             if (this._world.sampleSpawnMask(fx, fz) < spawn.mask_threshold) continue;
             if (spacingSq > 0 && this._isTooClose(fx, fz, spacingSq)) continue;
             this._activateSlot(fx, fz, now, true);
@@ -562,11 +637,100 @@ export class Roses extends Group {
         return false;
     }
 
-    private _uploadAttributes() {
-        this._attributesDirty = false;
-        if (this._fieldAttribute) this._fieldAttribute.needsUpdate = true;
-        if (this._seedAttribute) this._seedAttribute.needsUpdate = true;
-        if (this._timingAttribute) this._timingAttribute.needsUpdate = true;
+    /** Alive + active chunk + optimizationCamera frustum → compact High/Low buffers. */
+    private _compactSubmission(camera: Camera | null) {
+        const state = this.runtimeState;
+        state.resident = 0;
+        state.chunk_culled = 0;
+        state.frustum_culled = 0;
+
+        const highEntry = this._vatMeshes.find((entry) => entry.level === "high") ?? null;
+        const lowEntry = this._vatMeshes.find((entry) => entry.level === "low") ?? null;
+        let highCount = 0;
+        let lowCount = 0;
+        const rose = this.config.rose;
+        const useFrustum = camera != null && rose.frustum_cull;
+        if (camera) this._optimizationCameraWorld.setFromMatrixPosition(camera.matrixWorld);
+        if (useFrustum && camera) {
+            this._projectionScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+            this._frustum.setFromProjectionMatrix(this._projectionScreen);
+        }
+        const height = Math.max(0.05, rose.size.min, rose.size.max);
+        const swayReach = this.config.motion.wind_enabled ? Math.abs(rose.sway) : 0;
+        const pushReach = this.config.motion.contact_enabled
+            ? Math.abs(rose.push_amount) * 0.2 * Math.sqrt(1 + rose.push_down * rose.push_down)
+            : 0;
+        // Высота, наклон, ветер и contact-push входят в одну conservative sphere.
+        const boundsRadius = height + swayReach + pushReach + 0.15;
+        const splitSq = rose.lod_distance * rose.lod_distance;
+
+        for (let slot = 0; slot < this._capacity; slot++) {
+            if (!this._alive[slot]) continue;
+            const fx = this._field[slot * 2];
+            const fz = this._field[slot * 2 + 1];
+            if (!this._world.isFieldRenderResident(fx, fz)) {
+                state.chunk_culled++;
+                continue;
+            }
+            state.resident++;
+
+            const needsWorldPosition = camera != null && (useFrustum || rose.mesh === "auto");
+            if (needsWorldPosition) {
+                this._world.fieldToWorldPosition(fx, fz, 0, this._scratchWorld);
+                this._scratchWorld.y = this._world.sampleHeightWorld(this._scratchWorld);
+            }
+            if (useFrustum) {
+                this._roseBounds.center.copy(this._scratchWorld);
+                this._roseBounds.center.y += height * 0.5;
+                this._roseBounds.radius = boundsRadius;
+                if (!this._frustum.intersectsSphere(this._roseBounds)) {
+                    state.frustum_culled++;
+                    continue;
+                }
+            }
+
+            const level: RosesVatMeshLevel = rose.mesh === "auto"
+                ? (!camera || this._optimizationCameraWorld.distanceToSquared(this._scratchWorld) < splitSq ? "high" : "low")
+                : rose.mesh;
+            const entry = level === "high" ? highEntry : lowEntry;
+            if (!entry) continue;
+            const write = level === "high" ? highCount++ : lowCount++;
+            this._writeCompactedInstance(entry, write, slot);
+        }
+
+        this._finishCompactedEntry(highEntry, highCount);
+        this._finishCompactedEntry(lowEntry, lowCount);
+    }
+
+    private _writeCompactedInstance(entry: RosesVatMeshEntry, write: number, slot: number) {
+        entry.fieldData[write * 2] = this._field[slot * 2];
+        entry.fieldData[write * 2 + 1] = this._field[slot * 2 + 1];
+        entry.seedData[write] = this._seed[slot];
+        const source = slot * 4;
+        const target = write * 4;
+        entry.timingData[target] = this._timing[source];
+        entry.timingData[target + 1] = this._timing[source + 1];
+        entry.timingData[target + 2] = this._timing[source + 2];
+        entry.timingData[target + 3] = this._timing[source + 3];
+    }
+
+    private _finishCompactedEntry(entry: RosesVatMeshEntry | null, count: number) {
+        if (!entry) return;
+        entry.geometry.instanceCount = count;
+        entry.mesh.visible = count > 0;
+        if (count <= 0) return;
+        this._markInstanceRange(entry.fieldAttribute, count * 2);
+        this._markInstanceRange(entry.seedAttribute, count);
+        this._markInstanceRange(entry.timingAttribute, count * 4);
+    }
+
+    private _markInstanceRange(attribute: InstancedBufferAttribute, floatCount: number) {
+        const ranged = attribute as any;
+        if (typeof ranged.clearUpdateRanges === "function" && typeof ranged.addUpdateRange === "function") {
+            ranged.clearUpdateRanges();
+            ranged.addUpdateRange(0, floatCount);
+        }
+        attribute.needsUpdate = true;
     }
 
     private _updateWind(dt: number) {
@@ -669,7 +833,20 @@ export class Roses extends Group {
         state.ambient = this._ambientCount;
         state.capacity = this._capacity;
         state.world_source = this._world.available ? "world field" : (this._world.unavailableReason ?? "static plane");
-        const index = this._vatMeshes.length > 0 ? this._vatMeshes[0].lod.geometry.getIndex() : null;
-        state.triangles = this.config.enabled && index ? (index.count / 3) * this._aliveCount : 0;
+        state.high_submitted = 0;
+        state.low_submitted = 0;
+        state.submitted_instances = 0;
+        state.draw_calls = 0;
+        state.candidate_triangles = 0;
+        for (const entry of this._vatMeshes) {
+            const instances = entry.mesh.visible ? entry.geometry.instanceCount : 0;
+            if (instances <= 0) continue;
+            const index = entry.lod.geometry.getIndex();
+            if (entry.level === "high") state.high_submitted = instances;
+            else state.low_submitted = instances;
+            state.submitted_instances += instances;
+            state.draw_calls++;
+            if (index) state.candidate_triangles += (index.count / 3) * instances;
+        }
     }
 }

@@ -8,6 +8,7 @@ export const WATER_GUI = {
     folder: "Water (Вода)",
     accent: "#3fc1e6",
     groups: {
+        simple: { title: "Simple Settings (Простые настройки)", accent: "#48d7ff" },
         surface: { title: "Surface (Поверхность)", accent: "#7fd6ff" },
         waves: { title: "Waves (Волны)", accent: "#5cb8ff" },
         color: { title: "Color & Light (Цвет и свет)", accent: "#ffd27a" },
@@ -15,7 +16,7 @@ export const WATER_GUI = {
         cull: { title: "Culling & Budget (Отсечение и бюджет)", accent: "#ff9d6b" },
     },
     sections: {
-        look: "Look (Вид, как в примере)",
+        look: "Time & Direction (Время и направление)",
         advanced: "Advanced (Подробно)",
         ocean: "Ocean shading (Океан, как в примере)",
         body: "Body (Тело воды, режим shallow)",
@@ -25,6 +26,8 @@ export const WATER_GUI = {
         distance: "Distance (Даль)",
         micro: "Micro detail (Микроволны)",
         wind: "Wind (Ветер)",
+        streaming: "Chunk transition (Переход чанков)",
+        coverage: "Coverage (Покрытие)",
         render: "Render (Отрисовка)",
         profiler: "Profiler (Профилировщик)",
     },
@@ -37,6 +40,7 @@ export const WATER_GUI = {
 
 export const WATER_PRESET_OPTIONS: Record<string, WaterPresetName> = {
     "custom (вручную)": "custom",
+    "waves_reference (референс dli/waves)": "waves_reference",
     "calm_lake (тихое озеро)": "calm_lake",
     "sea_breeze (морской бриз)": "sea_breeze",
     "crystal_shallows (хрустальное мелководье)": "crystal_shallows",
@@ -45,6 +49,12 @@ export const WATER_PRESET_OPTIONS: Record<string, WaterPresetName> = {
 };
 
 export const WATER_SOURCE_OPTIONS = { manual: "manual", world: "world" } as const;
+
+export const WATER_STREAM_MODE_OPTIONS = {
+    time: "time",
+    depth: "depth",
+    hybrid: "hybrid",
+} as const;
 
 /** Режим шейдинга: ocean — рецепт примера dli/waves (непрозрачно), shallow — прозрачная по глубине. */
 export const WATER_SHADING_OPTIONS = {
@@ -83,8 +93,8 @@ export function createWaterDebugLegend(
         },
     });
     return [
-        item("tiles", "tiles (нарисованные тайлы)", "Контуры тайлов, прошедших coverage и frustum в текущем render pass.", "area"),
-        item("culled", "culled (скрыты coverage в кадре)", "Тайлы в пирамиде камеры, полностью выше уровня воды по CPU-высотам — не рисуются; крест внутри.", "area"),
+        item("tiles", "tiles (нарисованные тайлы)", "Контуры тайлов, прошедших coverage и frustum единственной optimizationCamera кадра.", "area"),
+        item("culled", "culled (скрыты coverage в кадре)", "Тайлы в пирамиде optimizationCamera без воды по inverse Ground Height Mask — не рисуются; крест внутри.", "area"),
         item("wake", "wake (точки следа)", "Живые точки кольцевого буфера следа: крест радиуса пятна, вертикаль — сила.", "point"),
         item("anchor", "anchor (якорь сетки)", "Production focus (несглаженный якорь) — центр ближней сетки и затухания волн.", "point"),
     ];
@@ -101,18 +111,19 @@ function field(name: string, label: string, desc: string, bullets: readonly stri
 export const WATER_ROOT_INFO: ConfigDescriptionItem[] = [
     group(
         "Water",
-        "Отдельный слой воды рядом с землёй: горизонтальная поверхность на уровне level, видимая там, где рельеф ниже уровня (низины, скрытые маской земли). Один проход, без RTT: сетка тайлов вокруг production focus + плоское дальнее кольцо, Gerstner-волны, отражение неба по Шлику, блик солнца, пена и след героя. Глубина = уровень − высота рельефа из той же height texture, что у земли (getPosInMesh), поэтому берег совпадает с MorphMesh без второй карты.",
+        "Отдельный слой воды рядом с землёй: поверхность на уровне level, видимая по inverse canonical Ground Height Mask Morph/WorldField. Волны — Three.js-порт dli/waves: глобальные spectrum/phase/Stockham FFT, displacement и normal map; все чанки читают одни shared textures. Берег вычисляется из тех же WorldField uniforms, что и земля.",
         [
-            "Порты: мир (якорь, field↔world, высота CPU, uniforms высоты), ветер, контакт actor, свет/небо. Без порта — плоскость без рельефа (вода везде), безветрие, без следа, manual свет.",
-            "Отсечение обязательно: coverage (тайл целиком выше воды по CPU-высотам — не рисуется), frustum (AABB против камеры), дальнее кольцо одним draw. Итого 1–2 draw call на кадр.",
-            "Стоимость: вершины = видимые тайлы × tile_quads² × 2 треугольника + кольцо; фрагмент = Gerstner count + 3 микроволны + след в bounding-круге + 1 texel рельефа. Мониторы ⓘ и D показывают реальные счётчики; профилировщик — GPU ms.",
+            "Порты: мир (якорь, field↔world, CPU-высота, Ground Height Mask, uniforms поля), ветер, контакт actor, свет/небо. Без порта — плоскость без рельефа, безветрие, без следа, manual свет.",
+            "Отсечение обязательно: coverage по inverse Ground Height Mask и frustum AABB по optimizationCamera (player/debug-preview; orbit-camera разработчика только наблюдает). FrontSide/cull face 0 сохраняется. FFT замирает, когда near-чанки вне этой камеры.",
+            "Первая world-итерация — 256²: 19 offscreen-проходов видимого кадра (phase + spectrum + 16 FFT + normal), один extra initial-spectrum после Wind/Size. Это один global FFT на всю воду, не на каждый чанк.",
             "Пресет переписывает Surface/Waves/Color/Wake/Culling/Render in-place; ручная правка → custom. Master ⏻ и debug пресетом не меняются, по умолчанию Off.",
-            "Формулы Gerstner — GPU Gems 1 гл. 1 (собственная реализация); FFT dli/waves не переносился (см. NOTES.ru.md).",
+            "waves_reference: Size 250 m, Wind 14.1 m/s под 45°, Choppiness 1.5 и исходные ocean/sky/exposure/sun-константы. Внутренняя schema-3 шкала сохранена для старых saves.",
         ],
     ),
     field("preset", "пресет", "Последний применённый набор значений блоков; выбор мгновенно переписывает блоки и сохраняет их.", [
         "custom — значения как есть; любая ручная правка возвращает сюда.",
-        "perf_min — минимальная цена: 5 тайлов радиуса, 8 квадов, 2 волны, без пены и следа.",
+        "waves_reference — dli/waves FFT с исходными физическими и световыми константами; 256² в первой world-итерации.",
+        "perf_min — минимальная цена: 4 тайла радиуса, 12 квадов, 2 волны, без пены и следа.",
     ]),
 ];
 
@@ -122,6 +133,10 @@ export const WATER_ROOT_MONITORS: MonitorListItem[] = [
     { key: "tiles_frustum_culled", label: "отсечено frustum" },
     { key: "tiles_coverage_culled", label: "отсечено coverage" },
     { key: "tiles_pending", label: "ждут высоты" },
+    { key: "tiles_entering", label: "чанков появляется" },
+    { key: "tiles_retiring", label: "чанков уходит" },
+    { key: "presence_min", label: "presence min", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "chunk_size", label: "canonical chunk", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "triangles", label: "треугольников" },
     { key: "draw_calls", label: "draw calls" },
     { key: "wake_points", label: "точек следа" },
@@ -130,6 +145,7 @@ export const WATER_ROOT_MONITORS: MonitorListItem[] = [
     { key: "wind_source", label: "ветер" },
     { key: "contact_source", label: "контакт" },
     { key: "light_source", label: "свет" },
+    { key: "spectral_status", label: "спектральная вода" },
 ];
 
 export const WATER_PROFILER_INFO: ConfigDescriptionItem[] = [
@@ -159,14 +175,14 @@ export const WATER_PROFILER_MONITORS: MonitorListItem[] = [
 export const WATER_SURFACE_INFO: ConfigDescriptionItem[] = [
     group(
         "Surface",
-        "Где лежит вода и как нарезана. Ближняя сетка (2·radius_tiles)² тайлов по tile_size вокруг снапнутого якоря — только она получает волны и след; дальше — плоское кольцо до far_extent одним draw. Волны гаснут к границе сетки полосой wave_fade, поэтому стык с кольцом бесшовный.",
+        "Где лежит вода и как нарезана. Ближняя сетка (2·radius_tiles+1)² canonical чанков WorldField вокруг production focus — только она получает волны и след; дальше — плоское кольцо до far_extent одним draw. Волны гаснут к границе сетки полосой wave_fade, поэтому стык с кольцом бесшовный.",
         [
             "Смена tile_quads/far_quads/far_extent пересоздаёт геометрию (редко и дёшево); остальное — uniforms/раскладка.",
-            "Стоимость ≈ видимые тайлы × tile_quads² × 2 треугольника. tile_size 5 = ячейка мира; radius_tiles 8 → 16×16 тайлов, 80 wu.",
+            "Стоимость ≈ видимые тайлы × tile_quads² × 2 треугольника. При подключённом WorldField tile_size берётся из его canonical chunkSize; config tile_size остаётся neutral fallback. radius_tiles 6 → 13×13 чанков.",
         ],
     ),
     field("level", "уровень", "World Y поверхности. В v01 маска земли скрывает рельеф около 0 — вода видна ровно в этих низинах."),
-    field("tile_size", "тайл", "Сторона тайла, world units. Меньше — точнее отсечение, больше тайлов на CPU."),
+    field("tile_size", "тайл fallback", "Сторона тайла только без WorldField-порта. В production вода всегда выравнивается по canonical WorldField chunkSize."),
     field("tile_quads", "квадов на тайл", "Плотность вершин тайла; шаг = tile_size / tile_quads. Влияет на форму волн и на вершинную цену."),
     field("radius_tiles", "радиус, тайлов", "Полуширина ближней сетки в тайлах. Дальше волн нет — только кольцо."),
     field("far_enabled", "дальнее кольцо", "Плоская вода до far_extent одним draw. Выключено — за сеткой воды нет."),
@@ -178,16 +194,16 @@ export const WATER_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const WATER_WAVES_INFO: ConfigDescriptionItem[] = [
     group(
         "Waves",
-        "Три ручки как в примере dli/waves (Resources/waves-master): size — масштаб всего волнового поля (длины, амплитуды, микрорябь; 1 = базовые значения ниже, 0.3 ≈ масштаб птицы), wind_speed — сила ветра (амплитуды), steepness — choppiness (крутизна гребней Gerstner). Плюс time_scale — общий множитель скорости времени (0 — вода замирает, след живёт). Под ними «Advanced»: набор Gerstner-волн (длины/амплитуды по геометрической прогрессии, направления — базовое ± spread, скорость по дисперсии глубокой воды c ∝ √L) и три микроволны только в нормали.",
+        "Основной путь переносит алгоритм Resources/waves-master: физический спектр ветра, непрерывная phase texture, 2·log2(N) Stockham FFT, displacement и normal map. Три физические ручки находятся в открытой Simple Settings; здесь остаются время, направление, World Wind и параметры автоматического Gerstner fallback.",
         [
             "Внутренний ветер выключен по умолчанию: wind_follow берёт направление и часть амплитуды из World Wind (сглаживание 3 с); пока World Wind нестабилен, оставляйте off — направление задаёт direction_deg.",
-            "Стоимость на фрагмент ≈ count синусов/косинусов + 3 микроволны; size/wind_speed/time_scale цену не меняют.",
+            "Цена FFT не зависит от числа чанков и не размножается при development camera; Gerstner count/micro влияют только на fallback.",
         ],
     ),
     field("enabled", "включены", "Выключено — плоская поверхность (только микроволны и след)."),
-    field("size", "size (масштаб)", "Множитель длин и амплитуд всего набора и микроволн, как «Size» в примере. Меньше — мельче и медленнее (c ∝ √L)."),
-    field("wind_speed", "wind (сила ветра)", "Множитель амплитуд, как «Wind speed» в примере: 0 — гладь, 1 — базовые амплитуды, 2–3 — шторм."),
-    field("steepness", "choppiness (крутизна)", "Q Gerstner, как «Choppiness» в примере: 0 — синус, 1 — острые гребни (сумма нормируется, петель нет)."),
+    field("size", "Size", "В Simple Settings показывается период FFT в метрах/world units; reference = 250."),
+    field("wind_speed", "Wind", "В Simple Settings показывается скорость ветра в m/s; reference-вектор (10,10) = 14.1 m/s."),
+    field("steepness", "Choppiness", "В Simple Settings показывается горизонтальное спектральное смещение; reference = 1.5."),
     field("time_scale", "скорость времени", "Множитель угловых частот волн и микроряби: 0 — поле замирает; 1 — физическая дисперсия."),
     field("direction_deg", "направление", "Куда идут волны без ветра, градусы (0 = +X, 90 = +Z)."),
     field("wind_follow", "внутренний ветер", "on — направление и часть амплитуды из wind-порта World Wind (сглаживание 3 с); off — только direction_deg."),
@@ -248,7 +264,7 @@ export const WATER_COLOR_INFO: ConfigDescriptionItem[] = [
 export const WATER_WAKE_INFO: ConfigDescriptionItem[] = [
     group(
         "Wake",
-        "След героя: кольцевой буфер контактов в canonical field XZ (переживает WORLD_SCROLL). Точка пишется, когда contact point героя ниже level + touch_height, рельеф под ним ниже уровня воды и скорость ≥ speed_min; не чаще interval_s и не ближе spacing. Каждая точка излучает расходящийся волновой пакет (высота + нормаль) и пятно пены, сила гаснет (1 − age/life)². Никаких текстур: ≤ 32 точек в uniform-массивах, shader считает только внутри bounding-круга.",
+        "След героя: кольцевой буфер контактов в canonical field XZ (переживает WORLD_SCROLL). Точка пишется, когда contact point ниже level + touch_height, находится в воде по inverse Ground Height Mask (fallback: groundY < level) и скорость ≥ speed_min. Мягкая маска пропорционально ослабляет след. Каждая точка излучает волновой пакет и пятно пены; ≤ 32 точек в uniform-массивах.",
         [
             "История принадлежит воде, Hero лишь публикует контакт (MOVEMENT_RULES §7). Телепорт/placement сбрасывает буфер (markHeroPlacementDiscontinuity или скачок > teleport_distance).",
             "Стоимость: capacity итераций на фрагмент внутри круга следа и на вершины ближних тайлов.",
@@ -273,23 +289,26 @@ export const WATER_WAKE_INFO: ConfigDescriptionItem[] = [
 export const WATER_CULL_INFO: ConfigDescriptionItem[] = [
     group(
         "Culling & budget",
-        "Отсечение обязательно, оно и делает воду дешёвой. Coverage: CPU-выборки высоты по тайлу (coverage_samples² точек), тайл с минимумом выше level + амплитуда + margin не рисуется вовсе; кэш — плотное кольцо без аллокаций, заполняется от центра наружу в бюджете samples_per_frame, неизвестный тайл рисуется. Frustum: AABB тайла (с дрейфом Gerstner) против фактической render-камеры в onBeforeRender — свой у каждого camera pass. Render: depth write нужен screen-облакам, polygonOffset против z-fighting с пологим берегом вдали.",
+        "Canonical окно следует ProductionFocus, а не камере. При смене focus cell пересечение сохраняется, incoming/outgoing records используют общий ChunkPresenceLifecycle и остаются одним instanced draw. Depth-safe world-space coverage плавно проявляет near-детализацию поверх far-ring. Coverage: CPU-кэш берёт максимум water = 1 − Ground Height Mask; Frustum тестируется один раз по optimizationCamera. FrontSide (cull face 0) закреплён в материале.",
         [
             "D показывает реальный результат: зелёные контуры — нарисованные тайлы, красные с крестом — скрытые coverage в кадре, точки следа, якорь.",
             "Профилировщик: GPU ms через EXT_disjoint_timer_query_webgl2 (Chrome), CPU ms update/cull, p50/p95 кадра, кнопка A/B (3 с без воды → 3 с с водой).",
         ],
     ),
-    field("frustum", "frustum", "Отсекать тайлы вне пирамиды камеры."),
-    field("coverage", "coverage", "Не рисовать тайлы, полностью лежащие выше уровня воды."),
-    field("coverage_samples", "точек на сторону", "Сетка CPU-выборок высоты на тайл (2..5 → 4..25 точек)."),
+    field("mode", "driver", "time — переход по времени; depth — по пути чанка внутрь окна; hybrid — более быстрый из двух, поэтому новый край не зависает при остановке героя."),
+    field("time", "время", "Время появления incoming и ухода retiring record, с."),
+    field("depth_ch", "глубина", "Сколько canonical чанков incoming record проходит внутрь окна до полного присутствия."),
+    field("curve_preset", "easing", "Штатная MotionCurve перехода; custom сохраняет отредактированный cubic-bezier."),
+    field("curve", "curve", "Форма плавности chunk presence; применяется после линейного Time/Depth driver."),
+    field("coverage", "coverage", "Не рисовать тайлы без воды по inverse Ground Height Mask; при выключенной маске — тайлы выше level."),
+    field("coverage_samples", "точек на сторону", "Сетка CPU-выборок Ground Height Mask/высоты на тайл (2..5 → 4..25 точек)."),
     field("coverage_margin", "запас", "Запас над уровнем + амплитудой, world units: страхует минимум между точками."),
     field("samples_per_frame", "выборок за кадр", "CPU-бюджет проверки покрытия за кадр; 0 — не проверять (все тайлы видимы)."),
-    field("refresh_s", "обновление", "Период повторной выборки тайла, с; 0 — только при смене решётки/ревизии рельефа."),
+    field("refresh_s", "обновление", "Период повторной выборки тайла, с; 0 — только при смене решётки, travel revision или ключа Ground Height Mask."),
     field("shore_per_fragment", "берег на фрагмент", "Глубина по height texture на фрагмент (чёткий берег); выкл — интерполяция вершин (дешевле)."),
     field("depth_bias", "берег вдали", "Прибавка к мягкому берегу на единицу дистанции камеры: вдали мелководье растворяется раньше, чем плоскость воды начинает мерцать с пологим рельефом (z-fighting без log depth)."),
     field("depth_write", "писать depth", "Screen-облака и spirit видят воду как поверхность; выкл — вода не заслоняет их."),
     field("polygon_offset", "polygon offset", "Смещение глубины −1/−1 против z-fighting с почти горизонтальным берегом вдали."),
-    field("double_sided", "двусторонняя", "Видна снизу (камера под водой)."),
     field("render_order", "порядок", "renderOrder мешей воды среди прозрачных объектов."),
     field("profiler", "профилировщик", "GPU timer query, CPU ms и p50/p95 в мониторах; выкл — нулевая стоимость."),
 ];

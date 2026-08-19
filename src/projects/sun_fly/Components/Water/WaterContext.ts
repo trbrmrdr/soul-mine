@@ -20,6 +20,8 @@ export interface WaterWorldContext {
     readonly unavailableReason: string | null;
     /** Мировой якорь сетки (production focus / герой) — XZ важны, Y игнорируется. */
     getAnchorPosition(out: Vector3): Vector3;
+    /** Базовая canonical ячейка WorldField; NaN у neutral-порта включает config fallback. */
+    getChunkWorldSize(): number;
     /** World → canonical unwrapped data-field XZ: адрес тайла/следа стабилен при WORLD_SCROLL. */
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
     /** Data-field XZ → world (включая текущий scroll shift). */
@@ -28,6 +30,10 @@ export interface WaterWorldContext {
     sampleHeightField(fieldX: number, fieldZ: number): number;
     /** CPU-высота рельефа в world; нужна проверке контакта над водой. */
     sampleHeightWorld(position: Vector3): number;
+    /** Включена ли canonical Ground Height Mask Morph/WorldField. */
+    hasGroundCoverageMask(): boolean;
+    /** 0..1: доля canonical поверхности земли в data-field XZ. Вода использует 1 - mask. */
+    sampleGroundCoverageField(fieldX: number, fieldZ: number): number;
     /** Публикует uniforms поля (высота через getPosInMesh) в material воды. */
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
     /** Lifecycle-demand общей surface height texture, как у Grass/Roses. */
@@ -36,7 +42,7 @@ export interface WaterWorldContext {
      * Ревизия, при смене которой CPU-кэш покрытия тайлов сбрасывается
      * (телепорт/rebase/перегенерация). Отсутствие изменений — 0.
      */
-    getTerrainRevision(): number;
+    getCoverageRevision(): string | number;
 }
 
 export type WaterWorldInput = WaterWorldContext | null | undefined;
@@ -47,13 +53,16 @@ export const WATER_STATIC_WORLD_CONTEXT: WaterWorldContext = {
     available: false,
     unavailableReason: "No water world provider attached",
     getAnchorPosition: (out) => out.set(0, 0, 0),
+    getChunkWorldSize: () => Number.NaN,
     worldToFieldPosition: (world, out) => out.set(world.x, world.z),
     fieldToWorldPosition: (fieldX, fieldZ, y, out) => out.set(fieldX, y, fieldZ),
     sampleHeightField: () => -Infinity,
     sampleHeightWorld: () => -Infinity,
+    hasGroundCoverageMask: () => false,
+    sampleGroundCoverageField: () => 1,
     bindMaterialUniforms: () => undefined,
     setSurfaceTextureDemand: () => undefined,
-    getTerrainRevision: () => 0,
+    getCoverageRevision: () => 0,
 };
 
 export function resolveWaterWorldContext(input: WaterWorldInput): WaterWorldContext {

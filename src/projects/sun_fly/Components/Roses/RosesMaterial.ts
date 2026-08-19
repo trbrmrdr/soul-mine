@@ -114,7 +114,6 @@ export function createRosesVatMaterial(shared: AnyUniformMap, textures: RosesVat
             uVatCompressNormal: { value: textures.compressNormal ? 1 : 0 },
             uVatMaxHeight: { value: textures.maxHeightUnits },
             uVatScale: { value: new Vector2(1, 1) },
-            uVatLodBand: { value: new Vector2(0, 1e9) },
             uVatLookAt: { value: config.rose.look_at },
             uVatSway: { value: config.rose.sway },
             uVatWindMode: { value: config.motion.wind_source === "world" ? 1 : 0 },
@@ -125,7 +124,6 @@ export function createRosesVatMaterial(shared: AnyUniformMap, textures: RosesVat
             uVatPushAmount: { value: config.rose.push_amount },
             uVatPushDown: { value: config.rose.push_down },
             uVatSlopeAlign: { value: config.rose.slope_align ? 1 : 0 },
-            uVatFrustumCull: { value: config.rose.frustum_cull ? 1 : 0 },
             uVatNormalScale: { value: config.rose.normal_scale },
             uVatGreen: { value: new Color(config.rose.green) },
             uVatGreen2: { value: new Color(config.rose.green2) },
@@ -158,7 +156,6 @@ export function applyRosesVatUniforms(material: RawShaderMaterial, config: Roses
     u.uVatPushAmount.value = v.push_amount;
     u.uVatPushDown.value = v.push_down;
     u.uVatSlopeAlign.value = v.slope_align ? 1 : 0;
-    u.uVatFrustumCull.value = v.frustum_cull ? 1 : 0;
     u.uVatNormalScale.value = v.normal_scale;
     (u.uVatGreen.value as Color).set(v.green);
     (u.uVatGreen2.value as Color).set(v.green2);

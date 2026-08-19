@@ -34,6 +34,7 @@ import {
 import { WaterDebugView } from "./WaterDebugView";
 import {
     applyWaterStaticUniforms,
+    applyWaterSpectralUniforms,
     applyWaterWaveUniforms,
     createWaterMaterial,
     type WaterWaveBounds,
@@ -41,6 +42,7 @@ import {
 import { WaterProfiler } from "./WaterProfiler";
 import { WaterTileGrid } from "./WaterTiles";
 import { WaterWake } from "./WaterWake";
+import { WaterSpectralSimulation } from "./WaterSpectralSimulation";
 
 export type WaterOptions = {
     config?: WaterConfig;
@@ -57,6 +59,10 @@ export type WaterRuntimeState = {
     tiles_frustum_culled: number;
     tiles_coverage_culled: number;
     tiles_pending: number;
+    tiles_entering: number;
+    tiles_retiring: number;
+    presence_min: number;
+    chunk_size: number;
     triangles: number;
     draw_calls: number;
     wake_points: number;
@@ -65,6 +71,7 @@ export type WaterRuntimeState = {
     wind_source: string;
     contact_source: string;
     light_source: string;
+    spectral_status: string;
 };
 
 const WATER_SURFACE_DEMAND_ID = "water";
@@ -77,12 +84,12 @@ const mixNumber = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
  * Water — owner водного слоя. Одна instanced-сетка тайлов вокруг production
- * focus + одно плоское дальнее кольцо, один RawShaderMaterial, никаких RTT.
- * Отсечение (coverage по CPU-высотам + frustum фактической render-камеры)
- * выполняется в onBeforeRender первого из мешей воды в данном render pass —
- * каждый camera pass получает свой набор тайлов. Все позиции живут в canonical
- * data-field XZ порта мира: вода переживает WORLD_SCROLL, а высота рельефа
- * берётся на GPU из WorldField (getPosInMesh) — берег совпадает с землёй.
+ * focus + одно плоское дальнее кольцо и один общий dli/waves FFT-domain.
+ * Coverage и frustum считаются один раз за кадр по единственной
+ * optimizationCamera приложения: игровая/debug-preview камера остаётся
+ * источником правды, а orbit-camera разработчика только наблюдает результат.
+ * Все позиции живут в canonical data-field XZ порта мира; вода переживает
+ * WORLD_SCROLL, а берег использует inverse Ground Height Mask Morph/WorldField.
  *
  * Группа остаётся в начале координат: shader сам переводит field → world.
  */
@@ -99,18 +106,34 @@ export class Water extends Group {
     private readonly _material: RawShaderMaterial;
     private readonly _grid = new WaterTileGrid();
     private readonly _wake = new WaterWake();
+    private readonly _spectral = new WaterSpectralSimulation();
     private readonly _tileMesh: Mesh;
     private readonly _farMesh: Mesh;
     private _debugView: WaterDebugView | null = null;
     private _surfaceDemandWorld: WaterWorldContext | null = null;
 
     private _time = 0;
-    private _culledFrame = -1;
-    private _culledCamera: Camera | null = null;
-    private _updateTick = 0;
-    private _reportTick = -1;
-    private readonly _reportStats = { total: 0, visible: 0, frustumCulled: 0, coverageCulled: 0, pending: 0, triangles: 0 };
+    private readonly _reportStats = {
+        total: 0,
+        visible: 0,
+        frustumCulled: 0,
+        coverageCulled: 0,
+        pending: 0,
+        triangles: 0,
+        entering: 0,
+        retiring: 0,
+        presenceMin: 1,
+    };
     private readonly _waveBounds: WaterWaveBounds = { amplitude: 0, drift: 0 };
+    private readonly _spectralOptions = {
+        enabled: true,
+        resolution: 256,
+        size: 250,
+        windX: 10,
+        windZ: 10,
+        choppiness: 1.5,
+        timeScale: 1,
+    };
     private _windDirRad = 0;
     private _windLoad = 1;
     private _windInitialized = false;
@@ -149,6 +172,10 @@ export class Water extends Group {
             tiles_frustum_culled: 0,
             tiles_coverage_culled: 0,
             tiles_pending: 0,
+            tiles_entering: 0,
+            tiles_retiring: 0,
+            presence_min: 1,
+            chunk_size: this.config.surface.tile_size,
             triangles: 0,
             draw_calls: 0,
             wake_points: 0,
@@ -157,6 +184,7 @@ export class Water extends Group {
             wind_source: "local",
             contact_source: "none",
             light_source: "manual",
+            spectral_status: "dli/waves FFT · init",
         };
         this._material = createWaterMaterial(this.config);
 
@@ -169,8 +197,7 @@ export class Water extends Group {
             mesh.frustumCulled = false;
             mesh.castShadow = false;
             mesh.receiveShadow = false;
-            mesh.onBeforeRender = (renderer, _scene, camera) => {
-                this._ensureCulled(renderer, camera);
+            mesh.onBeforeRender = (renderer) => {
                 this.profiler.beginGpu(renderer);
             };
             mesh.onAfterRender = () => {
@@ -213,7 +240,7 @@ export class Water extends Group {
         normalizeWaterConfigInPlace(config);
         applyWaterStaticUniforms(this._material, config);
         this._grid.rebuildTileGeometry(config.surface.tile_quads);
-        const inner = Math.max(0.1, config.surface.radius_tiles * config.surface.tile_size);
+        const inner = Math.max(0.1, (config.surface.radius_tiles + 0.5) * config.surface.tile_size);
         this._grid.rebuildFarGeometry(config.surface.far_quads, Math.max(1.05, config.surface.far_extent / inner));
         this._wake.setCapacity(config.wake.capacity);
         if (!config.wake.enabled) this._wake.clear();
@@ -255,12 +282,12 @@ export class Water extends Group {
     /**
      * @param delta   секунды кадра;
      * @param elapsed непрерывные секунды приложения.
+     * @param optimizationCamera единственная камера frustum/visibility этого кадра.
      */
-    update(delta: number, elapsed: number) {
+    update(delta: number, elapsed: number, optimizationCamera: Camera | null) {
         const config = this.config;
         const dt = Math.max(0, Math.min(0.1, delta));
         this._time = elapsed % TIME_WRAP_S;
-        this._updateTick++;
         this.profiler.beginFrame(dt);
         this._syncVisibility();
         if (!config.enabled) {
@@ -275,8 +302,24 @@ export class Water extends Group {
         world.fieldToWorldPosition(0, 0, 0, this._fieldOrigin);
         world.getAnchorPosition(this._anchorWorld);
         world.worldToFieldPosition(this._anchorWorld, this._anchorField);
-        this._grid.syncTerrainRevision(world.getTerrainRevision());
-        this._grid.setLayout(this._anchorField, config.surface.tile_size, config.surface.radius_tiles, config.surface.far_enabled);
+        this._grid.syncCoverageRevision(world.getCoverageRevision());
+        const worldChunkSize = world.getChunkWorldSize();
+        const chunkSize = Number.isFinite(worldChunkSize) && worldChunkSize > 0
+            ? worldChunkSize
+            : config.surface.tile_size;
+        this._grid.setLayout(
+            this._anchorField,
+            chunkSize,
+            config.surface.radius_tiles,
+            config.surface.far_enabled,
+            config.cull.stream_fade,
+            dt,
+        );
+        this._grid.rebuildFarGeometry(
+            config.surface.far_quads,
+            Math.max(1.05, config.surface.far_extent / this._grid.farInner),
+        );
+        this.runtimeState.chunk_size = chunkSize;
 
         u.uWaterTime.value = this._time;
         u.uWaterFieldOrigin.value.copy(this._fieldOrigin);
@@ -297,9 +340,43 @@ export class Water extends Group {
             elapsed,
         );
 
+        this._cull(optimizationCamera);
         this._updateDebug();
         if (t0) this.profiler.setCpuUpdateMs(this.profiler.stamp() - t0);
         this._updateRuntimeState();
+    }
+
+    /**
+     * Optional pre-render step for the shared spectral backend. It is separate
+     * from owner update so the existing update API and non-spectral fallback
+     * stay intact while the renderer-backed path is validated.
+     */
+    updateSpectral(renderer: WebGLRenderer, delta: number) {
+        const baseDrawCalls = (this._reportStats.visible > 0 ? 1 : 0)
+            + (this.config.surface.far_enabled ? 1 : 0);
+        if (!this.config.enabled || !this.config.waves.enabled) {
+            applyWaterSpectralUniforms(this._material, null, null, this.config.waves.size * 500, false);
+            this.runtimeState.draw_calls = this.config.enabled ? baseDrawCalls : 0;
+            this.runtimeState.spectral_status = this._spectral.status;
+            return;
+        }
+        if (this._reportStats.visible <= 0 || this.profiler.abHideWater) {
+            this.runtimeState.draw_calls = this.profiler.abHideWater ? 0 : baseDrawCalls;
+            this.runtimeState.spectral_status = `${this._spectral.status} · camera idle`;
+            return;
+        }
+        this.profiler.beginGpu(renderer);
+        this._spectral.update(renderer, delta);
+        this.profiler.endGpu();
+        applyWaterSpectralUniforms(
+            this._material,
+            this._spectral.displacementTexture,
+            this._spectral.normalTexture,
+            this.config.waves.size * 500,
+            this._spectral.ready,
+        );
+        this.runtimeState.draw_calls = baseDrawCalls + this._spectral.lastPasses;
+        this.runtimeState.spectral_status = this._spectral.status;
     }
 
     dispose() {
@@ -308,6 +385,7 @@ export class Water extends Group {
         this.remove(this._farMesh);
         this._grid.dispose();
         this._material.dispose();
+        this._spectral.dispose();
         this.profiler.dispose();
         if (this._debugView) {
             this.remove(this._debugView);
@@ -338,22 +416,17 @@ export class Water extends Group {
     }
 
     /**
-     * Отсечение для данного render pass: первый из мешей воды делает работу за
-     * обоих. Для мониторов запоминается самый «широкий» pass кадра (main camera),
-     * а не последний (hero preview / карта рендерят сцену повторно).
+     * Один cull за owner-update по optimizationCamera приложения. Все последующие
+     * render-pass используют тот же набор тайлов и не меняют источник правды.
      */
-    private _ensureCulled(renderer: WebGLRenderer, camera: Camera) {
-        const frame = renderer.info.render.frame;
-        if (frame === this._culledFrame && camera === this._culledCamera) return;
-        this._culledFrame = frame;
-        this._culledCamera = camera;
+    private _cull(camera: Camera | null) {
         const config = this.config;
         const t0 = this.profiler.stamp();
         const wakeHeight = config.wake.enabled ? config.wake.height : 0;
         const stats = this._grid.cull({
             camera,
-            frustum: config.cull.frustum,
             coverage: config.cull.coverage,
+            groundMask: this._world.hasGroundCoverageMask(),
             level: config.surface.level,
             yPad: this._waveBounds.amplitude + wakeHeight + 0.05,
             drift: this._waveBounds.drift,
@@ -362,15 +435,15 @@ export class Water extends Group {
         }, this._fieldOrigin);
         if (t0) this.profiler.setCpuCullMs(this.profiler.stamp() - t0);
         const report = this._reportStats;
-        if (this._reportTick !== this._updateTick || stats.visible >= report.visible) {
-            this._reportTick = this._updateTick;
-            report.visible = stats.visible;
-            report.frustumCulled = stats.frustumCulled;
-            report.coverageCulled = stats.coverageCulled;
-            report.pending = stats.pending;
-            report.triangles = stats.triangles;
-            report.total = stats.total;
-        }
+        report.visible = stats.visible;
+        report.frustumCulled = stats.frustumCulled;
+        report.coverageCulled = stats.coverageCulled;
+        report.pending = stats.pending;
+        report.triangles = stats.triangles;
+        report.total = stats.total;
+        report.entering = stats.entering;
+        report.retiring = stats.retiring;
+        report.presenceMin = stats.presenceMin;
     }
 
     private _updateWind(dt: number) {
@@ -403,6 +476,26 @@ export class Water extends Group {
             this._windLoad = mixNumber(this._windLoad, load, k);
         }
         applyWaterWaveUniforms(this._material, this.config, this._windDirRad / degToRad, this._windLoad, this._waveBounds);
+        // Schema-3 storage stays compatible; the FFT backend receives the
+        // original physical units of dli/waves.
+        const physicalWindSpeed = Math.max(0.1, waves.wind_speed * 10 * this._windLoad);
+        const physicalSize = Math.max(25, waves.size * 500);
+        const physicalChoppiness = Math.max(0, waves.steepness * 1.5);
+        const spectral = this._spectralOptions;
+        spectral.enabled = waves.enabled;
+        // First world integration keeps the exact algorithm at 256²; the
+        // original 512² remains a later measured quality tier.
+        spectral.resolution = 256;
+        spectral.size = physicalSize;
+        spectral.windX = Math.cos(this._windDirRad) * physicalWindSpeed;
+        spectral.windZ = Math.sin(this._windDirRad) * physicalWindSpeed;
+        spectral.choppiness = physicalChoppiness;
+        spectral.timeScale = waves.time_scale;
+        this._spectral.configure(spectral);
+        // Conservative cull bounds from significant deep-water wave height.
+        const spectralAmplitude = physicalWindSpeed * physicalWindSpeed / 9.81 * 0.12;
+        this._waveBounds.amplitude = Math.max(this._waveBounds.amplitude, spectralAmplitude);
+        this._waveBounds.drift = Math.max(this._waveBounds.drift, spectralAmplitude * physicalChoppiness);
         this.runtimeState.wind_source = source;
     }
 
@@ -455,16 +548,20 @@ export class Water extends Group {
                 const state = this._contactState;
                 const above = state.position.y - level;
                 if (above <= wake.touch_height && state.speed >= wake.speed_min) {
-                    const groundY = this._world.sampleHeightWorld(state.position);
-                    if (groundY < level) {
-                        this._world.worldToFieldPosition(state.position, this._contactField);
+                    this._world.worldToFieldPosition(state.position, this._contactField);
+                    const hasGroundMask = this._world.hasGroundCoverageMask();
+                    const groundCoverage = hasGroundMask
+                        ? Math.max(0, Math.min(1, this._world.sampleGroundCoverageField(this._contactField.x, this._contactField.y)))
+                        : (this._world.sampleHeightWorld(state.position) < level ? 0 : 1);
+                    const waterCoverage = 1 - groundCoverage;
+                    if (waterCoverage > 0.001) {
                         if (this._wake.isTeleport(this._contactField.x, this._contactField.y, wake.teleport_distance)) {
                             this._wake.clear();
                         }
                         const speedK = Math.max(0, Math.min(1,
                             (state.speed - wake.speed_min) / Math.max(0.01, wake.speed_full - wake.speed_min)));
                         const heightK = above <= 0 ? 1 : 1 - 0.7 * Math.min(1, above / Math.max(0.001, wake.touch_height));
-                        const strength = state.strength * speedK * heightK;
+                        const strength = state.strength * speedK * heightK * waterCoverage;
                         if (strength > 0.001) {
                             this._wake.tryAdd(
                                 this._contactField.x,
@@ -523,8 +620,14 @@ export class Water extends Group {
         state.tiles_frustum_culled = enabled ? stats.frustumCulled : 0;
         state.tiles_coverage_culled = enabled ? stats.coverageCulled : 0;
         state.tiles_pending = enabled ? stats.pending : 0;
+        state.tiles_entering = enabled ? stats.entering : 0;
+        state.tiles_retiring = enabled ? stats.retiring : 0;
+        state.presence_min = enabled ? stats.presenceMin : 1;
         state.triangles = enabled ? stats.triangles : 0;
-        state.draw_calls = enabled ? (stats.visible > 0 ? 1 : 0) + (this.config.surface.far_enabled ? 1 : 0) : 0;
+        state.draw_calls = enabled
+            ? (stats.visible > 0 ? 1 : 0) + (this.config.surface.far_enabled ? 1 : 0) + this._spectral.lastPasses
+            : 0;
+        state.spectral_status = this._spectral.status;
         state.world_source = this._world.available ? "world field" : (this._world.unavailableReason ?? "static plane");
         const u = this._material.uniforms;
         state.height_source = !enabled

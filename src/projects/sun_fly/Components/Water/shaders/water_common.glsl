@@ -13,6 +13,10 @@ uniform float uWaterLevel;
 // Несглаженный якорь сетки в data-field XZ и (start, end) затухания волн по Чебышёву.
 uniform vec2 uWaterAnchor;
 uniform vec2 uWaterWaveFade;
+uniform float uWaterSpectralReady;
+uniform float uWaterSpectralSize;
+uniform sampler2D uWaterDisplacementMap;
+uniform sampler2D uWaterNormalMap;
 
 uniform int uWaveCount;
 // (A амплитуда, k волновое число, ω угловая частота, Q крутизна)

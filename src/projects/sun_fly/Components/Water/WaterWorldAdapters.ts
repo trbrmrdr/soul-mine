@@ -28,11 +28,15 @@ import type {
 export type WaterWorldFieldSource = {
     readonly origin: Vector3;
     readonly travelRevision?: number;
+    readonly chunkConfig: { readonly chunkSize: number };
     getProductionFocusLocalRenderPosition(out: Vector3): Vector3 | null;
     worldToDataFieldPosition(world: Vector3, out: Vector2): Vector2;
     dataFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
     sampleHeightField(fieldX: number, fieldZ: number): number;
     sampleHeightWorld(position: Vector3): number;
+    isGroundHeightMaskEnabled?(): boolean;
+    sampleGroundHeightMaskAtField?(fieldX: number, fieldZ: number): number;
+    getGroundHeightMaskKey?(): string;
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
     setSurfaceTextureDemand(consumerId: string, enabled: boolean): void;
 };
@@ -64,6 +68,11 @@ export class MorphMeshWaterWorldAdapter implements WaterWorldContext {
         return out.set(focus.x, this._source.position.y, focus.z);
     }
 
+    getChunkWorldSize() {
+        const size = Number(this._source.worldField?.chunkConfig.chunkSize);
+        return Number.isFinite(size) && size > 0 ? size : Number.NaN;
+    }
+
     worldToFieldPosition(world: Vector3, out: Vector2) {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(world.x, world.z);
@@ -86,6 +95,14 @@ export class MorphMeshWaterWorldAdapter implements WaterWorldContext {
         return this._source.worldField?.sampleHeightWorld(position) ?? -Infinity;
     }
 
+    hasGroundCoverageMask() {
+        return this._source.worldField?.isGroundHeightMaskEnabled?.() === true;
+    }
+
+    sampleGroundCoverageField(fieldX: number, fieldZ: number) {
+        return this._source.worldField?.sampleGroundHeightMaskAtField?.(fieldX, fieldZ) ?? 1;
+    }
+
     bindMaterialUniforms(material: WorldFieldUniformTarget) {
         this._source.worldField?.bindMaterialUniforms(material);
     }
@@ -94,8 +111,11 @@ export class MorphMeshWaterWorldAdapter implements WaterWorldContext {
         this._source.worldField?.setSurfaceTextureDemand(consumerId, enabled);
     }
 
-    getTerrainRevision() {
-        return Number(this._source.worldField?.travelRevision) || 0;
+    getCoverageRevision() {
+        const worldField = this._source.worldField;
+        const travelRevision = Number(worldField?.travelRevision) || 0;
+        const maskKey = worldField?.getGroundHeightMaskKey?.() ?? "off";
+        return `${travelRevision}|${maskKey}`;
     }
 }
 

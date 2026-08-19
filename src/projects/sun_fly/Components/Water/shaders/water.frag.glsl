@@ -2,13 +2,22 @@
 //  ocean   — рецепт примера dli/waves (Resources/waves-master, MIT): непрозрачная
 //            вода, fresnel = 0.02+0.98·(1−N·V)^p, sky = fresnel·skyHDR,
 //            water = (1−fresnel)·oceanColor·skyHDR·diffuse(N·sun), tone-map
-//            1−exp(−c·exposure); формулы, код не копировался;
+//            1−exp(−c·exposure);
 //  shallow — прозрачная вода по глубине (shallow/deep/absorption/opacity).
-// Общее: нормаль из Gerstner + микроволн + следа, блик солнца, пена берега/
+// Общее: нормаль из dli/waves normal map (Gerstner + micro fallback) + следа,
 // гребней/следа, уход к горизонту вдали, мягкий берег по глубине
 // (уровень − рельеф из той же height texture, WATER_SHORE_PER_FRAGMENT).
-// Один проход, без RTT.
+// Surface — один проход; spectral backend готовит shared textures до main render.
 uniform vec3 cameraPosition;
+
+uniform float uGroundHeightMaskEnabled;
+uniform float uGroundHeightMaskMode;
+uniform float uGroundHeightMaskMin;
+uniform float uGroundHeightMaskMax;
+uniform float uGroundHeightMaskInvert;
+uniform float uGroundHeightMaskStrength;
+uniform float uGroundHeightMaskCutoff;
+uniform float uGroundHeightMaskSoftness;
 
 // (ocean flag, exposure, world-sky flag, sky_intensity)
 uniform vec4 uWaterOceanMode;
@@ -42,9 +51,35 @@ uniform float uWaterFarMix;
 
 varying vec3 vWorldPos;
 varying vec2 vFieldPos;
+varying vec2 vCoverageFieldPos;
 varying float vGroundY;
 varying float vWaveFade;
 varying float vCrest;
+varying float vPresence;
+varying vec2 vSpectralUv;
+
+float waterGroundCoverage(float height) {
+    if(uGroundHeightMaskEnabled < 0.5) return 1.0;
+    float heightMax = max(uGroundHeightMaskMin + 0.0001, uGroundHeightMaskMax);
+    float source = smoothstep(uGroundHeightMaskMin, heightMax, height);
+    if(uGroundHeightMaskInvert > 0.5) source = 1.0 - source;
+    float softness = max(0.001, uGroundHeightMaskSoftness);
+    float shaped = smoothstep(
+        uGroundHeightMaskCutoff - softness,
+        uGroundHeightMaskCutoff + softness,
+        source
+    );
+    float mask = mix(1.0, shaped, clamp(uGroundHeightMaskStrength, 0.0, 1.0));
+    return uGroundHeightMaskMode < 0.5 ? step(0.5, mask) : mask;
+}
+
+// Стабильное world-space alpha coverage: сохраняет depthWrite и не зависит от
+// development/player camera. Квантизация использует недеформированное field XZ,
+// поэтому Gerstner не заставляет рисунок мерцать или плавать.
+float waterCoverageNoise(vec2 fieldPos) {
+    vec2 cell = floor(fieldPos * 64.0);
+    return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+}
 
 // Три направленные микроволны только в нормали: дешёвая рябь без текстур.
 vec2 waterMicroSlope(vec2 p, float time, float strength) {
@@ -80,7 +115,18 @@ void main() {
     }
 #endif
     float depth = vWorldPos.y - groundY;
-    float wet = step(0.0, depth);
+    float wet = 1.0;
+    if(uGroundHeightMaskEnabled > 0.5) {
+        wet = 1.0 - waterGroundCoverage(groundY);
+    } else {
+        if(depth <= 0.0) discard;
+    }
+    // Одна coverage-операция одновременно делает depth-safe мягкий берег и
+    // reversible chunk presence. Far-ring остаётся под переходным near-record,
+    // поэтому исчезает детализация волн, а не сама водная поверхность.
+    float surfaceCoverage = clamp(wet * vPresence, 0.0, 1.0);
+    if(surfaceCoverage <= 0.001) discard;
+    if(surfaceCoverage < 0.999 && waterCoverageNoise(vCoverageFieldPos) > surfaceCoverage) discard;
     float depthPos = max(depth, 0.0);
 
     vec3 toCamera = cameraPosition - vWorldPos;
@@ -88,9 +134,13 @@ void main() {
     vec3 V = toCamera / max(viewDist, 0.0001);
 
     // ---- нормаль ----
-    vec3 n = waterGerstnerNormal(p, uWaterTime, vWaveFade);
+    vec3 n = uWaterSpectralReady > 0.5
+        ? normalize(mix(vec3(0.0, 1.0, 0.0), texture2D(uWaterNormalMap, vSpectralUv).rgb, vWaveFade))
+        : waterGerstnerNormal(p, uWaterTime, vWaveFade);
     float microFade = 1.0 - smoothstep(uWaterMicroFade.x, uWaterMicroFade.y, viewDist);
-    n.xz -= waterMicroSlope(p, uWaterTime, uWaterMicro.x * microFade);
+    if(uWaterSpectralReady < 0.5) {
+        n.xz -= waterMicroSlope(p, uWaterTime, uWaterMicro.x * microFade);
+    }
     float wakeHeight = 0.0;
     vec2 wakeGrad = vec2(0.0);
     float wakeFoam = 0.0;
@@ -100,8 +150,6 @@ void main() {
         n.xz -= wakeGrad;
     }
     n = normalize(n);
-    // Двусторонняя поверхность: снизу нормаль смотрит к камере.
-    if(dot(n, V) < 0.0) n = -n;
 
     // ---- отражение неба и солнце ----
     float ndv = max(dot(n, V), 0.0);
@@ -127,13 +175,10 @@ void main() {
             skyHdr = mix(uWaterHorizon, uWaterZenith, skyT) * uWaterOceanMode.w;
         }
         vec3 sky = fresnel * skyHdr;
-        // Пример: diffuse = N·sun при солнце ≈ 35° над горизонтом (0.58 для
-        // плоской нормали). Наше солнце ходит по небу, поэтому пол 0.35: тело
-        // воды не гаснет при низком солнце (при 16° даёт ≈ 0.53, как в примере).
-        float diffuse = 0.35 + 0.65 * clamp(dot(n, uWaterSunDir), 0.0, 1.0);
+        float diffuse = clamp(dot(n, uWaterSunDir), 0.0, 1.0);
         vec3 water = (1.0 - fresnel) * uWaterOcean * skyHdr * diffuse;
         color = 1.0 - exp(-(sky + water + uWaterSunColor * spec) * uWaterOceanMode.y);
-        alpha = uWaterOpacity * (1.0 - exp(-depthPos / shoreFade));
+        alpha = uWaterOpacity;
     } else {
         vec3 R = reflect(-V, n);
         float skyT = pow(clamp(R.y, 0.0, 1.0), 0.6);
@@ -162,7 +207,8 @@ void main() {
 
     // ---- даль ----
     color = mix(color, uWaterHorizon, far * uWaterFarMix);
-    alpha = clamp(alpha, 0.0, 1.0) * wet;
+    alpha = clamp(alpha, 0.0, 1.0);
+    if(alpha <= 0.001) discard;
 
     gl_FragColor = vec4(color, alpha);
 }

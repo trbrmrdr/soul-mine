@@ -23,7 +23,9 @@ export interface RosesWorldContext {
     worldToFieldPosition(world: Vector3, out: Vector2): Vector2;
     /** Data-field XZ → world (включая текущий scroll shift). */
     fieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
-    /** CPU-высота поверхности в world; нужна только burst/диагностике (GPU берёт высоту сам). */
+    /** Точка входит в уже опубликованное render-resident окно active chunks. */
+    isFieldRenderResident(fieldX: number, fieldZ: number): boolean;
+    /** CPU-высота поверхности для spawn/диагностики и conservative submission bounds; GPU берёт финальную высоту сам. */
     sampleHeightWorld(position: Vector3): number;
     /**
      * Где розам расти: 0..1 в data-field XZ. Host обычно даёт Ground Height
@@ -46,6 +48,8 @@ export const ROSES_STATIC_WORLD_CONTEXT: RosesWorldContext = {
     getAnchorPosition: (out) => out.set(0, 0, 0),
     worldToFieldPosition: (world, out) => out.set(world.x, world.z),
     fieldToWorldPosition: (fieldX, fieldZ, y, out) => out.set(fieldX, y, fieldZ),
+    // Static/lab без chunk-owner не должен ошибочно скрывать весь слой.
+    isFieldRenderResident: () => true,
     sampleHeightWorld: () => 0,
     sampleSpawnMask: () => 1,
     bindMaterialUniforms: () => undefined,

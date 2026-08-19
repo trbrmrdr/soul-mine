@@ -5,20 +5,29 @@
  * runtime (сетка тайлов, culling, wake, профилировщик) живёт в `Water.ts`,
  * подписи — в `WaterGuiMeta.ts`. Один storage key, один normalize path.
  *
- * Волны — Gerstner (GPU Gems 1, гл. 1 «Effective Water Simulation from Physical
- * Models», формулы, собственная реализация; код не заимствован). FFT-океан
- * `dli/waves` (MIT) намеренно не переносится: 21 offscreen-проход 512² на кадр
- * противоречит требованию «лишние проходы недопустимы» (см. NOTES.ru.md).
+ * Основные волны — Three.js-порт спектрального океана `dli/waves` (MIT): один
+ * глобальный FFT-domain для всех Water-чанков. Сохраняемые schema-3 ручки не
+ * ломались: GUI показывает их физическую проекцию 500 m / 10 m·s⁻¹ / 1.5.
+ * Gerstner остаётся автоматическим fallback без WebGL2 float render targets.
  */
+
+import {
+    cloneCurve,
+    CURVE_PRESETS,
+    curveFromUnknown,
+    type Curve4,
+    type CurvePresetName,
+} from "@soulmine/tp-menu/tweakpane/MotionCurve";
 
 /** Интегратор добавляет ту же строку в `RuntimeConfig/SunFlyStorageKeys.ts` (`water`). */
 export const WATER_CONFIG_STORAGE_KEY = "water_config";
-export const WATER_SCHEMA_VERSION = 1;
+export const WATER_SCHEMA_VERSION = 3;
 
 export type WaterRange = { min: number; max: number };
 
 export const WATER_PRESET_NAMES = [
     "custom",
+    "waves_reference",
     "calm_lake",
     "sea_breeze",
     "crystal_shallows",
@@ -37,7 +46,7 @@ export type WaterSurfaceConfig = {
     tile_size: number;
     /** Квадов на сторону тайла; шаг вершин = tile_size / tile_quads. */
     tile_quads: number;
-    /** Полуширина ближней сетки в тайлах: сетка (2·radius_tiles)². */
+    /** Радиус ближнего canonical-окна: сетка (2·radius_tiles + 1)². */
     radius_tiles: number;
     /** Плоское дальнее кольцо до горизонта (без волн, один draw). */
     far_enabled: boolean;
@@ -49,7 +58,7 @@ export type WaterSurfaceConfig = {
     wave_fade: number;
 };
 
-/** Gerstner-волны и микродетализация нормали. */
+/** Spectral-ручки в совместимой schema-3 шкале + Gerstner fallback. */
 export type WaterWavesConfig = {
     enabled: boolean;
     /**
@@ -185,9 +194,7 @@ export type WaterWakeConfig = {
 
 /** Отсечение и CPU-бюджет проверки покрытия. */
 export type WaterCullConfig = {
-    /** Frustum-тест AABB каждого тайла фактической render-камерой. */
-    frustum: boolean;
-    /** Тайл целиком выше уровня воды (по CPU-высотам) не рисуется. */
+    /** Тайл без воды по inverse Ground Height Mask (fallback: выше level) не рисуется. */
     coverage: boolean;
     /** Точек высоты на сторону тайла (2..5). */
     coverage_samples: number;
@@ -197,6 +204,20 @@ export type WaterCullConfig = {
     samples_per_frame: number;
     /** Период повторной проверки тайла, с (0 — не обновлять). */
     refresh_s: number;
+    /** Плавное появление/уход canonical Water records при смене focus cell. */
+    stream_fade: WaterStreamFadeConfig;
+};
+
+export type WaterStreamFadeMode = "time" | "depth" | "hybrid";
+
+export type WaterStreamFadeConfig = {
+    mode: WaterStreamFadeMode;
+    /** Время появления и ухода record, с. */
+    time: number;
+    /** Путь incoming record от внешней границы внутрь окна, в чанках. */
+    depth_ch: number;
+    curve_preset: CurvePresetName;
+    curve: Curve4;
 };
 
 export type WaterRenderConfig = {
@@ -212,7 +233,6 @@ export type WaterRenderConfig = {
     depth_write: boolean;
     /** polygonOffset против z-fighting с почти горизонтальным берегом вдали. */
     polygon_offset: boolean;
-    double_sided: boolean;
     render_order: number;
 };
 
@@ -270,7 +290,8 @@ export const WATER_LIMITS = {
         count: { min: 1, max: WATER_WAVE_COUNT_MAX, step: 1 },
         amplitude: { min: 0, max: 2, step: 0.005 },
         wavelength: { min: 0.2, max: 60, step: 0.05 },
-        steepness: { min: 0, max: 1, step: 0.01 },
+        // Storage value projects to physical Choppiness ×1.5 in Simple Settings.
+        steepness: { min: 0, max: 2.5 / 1.5, step: 0.01 },
         speed: { min: 0, max: 20, step: 0.05 },
         direction_deg: { min: 0, max: 360, step: 1 },
         spread_deg: { min: 0, max: 180, step: 1 },
@@ -322,6 +343,8 @@ export const WATER_LIMITS = {
         coverage_margin: { min: 0, max: 5, step: 0.01 },
         samples_per_frame: { min: 0, max: 512, step: 1 },
         refresh_s: { min: 0, max: 60, step: 0.5 },
+        stream_time: { min: 0, max: 10, step: 0.01 },
+        stream_depth_ch: { min: 0, max: 8, step: 0.05 },
     },
     render: {
         depth_bias: { min: 0, max: 0.05, step: 0.0005 },
@@ -334,17 +357,16 @@ const range = (min: number, max: number): WaterRange => ({ min, max });
 const calmLake = (): WaterPresetValues => ({
     surface: {
         level: 0,
-        // Масштаб птицы (v01: радиус героя ≈ 0.13 wu, камера ≈ 0.8 wu): шаг
-        // вершин 2.5/24 ≈ 0.1 wu держит ≥ 8 квадов на самую длинную волну
-        // (3.5·size 0.3 ≈ 1 wu); дальше 15 wu амплитуда 0.015 wu субпиксельна,
-        // там плоское кольцо.
-        tile_size: 2.5,
+        // Масштаб птицы (v01: радиус героя ≈ 0.13 wu, камера ≈ 0.8 wu): canonical
+        // тайл 5 wu совпадает с базовой ячейкой WorldField; 24 квада держат форму
+        // длинной волны ≈ 1 wu, а внешний пояс 7.5 wu плавно сводит её к far-ring.
+        tile_size: 5,
         tile_quads: 24,
         radius_tiles: 6,
         far_enabled: true,
         far_extent: 600,
         far_quads: 48,
-        wave_fade: 4,
+        wave_fade: 7.5,
     },
     waves: {
         enabled: true,
@@ -426,24 +448,66 @@ const calmLake = (): WaterPresetValues => ({
         teleport_distance: 6,
     },
     cull: {
-        frustum: true,
         coverage: true,
         coverage_samples: 3,
         coverage_margin: 0.4,
         samples_per_frame: 96,
         refresh_s: 4,
+        stream_fade: {
+            mode: "hybrid",
+            time: 0.42,
+            depth_ch: 1,
+            curve_preset: "ease_out",
+            curve: cloneCurve(CURVE_PRESETS.ease_out),
+        },
     },
     render: {
         shore_per_fragment: true,
         depth_bias: 0.004,
         depth_write: true,
         polygon_offset: true,
-        double_sided: true,
         render_order: 0,
     },
 });
 
 export const WATER_PRESETS: Record<Exclude<WaterPresetName, "custom">, () => WaterPresetValues> = {
+    waves_reference: () => {
+        const values = calmLake();
+        values.waves = {
+            ...values.waves,
+            size: 0.5,
+            wind_speed: 1.41,
+            time_scale: 1,
+            count: 6,
+            amplitude: 0.12,
+            wavelength: 6,
+            steepness: 1,
+            speed: 1.8,
+            direction_deg: 45,
+            spread_deg: 55,
+            micro_strength: 0,
+        };
+        values.color = {
+            ...values.color,
+            shading: "ocean",
+            ocean_color: "#0d223d",
+            sky_color: "#88e0ff",
+            sky_intensity: 12.8,
+            exposure: 0.35,
+            sky_source: "manual",
+            sun_source: "manual",
+            sun_azimuth_deg: 135,
+            sun_elevation_deg: 35.264,
+            sun_strength: 0,
+            foam_enabled: false,
+            foam_crest: 0,
+            foam_intensity: 0,
+            far_color_mix: 0,
+            opacity: 1,
+        };
+        values.render = { ...values.render, depth_write: true, polygon_offset: true };
+        return values;
+    },
     calm_lake: () => calmLake(),
     sea_breeze: () => {
         const values = calmLake();
@@ -568,13 +632,22 @@ export const WATER_PRESETS: Record<Exclude<WaterPresetName, "custom">, () => Wat
             foam_enabled: false,
         };
         values.wake = { ...values.wake, enabled: false, capacity: 8 };
-        values.cull = { ...values.cull, coverage_samples: 2, samples_per_frame: 48 };
+        values.cull = {
+            ...values.cull,
+            coverage_samples: 2,
+            samples_per_frame: 48,
+            stream_fade: {
+                ...values.cull.stream_fade,
+                time: 0.24,
+                curve: cloneCurve(values.cull.stream_fade.curve),
+            },
+        };
         values.render = { ...values.render, shore_per_fragment: false };
         return values;
     },
 };
 
-export const WATER_DEFAULT_PRESET: WaterPresetName = "calm_lake";
+export const WATER_DEFAULT_PRESET: WaterPresetName = "waves_reference";
 
 export function createWaterDebugDefaults(): WaterDebugConfig {
     return {
@@ -590,7 +663,7 @@ export function createWaterConfigDefaults(): WaterConfig {
         // По умолчанию система выключена: старые saves не меняют вид и не платят за кадр.
         enabled: false,
         preset: WATER_DEFAULT_PRESET,
-        ...WATER_PRESETS.calm_lake(),
+        ...WATER_PRESETS.waves_reference(),
         debug: createWaterDebugDefaults(),
     };
 }
@@ -640,6 +713,7 @@ export function normalizeWaterConfig(input: unknown): WaterConfig {
     const colorRaw = asRecord(raw.color);
     const wakeRaw = asRecord(raw.wake);
     const cullRaw = asRecord(raw.cull);
+    const streamFadeRaw = asRecord(cullRaw.stream_fade);
     const renderRaw = asRecord(raw.render);
     const debugRaw = asRecord(raw.debug);
     const channelsRaw = asRecord(debugRaw.channels);
@@ -727,19 +801,29 @@ export function normalizeWaterConfig(input: unknown): WaterConfig {
             teleport_distance: clampNumber(wakeRaw.teleport_distance, D.wake.teleport_distance, L.wake.teleport_distance),
         },
         cull: {
-            frustum: normalizeBoolean(cullRaw.frustum, D.cull.frustum),
             coverage: normalizeBoolean(cullRaw.coverage, D.cull.coverage),
             coverage_samples: clampInt(cullRaw.coverage_samples, D.cull.coverage_samples, L.cull.coverage_samples),
             coverage_margin: clampNumber(cullRaw.coverage_margin, D.cull.coverage_margin, L.cull.coverage_margin),
             samples_per_frame: clampInt(cullRaw.samples_per_frame, D.cull.samples_per_frame, L.cull.samples_per_frame),
             refresh_s: clampNumber(cullRaw.refresh_s, D.cull.refresh_s, L.cull.refresh_s),
+            stream_fade: {
+                mode: streamFadeRaw.mode === "time" || streamFadeRaw.mode === "depth"
+                    ? streamFadeRaw.mode
+                    : "hybrid",
+                time: clampNumber(streamFadeRaw.time, D.cull.stream_fade.time, L.cull.stream_time),
+                depth_ch: clampNumber(streamFadeRaw.depth_ch, D.cull.stream_fade.depth_ch, L.cull.stream_depth_ch),
+                curve_preset: typeof streamFadeRaw.curve_preset === "string"
+                    && (streamFadeRaw.curve_preset === "custom" || streamFadeRaw.curve_preset in CURVE_PRESETS)
+                    ? streamFadeRaw.curve_preset as CurvePresetName
+                    : D.cull.stream_fade.curve_preset,
+                curve: curveFromUnknown(streamFadeRaw.curve, D.cull.stream_fade.curve),
+            },
         },
         render: {
             shore_per_fragment: normalizeBoolean(renderRaw.shore_per_fragment, D.render.shore_per_fragment),
             depth_bias: clampNumber(renderRaw.depth_bias, D.render.depth_bias, L.render.depth_bias),
             depth_write: normalizeBoolean(renderRaw.depth_write, D.render.depth_write),
             polygon_offset: normalizeBoolean(renderRaw.polygon_offset, D.render.polygon_offset),
-            double_sided: normalizeBoolean(renderRaw.double_sided, D.render.double_sided),
             render_order: clampInt(renderRaw.render_order, D.render.render_order, L.render.render_order),
         },
         debug: {
@@ -774,7 +858,9 @@ const assignBlock = <T extends Record<string, any>>(target: unknown, next: T): T
     }
     for (const key of Object.keys(next)) {
         const value = next[key];
-        if (isRange(value)) {
+        if (Array.isArray(value)) {
+            out[key] = value.slice();
+        } else if (isRange(value)) {
             out[key] = assignRange(out[key], value);
         } else if (value && typeof value === "object") {
             out[key] = assignBlock(out[key], value as Record<string, any>);

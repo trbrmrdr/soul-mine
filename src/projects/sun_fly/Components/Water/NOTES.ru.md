@@ -4,6 +4,32 @@
 Codex, какие решения приняты и почему, замеры цены кадра, что осталось
 интегратору. Устойчивый контракт — в `WATER_RULES.ru.md`; здесь — ход мысли.
 
+## 0. Статус первой world-итерации (2026-08-19)
+
+Ниже сохранён исторический ход ранних решений и замеров. Текущий canonical
+контракт — в `WATER_RULES.ru.md`; если старые пункты ниже спорят с этим разделом,
+действует текущий контракт.
+
+- Water зарегистрирована в `Sun-FlayApp`; `update` получает ту же единственную
+  `optimizationCamera`, что Grass/Morph. Culling больше не зависит от камер
+  отдельных render-pass: hero debug-preview — источник правды, orbit-camera
+  разработчика только наблюдает.
+- Покрытие воды теперь канонически равно `1 − Ground Height Mask` на CPU и GPU.
+  При выключенной маске остаётся fallback по высоте. Полностью сухие фрагменты
+  отбрасываются до дорогого шейдинга; след создаётся и ослабляется той же маской.
+- `FrontSide`/cull face 0 и frustum закреплены как инварианты, поэтому ложные
+  toggles `double_sided` и `frustum` удалены из config и TP-меню; текущая schema = 3.
+- Добавлен реальный Three.js-порт dli/waves: initial spectrum, непрерывная phase
+  texture, spectrum/choppiness, Stockham FFT, displacement и normal map. Первая
+  world-итерация — Float32 256² (19 проходов видимого кадра), один global backend
+  на все чанки; 512² остаётся измеряемым quality tier после визуальной приёмки.
+- `waves_reference` теперь задаёт исходные физические значения: Size 250 m,
+  Wind 14.1 m/s под 45°, Choppiness 1.5, OCEAN_COLOR, SKY_COLOR × 12.8,
+  EXPOSURE 0.35 и reference sun/diffuse. Gerstner — только автоматический fallback.
+- В этой итерации приложение намеренно не запускалось; выполнены только
+  статические проверки. Старые runtime-цифры ниже нельзя считать замером новой
+  маски/камеры/reference-пресета.
+
 ## 1. Что выписано из задачи Codex 019ffdbc «Проанализировать интеграцию воды»
 
 Codex (2026-08-14) прочитал правила, `MOVEMENT_RULES §10` (пять вопросов нового
@@ -38,8 +64,9 @@ Codex (2026-08-14) прочитал правила, `MOVEMENT_RULES §10` (пя�
 лимиты, 5 пресетов, normalize/in-place, applyPreset), `WaterContext.ts` (порты
 мир/ветер/контакт/свет со stub-ами), `WaterWorldAdapters.ts` (мосты
 MorphMesh/WorldWind/Hero/CloudField структурными срезами, как у Roses),
-`WaterMaterial.ts` (RawShaderMaterial + WorldField GLSL-партиалы, uniforms
-create/apply, Gerstner-набор), `WaterTiles.ts` (instanced-сетка, дальнее кольцо,
+`WaterMaterial.ts` (RawShaderMaterial + WorldField GLSL-партиалы, shared spectral
+uniforms и Gerstner fallback), `WaterSpectralSimulation.ts` (единый FFT backend),
+`shaders/spectral/*` (порт compute shaders), `WaterTiles.ts` (instanced-сетка, дальнее кольцо,
 coverage-кэш, frustum), `WaterWake.ts` (кольцевой буфер следа → uniform-массивы),
 `WaterProfiler.ts` (GPU timer query, CPU ms, p50/p95, A/B), `WaterDebugView.ts`
 (D-контуры), `WaterGui.ts`, `WaterGuiMeta.ts`, `shaders/water_common.glsl`,
@@ -47,15 +74,11 @@ coverage-кэш, frustum), `WaterWake.ts` (кольцевой буфер сле�
 `WATER_RULES.ru.md`, `bench/` (сборка bench-бандла и console-монтирование для
 замера до регистрации).
 
-Заимствованного кода нет: Gerstner — формулы из GPU Gems 1 гл. 1 (Finch,
-«Effective Water Simulation from Physical Models»), френель Шлика, Блинн-Фонг —
-общеизвестные формулы; реализация собственная. `dli/waves` (MIT; пользователь
-положил источник в `Resources/waves-master/`) — референс FFT-стоимости и, со
-второй итерации, референс **вида**: режим шейдинга `ocean` повторяет его формулу
-(fresnel 0.02 + 0.98·(1−N·V)⁵, sky = fresnel·SKY, water = (1−fresnel)·OCEAN·SKY·
-diffuse, tone-map 1−exp(−c·exposure)) и константы OCEAN_COLOR/SKY_COLOR/EXPOSURE
-как значения пресетов; код (FFT, GLSL, UI) не копировался, поэтому LICENSE-файла
-рядом по-прежнему нет. `three/examples/Water.js` не используется (RTT-отражения).
+Спектральный код и GLSL адаптированы из `Resources/waves-master/` David Li под
+Three.js и canonical field проекта; лицензия MIT сохранена в
+`LICENSE.dli-waves.txt`. Формула ocean-шейдинга и константы reference также
+сохранены. Gerstner fallback основан на формулах GPU Gems 1 гл. 1. Сценарные
+RTT-отражения `three/examples/Water.js` не используются.
 
 ### 2.1 Решения
 
@@ -371,13 +394,56 @@ webpack'ом без ошибок; сборка target пользователя �
 
 ## 6. Не сделано / идеи
 
-- FFT/спектральная симуляция (dli/waves 256²) как второй уровень качества —
-  только после замера лёгкой версии и явного решения; текущая архитектура
-  позволяет добавить пасс, не трогая порты.
+- FFT 512² как исходный quality tier — включать только после A/B 256² на целевых
+  GPU; текущая первая интеграция уже использует тот же алгоритм в 256².
 - Отражение реальной сцены (planar/SSR) — не делать: дороже FFT; небо считается
   аналитически из light-порта.
 - Wake как GPU-карта 128²/256² с ping-pong (взаимное наложение колец) — если
   кольцевой буфер ≤ 32 точек окажется мал.
-- Подводная камера (туман, преломление) — вне scope; поверхность двусторонняя.
-- `WorldLayerSnapshot`/`Chunks · Water`, Quick `WTR`, `WorldWind` consumer
-  `water` — по решению интегратора.
+- Подводная камера (туман, преломление) — вне scope; поверхность остаётся
+  `FrontSide`/cull face 0 по render-инварианту проекта.
+- Runtime уже использует canonical records и общий `ChunkPresenceLifecycle`, но
+  публикация `WorldLayerSnapshot`/`Chunks · Water`, Quick `WTR` и отдельный
+  `WorldWind` consumer `water` остаются следующей интеграционной итерацией.
+
+## 7. Canonical chunks и плавная зона (2026-08-19)
+
+Причина резкой границы была не во frustum: прежняя вода пересобирала весь
+instance-буфер бинарно при `round(anchor / tile_size)`, поэтому новый край
+появлялся за один кадр. Камера при этом уже использовалась корректно только для
+AABB-culling, но сама сетка имела собственный размер 2.5 wu и не совпадала с
+canonical chunkSize травы/MorphMesh.
+
+Первая runtime-итерация после отзыва:
+
+- окно воды теперь `(2R+1)²`, берет `WorldField.chunkConfig.chunkSize` через
+  узкий порт и использует те же центрированные `(chunkX, chunkZ)`, что
+  `GrassCameraTileRenderer`; `surface.tile_size` — fallback для lab без мира;
+- пересечение окна сохраняет стабильные records, входящий и уходящий периметры
+  сосуществуют в том же instanced draw; transition reserve ограничен одним
+  диагональным периметром, длинный телепорт и смена topology дают immediate reset;
+- lifecycle общий с Grass: reversible target, release только после нулевого
+  presence. В config schema 3 добавлены `time | depth | hybrid`, `time`,
+  `depth_ch` и штатная MotionCurve. Default — hybrid, 0.42 с, 1 chunk,
+  `ease_out`;
+- `iPresence` не уменьшает обычную alpha при включённом depthWrite. Near-чанк
+  проявляется стабильным world-space coverage dither по исходной field-позиции;
+  тот же путь применяет мягкую inverse Ground Height Mask. Far-ring находится
+  на 0.002 wu ниже, поэтому остаётся непрерывным фоном в transition-пикселях;
+- `optimizationCamera` по-прежнему влияет только на frustum AABB. Production
+  focus определяет residency; developer orbit не может породить/удалить chunk;
+- добавлены мониторы entering/retiring/presence min/canonical chunk. CPU остаётся
+  O(records) без аллокаций, draw calls по-прежнему 1 near + 1 far; временно растёт
+  только число instance/треугольников внешнего периметра.
+
+Grass проверена по коду: её canonical roots уже центрированы внутри тех же
+chunk IDs, вход/выход использует `ChunkPresenceLifecycle`, а последний край
+имеет независимый `edge_fade_ch` (v01: 1.5 chunk) через ту же LOD curve. Поэтому
+менять grass shader в этой итерации не требуется; если в живом v01 всё ещё видна
+резкая полоса, нужно проверить фактические значения `edge_fade_ch`,
+`stream_fade` и профильный overlay, а не добавлять второй fade.
+
+Остаётся после визуальной приёмки: опубликовать Water как `WorldLayerSnapshot`,
+зарегистрировать `Chunks · Water`, измерить 256² A/B и только затем сравнить с
+512². Расхождение алгоритма с dli/waves устранено; ожидаемые остаточные различия
+теперь идут от камеры/масштаба мира, 256² resolution, береговой маски и света сцены.

@@ -1,8 +1,8 @@
 # Roses — правила владельца
 
 Roses — самостоятельный runtime-owner роз, растущих среди травы. Один config
-(`roses_config`), один normalize/apply path (`Roses.applyConfig()`), один
-instanced draw на весь пул. Retro-заметки и ход решений — в
+(`roses_config`), один normalize/apply path (`Roses.applyConfig()`), два
+LOD instanced draw над общим пулом. Retro-заметки и ход решений — в
 `../Grass/NOTES.ru.md`.
 
 ## 1. Границы
@@ -27,10 +27,14 @@ instanced draw на весь пул. Retro-заметки и ход решени
 - Геометрия — только роза False Earth (mesh + VAT-анимация оригинала:
   `RosesVatAssets.ts`, `shaders/roses_vat.*`, ассеты в
   `public/assets/roses/false-earth/` с LICENSE); ассеты грузятся при первом
-  включении (кэш модуля). Два LOD-меша (Rose / RoseLowPoly) делят один пул и
-  instance-атрибуты; LOD-полоса и frustum-cull — в vertex shader по дистанции до
-  камеры (`rose.lod_distance`, `rose.frustum_cull`). Блок `rose` (сама роза)
-  пресеты не трогают.
+  включении (кэш модуля). Два LOD-меша (Rose / RoseLowPoly) читают один logical
+  pool, но имеют независимые compact instance-буферы. Owner каждый кадр
+  фильтрует alive records по published active chunks и frustum единственной
+  `optimizationCamera`, затем сразу пишет запись в High либо Low по
+  `rose.lod_distance`. Render-pass/Development Camera этот выбор не меняет;
+  vertex shader занимается VAT/lifecycle и только проецирует уже выбранные
+  instances. `rose.mesh=auto` отправляет до двух LOD draw, `high`/`low` — до
+  одного. Блок `rose` (сама роза) пресеты не трогают.
 - Группа `Roses` остаётся в начале координат: vertex shader переводит canonical
   data-field XZ в world (`uRoseFieldOrigin = fieldToWorld(0,0,0)`) и берёт высоту
   через `getPosInMesh` теми же WorldField GLSL-партиалами, что трава. Поэтому
@@ -40,6 +44,10 @@ instanced draw на весь пул. Retro-заметки и ход решени
 
 - `spawn.capacity` — единственный rebuild-параметр (пересоздаёт instance-буферы
   и сбрасывает живые розы). Всё остальное — uniforms/числа CPU.
+- CPU сохраняет identity logical slots, seed и timing без перестановки. GPU
+  submission независимо компактуется в High/Low: только alive + render-resident
+  + frustum-visible запись попадает ровно в один LOD buffer. При нуле submitted
+  оба `instanceCount` равны 0, оба mesh скрыты и rose draw calls нет.
 - Instance-атрибуты: `iField` (data-field XZ), `iSeed`, `iTiming`
   (абсолютные секунды: начало роста, конец роста, конец удержания, конец
   увядания; `x < 0` — слот мёртв). Shader вычисляет grow/hold/wilt сам; CPU в
@@ -47,7 +55,11 @@ instanced draw на весь пул. Retro-заметки и ход решени
   досрочно увядает ambient-розы за `despawn_radius` (из достигнутой фазы, без
   скачка) и досеивает до `target_count`.
 - Ambient-посев: кольцо `radius` вокруг якоря порта мира, равномерно по площади,
-  фильтры `sampleSpawnMask ≥ mask_threshold` и `min_spacing`. Burst
+  фильтры published active-chunk residency, `sampleSpawnMask ≥ mask_threshold` и
+  `min_spacing`. Burst/contact используют тот же residency gate; новая запись за
+  окном не создаётся. При chunk exit существующая запись немедленно исчезает из
+  submission, получает обычную die-фазу и затем освобождается штатным lifecycle.
+  Burst
   (`spawnBurst(worldX, worldZ, radius, count)`, кнопка «Burst at anchor») делит
   тот же пул и не считается ambient (не участвует в target/despawn).
 - PRNG сессии детерминирован (mulberry32); порядок посева воспроизводим при
@@ -75,7 +87,8 @@ instanced draw на весь пул. Retro-заметки и ход решени
 ## 4. TP-меню
 
 Folder `Roses (Розы)`: header `⏻` (master `enabled`, по умолчанию Off), `ⓘ` с
-lazy-мониторами (`runtimeState`: живые/ambient/пул/треугольники/источники
+lazy-мониторами (`runtimeState`: alive/resident/chunk culled/frustum culled,
+High/Low submitted, сумма submitted instances, rose draw calls, candidate triangles/источники
 портов/последний burst), `↺`, `preset` (dropdown), кнопки `Burst at anchor` и
 `Clear all`, затем `Spawn (Появление)` Folder, Folder `Grass Touch Growth (Рост
 от касания травы)` (свой `⏻`, `ⓘ`, `↺`, поля `contact_spawn`), Section `Lifecycle`, Section
@@ -87,9 +100,13 @@ Folder `Wind & Contact` (Sections Wind / Contact). Каждая группа и�
 
 ## 5. Стоимость и проверка
 
-- Стоимость: ≤ `capacity × ~150` треугольников (мёртвые слоты вырождены в точку),
-  один draw, CPU — tick раз в `spawn_interval_s` с проверкой `min_spacing`
-  O(alive) на кандидата. Height texture demand регистрируется как `"roses"`.
+- Стоимость submission: `highSubmitted × highTriangles + lowSubmitted ×
+  lowTriangles`; это точные compact `instanceCount`, а не capacity/alive/span.
+  `auto` даёт не более двух draw, `high`/`low` не более одного, ноль submitted
+  или master Off — ноль draw. CPU — один scan logical pool на owner-frame для
+  residency/frustum/LOD и tick раз в
+  `spawn_interval_s` с проверкой `min_spacing` O(alive) на кандидата. Height
+  texture demand регистрируется как `"roses"`.
 - Проверка: включить Roses (`⏻`), убедиться, что розы стоят на рельефе и не
   скользят при полёте (WORLD_SCROLL), `wild_white`/`night_neon` меняют вид без
   пересборки, `capacity` пересоздаёт пул, `Burst at anchor` сеет вокруг героя,

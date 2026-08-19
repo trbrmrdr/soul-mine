@@ -146,7 +146,7 @@ export type RosesVatConfig = {
     noise_scale: { x: number; y: number };
     /** Множитель emissive (fresnel + волна) оригинала. */
     emissive: number;
-    /** Розы вне frustum камеры схлопываются в vertex shader до выборки VAT (как cull в compute оригинала). */
+    /** Owner исключает розы вне frustum единственной optimizationCamera до GPU submission/VAT. */
     frustum_cull: boolean;
 };
 

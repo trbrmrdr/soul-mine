@@ -3203,10 +3203,12 @@ export default class SunFlyApp extends BaseApp {
 			this.islandField,
 		);
 		this.grassReference?.update(this.webGLRenderer, ownerFrameDelta, frameElapsed);
-		this.roses?.update(ownerFrameDelta, frameElapsed);
+		this.roses?.update(ownerFrameDelta, frameElapsed, optimizationCamera);
 		this._rosesSpawner?.update(ownerFrameDelta, frameElapsed);
 		this.falseEarthSky?.update(this.webGLRenderer, ownerFrameDelta, frameElapsed, frameCamera);
-		this.water?.update(ownerFrameDelta, frameElapsed);
+		this.water?.update(ownerFrameDelta, frameElapsed, optimizationCamera);
+		// One shared 256² dli/waves simulation, gated by Water's production-camera cull.
+		this.water?.updateSpectral(this.webGLRenderer, ownerFrameDelta);
 		this._placementOwnerTickPending = false;
 		this.energyFlow?.update(frameDelta);
 		if (this._energyFlowParticles) {

@@ -26,6 +26,7 @@ export type RosesWorldFieldSource = {
     getProductionFocusLocalRenderPosition(out: Vector3): Vector3 | null;
     worldToDataFieldPosition(world: Vector3, out: Vector2): Vector2;
     dataFieldToWorldPosition(fieldX: number, fieldZ: number, y: number, out: Vector3): Vector3;
+    getChunkAtField(fieldX: number, fieldZ: number): unknown | null;
     sampleHeightWorld(position: Vector3): number;
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
     bindMaterialUniforms(material: WorldFieldUniformTarget): void;
@@ -95,6 +96,11 @@ export class MorphMeshRosesWorldAdapter implements RosesWorldContext {
         const worldField = this._source.worldField;
         if (!worldField) return out.set(fieldX, y, fieldZ);
         return worldField.dataFieldToWorldPosition(fieldX, fieldZ, y, out);
+    }
+
+    isFieldRenderResident(fieldX: number, fieldZ: number) {
+        const worldField = this._source.worldField;
+        return worldField ? worldField.getChunkAtField(fieldX, fieldZ) != null : true;
     }
 
     sampleHeightWorld(position: Vector3) {

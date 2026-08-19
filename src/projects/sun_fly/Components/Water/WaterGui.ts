@@ -1,6 +1,7 @@
 import type { FolderApi } from "tweakpane";
 
 import {
+    addCustomBezierControl,
     addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigEnableToggle,
@@ -31,6 +32,7 @@ import {
     WATER_ROOT_MONITORS,
     WATER_SHADING_OPTIONS,
     WATER_SOURCE_OPTIONS,
+    WATER_STREAM_MODE_OPTIONS,
     WATER_SURFACE_INFO,
     WATER_WAKE_INFO,
     WATER_WAVES_INFO,
@@ -90,11 +92,24 @@ export function addWaterGui({
 }: AddWaterGuiOptions): WaterGuiControl {
     const config = runtime.config;
     const defaults = createWaterConfigDefaults;
+    // Storage schema stays normalized/backward-compatible; this projection
+    // exposes the three original dli/waves controls in physical units.
+    const simpleModel = {
+        Wind: config.waves.wind_speed * 10,
+        Size: config.waves.size * 500,
+        Choppiness: config.waves.steepness * 1.5,
+    };
+    const syncSimpleModel = () => {
+        simpleModel.Wind = config.waves.wind_speed * 10;
+        simpleModel.Size = config.waves.size * 500;
+        simpleModel.Choppiness = config.waves.steepness * 1.5;
+    };
     const folder = parent.addFolder({ title: WATER_GUI.folder, expanded });
     decorateTweakpaneFolder(folder, WATER_GUI.accent);
     registerTweakpaneProjectSaveOwner(folder, { storageKeys: WATER_CONFIG_STORAGE_KEY });
     const bindings: BindingLike[] = [];
     let presetBinding: BindingLike | null = null;
+    let streamCurve: ReturnType<typeof addCustomBezierControl> | null = null;
     let applyingPreset = false;
 
     const syncDisabled = () => {
@@ -103,6 +118,8 @@ export function addWaterGui({
         if (presetBinding) presetBinding.disabled = !enabled;
     };
     const refreshAll = () => {
+        syncSimpleModel();
+        streamCurve?.sync();
         (folder as any).refresh?.();
         syncDisabled();
     };
@@ -157,7 +174,7 @@ export function addWaterGui({
         folder,
         target: config as unknown as Record<string, any>,
         getDefaults: () => defaults() as unknown as Record<string, any>,
-        tooltip: "Reset all Water settings (preset calm_lake, system Off)",
+        tooltip: "Reset all Water settings (preset waves_reference, system Off)",
         onReset: () => {
             refreshAll();
             commit("reset.owner");
@@ -212,6 +229,25 @@ export function addWaterGui({
         return input;
     };
 
+    // ---- Simple Settings: ровно три canonical-ручки reference ----
+    const simple = folder.addFolder({ title: WATER_GUI.groups.simple.title, expanded: true });
+    decorateTweakpaneFolder(simple, WATER_GUI.groups.simple.accent);
+    const bindSimple = (
+        key: keyof typeof simpleModel,
+        target: "wind_speed" | "size" | "steepness",
+        scale: number,
+        params: Record<string, number>,
+    ) => {
+        const input = simple.addInput(simpleModel, key, { label: key, ...params }).on("change", (event) => {
+            config.waves[target] = Number(event.value) / scale;
+            liveField(event);
+        });
+        bindings.push(input as unknown as BindingLike);
+    };
+    bindSimple("Wind", "wind_speed", 10, { min: 1, max: 25, step: 0.1 });
+    bindSimple("Size", "size", 500, { min: 100, max: 1000, step: 1 });
+    bindSimple("Choppiness", "steepness", 1.5, { min: 0, max: 2.5, step: 0.1 });
+
     // ---- Surface ----
     const surface = folder.addFolder({ title: WATER_GUI.groups.surface.title, expanded: false });
     decorateTweakpaneFolder(surface, WATER_GUI.groups.surface.accent);
@@ -249,11 +285,8 @@ export function addWaterGui({
     const WV = WATER_LIMITS.waves;
     const wavesTarget = config.waves as unknown as Record<string, any>;
     bind(waves, wavesTarget, "enabled", {});
-    // Три ручки примера dli/waves + скорость времени и направление — сверху.
+    // Физические Wind/Size/Choppiness находятся в Simple Settings без дублей.
     addConfigSectionBlade({ folder: waves, title: WATER_GUI.sections.look, accent: WATER_GUI.groups.waves.accent });
-    bind(waves, wavesTarget, "size", WV.size);
-    bind(waves, wavesTarget, "wind_speed", WV.wind_speed);
-    bind(waves, wavesTarget, "steepness", WV.steepness);
     bind(waves, wavesTarget, "time_scale", WV.time_scale);
     bind(waves, wavesTarget, "direction_deg", WV.direction_deg);
     bind(waves, wavesTarget, "wind_follow", {});
@@ -364,7 +397,34 @@ export function addWaterGui({
     });
     const CU = WATER_LIMITS.cull;
     const cullTarget = config.cull as unknown as Record<string, any>;
-    bind(cull, cullTarget, "frustum", {});
+    addConfigSectionBlade({
+        folder: cull,
+        title: WATER_GUI.sections.streaming,
+        accent: WATER_GUI.groups.cull.accent,
+    });
+    const streamTarget = config.cull.stream_fade as unknown as Record<string, any>;
+    bind(cull, streamTarget, "mode", { options: WATER_STREAM_MODE_OPTIONS });
+    bind(cull, streamTarget, "time", CU.stream_time);
+    bind(cull, streamTarget, "depth_ch", CU.stream_depth_ch);
+    const curveChildStart = cull.children.length;
+    streamCurve = addCustomBezierControl({
+        folder: cull,
+        model: streamTarget,
+        presetKey: "curve_preset",
+        curveKey: "curve",
+        labelPreset: "curve_preset",
+        labelCurve: "curve",
+        onChange: () => {
+            markCustom();
+            commit("field");
+        },
+    });
+    bindings.push(...cull.children.slice(curveChildStart) as unknown as BindingLike[]);
+    addConfigSectionBlade({
+        folder: cull,
+        title: WATER_GUI.sections.coverage,
+        accent: WATER_GUI.groups.cull.accent,
+    });
     bind(cull, cullTarget, "coverage", {});
     bind(cull, cullTarget, "coverage_samples", CU.coverage_samples);
     bind(cull, cullTarget, "coverage_margin", CU.coverage_margin);
@@ -390,7 +450,6 @@ export function addWaterGui({
     bind(cull, renderTarget, "depth_bias", RE.depth_bias);
     bind(cull, renderTarget, "depth_write", {});
     bind(cull, renderTarget, "polygon_offset", {});
-    bind(cull, renderTarget, "double_sided", {});
     bind(cull, renderTarget, "render_order", RE.render_order);
     addConfigSectionBlade({
         folder: cull,
