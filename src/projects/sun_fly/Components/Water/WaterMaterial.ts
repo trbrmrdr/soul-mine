@@ -92,6 +92,9 @@ export function createWaterMaterial(config: WaterConfig) {
             uWaterLevel: { value: config.surface.level },
             uWaterAnchor: { value: new Vector2() },
             uWaterWaveFade: { value: new Vector2(0, 1) },
+            // Волны автоматически затухают на этой глубине, чтобы shoreline
+            // оставался неподвижным даже при сильном FFT choppiness.
+            uWaterShoreWaveDepth: { value: 0.5 },
             // Global dli/waves textures; ready=0 keeps the existing Gerstner path.
             uWaterSpectralReady: { value: 0 },
             uWaterSpectralSize: { value: Math.max(1, config.waves.size * 500) },

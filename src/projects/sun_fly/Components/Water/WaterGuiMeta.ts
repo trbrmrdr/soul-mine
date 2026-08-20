@@ -96,7 +96,7 @@ export function createWaterDebugLegend(
         item("tiles", "tiles (нарисованные тайлы)", "Контуры тайлов, прошедших coverage и frustum единственной optimizationCamera кадра.", "area"),
         item("culled", "culled (скрыты coverage в кадре)", "Тайлы в пирамиде optimizationCamera без воды по inverse Ground Height Mask — не рисуются; крест внутри.", "area"),
         item("wake", "wake (точки следа)", "Живые точки кольцевого буфера следа: крест радиуса пятна, вертикаль — сила.", "point"),
-        item("anchor", "anchor (якорь сетки)", "Production focus (несглаженный якорь) — центр ближней сетки и затухания волн.", "point"),
+        item("anchor", "anchor (якорь сетки)", "Production focus задаёт снапнутый центр ближней сетки и дальнего кольца.", "point"),
     ];
 }
 
@@ -175,29 +175,27 @@ export const WATER_PROFILER_MONITORS: MonitorListItem[] = [
 export const WATER_SURFACE_INFO: ConfigDescriptionItem[] = [
     group(
         "Surface",
-        "Где лежит вода и как нарезана. Ближняя сетка (2·radius_tiles+1)² canonical чанков WorldField вокруг production focus — только она получает волны и след; дальше — плоское кольцо до far_extent одним draw. Волны гаснут к границе сетки полосой wave_fade, поэтому стык с кольцом бесшовный.",
+        "Где лежит вода и как нарезана. Ближняя сетка (2·radius_tiles+1)² canonical чанков WorldField вокруг production focus — только она получает волны и след; дальше — плоское кольцо до far_extent одним draw. Переход волн к кольцу выровнен по снапнутой границе сетки и управляется автоматически.",
         [
             "Смена tile_quads/far_quads/far_extent пересоздаёт геометрию (редко и дёшево); остальное — uniforms/раскладка.",
             "Стоимость ≈ видимые тайлы × tile_quads² × 2 треугольника. При подключённом WorldField tile_size берётся из его canonical chunkSize; config tile_size остаётся neutral fallback. radius_tiles 6 → 13×13 чанков.",
         ],
     ),
     field("level", "уровень", "World Y поверхности. В v01 маска земли скрывает рельеф около 0 — вода видна ровно в этих низинах."),
-    field("tile_size", "тайл fallback", "Сторона тайла только без WorldField-порта. В production вода всегда выравнивается по canonical WorldField chunkSize."),
     field("tile_quads", "квадов на тайл", "Плотность вершин тайла; шаг = tile_size / tile_quads. Влияет на форму волн и на вершинную цену."),
     field("radius_tiles", "радиус, тайлов", "Полуширина ближней сетки в тайлах. Дальше волн нет — только кольцо."),
     field("far_enabled", "дальнее кольцо", "Плоская вода до far_extent одним draw. Выключено — за сеткой воды нет."),
     field("far_extent", "даль кольца", "Внешняя граница кольца от якоря, world units."),
     field("far_quads", "сегментов кольца", "Сегментов на сторону внутреннего края кольца (плотность к сетке)."),
-    field("wave_fade", "затухание волн", "Ширина полосы, где амплитуда волн падает до нуля перед границей сетки, world units."),
 ];
 
 export const WATER_WAVES_INFO: ConfigDescriptionItem[] = [
     group(
         "Waves",
-        "Основной путь переносит алгоритм Resources/waves-master: физический спектр ветра, непрерывная phase texture, 2·log2(N) Stockham FFT, displacement и normal map. Три физические ручки находятся в открытой Simple Settings; здесь остаются время, направление, World Wind и параметры автоматического Gerstner fallback.",
+        "Основной путь переносит алгоритм Resources/waves-master: физический спектр ветра, непрерывная phase texture, 2·log2(N) Stockham FFT, displacement и normal map. Три физические ручки находятся в открытой Simple Settings; здесь остаются только реально работающие для FFT время, направление и World Wind.",
         [
             "Внутренний ветер выключен по умолчанию: wind_follow берёт направление и часть амплитуды из World Wind (сглаживание 3 с); пока World Wind нестабилен, оставляйте off — направление задаёт direction_deg.",
-            "Цена FFT не зависит от числа чанков и не размножается при development camera; Gerstner count/micro влияют только на fallback.",
+            "Цена FFT не зависит от числа чанков и не размножается при development camera; рудиментарные Gerstner count/amplitude/micro скрыты из FFT-панели.",
         ],
     ),
     field("enabled", "включены", "Выключено — плоская поверхность (только микроволны и след)."),

@@ -554,6 +554,11 @@ export class Hero extends BaseHero {
         return this._characterProfile?.assetName ?? "bird";
     }
 
+    applyProjectSaveCharacter(id: string) {
+        options.activateCommittedCharacterConfig(id);
+        this.loadCharacterConfigFromOptions();
+    }
+
     saveCharacterConfig() {
         this._heroModel.save();
         this._heroAutoMotion.refresh(true);
@@ -794,7 +799,10 @@ export class Hero extends BaseHero {
                     "character_animation_config",
                 ];
                 if (characterId === "bird") keys.push("bird_performance_details_config");
-                return keys.map((key) => getSunFlyCharacterStorageKey(characterId, key));
+                return [
+                    options.characterConfigStorageKey,
+                    ...keys.map((key) => getSunFlyCharacterStorageKey(characterId, key)),
+                ];
             },
         });
         const resolveHeroMotionStorageKey = () => getSunFlyCharacterStorageKey(

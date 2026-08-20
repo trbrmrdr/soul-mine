@@ -323,7 +323,12 @@ export class Water extends Group {
 
         u.uWaterTime.value = this._time;
         u.uWaterFieldOrigin.value.copy(this._fieldOrigin);
-        u.uWaterAnchor.value.copy(this._anchorField);
+        // Fade обязан совпадать с центром снапнутой canonical-сетки/far-ring.
+        // Неснапнутый focus сдвигал квадрат fade внутри сетки и проявлял шов.
+        (u.uWaterAnchor.value as Vector2).set(
+            this._grid.centerTx * chunkSize,
+            this._grid.centerTz * chunkSize,
+        );
         u.uWaterWaveFade.value.copy(this._grid.getWaveFadeRange(config.surface.wave_fade, this._fadeRange));
 
         this._updateWind(dt);
@@ -496,6 +501,13 @@ export class Water extends Group {
         const spectralAmplitude = physicalWindSpeed * physicalWindSpeed / 9.81 * 0.12;
         this._waveBounds.amplitude = Math.max(this._waveBounds.amplitude, spectralAmplitude);
         this._waveBounds.drift = Math.max(this._waveBounds.drift, spectralAmplitude * physicalChoppiness);
+        // Отдельная художественно стабильная оценка: culling остаётся
+        // консервативным, а берег не превращается в широкую неподвижную полосу.
+        const visibleAmplitude = physicalWindSpeed * physicalWindSpeed / 9.81 * 0.025;
+        this._material.uniforms.uWaterShoreWaveDepth.value = Math.max(
+            0.18,
+            Math.min(3, Math.max(visibleAmplitude, this._waveBounds.amplitude * 0.25) * 1.25),
+        );
         this.runtimeState.wind_source = source;
     }
 

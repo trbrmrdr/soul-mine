@@ -849,6 +849,10 @@ export default class SunFlyApp extends BaseApp {
 				roses: this.roses,
 				falseEarthSky: this.falseEarthSky,
 				register: (adapter) => this.registerRuntimeConfigAdapter(adapter),
+				defer: (storageKey) => this.deferRuntimeConfigStorageKey(storageKey),
+				deferPrefix: (storageKeyPrefix) => (
+					this.deferRuntimeConfigStorageKeyPrefix(storageKeyPrefix)
+				),
 			});
 		}
 		if (this.cloudField) {
@@ -897,6 +901,11 @@ export default class SunFlyApp extends BaseApp {
 		})
 
 
+	}
+
+	protected override onLiveProjectSaveCommitted(snapshot: Readonly<Record<string, string>>) {
+		const characterId = String(snapshot[options.characterConfigStorageKey] || "bird");
+		this.hero?.applyProjectSaveCharacter(characterId);
 	}
 
 	onWindowResize(): void {

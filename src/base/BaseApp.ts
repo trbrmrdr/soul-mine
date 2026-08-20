@@ -335,7 +335,11 @@ export class BaseApp {
                 );
             },
             loadTargetSnapshot: (saveId) => this.options.getProjectSaveSnapshot(saveId),
-            commitSnapshot: (saveId, snapshot) => this.options.commitLiveProjectSave(saveId, snapshot),
+            commitSnapshot: (saveId, snapshot) => {
+                const committed = this.options.commitLiveProjectSave(saveId, snapshot);
+                if (committed) this.onLiveProjectSaveCommitted(snapshot);
+                return committed;
+            },
             setWorkingCopyCaptureSuspended: (suspended) => (
                 this.options.setProjectSaveWorkingCopyCaptureSuspended(suspended)
             ),
@@ -2028,6 +2032,17 @@ export class BaseApp {
     protected registerRuntimeConfigAdapter(adapter: RuntimeConfigAdapter) {
         return this.runtimeConfigRegistry.register(adapter);
     }
+
+    protected deferRuntimeConfigStorageKey(storageKey: string) {
+        return this.runtimeConfigRegistry.deferStorageKey(storageKey);
+    }
+
+    protected deferRuntimeConfigStorageKeyPrefix(storageKeyPrefix: string) {
+        return this.runtimeConfigRegistry.deferStorageKeyPrefix(storageKeyPrefix);
+    }
+
+    /** Host-hook для runtime, который зависит от уже атомарно записанного snapshot. */
+    protected onLiveProjectSaveCommitted(_snapshot: Readonly<Record<string, string>>) { }
 
     outputPass: OutputPass | null = null;
 

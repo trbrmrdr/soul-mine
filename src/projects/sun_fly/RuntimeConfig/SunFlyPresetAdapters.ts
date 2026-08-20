@@ -55,13 +55,10 @@ import {
 } from "../Components/WorldMap/WorldMapConfig";
 import { options } from "../options";
 import {
-    SUNFLY_CAMERA_PRESET_CAPABILITIES,
     SUNFLY_CLOUD_PRESET_CAPABILITIES,
     SUNFLY_DEBUG_MAP_PRESET_CAPABILITIES,
     SUNFLY_FIELD_DEBUG_PRESET_CAPABILITIES,
     SUNFLY_GRASS_PRESET_CAPABILITIES,
-    SUNFLY_HERO_AUTO_MOTION_PRESET_CAPABILITIES,
-    SUNFLY_HERO_MOTION_PRESET_CAPABILITIES,
     SUNFLY_HERO_SPIRIT_PRESET_CAPABILITIES,
     SUNFLY_ISLAND_FIELD_PRESET_CAPABILITIES,
     SUNFLY_MORPH_MESH_PRESET_CAPABILITIES,
@@ -71,9 +68,9 @@ import {
     SUNFLY_WORLD_WIND_PRESET_CAPABILITIES,
 } from "./SunFlyPresetCapabilities";
 import {
-    getSunFlyCharacterStorageKey,
     SUN_FLY_STORAGE_KEYS,
 } from "./SunFlyStorageKeys";
+import { CharacterProfiles } from "../Components/Characters/CharacterProfiles";
 import { overlayDefinedProjectSaveConfig } from "./SunFlyProjectSaveOverlay";
 
 export type SunFlyPresetAdapterOwners = {
@@ -94,6 +91,8 @@ export type SunFlyPresetAdapterOwners = {
     roses?: Roses | null;
     falseEarthSky?: FalseEarthSky | null;
     register: (adapter: RuntimeConfigAdapter) => () => void;
+    defer: (storageKey: string) => () => void;
+    deferPrefix: (storageKeyPrefix: string) => () => void;
 };
 
 const UNSUPPORTED_FIELD = {
@@ -106,14 +105,19 @@ function refreshProjectGui() {
 }
 
 export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) {
-    const characterId = options.getCharacterConfigId("bird");
     const release: Array<() => void> = [];
     const grassTarget = owners.grass.config as unknown as Record<string, any>;
     const cloudTarget = owners.cloudField.config as unknown as Record<string, any>;
-    const cameraTarget = owners.hero.confCamera as unknown as Record<string, any>;
     const postEffectsTarget = owners.postEffects.config as unknown as Record<string, any>;
-    const heroMotionTarget = owners.hero.confHero as unknown as Record<string, any>;
-    const heroAutoMotionTarget = owners.hero.getAutoMotionConfig() as unknown as Record<string, any>;
+
+    // Character selection и все profile namespaces образуют одну отложенную
+    // границу: сначала Project Save атомарно пишет целевой snapshot, затем Hero
+    // перечитывает уже выбранный namespace. Иначе adapters навсегда остаются
+    // привязаны к персонажу, активному при старте приложения.
+    release.push(owners.defer(options.characterConfigStorageKey));
+    Object.values(CharacterProfiles).forEach((profile) => {
+        release.push(owners.deferPrefix(`character-${profile.id}-`));
+    });
 
     release.push(owners.register({
         id: "sunfly.grass",
@@ -142,26 +146,6 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
         ),
         apply: () => owners.cloudField.applyRuntimeConfig(),
         rollback: () => owners.cloudField.applyRuntimeConfig(),
-        refreshGui: refreshProjectGui,
-    }));
-
-    release.push(owners.register({
-        id: "sunfly.hero-camera",
-        storageKey: getSunFlyCharacterStorageKey(characterId, "confCamera"),
-        target: cameraTarget,
-        priority: 30,
-        capabilities: SUNFLY_CAMERA_PRESET_CAPABILITIES,
-        defaultCapability: "discrete",
-        normalize: (value) => overlayDefinedProjectSaveConfig(cameraTarget, value),
-        apply: (context) => {
-            if (context.discreteChanged || context.rebuildChanged) {
-                owners.hero.applyRuntimeCameraConfig();
-            } else {
-                owners.hero.syncRuntimeCameraOrbitConfig();
-            }
-        },
-        commit: () => owners.hero.applyRuntimeCameraConfig(),
-        rollback: () => owners.hero.applyRuntimeCameraConfig(),
         refreshGui: refreshProjectGui,
     }));
 
@@ -285,32 +269,6 @@ export function registerSunFlyPresetAdapters(owners: SunFlyPresetAdapterOwners) 
             refreshGui: refreshProjectGui,
         }));
     }
-
-    release.push(owners.register({
-        id: "sunfly.hero-motion",
-        storageKey: `character-${characterId}-confHero`,
-        target: heroMotionTarget,
-        priority: 35,
-        capabilities: SUNFLY_HERO_MOTION_PRESET_CAPABILITIES,
-        defaultCapability: "discrete",
-        normalize: (value) => overlayDefinedProjectSaveConfig(heroMotionTarget, value),
-        apply: () => owners.hero.applyRuntimeMotionConfig(),
-        rollback: () => owners.hero.applyRuntimeMotionConfig(),
-        refreshGui: refreshProjectGui,
-    }));
-
-    release.push(owners.register({
-        id: "sunfly.hero-auto-motion",
-        storageKey: "hero_auto_motion",
-        target: heroAutoMotionTarget,
-        priority: 36,
-        capabilities: SUNFLY_HERO_AUTO_MOTION_PRESET_CAPABILITIES,
-        defaultCapability: "discrete",
-        normalize: (value) => overlayDefinedProjectSaveConfig(heroAutoMotionTarget, value),
-        apply: () => owners.hero.applyRuntimeAutoMotionConfig(),
-        rollback: () => owners.hero.applyRuntimeAutoMotionConfig(),
-        refreshGui: refreshProjectGui,
-    }));
 
     const debugMapTarget = owners.debugMapDock.config as unknown as Record<string, any>;
 

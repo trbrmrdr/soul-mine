@@ -596,6 +596,13 @@ export default class BaseOptions {
         return nextId;
     }
 
+    /** Выбирает namespace, уже целиком записанный атомарным Project Save commit. */
+    static activateCommittedCharacterConfig(id: string) {
+        const nextId = this.normalizeCharacterConfigId(id);
+        this.characterConfigId = nextId;
+        return nextId;
+    }
+
     static getStorageMainKey(key: string) {
         if (!this.characterConfigId || !this.characterScopedStorageKeys.has(String(key))) {
             return this.mainKey;

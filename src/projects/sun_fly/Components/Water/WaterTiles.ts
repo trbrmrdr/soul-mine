@@ -337,9 +337,9 @@ export class WaterTileGrid {
         this._updateTransitions(streamFade, Math.max(0, Math.min(0.1, delta)));
     }
 
-    /** Ширина полосы затухания волн: end = R − size/2 (граница сетки), start = end − fade. */
+    /** Ширина полосы затухания волн: end = внешний край canonical-сетки. */
     getWaveFadeRange(fadeWidth: number, out: Vector2) {
-        const end = Math.max(0.01, this.farInner - this.tileSize * 0.5 - 0.01);
+        const end = Math.max(0.01, this.farInner - 0.01);
         const start = Math.max(0, end - Math.max(0, fadeWidth));
         return out.set(start, end);
     }

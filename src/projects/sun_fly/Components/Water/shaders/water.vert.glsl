@@ -22,7 +22,13 @@ varying vec2 vSpectralUv;
 void main() {
     bool far = iTile.w >= 0.5;
     vec2 fieldPos = iTile.xy + position.xz * iTile.z;
-    float fade = far ? 0.0 : waterWaveFade(fieldPos);
+    vec2 baseWorldXZ = fieldPos + uWaterFieldOrigin.xz;
+    // Покрытие и берег всегда вычисляются в недеформированной точке. Раньше
+    // horizontal FFT displacement таскал за собой маску и границу реки.
+    float baseGroundY = far ? -1.0e6 : getPosInMesh(baseWorldXZ - uDpos.xz);
+    float stillDepth = max(uWaterLevel - baseGroundY, 0.0);
+    float shoreFade = far ? 0.0 : smoothstep(0.0, max(uWaterShoreWaveDepth, 0.001), stillDepth);
+    float fade = far ? 0.0 : waterWaveFade(fieldPos) * shoreFade;
     float crest = 0.0;
     vSpectralUv = fract(fieldPos / max(uWaterSpectralSize, 1.0));
     vec3 offset = vec3(0.0);
@@ -42,8 +48,8 @@ void main() {
         float wakeHeight = 0.0;
         vec2 wakeGrad = vec2(0.0);
         float wakeFoam = 0.0;
-        waterWake(displacedField, uWaterTime, wakeHeight, wakeGrad, wakeFoam);
-        y += wakeHeight;
+        waterWake(fieldPos, uWaterTime, wakeHeight, wakeGrad, wakeFoam);
+        y += wakeHeight * fade;
     }
     vec3 worldPos = vec3(displacedField.x, y, displacedField.y) + vec3(uWaterFieldOrigin.x, 0.0, uWaterFieldOrigin.z);
     // Рельеф под вершиной по общему контракту WorldField (texture → analytic
@@ -51,9 +57,9 @@ void main() {
     // высоты между ними бессмысленна, поэтому кольцо считается «глубокой водой»
     // (рельеф выше уровня закрывает его depth-тестом), а на фрагмент внутри окна
     // текстуры глубина всё равно уточняется (WATER_SHORE_PER_FRAGMENT).
-    vGroundY = far ? -1.0e6 : getPosInMesh(worldPos.xz - uDpos.xz);
+    vGroundY = baseGroundY;
     vWorldPos = worldPos;
-    vFieldPos = displacedField;
+    vFieldPos = fieldPos;
     vCoverageFieldPos = fieldPos;
     vWaveFade = fade;
     vCrest = crest;

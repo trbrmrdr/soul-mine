@@ -482,6 +482,14 @@ export class BirdHero extends Hero {
         this._applyActiveProfile(profile, true, true);
     }
 
+    override applyProjectSaveCharacter(id: string) {
+        const profile = getCharacterProfile(id);
+        const loadAsset = profile.id !== this._activeProfile.id;
+        options.activateCommittedCharacterConfig(profile.id);
+        this.loadCharacterConfigFromOptions();
+        this._applyActiveProfile(profile, loadAsset, false);
+    }
+
     private _applyActiveProfile(profile: CharacterProfile, loadAsset: boolean, switchConfig: boolean) {
         if (switchConfig && profile.id !== this._activeProfile.id) {
             this.saveCharacterConfig();

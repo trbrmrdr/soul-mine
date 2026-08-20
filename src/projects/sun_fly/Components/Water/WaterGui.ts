@@ -263,13 +263,15 @@ export function addWaterGui({
     const surfaceTarget = config.surface as unknown as Record<string, any>;
     const levelInput = bind(surface, surfaceTarget, "level", SU.level);
     registerTarget?.(WATER_GUI_TARGETS.waterLevel, [folder, surface], levelInput);
-    bind(surface, surfaceTarget, "tile_size", SU.tile_size, finalField);
+    // tile_size берётся из canonical WorldField и в production не является
+    // пользовательской настройкой; fallback остаётся в config без GUI-дубля.
     bind(surface, surfaceTarget, "tile_quads", SU.tile_quads, finalField);
     bind(surface, surfaceTarget, "radius_tiles", SU.radius_tiles, finalField);
     bind(surface, surfaceTarget, "far_enabled", {});
     bind(surface, surfaceTarget, "far_extent", SU.far_extent, finalField);
     bind(surface, surfaceTarget, "far_quads", SU.far_quads, finalField);
-    bind(surface, surfaceTarget, "wave_fade", SU.wave_fade);
+    // wave_fade теперь внутренний автоматический переход near → far: ручка
+    // провоцировала заметный квадрат и больше не выставляется художнику.
 
     // ---- Waves ----
     const waves = folder.addFolder({ title: WATER_GUI.groups.waves.title, expanded: false });
@@ -290,22 +292,11 @@ export function addWaterGui({
     bind(waves, wavesTarget, "time_scale", WV.time_scale);
     bind(waves, wavesTarget, "direction_deg", WV.direction_deg);
     bind(waves, wavesTarget, "wind_follow", {});
-    addConfigSectionBlade({ folder: waves, title: WATER_GUI.sections.advanced, accent: WATER_GUI.groups.waves.accent });
-    bind(waves, wavesTarget, "count", WV.count);
-    bind(waves, wavesTarget, "amplitude", WV.amplitude);
-    bind(waves, wavesTarget, "wavelength", WV.wavelength);
-    bind(waves, wavesTarget, "speed", WV.speed);
-    bind(waves, wavesTarget, "spread_deg", WV.spread_deg);
-    bind(waves, wavesTarget, "octave_ratio", WV.octave_ratio);
-    bind(waves, wavesTarget, "amplitude_ratio", WV.amplitude_ratio);
     addConfigSectionBlade({ folder: waves, title: WATER_GUI.sections.wind, accent: WATER_GUI.groups.waves.accent });
     bind(waves, wavesTarget, "wind_amp", WV.wind_amp);
     bind(waves, wavesTarget, "wind_full_speed", WV.wind_full_speed);
-    addConfigSectionBlade({ folder: waves, title: WATER_GUI.sections.micro, accent: WATER_GUI.groups.waves.accent });
-    bind(waves, wavesTarget, "micro_strength", WV.micro_strength);
-    bind(waves, wavesTarget, "micro_scale", WV.micro_scale);
-    bind(waves, wavesTarget, "micro_speed", WV.micro_speed);
-    bind(waves, wavesTarget, "micro_fade", WV.micro_fade);
+    // count/amplitude/wavelength/speed/spread/octaves/micro относятся только к
+    // Gerstner fallback. В FFT-режиме они не влияют на кадр и потому скрыты.
 
     // ---- Color & Light ----
     const color = folder.addFolder({ title: WATER_GUI.groups.color.title, expanded: false });

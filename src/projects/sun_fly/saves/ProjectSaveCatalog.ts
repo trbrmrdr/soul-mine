@@ -35,11 +35,24 @@ import {
     FALSE_EARTH_SKY_STORAGE_KEY,
 } from "../Components/FalseEarthSky/FalseEarthSkyConfig";
 import { normalizeSunFlyStorageKeys } from "../RuntimeConfig/SunFlyStorageKeys";
+import { CharacterProfiles } from "../Components/Characters/CharacterProfiles";
+import { getSunFlyCharacterStorageKey } from "../RuntimeConfig/SunFlyStorageKeys";
 
 export const SUN_FLY_SAVE_DIRECTORY = "src/projects/sun_fly/saves";
 
 export function prepareSunFlyProjectSaveSnapshot(snapshot: ProjectSaveSnapshot) {
     const prepared = normalizeSunFlyStorageKeys(snapshot);
+    const characterId = String(prepared.character_skin || "bird").trim();
+    if (!Object.prototype.hasOwnProperty.call(CharacterProfiles, characterId)) {
+        throw new Error(`Неизвестный character_skin в Project Save: ${characterId}`);
+    }
+    prepared.character_skin = characterId;
+    const legacyAutoMotion = prepared.hero_auto_motion;
+    const scopedAutoMotionKey = getSunFlyCharacterStorageKey(characterId, "hero_auto_motion");
+    if (legacyAutoMotion !== undefined && prepared[scopedAutoMotionKey] === undefined) {
+        prepared[scopedAutoMotionKey] = legacyAutoMotion;
+    }
+    delete prepared.hero_auto_motion;
     // Layout/debug-pane metadata не является игровой настройкой и не должно
     // участвовать в runtime coverage Project Save. Оно остаётся в browser
     // storage текущего устройства, но не переключается вместе с 00/01/02.

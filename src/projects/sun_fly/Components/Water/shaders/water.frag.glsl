@@ -105,7 +105,9 @@ void main() {
         // Тот же guard, что в get_one_pos: внутри опубликованного окна текстуры
         // берём высоту на фрагмент (один texel), иначе оставляем вершинную —
         // analytic fallback на фрагмент недопустимо дорог.
-        vec2 localXZ = vWorldPos.xz - uDpos.xz;
+        // Глубина/маска привязаны к исходной XZ, а не к движущейся вершине.
+        vec2 coverageWorldXZ = vCoverageFieldPos + uWaterFieldOrigin.xz;
+        vec2 localXZ = coverageWorldXZ - uDpos.xz;
         vec2 texField = localXZ + uMeshFieldOffset + uTexture_offset + vec2(uTexture_size * 0.5);
         if(uTexture_size > 0.0001 && uTexture_px > 0.0
             && all(greaterThanEqual(texField, vec2(0.0)))
@@ -114,7 +116,9 @@ void main() {
         }
     }
 #endif
-    float depth = vWorldPos.y - groundY;
+    // Неподвижная береговая линия: гребень меняет поверхность и свет, но не
+    // решает, стала ли точка суши водой в этом кадре.
+    float depth = uWaterLevel - groundY;
     float wet = 1.0;
     if(uGroundHeightMaskEnabled > 0.5) {
         wet = 1.0 - waterGroundCoverage(groundY);
@@ -147,7 +151,8 @@ void main() {
     if(vWaveFade > 0.0001) {
         // След живёт только внутри ближней сетки (дальнее кольцо его не считает).
         waterWake(p, uWaterTime, wakeHeight, wakeGrad, wakeFoam);
-        n.xz -= wakeGrad;
+        n.xz -= wakeGrad * vWaveFade;
+        wakeFoam *= vWaveFade;
     }
     n = normalize(n);
 
