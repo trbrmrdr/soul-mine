@@ -331,6 +331,7 @@ export class DebugMapDock {
     private _folder: FolderApi | null = null;
     private readonly _quickControlTargetDisposers: Array<() => void> = [];
     private _drawCooldown = 0;
+    private _lastUpdateWallAt = 0;
     private readonly _worldOverlayProviders = new Map<string, DebugMapWorldOverlayProvider>();
     private readonly _worldOverlayContext: DebugMapWorldOverlayContext = {
         ctx: null as unknown as CanvasRenderingContext2D,
@@ -1524,7 +1525,15 @@ export class DebugMapDock {
         if (!this.config.enabled) return;
         this._minimumWorldSize = Math.max(0, Number(minimumWorldSize) || 0);
         this._updateViewport(delta, worldField, heroWorld, camera);
-        this._drawCooldown -= Math.max(0, delta);
+        // Частота карт — UI-cadence, а не simulation time: в Map Editor
+        // `paused` приходит delta 0, и карты вместе с их доступностью
+        // переставали обновляться до ближайшего сброса cooldown.
+        const nowMs = performance.now();
+        const wallDelta = this._lastUpdateWallAt > 0
+            ? Math.min(1, Math.max(0, (nowMs - this._lastUpdateWallAt) / 1000))
+            : 0;
+        this._lastUpdateWallAt = nowMs;
+        this._drawCooldown -= Math.max(0, delta, wallDelta);
         const redraw = this._drawCooldown <= 0;
         if (redraw) {
             this._drawCooldown = 1 / this.config.update_hz;
@@ -1627,10 +1636,6 @@ export class DebugMapDock {
         const image = texture instanceof DataTexture ? texture.image : null;
         const source = image?.data as Uint8Array | undefined;
         const sourceWidth = Number(image?.width) || 0;
-        const textureWorldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
-        const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
-        const textureCenterX = mapCenter.x;
-        const textureCenterZ = mapCenter.y;
         const grassPulseSnapshot = definition.id === "grass-pulse"
             ? grass?.getPulseSpreadDebugSnapshot() ?? null
             : null;
@@ -1678,12 +1683,14 @@ export class DebugMapDock {
                     let b = 0;
                     let a = 0;
                     if (definition.id === "world") {
-                        const sourceU = (fieldX - (textureCenterX - textureWorldSize * 0.5)) / textureWorldSize;
-                        const sourceV = (textureCenterZ + textureWorldSize * 0.5 - fieldZ) / textureWorldSize;
-                        const insideTexture = sourceU >= 0 && sourceU <= 1 && sourceV >= 0 && sourceV <= 1;
-                        const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceU * sourceWidth))) : 0;
-                        const sy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceV * sourceWidth))) : 0;
-                        const h = source && sourceWidth > 0 && insideTexture ? source[(sy * sourceWidth + sx) * 4] / 255 : 0.12;
+                        // Height atlas — tiled ring (slot = chunk mod (window+1)),
+                        // поэтому линейное чтение image.data давало сдвиг тайлов
+                        // после пересечения чанка и масштаб (n+1)/n. Декодирует
+                        // владелец тем же путём, что displace_text.glsl.
+                        const sampled = source && sourceWidth > 0
+                            ? worldField.sampleSurfaceTextureNormalizedAtField(fieldX, fieldZ)
+                            : null;
+                        const h = sampled ?? 0.12;
                         const low = Math.max(0, Math.min(1, h * 1.65));
                         const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
                         r = 28 + low * 78 + high * 72;
