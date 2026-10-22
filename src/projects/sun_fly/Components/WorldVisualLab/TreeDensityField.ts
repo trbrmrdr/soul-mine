@@ -29,30 +29,55 @@ function valueNoise(x: number, z: number, seed: number) {
     return top + (bottom - top) * sz;
 }
 
+/** Параметры raw-шума деревьев: только то, что меняет сам noise, без coverage/softness. */
+export type TreeDensityNoiseRecipe = Readonly<{
+    density_seed: number;
+    density_scale_ch: number;
+}>;
+
+/**
+ * Чистый raw-шум плотности деревьев (0..1) до coverage/softness. Та же функция
+ * используется WorldField-каналом `tree_density` и прямым owner-сэмплером,
+ * поэтому значения на решётке чанка и на лету совпадают бит-в-бит.
+ */
+export function sampleTreeDensityRaw(
+    fieldX: number,
+    fieldZ: number,
+    chunkSize: number,
+    recipe: TreeDensityNoiseRecipe,
+) {
+    const scale = Math.max(0.0001, chunkSize * recipe.density_scale_ch);
+    let amplitude = 1;
+    let frequency = 1;
+    let sum = 0;
+    let weight = 0;
+    for (let octave = 0; octave < 3; octave++) {
+        sum += valueNoise(fieldX / scale * frequency, fieldZ / scale * frequency, recipe.density_seed + octave * 1013) * amplitude;
+        weight += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2;
+    }
+    return weight > 0 ? sum / weight : 0;
+}
+
+/** Coverage/softness применяются к raw-шуму на чтении: канал хранит только raw. */
+export function shapeTreeDensity(raw: number, config: Pick<WorldVisualLabConfig["trees"], "density_enabled" | "density_coverage" | "density_softness">) {
+    if (!config.density_enabled) return 1;
+    const threshold = 1 - config.density_coverage;
+    return smoothstep(
+        threshold - config.density_softness,
+        threshold + config.density_softness,
+        raw,
+    );
+}
+
 export class TreeDensityField {
     sampleRaw(fieldX: number, fieldZ: number, chunkSize: number, config: WorldVisualLabConfig["trees"]) {
-        const scale = Math.max(0.0001, chunkSize * config.density_scale_ch);
-        let amplitude = 1;
-        let frequency = 1;
-        let sum = 0;
-        let weight = 0;
-        for (let octave = 0; octave < 3; octave++) {
-            sum += valueNoise(fieldX / scale * frequency, fieldZ / scale * frequency, config.density_seed + octave * 1013) * amplitude;
-            weight += amplitude;
-            amplitude *= 0.5;
-            frequency *= 2;
-        }
-        return weight > 0 ? sum / weight : 0;
+        return sampleTreeDensityRaw(fieldX, fieldZ, chunkSize, config);
     }
 
     sample(fieldX: number, fieldZ: number, chunkSize: number, config: WorldVisualLabConfig["trees"]) {
         if (!config.density_enabled) return 1;
-        const raw = this.sampleRaw(fieldX, fieldZ, chunkSize, config);
-        const threshold = 1 - config.density_coverage;
-        return smoothstep(
-            threshold - config.density_softness,
-            threshold + config.density_softness,
-            raw,
-        );
+        return shapeTreeDensity(this.sampleRaw(fieldX, fieldZ, chunkSize, config), config);
     }
 }

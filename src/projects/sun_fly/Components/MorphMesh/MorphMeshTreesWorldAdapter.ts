@@ -192,8 +192,15 @@ export class MorphMeshTreesWorldAdapter implements TreesWorldContext {
         return this._source.worldField?.getGroundHeightMaskKey() ?? "off";
     }
 
+    // Trees переведены на каналы чанка (этап 1 матрицы слоёв): ground mask и
+    // raw density читаются из опубликованного data snapshot, вне окна —
+    // точечная аналитика того же рецепта. Grass остаётся на старом sampler.
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
-        return this._source.worldField?.sampleGroundHeightMaskAtField(fieldX, fieldZ) ?? 1;
+        return this._source.worldField?.sampleGroundMaskChannelAtField(fieldX, fieldZ) ?? 1;
+    }
+
+    sampleTreeDensityRawAtField(fieldX: number, fieldZ: number) {
+        return this._source.worldField?.sampleTreeDensityRawChannelAtField(fieldX, fieldZ) ?? null;
     }
 
     getBiome() {

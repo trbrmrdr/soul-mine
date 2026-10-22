@@ -1,5 +1,12 @@
 import { Vector3 } from "three";
+import type { WorldFieldChunkChannel, WorldFieldChunkChannelId } from "./WorldFieldChunkChannels";
 
+/**
+ * Immutable носитель данных одной canonical cell: матрица каналов над одной
+ * XZ-клеткой. `heights` остаётся прямым alias-ом канала `height` (его читают
+ * atlas и триангулярный sampler); остальные каналы читаются bilinear по своей
+ * решётке. Все каналы одного чанка разделяют один content fingerprint.
+ */
 export class WorldFieldChunk {
     readonly key: string
     readonly chunkX: number
@@ -10,11 +17,14 @@ export class WorldFieldChunk {
     readonly resolution: number
     readonly px: number
     readonly heights: Float32Array
+    /** Все каналы, включая `height`; порядок стабилен (layouts рецепта). */
+    readonly channels: readonly WorldFieldChunkChannel[]
     /** Минимальная локальная высота, уже округлённая тем же Float32Array. */
     readonly minHeight: number
     /** Максимальная локальная высота, уже округлённая тем же Float32Array. */
     readonly maxHeight: number
     readonly revision: number
+    private readonly _byteLength: number
 
     constructor(data: {
         key: string;
@@ -26,6 +36,8 @@ export class WorldFieldChunk {
         resolution: number;
         px: number;
         heights: Float32Array;
+        /** Дополнительные каналы; `height` добавляется автоматически из `heights`. */
+        channels?: readonly WorldFieldChunkChannel[];
         minHeight: number;
         maxHeight: number;
         revision: number;
@@ -42,10 +54,30 @@ export class WorldFieldChunk {
         this.minHeight = data.minHeight;
         this.maxHeight = data.maxHeight;
         this.revision = data.revision;
+        const extra = (data.channels ?? []).filter(channel => channel.id !== "height");
+        this.channels = [
+            { id: "height", resolution: data.resolution, values: data.heights },
+            ...extra,
+        ];
+        let bytes = 0;
+        for (const channel of this.channels) bytes += channel.values.byteLength;
+        this._byteLength = bytes;
     }
 
+    /** Суммарный объём всех каналов; height — только часть. */
     get byteLength() {
-        return this.heights.byteLength;
+        return this._byteLength;
+    }
+
+    getChannel(id: WorldFieldChunkChannelId): WorldFieldChunkChannel | null {
+        for (const channel of this.channels) {
+            if (channel.id === id) return channel;
+        }
+        return null;
+    }
+
+    hasChannel(id: WorldFieldChunkChannelId) {
+        return this.getChannel(id) !== null;
     }
 
     containsWorld(x: number, z: number) {
@@ -97,6 +129,38 @@ export class WorldFieldChunk {
         const hx = this.sampleHeightWorld(x + safeEps, z);
         const hz = this.sampleHeightWorld(x, z + safeEps);
         return new Vector3(-(hx - h), safeEps, -(hz - h)).normalize();
+    }
+
+    /**
+     * Bilinear-выборка любого канала в тех же координатах, что `sampleHeightWorld`.
+     * `height` намеренно идёт через триангулярный sampler, чтобы физика и
+     * производные каналы читали одну и ту же поверхность. `null` — канала нет.
+     */
+    sampleChannelAt(id: WorldFieldChunkChannelId, x: number, z: number): number | null {
+        if (id === "height") return this.sampleHeightWorld(x, z);
+        const channel = this.getChannel(id);
+        if (!channel || channel.values.length === 0) return null;
+
+        const resolution = channel.resolution;
+        const stride = resolution + 1;
+        const half = this.size * 0.5;
+        const px = this.size / resolution;
+        const localX = Math.max(0, Math.min(this.size, x - (this.centerX - half)));
+        const localZ = Math.max(0, Math.min(this.size, z - (this.centerZ - half)));
+        const gridX = localX / px;
+        const gridZ = localZ / px;
+        const x0 = Math.min(resolution - 1, Math.max(0, Math.floor(gridX)));
+        const z0 = Math.min(resolution - 1, Math.max(0, Math.floor(gridZ)));
+        const tx = Math.max(0, Math.min(1, gridX - x0));
+        const tz = Math.max(0, Math.min(1, gridZ - z0));
+        const values = channel.values;
+        const a = values[z0 * stride + x0];
+        const b = values[z0 * stride + x0 + 1];
+        const c = values[(z0 + 1) * stride + x0];
+        const d = values[(z0 + 1) * stride + x0 + 1];
+        const top = a + (b - a) * tx;
+        const bottom = c + (d - c) * tx;
+        return top + (bottom - top) * tz;
     }
 
     private _heightAt(x: number, z: number) {

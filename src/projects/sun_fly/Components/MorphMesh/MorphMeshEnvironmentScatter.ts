@@ -791,10 +791,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             centerZ: chunk.centerZ,
             size: chunk.size,
         };
+        // Scatter переведён на канал `ground_mask` чанка (этап 1 матрицы слоёв):
+        // records строятся из опубликованного data snapshot, а не из height →
+        // mask на лету. Grass остаётся на `sampleGroundHeightMaskAtField`.
         const surface: MorphMeshEnvironmentScatterSurfaceSampler = {
             sampleHeight: (fieldX, fieldZ) => worldField.sampleHeightField(fieldX, fieldZ),
             sampleGroundMask: (fieldX, fieldZ) => (
-                worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ)
+                worldField.sampleGroundMaskChannelAtField(fieldX, fieldZ)
             ),
         };
         return forEachMorphMeshEnvironmentScatterCellSample(

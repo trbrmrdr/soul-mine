@@ -270,6 +270,7 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         groundMaskContextAvailable: boolean;
         sampleHeightField(fieldX: number, fieldZ: number): number;
         sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+        sampleTreeDensityRawAtField(fieldX: number, fieldZ: number): number | null;
     } = {
         groundMaskContextAvailable: false,
         sampleHeightField: (fieldX, fieldZ) => (
@@ -277,6 +278,9 @@ export class TreeChunkLodRenderer extends Group implements TreeGroundLayerSource
         ),
         sampleGroundHeightMaskAtField: (fieldX, fieldZ) => (
             this._layoutSamplingWorld?.sampleGroundHeightMaskAtField(fieldX, fieldZ) ?? 1
+        ),
+        sampleTreeDensityRawAtField: (fieldX, fieldZ) => (
+            this._layoutSamplingWorld?.sampleTreeDensityRawAtField?.(fieldX, fieldZ) ?? null
         ),
     };
     private readonly _layoutSlot: TreeGroundCanonicalSlot = {

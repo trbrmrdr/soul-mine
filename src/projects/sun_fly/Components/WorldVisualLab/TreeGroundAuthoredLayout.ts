@@ -1,5 +1,5 @@
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
-import { TreeDensityField } from "./TreeDensityField";
+import { shapeTreeDensity, TreeDensityField } from "./TreeDensityField";
 import type { WorldVisualLabConfig } from "./WorldVisualLabConfig";
 
 /** Верхняя граница проверок canonical slots за один синхронный authored-обход. */
@@ -27,6 +27,11 @@ export type TreeGroundLayoutSamplingPort = Readonly<{
     groundMaskContextAvailable: boolean;
     sampleHeightField(fieldX: number, fieldZ: number): number;
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    /**
+     * Raw tree density из канала WorldFieldChunk (`tree_density`), если world
+     * публикует его; `null`/отсутствие — layout считает тот же шум сам.
+     */
+    sampleTreeDensityRawAtField?(fieldX: number, fieldZ: number): number | null;
 }>;
 
 export type TreeGroundLayoutRequest = Readonly<{
@@ -150,13 +155,27 @@ export class TreeGroundAuthoredLayout {
             : "off";
         const ownDensity = groundMaskMode === "replace"
             ? 1
-            : this._density.sample(fieldX, fieldZ, chunkSize, config);
+            : this._sampleOwnDensity(fieldX, fieldZ, chunkSize, config, sampling);
         const groundDensity = groundMaskMode === "off"
             ? 1
             : sampling.sampleGroundHeightMaskAtField(fieldX, fieldZ);
         if (groundMaskMode === "replace") return groundDensity;
         if (groundMaskMode === "multiply") return ownDensity * groundDensity;
         return ownDensity;
+    }
+
+    /** Канал мира (если опубликован) → тот же raw-шум без пересчёта; иначе owner-sampler. */
+    private _sampleOwnDensity(
+        fieldX: number,
+        fieldZ: number,
+        chunkSize: number,
+        config: Readonly<WorldVisualLabConfig["trees"]>,
+        sampling: Readonly<TreeGroundLayoutSamplingPort>,
+    ) {
+        if (!config.density_enabled) return 1;
+        const channelRaw = sampling.sampleTreeDensityRawAtField?.(fieldX, fieldZ) ?? null;
+        if (channelRaw != null) return shapeTreeDensity(channelRaw, config);
+        return this._density.sample(fieldX, fieldZ, chunkSize, config);
     }
 
     /** Возвращает число проверенных slots; emitted дополнительно ограничивает visitor. */

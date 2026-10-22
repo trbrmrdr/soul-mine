@@ -55,7 +55,7 @@ import {
 	GRASS_REFERENCE_CONFIG_STORAGE_KEY,
 	type GrassReferenceGrassBudgets,
 } from './Components/Grass/GrassReferenceConfig';
-import { createGrassLightContext } from './Components/Grass/GrassLightContext';
+import { createCloudFieldGrassLightContext, createGrassLightContext } from './Components/Grass/GrassLightContext';
 import { Roses } from './Components/Roses/Roses';
 import { addRosesGui, type RosesGuiControl } from './Components/Roses/RosesGui';
 import { createRosesConfigDefaults, ROSES_CONFIG_STORAGE_KEY } from './Components/Roses/RosesConfig';
@@ -475,6 +475,11 @@ export default class SunFlyApp extends BaseApp {
 			// Reference Grass и Roses — независимые слои рядом с Grass: свои ⏻,
 			// storage keys и update; Grass ⏻ их не трогает. Оба Off по умолчанию.
 			const sceneSunLight = this._createSceneSunLightSource();
+			// Light-port production-травы (Velvet Light `light_source: world`):
+			// солнце и день/ночь палитра неба CloudField, иначе первый Scene Light.
+			this.grass?.setLightInput(this.cloudField
+				? createCloudFieldGrassLightContext(this.cloudField)
+				: createGrassLightContext(sceneSunLight));
 			this.grassReference = new GrassReferenceLayer({
 				config: options.Read(GRASS_REFERENCE_CONFIG_STORAGE_KEY, createGrassReferenceDefaults(), true),
 				world: this._grassWorldContext,
@@ -577,6 +582,32 @@ export default class SunFlyApp extends BaseApp {
 			}
 				throw ex;
 			}
+			// Каналы чанка (матрица слоёв, CHUNK_SYSTEM §«Каналы чанка»): рецепты
+			// grass/tree density подключаются к WorldField здесь, в composition root,
+			// как read-only closures над owner config — как readGrassDensitySeed в
+			// World Recipe. WorldField не импортирует Grass/Trees, владельцы не
+			// получают второй config. Ground mask уже публикует MorphMesh.
+			this.worldField?.setChunkChannelRecipeSource("grass_density", () => {
+				const densityMap = this.grass?.config.tree.camera_tiles.density_map;
+				return densityMap
+					? {
+						enabled: densityMap.enabled === true,
+						seed: densityMap.seed,
+						scale_ch: densityMap.scale_ch,
+						samples_per_chunk: densityMap.samples_per_chunk,
+					}
+					: null;
+			});
+			this.worldField?.setChunkChannelRecipeSource("tree_density", () => {
+				const trees = this.worldVisualLab?.config.trees;
+				return trees
+					? {
+						enabled: trees.density_enabled === true,
+						seed: trees.density_seed,
+						scale_ch: trees.density_scale_ch,
+					}
+					: null;
+			});
 			// Единственная integration-точка production owners. Runtime владельцев
 			// остаётся автономным; registry/host получают только read-only providers.
 			this._registerWorldLayerProviders(this.morph_mesh?.worldLayerSnapshotProviders);

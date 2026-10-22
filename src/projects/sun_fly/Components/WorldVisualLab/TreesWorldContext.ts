@@ -61,6 +61,12 @@ export interface TreesWorldContext {
     isGroundHeightMaskAvailable(): boolean;
     getGroundHeightMaskRevision(): string;
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number): number;
+    /**
+     * Опциональный канал `tree_density` WorldFieldChunk: raw-шум плотности
+     * деревьев, посчитанный в build job мира. `null` — канал не опубликован,
+     * Trees считают тот же шум сами. Neutral/static world метод не объявляет.
+     */
+    sampleTreeDensityRawAtField?(fieldX: number, fieldZ: number): number | null;
     getBiome(): "temperate" | "desert" | null;
     getMetersPerWorldUnit(): number;
     /**

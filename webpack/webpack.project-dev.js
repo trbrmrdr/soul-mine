@@ -70,6 +70,10 @@ config.entry = [project.entry];
 config.output = {
     ...config.output,
     filename: project.output,
+    // Worker-chunk (WorldField, этап 4.2) лежит рядом с бандлом проекта:
+    // общий `assets_gen/chunks` исключён из Firebase hosting, а publicPath
+    // `auto` уже разворачивается в корень `public/`.
+    chunkFilename: path.posix.join(path.posix.dirname(project.output), "[name].js"),
 };
 
 for (const rule of config.module?.rules || []) {

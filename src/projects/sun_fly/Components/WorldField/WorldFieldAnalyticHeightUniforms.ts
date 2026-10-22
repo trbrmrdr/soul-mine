@@ -1,4 +1,5 @@
 import { IUniform, Vector4 } from "three";
+import { getWorldFieldTerrainSeedOffset } from "../MorphMesh/heightFieldKernel";
 
 type UniformMap = Record<string, IUniform>;
 
@@ -43,13 +44,8 @@ export type WorldFieldAnalyticHeightBinding = {
     terrain: WorldFieldAnalyticTerrainConfig | null | undefined;
 };
 
-/** Same integer hash as `StaticHeightSampler`; exported for deterministic tests. */
-export function getWorldFieldTerrainSeedOffset(seed: number, salt: number): number {
-    let hash = Math.imul((Math.floor(seed) || 1) ^ salt, 0x45d9f3b);
-    hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
-    hash ^= hash >>> 16;
-    return ((hash >>> 0) / 4294967296) * 257.0;
-}
+// Хэш seed-смещения живёт в three-free ядре высоты; здесь только реэкспорт.
+export { getWorldFieldTerrainSeedOffset } from "../MorphMesh/heightFieldKernel";
 
 export function createWorldFieldAnalyticHeightUniforms(): WorldFieldAnalyticHeightUniforms {
     return {

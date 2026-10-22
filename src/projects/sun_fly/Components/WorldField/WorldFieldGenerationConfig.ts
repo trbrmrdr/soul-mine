@@ -18,6 +18,10 @@ export type WorldFieldGenerationConfig = {
     lru_capacity: number;
     /** Optional byte cap for an enabled LRU; zero disables only the byte limit. */
     lru_capacity_bytes: number;
+    /** Этап 4.2: считать чанки в Web Worker; без Worker — main-thread fallback. */
+    worker_enabled: boolean;
+    /** Сколько чанков держать «в полёте» у worker-а (backpressure). */
+    worker_inflight_chunks: number;
 };
 
 export type WorldFieldGenerationConfigHost = {
@@ -34,6 +38,7 @@ export const WORLD_FIELD_GENERATION_LIMITS = Object.freeze({
     }),
     lru_capacity: Object.freeze({ min: 0, max: 8192 }),
     lru_capacity_bytes: Object.freeze({ min: 0, max: 1024 * 1024 * 1024 }),
+    worker_inflight_chunks: Object.freeze({ min: 16, max: 2048 }),
 });
 
 export const createWorldFieldGenerationDefaults = (): WorldFieldGenerationConfig => ({
@@ -53,6 +58,10 @@ export const createWorldFieldGenerationDefaults = (): WorldFieldGenerationConfig
     surface_upload_budget_bytes_per_frame: 128 * 1024,
     lru_capacity: 256,
     lru_capacity_bytes: 0,
+    worker_enabled: true,
+    // 256 чанков ≈ 25 мс работы worker-а при res 8: очередь никогда не пустеет
+    // между кадрами, а stale-работа при teleport ограничена этим же числом.
+    worker_inflight_chunks: 256,
 });
 
 const finiteOr = (value: unknown, fallback: number) => {
@@ -117,7 +126,48 @@ export function normalizeWorldFieldGenerationConfigInPlace(
         defaults.lru_capacity_bytes,
         WORLD_FIELD_GENERATION_LIMITS.lru_capacity_bytes,
     );
+    target.worker_enabled = source.worker_enabled !== false;
+    target.worker_inflight_chunks = normalizeInteger(
+        source.worker_inflight_chunks,
+        defaults.worker_inflight_chunks,
+        WORLD_FIELD_GENERATION_LIMITS.worker_inflight_chunks,
+    );
     return target as WorldFieldGenerationConfig;
+}
+
+/**
+ * Авто-потолок байт для ёмкости, выведенной из окна, когда пользователь не задал
+ * собственный `lru_capacity_bytes`. При res 8 два окна 61×61 занимают ≈2.4 МБ,
+ * потолок срабатывает только на высоких resolution.
+ */
+export const WORLD_FIELD_LRU_AUTO_BYTE_CAP = 64 * 1024 * 1024;
+
+/**
+ * Эффективная ёмкость LRU. Настроенное `lru_capacity` — нижняя граница; кэш
+ * обязан вмещать минимум два data-окна, иначе путь «вперёд → разворот → назад»
+ * пересчитывает каждый чанк (замер 19.08: hit 0 / miss 3526 при 256 < 3721).
+ * Ноль остаётся явным «кэш выключен».
+ */
+export function resolveWorldFieldLruCapacity(configured: number, windowSize: number) {
+    const base = Math.max(0, Math.floor(Number(configured) || 0));
+    if (base <= 0) return 0;
+    const window = Math.max(1, Math.floor(Number(windowSize) || 1));
+    return Math.max(base, window * window * 2);
+}
+
+/**
+ * Байтовый потолок: пользовательское значение имеет приоритет; авто-потолок
+ * включается только когда ёмкость была поднята выше настроенной.
+ */
+export function resolveWorldFieldLruByteCapacity(
+    configuredBytes: number,
+    configuredCapacity: number,
+    effectiveCapacity: number,
+) {
+    const bytes = Math.max(0, Math.floor(Number(configuredBytes) || 0));
+    if (bytes > 0) return bytes;
+    const configured = Math.max(0, Math.floor(Number(configuredCapacity) || 0));
+    return effectiveCapacity > configured ? WORLD_FIELD_LRU_AUTO_BYTE_CAP : 0;
 }
 
 /** Returns a normalized detached config suitable for defaults and tests. */

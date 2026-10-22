@@ -19,6 +19,8 @@ config.entry = ["./src/projects/sun_fly/standalone.ts"];
 config.output = {
     ...config.output,
     filename: "projects/sun-fly/sun-fly.js",
+    // Worker-chunk WorldField (этап 4.2) — рядом с бандлом, в деплой.
+    chunkFilename: "projects/sun-fly/[name].js",
 };
 
 for (const rule of config.module?.rules || []) {

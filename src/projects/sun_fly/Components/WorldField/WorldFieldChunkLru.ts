@@ -3,7 +3,7 @@ import { WorldFieldChunk } from "./WorldFieldChunk";
 export type WorldFieldChunkLruConfig = {
     /** Максимум cached chunks. Ноль полностью отключает cache. */
     readonly capacity: number;
-    /** Максимум байт Float32 height-data. Ноль снимает byte-ограничение. */
+    /** Максимум байт данных всех каналов чанков. Ноль снимает byte-ограничение. */
     readonly byteCapacity: number;
 };
 
@@ -47,6 +47,12 @@ export class WorldFieldChunkLru {
     private _fingerprintKeys = new Map<string, Set<string>>();
     private _capacity = 0;
     private _byteCapacity = 0;
+    // Скользящее окно последних lookup: накопительные hits/misses не показывают,
+    // попадает ли кэш сейчас, после смены маршрута или ёмкости.
+    private readonly _recentLookups = new Uint8Array(256);
+    private _recentIndex = 0;
+    private _recentCount = 0;
+    private _recentHits = 0;
 
     constructor(config: Partial<WorldFieldChunkLruConfig> = {}) {
         this.configure(config);
@@ -89,13 +95,36 @@ export class WorldFieldChunkLru {
         return this._entries.get(cacheKey)?.chunk ?? null;
     }
 
+    /** Доля попаданий среди последних `recentLookupCount` lookup (0..1). */
+    get recentHitRate() {
+        return this._recentCount > 0 ? this._recentHits / this._recentCount : 0;
+    }
+
+    get recentLookupCount() {
+        return this._recentCount;
+    }
+
+    private _recordLookup(hit: boolean) {
+        const size = this._recentLookups.length;
+        if (this._recentCount >= size) {
+            this._recentHits -= this._recentLookups[this._recentIndex];
+        } else {
+            this._recentCount += 1;
+        }
+        this._recentLookups[this._recentIndex] = hit ? 1 : 0;
+        if (hit) this._recentHits += 1;
+        this._recentIndex = (this._recentIndex + 1) % size;
+    }
+
     get(cacheKey: string) {
         const entry = this._entries.get(cacheKey);
         if (!entry) {
             this.metrics.misses += 1;
+            this._recordLookup(false);
             return null;
         }
         this.metrics.hits += 1;
+        this._recordLookup(true);
         this._entries.delete(cacheKey);
         this._entries.set(cacheKey, entry);
         return entry.chunk;
@@ -166,6 +195,10 @@ export class WorldFieldChunkLru {
         this.metrics.entries = 0;
         this.metrics.bytes = 0;
         if (resetCounters) {
+            this._recentLookups.fill(0);
+            this._recentIndex = 0;
+            this._recentCount = 0;
+            this._recentHits = 0;
             this.metrics.hits = 0;
             this.metrics.misses = 0;
             this.metrics.stores = 0;

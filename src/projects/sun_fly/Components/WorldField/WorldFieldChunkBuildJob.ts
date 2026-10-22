@@ -1,6 +1,10 @@
-import { prepareHeightSampler, StaticHeightSampler } from "../MorphMesh/heightField";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
+import {
+    WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    WorldFieldChunkChannelSampler,
+    type WorldFieldChunkChannelRecipe,
+} from "./WorldFieldChunkChannels";
 
 export type WorldFieldChunkBuildJobSpec = {
     readonly chunkKey: string;
@@ -16,6 +20,8 @@ export type WorldFieldChunkBuildJobSpec = {
     readonly amplitude: number;
     readonly frequency: number;
     readonly terrain: MorphMeshTerrainHeightConfig | null;
+    /** Рецепт не-height каналов; по умолчанию только height. */
+    readonly channels?: WorldFieldChunkChannelRecipe;
 };
 
 export type WorldFieldChunkBuildStep = {
@@ -26,8 +32,10 @@ export type WorldFieldChunkBuildStep = {
 };
 
 /**
- * Прерываемая row-major генерация одного height chunk. Job снапшотит все
+ * Прерываемая row-major генерация всех каналов одного chunk. Job снапшотит все
  * параметры до первого sample и не читает mutable runtime config между кадрами.
+ * Чистое ядро — `WorldFieldChunkChannelSampler`; job добавляет только identity,
+ * revision/stale protocol и сборку immutable `WorldFieldChunk`.
  */
 export class WorldFieldChunkBuildJob {
     readonly chunkKey: string;
@@ -41,18 +49,11 @@ export class WorldFieldChunkBuildJob {
     readonly size: number;
     readonly resolution: number;
     readonly px: number;
-    readonly heights: Float32Array;
 
     private readonly _centerX: number;
     private readonly _centerZ: number;
-    private readonly _half: number;
-    private readonly _width: number;
-    private readonly _sampleCount: number;
-    private readonly _sampler: StaticHeightSampler;
+    private readonly _sampler: WorldFieldChunkChannelSampler;
     private readonly _step: WorldFieldChunkBuildStep;
-    private _cursor = 0;
-    private _minHeight = Number.POSITIVE_INFINITY;
-    private _maxHeight = Number.NEGATIVE_INFINITY;
     private _cancelled = false;
     private _result: WorldFieldChunk | null = null;
 
@@ -70,25 +71,31 @@ export class WorldFieldChunkBuildJob {
         this.px = this.size / this.resolution;
         this._centerX = this.chunkX * this.size;
         this._centerZ = this.chunkZ * this.size;
-        this._half = this.size * 0.5;
-        this._width = this.resolution + 1;
-        this._sampleCount = this._width * this._width;
-        this.heights = new Float32Array(this._sampleCount);
-
-        const amplitude = Number.isFinite(spec.amplitude) ? spec.amplitude : 0;
-        const frequency = Number.isFinite(spec.frequency) ? spec.frequency : 1;
-        const terrain = spec.terrain?.enabled ? { ...spec.terrain } : null;
-        this._sampler = prepareHeightSampler(amplitude, frequency, terrain);
+        this._sampler = new WorldFieldChunkChannelSampler({
+            chunkX: this.chunkX,
+            chunkZ: this.chunkZ,
+            size: this.size,
+            resolution: this.resolution,
+            amplitude: Number.isFinite(spec.amplitude) ? spec.amplitude : 0,
+            frequency: Number.isFinite(spec.frequency) ? spec.frequency : 1,
+            terrain: spec.terrain?.enabled ? { ...spec.terrain } : null,
+            recipe: spec.channels ?? WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+        });
         this._step = {
             done: false,
             cancelled: false,
             processedSamples: 0,
-            remainingSamples: this._sampleCount,
+            remainingSamples: this._sampler.totalSamples,
         };
     }
 
+    /** Height-канал; доступен и до завершения (частично заполнен). */
+    get heights() {
+        return this._sampler.heights;
+    }
+
     get done() {
-        return !this._cancelled && this._cursor >= this._sampleCount;
+        return !this._cancelled && this._sampler.done;
     }
 
     get cancelled() {
@@ -96,19 +103,21 @@ export class WorldFieldChunkBuildJob {
     }
 
     get processedSamples() {
-        return this._cursor;
+        return this._sampler.cursor;
     }
 
     get remainingSamples() {
-        return Math.max(0, this._sampleCount - this._cursor);
+        return this._sampler.remainingSamples;
     }
 
     get progress() {
-        return this._sampleCount > 0 ? this._cursor / this._sampleCount : 1;
+        const total = this._sampler.totalSamples;
+        return total > 0 ? this._sampler.cursor / total : 1;
     }
 
+    /** Суммарный объём всех каналов результата. */
     get byteLength() {
-        return this.heights.byteLength;
+        return this._sampler.byteLength;
     }
 
     isStale(requestRevision: number, generationRevision: number) {
@@ -121,21 +130,7 @@ export class WorldFieldChunkBuildJob {
         if (this._cancelled || this.done || limit === 0) {
             return this._writeStep(0);
         }
-
-        const start = this._cursor;
-        const end = Math.min(this._sampleCount, start + limit);
-        for (let index = start; index < end; index++) {
-            const iz = Math.floor(index / this._width);
-            const ix = index - iz * this._width;
-            const fieldX = this._centerX - this._half + ix * this.px;
-            const fieldZ = this._centerZ - this._half + iz * this.px;
-            this.heights[index] = this._sampler.sample(fieldX, fieldZ);
-            const storedHeight = this.heights[index];
-            if (storedHeight < this._minHeight) this._minHeight = storedHeight;
-            if (storedHeight > this._maxHeight) this._maxHeight = storedHeight;
-        }
-        this._cursor = end;
-        return this._writeStep(end - start);
+        return this._writeStep(this._sampler.step(limit));
     }
 
     cancel() {
@@ -155,9 +150,10 @@ export class WorldFieldChunkBuildJob {
             size: this.size,
             resolution: this.resolution,
             px: this.px,
-            heights: this.heights,
-            minHeight: Number.isFinite(this._minHeight) ? this._minHeight : 0,
-            maxHeight: Number.isFinite(this._maxHeight) ? this._maxHeight : 0,
+            heights: this._sampler.heights,
+            channels: this._sampler.channels(),
+            minHeight: this._sampler.minHeight,
+            maxHeight: this._sampler.maxHeight,
             revision: this.chunkRevision,
         });
         return this._result;

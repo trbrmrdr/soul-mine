@@ -1,5 +1,7 @@
 import { WorldFieldChunk } from "./WorldFieldChunk";
-import type { WorldFieldChunkBuildStep } from "./WorldFieldChunkBuildJob";
+import type { WorldFieldChunkBuildJobSpec, WorldFieldChunkBuildStep } from "./WorldFieldChunkBuildJob";
+import type { WorldFieldChunkWorkerPool } from "./WorldFieldChunkWorkerPool";
+import { unpackWorldFieldChunk, type WorldFieldChunkWorkerResult } from "./WorldFieldChunkWorkerProtocol";
 import type { WorldFieldWindowCoord } from "./WorldFieldWindowReuse";
 
 export type WorldFieldGenerationPriorityContext = {
@@ -47,12 +49,25 @@ export type WorldFieldGenerationRequest = WorldFieldGenerationTaskContext
             chunkZ: number,
             context: WorldFieldGenerationTaskContext,
         ) => WorldFieldGenerationJob;
+        /** Plain spec для Worker (этап 4.2); без него очередь работает только на main thread. */
+        readonly createJobSpec?: (
+            chunkX: number,
+            chunkZ: number,
+            context: WorldFieldGenerationTaskContext,
+        ) => WorldFieldChunkBuildJobSpec;
     };
 
 export type WorldFieldGenerationAdvanceOptions = {
     readonly budgetMs: number;
     readonly sampleBatchSize?: number;
     readonly maxCompletedChunks?: number;
+    /**
+     * Worker pool этапа 4.2. При `available` очередь только раздаёт spec и
+     * принимает готовые буферы; sampler на main thread не вызывается. Pool,
+     * потерявший worker, отдаёт in-flight ключи обратно в main-thread задачи.
+     */
+    readonly workerPool?: WorldFieldChunkWorkerPool | null;
+    readonly workerInFlightTarget?: number;
     readonly onComplete?: (
         chunk: WorldFieldChunk,
         context: WorldFieldGenerationTaskContext,
@@ -71,6 +86,12 @@ export type WorldFieldGenerationQueueMetrics = {
     staleDropped: number;
     staleRejected: number;
     discontinuities: number;
+    /** Чанки, отправленные в Worker (этап 4.2). */
+    workerDispatched: number;
+    /** Чанки, принятые из Worker в текущий request. */
+    workerAccepted: number;
+    /** Same-content результаты Worker, которые больше не desired (ушли в LRU владельца). */
+    workerDetached: number;
     lastStepMs: number;
     maxStepMs: number;
     lastStepSamples: number;
@@ -155,6 +176,9 @@ export class WorldFieldGenerationQueue {
         staleDropped: 0,
         staleRejected: 0,
         discontinuities: 0,
+        workerDispatched: 0,
+        workerAccepted: 0,
+        workerDetached: 0,
         lastStepMs: 0,
         maxStepMs: 0,
         lastStepSamples: 0,
@@ -190,7 +214,16 @@ export class WorldFieldGenerationQueue {
         velocityZ: 0,
     };
     private _createJob: WorldFieldGenerationRequest["createJob"] | null = null;
+    private _createJobSpec: WorldFieldGenerationRequest["createJobSpec"] | null = null;
     private _estimatedMsPerSample = 0;
+    /**
+     * Worker in-flight: cells, чей spec отправлен, результат ещё не принят.
+     * Они остаются pending этого request; после same-content replacement
+     * ключи, снова попавшие в `_tasks`, пропускаются при dispatch.
+     */
+    private readonly _inFlight = new Map<string, PendingTask>();
+    private _inFlightCarried = 0;
+    private _workerPool: WorldFieldChunkWorkerPool | null = null;
 
     constructor(now: () => number = () => performance.now()) {
         this._now = now;
@@ -209,7 +242,13 @@ export class WorldFieldGenerationQueue {
     }
 
     get hasWork() {
-        return this._activeJob != null || this._nextTaskIndex < this._tasks.length;
+        return this._activeJob != null
+            || this._nextTaskIndex < this._tasks.length
+            || this._inFlight.size > 0;
+    }
+
+    get workerInFlight() {
+        return this._inFlight.size;
     }
 
     replaceRequest(request: WorldFieldGenerationRequest) {
@@ -226,6 +265,7 @@ export class WorldFieldGenerationQueue {
             && request.coordsArePrioritized === true
             && this._activeJob === null
             && this._suspendedJobs.size === 0
+            && this._inFlight.size === 0
             && this._nextTaskIndex >= this._tasks.length;
         const unique = canAdoptPrepared ? null : new Map<string, PendingTask>();
         if (unique) {
@@ -254,6 +294,8 @@ export class WorldFieldGenerationQueue {
             velocityZ: Number(request.velocityZ) || 0,
         };
         this._createJob = request.createJob;
+        this._createJobSpec = request.createJobSpec ?? null;
+        if (!mayCarryContent) this._workerPool?.drop(generationRevision);
 
         this._tasks = canAdoptPrepared
             ? request.coords as PendingTask[]
@@ -305,7 +347,22 @@ export class WorldFieldGenerationQueue {
         let processedSamples = 0;
         let completedChunks = 0;
 
-        if (budgetMs > 0 && maxCompletedChunks > 0) {
+        const pool = this._syncWorkerPool(options.workerPool ?? null);
+        if (pool && this._createJobSpec) {
+            // Worker-режим: main thread только принимает буферы и раздаёт spec.
+            // Sampler здесь не вызывается, поэтому step остаётся ≈ O(cap).
+            if (maxCompletedChunks > 0) {
+                pool.drain(maxCompletedChunks, (result) => {
+                    if (this._acceptWorkerResult(result, options)) completedChunks += 1;
+                });
+            }
+            if (budgetMs > 0) {
+                this._dispatchToWorker(
+                    pool,
+                    Math.max(1, Math.floor(Number(options.workerInFlightTarget) || 256)),
+                );
+            }
+        } else if (budgetMs > 0 && maxCompletedChunks > 0) {
             while (completedChunks < maxCompletedChunks && this.hasWork) {
                 const beforeJob = this._now();
                 const elapsedBefore = Math.max(0, beforeJob - startedAt);
@@ -392,6 +449,7 @@ export class WorldFieldGenerationQueue {
 
     clear(options: { readonly countAsStale?: boolean } = {}) {
         this._dropCurrentWork(options.countAsStale === true);
+        this._createJobSpec = null;
         this._context = {
             requestRevision: -1,
             generationRevision: -1,
@@ -409,9 +467,136 @@ export class WorldFieldGenerationQueue {
         this.metrics.pending = 0;
     }
 
+    /**
+     * Pool меняется только через advance-options владельца. Потерянный worker
+     * возвращает свои in-flight cells в main-thread задачи ровно один раз;
+     * снятый pool (worker выключен в config) — то же самое.
+     */
+    private _syncWorkerPool(pool: WorldFieldChunkWorkerPool | null) {
+        const previous = this._workerPool;
+        if (previous && previous !== pool) {
+            this._requeueInFlight(Array.from(this._inFlight.keys()));
+            previous.dropAll();
+        }
+        this._workerPool = pool;
+        if (!pool) return null;
+        if (!pool.available) {
+            const failed = pool.takeFailedKeys();
+            if (failed && failed.length > 0) this._requeueInFlight(failed);
+            if (this._inFlight.size > 0) this._requeueInFlight(Array.from(this._inFlight.keys()));
+            return null;
+        }
+        return pool;
+    }
+
+    private _requeueInFlight(keys: readonly string[]) {
+        const requeued: PendingTask[] = [];
+        for (const key of keys) {
+            const task = this._inFlight.get(key);
+            if (!task) continue;
+            this._inFlight.delete(key);
+            requeued.push(task);
+        }
+        this._inFlightCarried = 0;
+        if (requeued.length === 0) return;
+        requeued.sort((a, b) => compareWorldFieldGenerationPriority(a, b, this._priorityContext));
+        // Вернувшиеся cells идут первыми: они ближе всего к focus и уже были
+        // выбраны планировщиком раньше оставшихся задач.
+        this._tasks = requeued.concat(this._tasks.slice(this._nextTaskIndex));
+        this._nextTaskIndex = 0;
+        this._syncPendingMetric();
+    }
+
+    private _dispatchToWorker(pool: WorldFieldChunkWorkerPool, inFlightTarget: number) {
+        const createSpec = this._createJobSpec;
+        if (!createSpec) return 0;
+        let dispatched = 0;
+        while (pool.inFlight < inFlightTarget && this._nextTaskIndex < this._tasks.length) {
+            const task = this._tasks[this._nextTaskIndex++];
+            const key = this._taskKey(task.chunkX, task.chunkZ);
+            if (this._inFlight.has(key)) {
+                // Same-content replacement: cell уже летит под прежним request.
+                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
+                continue;
+            }
+            const suspended = this._suspendedJobs.get(key);
+            if (suspended) {
+                // Main-thread continuation не переносится в Worker: cell пересчитывается
+                // целиком там, а частичный job отменяется.
+                this._suspendedJobs.delete(key);
+                if (!suspended.cancelled) {
+                    suspended.cancel();
+                    this.metrics.cancelledJobs += 1;
+                }
+            }
+            const spec = createSpec(task.chunkX, task.chunkZ, this._context);
+            if (!pool.enqueue(key, spec)) break;
+            this._inFlight.set(key, task);
+            this.metrics.workerDispatched += 1;
+            dispatched += 1;
+        }
+        if (dispatched > 0) pool.flush();
+        this._syncPendingMetric();
+        return dispatched;
+    }
+
+    private _acceptWorkerResult(
+        result: WorldFieldChunkWorkerResult,
+        options: WorldFieldGenerationAdvanceOptions,
+    ) {
+        const context = this._context;
+        if (result.generationRevision !== context.generationRevision
+            || result.generationFingerprint !== context.generationFingerprint) {
+            this.metrics.staleRejected += 1;
+            return false;
+        }
+        const key = this._taskKey(result.chunkX, result.chunkZ);
+        const inFlight = this._inFlight.has(key);
+        if (!inFlight && result.requestRevision === context.requestRevision) {
+            // Дубликат уже принятого результата того же request.
+            this.metrics.staleRejected += 1;
+            return false;
+        }
+        const chunk = unpackWorldFieldChunk(result);
+        if (!chunk) {
+            this.metrics.staleRejected += 1;
+            if (inFlight) this._inFlight.delete(key);
+            this._syncPendingMetric();
+            return false;
+        }
+        if (inFlight) {
+            this._inFlight.delete(key);
+            this.metrics.built += 1;
+            this.metrics.builtTotal += 1;
+            this.metrics.workerAccepted += 1;
+            options.onComplete?.(chunk, context);
+            this._syncPendingMetric();
+            return true;
+        }
+        // Тот же content, но cell больше не desired этим request: владелец
+        // получает chunk со stale request revision и кладёт его в LRU.
+        this.metrics.workerDetached += 1;
+        options.onComplete?.(chunk, {
+            requestRevision: result.requestRevision,
+            generationRevision: result.generationRevision,
+            generationFingerprint: result.generationFingerprint,
+        });
+        return false;
+    }
+
     private _ensureActiveJob() {
         if (this._activeJob) return true;
-        const task = this._tasks[this._nextTaskIndex++] ?? null;
+        let task: PendingTask | null = null;
+        while (this._nextTaskIndex < this._tasks.length) {
+            const candidate = this._tasks[this._nextTaskIndex++];
+            const candidateKey = this._taskKey(candidate.chunkX, candidate.chunkZ);
+            if (this._inFlight.has(candidateKey)) {
+                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
+                continue;
+            }
+            task = candidate;
+            break;
+        }
         if (!task || !this._createJob) {
             this._syncPendingMetric();
             return false;
@@ -470,6 +655,9 @@ export class WorldFieldGenerationQueue {
         this._activeJob = null;
         this._activeJobAcceptedRequestRevision = -1;
         this._suspendedJobs.clear();
+        this._inFlight.clear();
+        this._inFlightCarried = 0;
+        this._workerPool?.dropAll();
         this._tasks = [];
         this._nextTaskIndex = 0;
         this.metrics.pending = 0;
@@ -502,6 +690,20 @@ export class WorldFieldGenerationQueue {
         retainOrCancel(this._activeJob);
         this._suspendedJobs.forEach(retainOrCancel);
 
+        // Worker in-flight: same-content desired cells остаются в полёте и
+        // пропускаются при повторном dispatch; остальные снимаются с учёта —
+        // их результат придёт как detached (LRU владельца) или stale.
+        let carried = 0;
+        this._inFlight.forEach((_task, key) => {
+            if (mayCarryContent && desiredKeys.has(key)) {
+                carried += 1;
+                return;
+            }
+            this._inFlight.delete(key);
+            staleKeys.add(key);
+        });
+        this._inFlightCarried = carried;
+
         const pendingTasks = this._tasks.slice(this._nextTaskIndex);
         let droppedTasks = 0;
         pendingTasks.forEach(task => {
@@ -530,6 +732,7 @@ export class WorldFieldGenerationQueue {
 
     private _syncPendingMetric() {
         this.metrics.pending = Math.max(0, this._tasks.length - this._nextTaskIndex)
-            + (this._activeJob ? 1 : 0);
+            + (this._activeJob ? 1 : 0)
+            + Math.max(0, this._inFlight.size - this._inFlightCarried);
     }
 }

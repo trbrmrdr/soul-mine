@@ -33,12 +33,30 @@ import {
     createWorldFieldGenerationDefaults,
     ensureWorldFieldGenerationConfig,
     normalizeWorldFieldGenerationConfigInPlace,
+    resolveWorldFieldLruByteCapacity,
+    resolveWorldFieldLruCapacity,
     WORLD_FIELD_GENERATION_LIMITS,
+    WorldFieldGenerationConfig,
 } from "./WorldFieldGenerationConfig";
 import { WorldFieldGenerationQueue } from "./WorldFieldGenerationQueue";
+import { WorldFieldChunkWorkerPool } from "./WorldFieldChunkWorkerPool";
+import { createWorldFieldChunkWorker } from "./createWorldFieldChunkWorker";
 import { WorldFieldChunkLru } from "./WorldFieldChunkLru";
 import { createWorldFieldChunkCacheKey } from "./WorldFieldGenerationKey";
 import { WorldFieldWindowPlanningJob } from "./WorldFieldWindowPlanningJob";
+import {
+    normalizeWorldFieldChunkChannelRecipe,
+    resolveWorldFieldChunkChannelLayouts,
+    sampleWorldFieldGrassDensityRawAnalytic,
+    sampleWorldFieldGroundMaskAnalytic,
+    sampleWorldFieldTreeDensityRawAnalytic,
+    WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    WORLD_FIELD_NOISE_PERIOD,
+    type WorldFieldChunkChannelId,
+    type WorldFieldChunkChannelRecipe,
+    type WorldFieldGrassDensityChannelRecipe,
+    type WorldFieldTreeDensityChannelRecipe,
+} from "./WorldFieldChunkChannels";
 import { shouldReplaceWorldFieldPendingWindow } from "./WorldFieldPendingWindowPolicy";
 import { WorldFieldGenerationLoader } from "./WorldFieldGenerationLoader";
 import { bindWorldFieldAnalyticHeightUniforms } from "./WorldFieldAnalyticHeightUniforms";
@@ -113,8 +131,10 @@ const WORLD_GENERATION_INFO: ConfigDescriptionItem[] = [
     { name: "frame budget", desc: "Максимальное main-thread время генерации WorldField за кадр. Один чанк продолжает строиться малыми sample-batch между кадрами." },
     { name: "texture budget", desc: "Общий byte-budget кадра для partial upload и retained GPU-copy surface atlas. Внутри него разрешено несколько bounded rect." },
     { name: "completed/frame", desc: "Вторичный предел готовых чанков за кадр; временной budget остаётся главным ограничением." },
-    { name: "LRU", desc: "Хранит недавно покинутые immutable height-чанки. Возврат в клетку не вызывает повторный build при совпадении content fingerprint." },
+    { name: "LRU", desc: "Хранит недавно покинутые immutable чанки со всеми каналами. Возврат в клетку не вызывает повторный build при совпадении content fingerprint." },
     { name: "generation", desc: "Live Apply, дальний placement и обычный shell-crossing проходят через одну очередь; Camera jobs не создаёт." },
+    { name: "worker", desc: "Этап 4.2: чистое ядро каналов считается в Web Worker тем же WorldFieldChunkBuildJob (результат бит-в-бит равен main thread). Планировщик 4.1 остаётся владельцем приоритетов, бюджета, LRU и публикации: он раздаёт spec пачками и принимает transferable буферы в том же scheduler-step. Без Worker или после его ошибки — main-thread fallback без второго runtime. in-flight ограничивает backpressure и stale-работу при teleport." },
+    { name: "channels", desc: "Каналы чанка (матрица слоёв): height, ground mask (Morph Terrain Alpha · Height), grass density raw, tree density raw. Считаются одной чистой функцией в build job, публикуются одним окном, параметры всех каналов входят в один fingerprint. Монитор показывает байты каждого канала в активном окне." },
 ];
 
 type WorldFieldPendingWindow = {
@@ -130,6 +150,7 @@ type WorldFieldPendingWindow = {
     readonly amplitude: number;
     readonly frequency: number;
     readonly terrain: MorphMeshTerrainHeightConfig | null;
+    readonly channels: WorldFieldChunkChannelRecipe;
     readonly config: WorldChunkConfig;
     readonly coords: readonly WorldFieldWindowCoord[];
     readonly chunks: Map<string, WorldFieldChunk>;
@@ -156,6 +177,7 @@ type WorldFieldWindowPlanningRequest = {
     readonly amplitude: number;
     readonly frequency: number;
     readonly terrain: MorphMeshTerrainHeightConfig | null;
+    readonly channels: WorldFieldChunkChannelRecipe;
     readonly config: WorldChunkConfig;
     readonly previousCenterX: number;
     readonly previousCenterZ: number;
@@ -199,8 +221,11 @@ type WorldFieldSurfaceTransition = {
     fullAtlasUploads: number;
 };
 
+/** Источник рецепта канала; composition root подключает owner config без импорта владельца в WorldField. */
+export type WorldFieldChunkChannelRecipeSource<T> = () => Partial<T> | null | undefined;
+
 export class WorldField {
-    readonly noisePeriod = 289;
+    readonly noisePeriod = WORLD_FIELD_NOISE_PERIOD;
     /**
      * Один неделимый вызов Three ограничен 128 KiB. За кадр разрешено несколько
      * таких submit, пока они помещаются в общий byte/time budget.
@@ -273,9 +298,15 @@ export class WorldField {
     private _terrainConfigKey = "legacy";
     private _groundHeightMask = createDisabledGroundHeightMask();
     private _groundHeightMaskKey = "off";
+    private _grassDensityChannelSource: WorldFieldChunkChannelRecipeSource<WorldFieldGrassDensityChannelRecipe> | null = null;
+    private _treeDensityChannelSource: WorldFieldChunkChannelRecipeSource<WorldFieldTreeDensityChannelRecipe> | null = null;
+    /** Рецепт каналов опубликованного data snapshot; читатели и fallback используют его. */
+    private _publishedChannelRecipe: WorldFieldChunkChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE;
     readonly generator = new WorldFieldGenerator();
     activeChunks = new Map<string, WorldFieldChunk>();
     private readonly _generationQueue = new WorldFieldGenerationQueue();
+    private _chunkWorkerPool: WorldFieldChunkWorkerPool | null = null;
+    private _chunkWorkerUnavailableReason: string | null = null;
     private readonly _chunkLru = new WorldFieldChunkLru();
     private readonly _generationLoader = new WorldFieldGenerationLoader();
     private _windowPlanningRequest: WorldFieldWindowPlanningRequest | null = null;
@@ -338,6 +369,10 @@ export class WorldField {
         lruMisses: 0,
         lruEvictions: 0,
         lruStatus: "0 chunks / 0 B",
+        channelCount: 1,
+        channelBytes: 0,
+        channelStatus: "height only · 0 B",
+        workerStatus: "worker off",
         surfacePartialUploadBytes: 0,
         surfacePartialUploadRects: 0,
         surfaceUploadMs: 0,
@@ -361,11 +396,7 @@ export class WorldField {
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
         this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
-        const generation = ensureWorldFieldGenerationConfig(this.chunkConfig);
-        this._chunkLru.configure({
-            capacity: generation.lru_capacity,
-            byteCapacity: generation.lru_capacity_bytes,
-        });
+        this._configureChunkLru(ensureWorldFieldGenerationConfig(this.chunkConfig));
 
         if (input) {
             this.sync({
@@ -516,6 +547,97 @@ export class WorldField {
         return this._groundHeightMask.enabled;
     }
 
+    /**
+     * Подключает рецепт owner-канала. Источник читается при каждом вычислении
+     * content fingerprint (дёшево: три поля); владелец не импортируется и не
+     * получает второй config. `null` отключает канал: ноль памяти и времени.
+     */
+    setChunkChannelRecipeSource(
+        channel: "grass_density",
+        source: WorldFieldChunkChannelRecipeSource<WorldFieldGrassDensityChannelRecipe> | null,
+    ): void;
+    setChunkChannelRecipeSource(
+        channel: "tree_density",
+        source: WorldFieldChunkChannelRecipeSource<WorldFieldTreeDensityChannelRecipe> | null,
+    ): void;
+    setChunkChannelRecipeSource(
+        channel: "grass_density" | "tree_density",
+        source: WorldFieldChunkChannelRecipeSource<any> | null,
+    ) {
+        if (channel === "grass_density") {
+            this._grassDensityChannelSource = source;
+        } else {
+            this._treeDensityChannelSource = source;
+        }
+        this._requestedChunkBuildStateKey = "";
+    }
+
+    /** Desired (authored) рецепт каналов текущего кадра — detached и нормализованный. */
+    getAuthoredChunkChannelRecipe(): WorldFieldChunkChannelRecipe {
+        return normalizeWorldFieldChunkChannelRecipe({
+            groundMask: this._groundHeightMask,
+            grassDensity: this._grassDensityChannelSource?.() ?? null,
+            treeDensity: this._treeDensityChannelSource?.() ?? null,
+        });
+    }
+
+    /** Рецепт каналов опубликованного data snapshot (как `getHeightParams` для высоты). */
+    getPublishedChunkChannelRecipe(): WorldFieldChunkChannelRecipe {
+        return this._hasBuiltChunkWindow
+            ? this._publishedChannelRecipe
+            : this.getAuthoredChunkChannelRecipe();
+    }
+
+    /**
+     * Чтение любого канала в data-field координатах: bilinear из активного чанка,
+     * вне окна — точечная аналитика того же опубликованного рецепта. `null` —
+     * канал выключен в рецепте. `height` идёт через `sampleHeightField`.
+     */
+    sampleChunkChannelAtField(id: WorldFieldChunkChannelId, fieldX: number, fieldZ: number): number | null {
+        if (id === "height") return this.sampleHeightField(fieldX, fieldZ);
+        const recipe = this.getPublishedChunkChannelRecipe();
+        if (id === "ground_mask" && !recipe.groundMask) return null;
+        if (id === "grass_density" && !recipe.grassDensity) return null;
+        if (id === "tree_density" && !recipe.treeDensity) return null;
+
+        const chunk = this.getChunkAtField(fieldX, fieldZ);
+        const stored = chunk?.sampleChannelAt(id, fieldX, fieldZ) ?? null;
+        if (stored != null) {
+            // Binary mask хранится как 0/1; bilinear между ними снова порогуется,
+            // чтобы semantics `masked` оставались двоичными, как у GPU-маски.
+            return id === "ground_mask" && recipe.groundMask?.mode === "masked"
+                ? (stored >= 0.5 ? 1 : 0)
+                : stored;
+        }
+
+        const chunkSize = this._publishedChunkSize > 0
+            ? this._publishedChunkSize
+            : this.chunkConfig.chunkSize;
+        if (id === "ground_mask") {
+            return sampleWorldFieldGroundMaskAnalytic(this.sampleHeightField(fieldX, fieldZ), recipe);
+        }
+        if (id === "grass_density") {
+            const frequency = this._hasBuiltChunkWindow ? this._publishedFrequency : this.frequency;
+            return sampleWorldFieldGrassDensityRawAnalytic(fieldX, fieldZ, chunkSize, frequency, recipe);
+        }
+        return sampleWorldFieldTreeDensityRawAnalytic(fieldX, fieldZ, chunkSize, recipe);
+    }
+
+    /** Ground mask из канала; `1`, если Terrain Alpha · Height выключен. */
+    sampleGroundMaskChannelAtField(fieldX: number, fieldZ: number) {
+        return this.sampleChunkChannelAtField("ground_mask", fieldX, fieldZ) ?? 1;
+    }
+
+    /** Raw tree density (до coverage/softness) из канала; `null` — канал выключен. */
+    sampleTreeDensityRawChannelAtField(fieldX: number, fieldZ: number) {
+        return this.sampleChunkChannelAtField("tree_density", fieldX, fieldZ);
+    }
+
+    /** Raw grass density (до coverage/softness) из канала; `null` — канал выключен. */
+    sampleGrassDensityRawChannelAtField(fieldX: number, fieldZ: number) {
+        return this.sampleChunkChannelAtField("grass_density", fieldX, fieldZ);
+    }
+
     sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
         const period = this.getWorldPeriod();
         if (period > 0.0001) {
@@ -618,7 +740,7 @@ export class WorldField {
             step: 1,
         }).on("change", saveGeneration);
         generationFolder.addInput(generation, "lru_capacity", {
-            label: "LRU chunks",
+            label: "LRU chunks (min; eff ≥ 2·window²)",
             ...WORLD_FIELD_GENERATION_LIMITS.lru_capacity,
             step: 1,
         }).on("change", saveGeneration);
@@ -626,6 +748,14 @@ export class WorldField {
             label: "LRU bytes (0=off)",
             ...WORLD_FIELD_GENERATION_LIMITS.lru_capacity_bytes,
             step: 1024 * 1024,
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "worker_enabled", {
+            label: "worker (Воркер)",
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation, "worker_inflight_chunks", {
+            label: "worker in-flight (В полёте)",
+            ...WORLD_FIELD_GENERATION_LIMITS.worker_inflight_chunks,
+            step: 16,
         }).on("change", saveGeneration);
         generationFolder.addMonitor(this.chunkDebug, "requestedChunkCount", {
             label: "requested",
@@ -664,6 +794,8 @@ export class WorldField {
             readonly: true,
         });
         generationFolder.addMonitor(this.chunkDebug, "lruStatus", { label: "LRU" });
+        generationFolder.addMonitor(this.chunkDebug, "channelStatus", { label: "channels (каналы)" });
+        generationFolder.addMonitor(this.chunkDebug, "workerStatus", { label: "worker" });
         generationFolder.addMonitor(this.chunkDebug, "surfaceUploadStatus", { label: "surface upload" });
 
         const debugFolder = folder.addFolder({ title: "Layout Trace (Трассировка)", expanded: false });
@@ -760,10 +892,7 @@ export class WorldField {
         const stepStartedAt = performance.now();
         this._rebuildChunksIfNeeded(false);
         const generation = ensureWorldFieldGenerationConfig(this.chunkConfig);
-        this._chunkLru.configure({
-            capacity: generation.lru_capacity,
-            byteCapacity: generation.lru_capacity_bytes,
-        });
+        this._configureChunkLru(generation);
 
         const deadlineGuardMs = Math.min(0.5, generation.frame_budget_ms * 0.25);
         const workDeadline = stepStartedAt
@@ -787,11 +916,14 @@ export class WorldField {
 
         const generationElapsed = Math.max(0, performance.now() - stepStartedAt);
         const queueBudgetMs = Math.max(0, generation.frame_budget_ms - generationElapsed);
+        const workerPool = this._resolveChunkWorkerPool(generation);
         if (this._pendingWindow && this._generationQueue.hasWork) {
             this._generationQueue.advance({
                 budgetMs: queueBudgetMs,
                 sampleBatchSize: generation.sample_batch_size,
                 maxCompletedChunks: generation.max_completed_chunks_per_frame,
+                workerPool,
+                workerInFlightTarget: generation.worker_inflight_chunks,
                 onComplete: (chunk, context) => {
                     const pending = this._pendingWindow;
                     if (!pending
@@ -816,6 +948,8 @@ export class WorldField {
                 budgetMs: 0,
                 sampleBatchSize: generation.sample_batch_size,
                 maxCompletedChunks: generation.max_completed_chunks_per_frame,
+                workerPool,
+                workerInFlightTarget: generation.worker_inflight_chunks,
             });
         }
 
@@ -1385,6 +1519,104 @@ export class WorldField {
         return Number.isFinite(point.y) ? point.y : this.origin.y;
     }
 
+    /**
+     * Worker создаётся лениво и один раз; `worker_enabled = false` или
+     * отсутствие `Worker` в платформе оставляют main-thread путь. После
+     * ошибки pool остаётся `unavailable` до следующего включения флага.
+     */
+    private _resolveChunkWorkerPool(generation: WorldFieldGenerationConfig) {
+        if (!generation.worker_enabled) {
+            if (this._chunkWorkerPool) {
+                this._chunkWorkerPool.dispose();
+                this._chunkWorkerPool = null;
+            }
+            this._chunkWorkerUnavailableReason = null;
+            return null;
+        }
+        if (!this._chunkWorkerPool) {
+            if (typeof Worker !== "function") {
+                this._chunkWorkerUnavailableReason = "Worker API недоступен";
+                return null;
+            }
+            const pool = new WorldFieldChunkWorkerPool(() => createWorldFieldChunkWorker());
+            this._chunkWorkerPool = pool;
+            if (!pool.available) this._chunkWorkerUnavailableReason = pool.unavailableReason;
+        }
+        const pool = this._chunkWorkerPool;
+        if (!pool.available) this._chunkWorkerUnavailableReason = pool.unavailableReason;
+        return pool;
+    }
+
+    private _syncWorkerDebug(generation: WorldFieldGenerationConfig) {
+        const pool = this._chunkWorkerPool;
+        const queue = this._generationQueue.metrics;
+        if (!generation.worker_enabled) {
+            this.chunkDebug.workerStatus = "worker off (main thread)";
+            return;
+        }
+        if (!pool || !pool.available) {
+            this.chunkDebug.workerStatus = `worker fallback: ${this._chunkWorkerUnavailableReason ?? "not created"} · main thread`;
+            return;
+        }
+        const m = pool.metrics;
+        this.chunkDebug.workerStatus = [
+            pool.ready ? "worker on" : "worker starting",
+            `inflight ${m.inFlight}`,
+            `ready ${m.ready}`,
+            `dispatched ${queue.workerDispatched}`,
+            `accepted ${queue.workerAccepted}`,
+            `detached ${queue.workerDetached}`,
+            `dropped ${m.dropped}`,
+            `batches ${m.batches}`,
+            `batch ${m.lastBatchWorkMs.toFixed(1)} ms (max ${m.maxBatchWorkMs.toFixed(1)})`,
+            `rtt ${m.lastRoundTripMs.toFixed(1)} ms`,
+        ].join(" · ");
+    }
+
+    /**
+     * Ёмкость LRU выводится из текущего data-окна: настроенное значение — нижняя
+     * граница, фактическая — минимум два окна. Подробности в
+     * `resolveWorldFieldLruCapacity`.
+     */
+    private _configureChunkLru(generation: WorldFieldGenerationConfig) {
+        const windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
+        const capacity = resolveWorldFieldLruCapacity(generation.lru_capacity, windowSize);
+        this._chunkLru.configure({
+            capacity,
+            byteCapacity: resolveWorldFieldLruByteCapacity(
+                generation.lru_capacity_bytes,
+                generation.lru_capacity,
+                capacity,
+            ),
+        });
+    }
+
+    /**
+     * Нормализованная высота `0..1` из опубликованного height-atlas в field-
+     * координатах — то же значение, что канал R texture. Декодирует tiled ring
+     * через atlas-владельца, поэтому совпадает с `displace_text.glsl`.
+     * `null` — atlas не опубликован, неполон или точка вне его окна.
+     */
+    sampleSurfaceTextureNormalizedAtField(fieldX: number, fieldZ: number) {
+        const snapshot = this._surfaceTexturePublication.current;
+        if (!snapshot
+            || snapshot.texture !== this.heightTexture
+            || this.heightTextureSize <= 0
+            || !snapshot.atlas.isComplete) return null;
+
+        const half = this.heightTextureSize * 0.5;
+        const localX = fieldX - this._surfaceTextureFieldCenter.x;
+        const localZ = fieldZ - this._surfaceTextureFieldCenter.y;
+        if (localX < -half || localX > half || localZ < -half || localZ > half) return null;
+
+        const resolution = Math.max(1, snapshot.coreResolution);
+        const gridX = ((localX + half) / this.heightTextureSize) * resolution;
+        const gridZ = ((localZ + half) / this.heightTextureSize) * resolution;
+        const height = snapshot.atlas.sampleLocalHeightBilinear(gridX, gridZ);
+        const encoded = height / (snapshot.atlas.safeAmplitude * 2) + 0.5;
+        return Math.max(0, Math.min(1, encoded));
+    }
+
     private _sampleHeightFromSurfaceGrid(posWorld: Vector3) {
         const snapshot = this._surfaceTexturePublication.current;
         if (!snapshot
@@ -1426,11 +1658,13 @@ export class WorldField {
         }
 
         const terrain = this._terrainConfig?.enabled ? { ...this._terrainConfig } : null;
+        const channels = this.getAuthoredChunkChannelRecipe();
         const generationFingerprint = this.generator.getGenerationFingerprint(
             this.amplitude,
             this.frequency,
             this.chunkConfig,
             terrain,
+            channels,
         );
         const previousRequestedFingerprint = this._latestGenerationFingerprint;
         if (previousRequestedFingerprint !== generationFingerprint) {
@@ -1518,6 +1752,7 @@ export class WorldField {
             amplitude: this.amplitude,
             frequency: this.frequency,
             terrain,
+            channels,
             config,
             previousCenterX,
             previousCenterZ,
@@ -1548,6 +1783,7 @@ export class WorldField {
             amplitude: planning.amplitude,
             frequency: planning.frequency,
             terrain: planning.terrain,
+            channels: planning.channels,
             config: planning.config,
             coords: result.coords,
             chunks: result.chunks,
@@ -1583,6 +1819,17 @@ export class WorldField {
                 pending.config,
                 pending.terrain,
                 context,
+                pending.channels,
+            ),
+            createJobSpec: (chunkX, chunkZ, context) => this.generator.createChunkBuildSpec(
+                chunkX,
+                chunkZ,
+                pending.amplitude,
+                pending.frequency,
+                pending.config,
+                pending.terrain,
+                context,
+                pending.channels,
             ),
         });
         const centerDelta = Math.max(
@@ -2087,6 +2334,7 @@ export class WorldField {
         this._publishedAmplitude = pending.amplitude;
         this._publishedFrequency = pending.frequency;
         this._publishedTerrainConfig = pending.terrain ? { ...pending.terrain } : null;
+        this._publishedChannelRecipe = pending.channels;
         this._publishedWindowSize = pending.windowSize;
         this._publishedChunkSize = pending.config.chunkSize;
         this._publishedChunkResolution = pending.config.chunkResolution;
@@ -2135,6 +2383,7 @@ export class WorldField {
         this._publishedAmplitude = this.amplitude;
         this._publishedFrequency = this.frequency;
         this._publishedTerrainConfig = this._terrainConfig ? { ...this._terrainConfig } : null;
+        this._publishedChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE;
         this.disposeSurfaceTexture();
         this._generationLoader.disable();
         if (previousCount > 0) this.chunkDebug.topologyRevision += 1;
@@ -2238,10 +2487,15 @@ export class WorldField {
         if (hasSurfaceWork) {
             this.chunkDebug.surfaceUploadStatus = `texture ${textureComplete}/${textureTotal}`;
         }
+        this._syncWorkerDebug(ensureWorldFieldGenerationConfig(this.chunkConfig));
         this.chunkDebug.lruHits = lruMetrics.hits;
         this.chunkDebug.lruMisses = lruMetrics.misses;
         this.chunkDebug.lruEvictions = lruMetrics.evictions;
-        this.chunkDebug.lruStatus = `${lruMetrics.entries} chunks / ${lruMetrics.bytes} B · hit ${lruMetrics.hits} / miss ${lruMetrics.misses} / evict ${lruMetrics.evictions}`;
+        const recentLookups = this._chunkLru.recentLookupCount;
+        const recentHitRate = recentLookups > 0
+            ? ` · hit-rate ${Math.round(this._chunkLru.recentHitRate * 100)}% (last ${recentLookups})`
+            : "";
+        this.chunkDebug.lruStatus = `${lruMetrics.entries}/${this._chunkLru.capacity} chunks / ${lruMetrics.bytes} B · hit ${lruMetrics.hits} / miss ${lruMetrics.misses} / evict ${lruMetrics.evictions}${recentHitRate}`;
         // Метка бейджа показывает работу публикации, а не окно: при сдвиге на
         // чанк строится кольцо (десятки чанков), остальное переиспользуется.
         // Прогресс-бар ниже по-прежнему считает всё окно (монотонность).
@@ -2373,6 +2627,7 @@ export class WorldField {
             this.frequency,
             this.chunkConfig,
             this._terrainConfig,
+            this.getAuthoredChunkChannelRecipe(),
         );
     }
 
@@ -2394,6 +2649,7 @@ export class WorldField {
         this.chunkDebug.px = publishedChunkSize / Math.max(1, publishedChunkResolution);
         this.chunkDebug.samplePointCount = Math.max(2, Math.floor(publishedChunkResolution) + 1);
         this.chunkDebug.hasCenterChunk = this.activeChunks.has(this.generator.getChunkKey(this.chunkDebug.centerChunkX, this.chunkDebug.centerChunkZ));
+        this._syncChannelDebug(publishedChunkResolution);
         this.chunkDebug.travelRevision = this.navigation.travelRevision;
         this.chunkDebug.canonicalX = this.navigation.canonicalWorldPosition.x;
         this.chunkDebug.canonicalY = this.navigation.canonicalWorldPosition.y;
@@ -2405,6 +2661,32 @@ export class WorldField {
         this.chunkDebug.renderRebaseY = this.navigation.renderRebaseOffset.y;
         this.chunkDebug.renderRebaseZ = this.navigation.renderRebaseOffset.z;
         this.chunkDebug.frameInvariantError = this.navigation.invariantError.length();
+    }
+
+    /**
+     * O(1): все чанки окна имеют одинаковую форму каналов, поэтому байты
+     * считаются из layouts рецепта × число активных чанков, без обхода Map.
+     */
+    private _syncChannelDebug(chunkResolution: number) {
+        const recipe = this.getPublishedChunkChannelRecipe();
+        const layouts = resolveWorldFieldChunkChannelLayouts(chunkResolution, recipe);
+        const count = this.activeChunks.size;
+        let total = 0;
+        const parts: string[] = [];
+        for (const layout of layouts) {
+            const bytes = layout.byteLength * count;
+            total += bytes;
+            parts.push(`${layout.id} ${this._formatBytes(bytes)}`);
+        }
+        this.chunkDebug.channelCount = layouts.length;
+        this.chunkDebug.channelBytes = total;
+        this.chunkDebug.channelStatus = `${layouts.length} ch · ${parts.join(" · ")} · total ${this._formatBytes(total)}`;
+    }
+
+    private _formatBytes(bytes: number) {
+        if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${Math.round(bytes)} B`;
     }
 
     private _getDataFieldPosition(worldX: number, worldZ: number) {
@@ -2500,6 +2782,8 @@ export class WorldField {
         this._windowPlanningRequest?.job.cancel();
         this._windowPlanningRequest = null;
         this._generationQueue.clear();
+        this._chunkWorkerPool?.dispose();
+        this._chunkWorkerPool = null;
         this._chunkLru.clear();
         this._pendingWindow = null;
         this._surfaceTextureConsumers.clear();

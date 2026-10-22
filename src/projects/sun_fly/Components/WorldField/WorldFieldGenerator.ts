@@ -2,12 +2,17 @@ import { Vector2 } from "three";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { morphMeshTerrainConfigKey } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
-import { WorldFieldChunkBuildJob } from "./WorldFieldChunkBuildJob";
+import { WorldFieldChunkBuildJob, type WorldFieldChunkBuildJobSpec } from "./WorldFieldChunkBuildJob";
 import {
     createWorldFieldChunkCacheKey,
     createWorldFieldGenerationFingerprint,
 } from "./WorldFieldGenerationKey";
 import type { WorldFieldGenerationConfig } from "./WorldFieldGenerationConfig";
+import {
+    WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    worldFieldChunkChannelRecipeKey,
+    type WorldFieldChunkChannelRecipe,
+} from "./WorldFieldChunkChannels";
 import { normalizeWorldDataWindowSize } from "../../config";
 
 
@@ -31,6 +36,14 @@ export type WorldFieldChunkBuildMetadata = {
     readonly requestRevision?: number;
     readonly generationRevision?: number;
     readonly generationFingerprint?: string;
+};
+
+export type WorldFieldChunkBuildRecipe = {
+    readonly amplitude: number;
+    readonly frequency: number;
+    readonly terrain: MorphMeshTerrainHeightConfig | null;
+    /** Рецепт не-height каналов; `WORLD_FIELD_EMPTY_CHANNEL_RECIPE` = только height. */
+    readonly channels: WorldFieldChunkChannelRecipe;
 };
 
 
@@ -92,6 +105,7 @@ export class WorldFieldGenerator {
         frequency: number,
         config: WorldChunkConfig,
         terrain: MorphMeshTerrainHeightConfig | null = null,
+        channels: WorldFieldChunkChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
     ) {
         // Синхронный путь остаётся эталоном/tests и полностью дренирует тот же
         // resumable job. Production integration не должна вызывать его в кадре.
@@ -102,6 +116,8 @@ export class WorldFieldGenerator {
             frequency,
             config,
             terrain,
+            {},
+            channels,
         );
         job.stepSamples(job.remainingSamples);
         const chunk = job.finish();
@@ -117,7 +133,35 @@ export class WorldFieldGenerator {
         config: WorldChunkConfig,
         terrain: MorphMeshTerrainHeightConfig | null = null,
         metadata: WorldFieldChunkBuildMetadata = {},
+        channels: WorldFieldChunkChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
     ) {
+        return new WorldFieldChunkBuildJob(this.createChunkBuildSpec(
+            chunkX,
+            chunkZ,
+            amplitude,
+            frequency,
+            config,
+            terrain,
+            metadata,
+            channels,
+        ));
+    }
+
+    /**
+     * Plain-data spec одного чанка: его исполняет main-thread job или Worker
+     * (этап 4.2) — один и тот же `WorldFieldChunkBuildJob`, поэтому результат
+     * бит-в-бит одинаков. `chunkRevision` выдаётся здесь, на main thread.
+     */
+    createChunkBuildSpec(
+        chunkX: number,
+        chunkZ: number,
+        amplitude: number,
+        frequency: number,
+        config: WorldChunkConfig,
+        terrain: MorphMeshTerrainHeightConfig | null = null,
+        metadata: WorldFieldChunkBuildMetadata = {},
+        channels: WorldFieldChunkChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    ): WorldFieldChunkBuildJobSpec {
         const size = Math.max(1, Number(config.chunkSize) || 1);
         const resolution = Math.max(2, Math.floor(Number(config.chunkResolution) || 2));
         const safeAmplitude = Number.isFinite(amplitude) ? amplitude : 0;
@@ -129,8 +173,9 @@ export class WorldFieldGenerator {
                 safeFrequency,
                 config,
                 terrainSnapshot,
+                channels,
             );
-        return new WorldFieldChunkBuildJob({
+        return {
             chunkKey: this.getChunkKey(chunkX, chunkZ),
             cacheKey: createWorldFieldChunkCacheKey(generationFingerprint, chunkX, chunkZ),
             generationFingerprint,
@@ -144,7 +189,8 @@ export class WorldFieldGenerator {
             amplitude: safeAmplitude,
             frequency: safeFrequency,
             terrain: terrainSnapshot,
-        });
+            channels,
+        };
     }
 
     getGenerationFingerprint(
@@ -152,6 +198,7 @@ export class WorldFieldGenerator {
         frequency: number,
         config: Pick<WorldChunkConfig, "chunkSize" | "chunkResolution">,
         terrain: MorphMeshTerrainHeightConfig | null = null,
+        channels: WorldFieldChunkChannelRecipe = WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
     ) {
         return createWorldFieldGenerationFingerprint({
             chunkSize: config.chunkSize,
@@ -159,6 +206,7 @@ export class WorldFieldGenerator {
             amplitude,
             frequency,
             terrainKey: morphMeshTerrainConfigKey(terrain),
+            channelKey: worldFieldChunkChannelRecipeKey(channels),
         });
     }
 
