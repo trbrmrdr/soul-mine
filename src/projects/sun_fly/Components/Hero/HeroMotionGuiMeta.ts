@@ -827,7 +827,7 @@ export const HERO_MOTION_LANDING_ASSIST_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_MOTION_AUTOMATIC_LANDING_INFO: ConfigDescriptionItem[] = [
     {
-        name: "idle_speed / land_h min↗",
+        name: "idle_speed / land_h",
         desc: "Пороги завершения полёта: допустимая горизонтальная скорость и левая граница Landing Assist / height_range. min↗ — ссылка на canonical interval, а не копия. Они не задают силу посадки и не меняют Jump.",
     },
     {
@@ -1137,5 +1137,98 @@ export const HERO_POSE_VERTICAL_PITCH_INFO: ConfigDescriptionItem[] = [
         name: "vertical_speed / pitch_target / pitch_now",
         desc: "Debug: фактическая вертикальная скорость, целевой процедурный X-Pitch и сглаженный видимый Pitch модели.",
         fieldHelp: false,
+    },
+];
+
+// Фасад `Hero / Simple Physics`: десять игровых ползунков над существующими
+// ключами confHero. Нового решателя и второго config нет: каждый ползунок —
+// ссылка на канонический input (↗ ведёт к нему), а вторичные ключи
+// пересчитываются по формулам HeroSimplePhysicsGui.ts от code defaults.
+export const HERO_SIMPLE_PHYSICS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "facade",
+        desc: "Короткий игровой срез физики героя. Ползунки пишут прямо в те же поля confHero, что и подробные папки Abilities / Space Field; отдельного решателя и второго сохранения нет, Project Save хранит только канонические ключи активного персонажа.",
+        bullets: [
+            "Главный ключ ползунка редактируется в обеих папках: изменение здесь сразу видно в Advanced и наоборот; ↗ на строке ведёт к каноническому полю.",
+            "Вторичные ключи (base_speed, dec_time, jump_up_t, field.drag_k, inertia_t, hold_t, pass_through_k, soft_depth) пересчитываются детерминированно от code defaults при каждом движении ползунка и перезаписывают ручную настройку Advanced.",
+            "Каждое изменение применяется немедленно (heroMotion.refresh) и сохраняется в confHero активного персонажа; ↺ возвращает только поля фасада к code defaults.",
+            "slope, drag и magnet действуют только в POWERED_FLIGHT при захваченном потоке (ARCADE_FLOW · Capture); в JUMP_ONLY/GLIDE они сохраняются, но не влияют на движение.",
+        ],
+        fieldHelp: false,
+    },
+    {
+        name: "speed",
+        label: "Скорость",
+        desc: "Крейсерская max_speed героя (Abilities / Cruise Speed). base_speed следует за ней с фиксированным коэффициентом code defaults (≈0.53·max), поэтому один ползунок масштабирует весь диапазон собственной скорости.",
+        fieldHelp: true,
+    },
+    {
+        name: "accel",
+        label: "Разгон",
+        desc: "Время acc_time набора cruise-скорости в секундах: меньше — резче. dec_time (торможение) следует с коэффициентом code defaults (≈1.5·acc_time).",
+        fieldHelp: true,
+    },
+    {
+        name: "jump",
+        label: "Прыжок",
+        desc: "Высота первого прыжка jump_1_h. Время подъёма jump_up_t пересчитывается как t₀·√(h/h₀) от code defaults, чтобы высокий прыжок длился дольше, а не становился резче; Forward Takeoff / duration синхронизируется штатной связью.",
+        fieldHelp: true,
+    },
+    {
+        name: "double_jump",
+        label: "Двойной прыжок",
+        desc: "Высота второго воздушного импульса jump_2_h. В JUMP_ONLY/GLIDE это единственный double jump до посадки, в POWERED_FLIGHT — fallback при выключенном Air Lift.",
+        fieldHelp: true,
+    },
+    {
+        name: "boost",
+        label: "Множитель boost",
+        desc: "Пиковый множитель cruise-скорости speed_mul при double-tap вперёд (Abilities / Boost). 1 означает отсутствие ускорения.",
+        fieldHelp: true,
+    },
+    {
+        name: "boost_t",
+        label: "Длительность boost",
+        desc: "Длительность active_t всего boost-импульса в секундах: вход к пику и спад обратно к cruise укладываются в это время.",
+        fieldHelp: true,
+    },
+    {
+        name: "gravity",
+        label: "Гравитация",
+        desc: "Ускорение вниз field.gravity (Space Field / World Physics). При выключенном World Physics в сцену уходит ноль, а Jump/Dive продолжают работать по своим кривым.",
+        fieldHelp: true,
+    },
+    {
+        name: "drag",
+        label: "Сопротивление",
+        desc: "Вязкость среды при mass = 1. Главный ключ — surface.flow_drag_k (поток Surface arcade); следом field.drag_k = 1.6·drag для legacy Near response и inertia_t = 0.864/(1+4·drag): больше drag — быстрее гаснет внешняя инерция. Ползунок также фиксирует body.mass = 1.",
+        bullets: [
+            "0 — поток не тормозит, инерция живёт ≈0.86 с.",
+            "0.05 (default) — flow_drag 0.05, inertia_t 0.72.",
+            "1 — вязкий поток, инерция гаснет за ≈0.17 с.",
+        ],
+        fieldHelp: true,
+    },
+    {
+        name: "slope",
+        label: "Уклон",
+        desc: "Касательный разгон от гравитации вдоль склона surface.slope_k. Действует только при захваченном потоке в POWERED_FLIGHT; пока уклон уходит в затухающую инерцию (задача B3), поэтому под горку разгон не накапливается.",
+        fieldHelp: true,
+    },
+    {
+        name: "magnet",
+        label: "Магнит поверхности",
+        desc: "Сила удержания слоя layer.hold_k. hold_t = t₀·√(k₀/magnet): сильный магнит возвращает быстрее. Ниже default (0.42) граница смягчается: pass_through_k = 0.3·(1−magnet/0.42), soft_depth = 0.15·(1−magnet/0.42); при magnet ≥ 0.42 оба равны нулю, как в code defaults.",
+        bullets: [
+            "Работает только в POWERED_FLIGHT при захваченном потоке (Capture · Layer hold); двусторонний магнит — отдельная задача B4.",
+            "pass_through_k ограничен 0.3, чтобы контакт и прыжок у поверхности сохранялись.",
+        ],
+        fieldHelp: true,
+    },
+    {
+        name: "mass",
+        label: "Масса",
+        desc: "Legacy body.mass из Space Field / Body response legacy. Фасад рассчитан на 1: ползунок drag записывает 1, а Surface arcade response массу не читает вовсе. Значение показано, чтобы скрытая масса ≠ 1 не искажала Near response незаметно; ↗ ведёт к каноническому полю.",
+        fieldHelp: true,
     },
 ];

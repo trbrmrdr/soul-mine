@@ -92,6 +92,7 @@ import {
 } from "./HeroDebugGuiMeta";
 import { createHeroMotionDefaultConfig } from "./HeroMotionConfig";
 import { HeroMotionConfig } from "./HeroMotionTypes";
+import { initHeroSimplePhysicsGui } from "./HeroSimplePhysicsGui";
 
 type HeroMotionGuiRuntime = Record<string, any>;
 type HeroMotionNumberBinding = Parameters<typeof linkTweakpaneNumberReference>[0]["sourceBinding"];
@@ -153,6 +154,8 @@ export type HeroMotionGuiHandles = {
     arcadeLayerFolder: FolderApi;
     arcadeSurfaceFolder: FolderApi;
     speedFolder: FolderApi;
+    /** Фасад `Hero / Simple Physics` над теми же ключами confHero. */
+    simplePhysicsFolder: FolderApi;
     worldModeFolder: FolderApi;
     legacyTravelFolder: FolderApi;
     fieldCurveControl: CustomBezierControl;
@@ -568,8 +571,10 @@ export function initHeroMotionGui({
     });
     addMotionGroupDebugToggle(speedFolder, "motion_cruise", "Cruise debug vectors", HERO_CRUISE_DEBUG_LEGEND);
     const cruiseBaseSpeedBinding = speedFolder.addInput(conf.motion.cruise, "base_speed", { label: "base_speed", min: 0, max: 2, step: 0.001 });
-    speedFolder.addInput(conf.motion.cruise, "max_speed", { label: "max_speed", min: 0, max: 10, step: 0.001 }).on("change", onChange);
-    speedFolder.addInput(conf.motion.cruise, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    const cruiseMaxSpeedBinding = speedFolder.addInput(conf.motion.cruise, "max_speed", { label: "max_speed", min: 0, max: 10, step: 0.001 });
+    cruiseMaxSpeedBinding.on("change", onChange);
+    const cruiseAccTimeBinding = speedFolder.addInput(conf.motion.cruise, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 });
+    cruiseAccTimeBinding.on("change", onChange);
     speedFolder.addInput(conf.motion.cruise, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
     motionCurveControls.push(addCustomBezierControl({
         folder: speedFolder,
@@ -668,8 +673,10 @@ export function initHeroMotionGui({
     });
     addMotionGroupDebugToggle(boostFolder, "motion_boost", "Boost gauge (шкала готовности и прогресса boost)", HERO_BOOST_DEBUG_LEGEND);
     boostFolder.addInput(conf.boost, "double_tap_t", { label: "double_tap_t", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
-    boostFolder.addInput(conf.boost, "active_t", { label: "active_t", min: 0.1, max: 6, step: 0.01 }).on("change", onChange);
-    boostFolder.addInput(conf.boost, "speed_mul", { label: "speed_mul", min: 1, max: 20, step: 0.01 }).on("change", onChange);
+    const boostActiveTimeBinding = boostFolder.addInput(conf.boost, "active_t", { label: "active_t", min: 0.1, max: 6, step: 0.01 });
+    boostActiveTimeBinding.on("change", onChange);
+    const boostSpeedMulBinding = boostFolder.addInput(conf.boost, "speed_mul", { label: "speed_mul", min: 1, max: 20, step: 0.01 });
+    boostSpeedMulBinding.on("change", onChange);
     boostFolder.addInput(conf.boost, "requires_cruise_ready", { label: "require_ready" }).on("change", onChange);
     boostFolder.addInput(conf.boost, "ready_speed", { label: "ready_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
     boostFolder.addInput(conf.boost, "ready_k", { label: "ready_k", min: 0, max: 1, step: 0.01 }).on("change", onChange);
@@ -872,7 +879,8 @@ export function initHeroMotionGui({
         title: "Body response legacy",
         expanded: false,
     });
-    bodyFolder.addInput(conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
+    const bodyMassBinding = bodyFolder.addInput(conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 });
+    bodyMassBinding.on("change", onChange);
     bodyFolder.addInput(conf.body, "contact_t", { label: "contact_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
     bodyFolder.addInput(conf.body, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
@@ -952,12 +960,13 @@ export function initHeroMotionGui({
         onChange,
         tooltip: "Включает гравитацию и пассивную вертикальную физику мира",
     });
-    gravityFolder.addInput(conf.field, "gravity", {
+    const gravityBinding = gravityFolder.addInput(conf.field, "gravity", {
         label: "gravity",
         min: 0,
         max: 30,
         step: 0.001,
-    }).on("change", onChange);
+    });
+    gravityBinding.on("change", onChange);
     addConfigDescriptionList({
         folder: gravityFolder,
         expanded: false,
@@ -1107,7 +1116,8 @@ export function initHeroMotionGui({
         tooltip: "Включает удержание runtime-слоя после захвата",
     });
     addSection(arcadeLayerFolder, "Hold response");
-    arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+    const layerHoldKBinding = arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 });
+    layerHoldKBinding.on("change", onChange);
     arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_t", { label: "hold_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
     arcadeLayerFolder.addInput(conf.field.arcade.layer, "acc_max", { label: "acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     addSection(arcadeLayerFolder, "Escape");
@@ -1142,9 +1152,11 @@ export function initHeroMotionGui({
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_t", { label: "follow_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_acc_max", { label: "follow_acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     addSection(arcadeSurfaceFolder, "Slope");
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+    const surfaceSlopeKBinding = arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 });
+    surfaceSlopeKBinding.on("change", onChange);
     addSection(arcadeSurfaceFolder, "Flow damping");
-    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+    const surfaceFlowDragBinding = arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 });
+    surfaceFlowDragBinding.on("change", onChange);
     addConfigDescriptionList({
         folder: arcadeSurfaceFolder,
         expanded: false,
@@ -1190,7 +1202,8 @@ export function initHeroMotionGui({
 
     addMotionGroupDebugToggle(jumpFolder, "motion_jump", "Jump debug vectors", jumpDebugLegend);
     const jumpHeightBinding = jumpFolder.addInput(conf.jump, "jump_1_h", { label: "jump_1_h", min: 0, max: 10, step: 0.001 });
-    jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+    const jump2HeightBinding = jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 });
+    jump2HeightBinding.on("change", onChange);
     const jumpUpTimeBinding = jumpFolder.addInput(conf.jump, "jump_up_t", {
         label: "jump_up_t",
         min: 0.01,
@@ -1478,6 +1491,29 @@ export function initHeroMotionGui({
         "Reset Interaction",
     );
 
+    // Фасад строится последним: ему нужны канонические биндинги всех папок,
+    // а место в Hero (перед Abilities) задаётся index при создании Folder.
+    const motionFolderIndex = rootFolder.children.indexOf(motionFolder);
+    const simplePhysicsGui = initHeroSimplePhysicsGui({
+        rootFolder,
+        index: motionFolderIndex >= 0 ? motionFolderIndex : undefined,
+        conf,
+        onChange,
+        sources: {
+            maxSpeed: { binding: cruiseMaxSpeedBinding, ancestors: [motionFolder, speedFolder], tooltip: "Open Cruise Speed / max_speed" },
+            accTime: { binding: cruiseAccTimeBinding, ancestors: [motionFolder, speedFolder], tooltip: "Open Cruise Speed / acc_time" },
+            jump1H: { binding: jumpHeightBinding, ancestors: [motionFolder, flightCycleFolder, takeoffJumpFolder, jumpFolder], tooltip: "Open Jump / jump_1_h" },
+            jump2H: { binding: jump2HeightBinding, ancestors: [motionFolder, flightCycleFolder, takeoffJumpFolder, jumpFolder], tooltip: "Open Jump / jump_2_h" },
+            boostMul: { binding: boostSpeedMulBinding, ancestors: [motionFolder, boostFolder], tooltip: "Open Boost / speed_mul" },
+            boostT: { binding: boostActiveTimeBinding, ancestors: [motionFolder, boostFolder], tooltip: "Open Boost / active_t" },
+            gravity: { binding: gravityBinding, ancestors: [fieldRootFolder, gravityFolder], tooltip: "Open World Physics / gravity" },
+            flowDrag: { binding: surfaceFlowDragBinding, ancestors: [fieldRootFolder, arcadeFlowFolder, arcadeSurfaceFolder], tooltip: "Open Surface follow / flow_drag" },
+            slopeK: { binding: surfaceSlopeKBinding, ancestors: [fieldRootFolder, arcadeFlowFolder, arcadeSurfaceFolder], tooltip: "Open Surface follow / slope_k" },
+            holdK: { binding: layerHoldKBinding, ancestors: [fieldRootFolder, arcadeFlowFolder, arcadeLayerFolder], tooltip: "Open Layer hold / hold_k" },
+            mass: { binding: bodyMassBinding, ancestors: [fieldRootFolder, bodyFolder], tooltip: "Open Body response legacy / mass" },
+        },
+    });
+
     return {
         motionFolder,
         flightCycleFolder,
@@ -1512,6 +1548,7 @@ export function initHeroMotionGui({
         arcadeLayerFolder,
         arcadeSurfaceFolder,
         speedFolder,
+        simplePhysicsFolder: simplePhysicsGui.folder,
         worldModeFolder: worldModeFolder ?? motionFolder,
         legacyTravelFolder,
         fieldCurveControl,
