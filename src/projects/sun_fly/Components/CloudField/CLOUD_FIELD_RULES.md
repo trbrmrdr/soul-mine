@@ -169,3 +169,17 @@ ping-pong update pass. Island adapter не добавляет texture/pass и н
   GPU и `32 MiB` CPU. После выключения последнего consumer ресурс освобождается.
 - Debug sphere/path и Island experiment выключены по умолчанию. Они не должны
   менять stable pixel path, аллоцировать кадр-за-кадром или запускать CPU readback.
+
+## Общие GLSL-партиалы в march-шейдере
+
+- `partials/perlin3d.glsl` не определяет `permute`/`taylorInvSqrt`: их обязан дать
+  владелец шейдера. `CloudScreenPass.inlineMarchWorldPartials` инжектирует обе функции
+  перед партиалом; удалять их или подключать `MorphMesh/header.glsl` целиком нельзя
+  (дубли uniform-ов). Вариант с `CLOUD_ISLANDS` без них не компилируется и даёт
+  полностью чёрный экран (дефект 22.10.2026).
+- Любая ошибка компиляции march/composite материала обязана проверяться через
+  `renderer.info.programs[*].diagnostics` и консоль `THREE.WebGLProgram` при приёмке:
+  fullscreen pass с несобранной программой маскирует всю сцену, а не только облака.
+- Quick `CLD` имеет три режима: `off` (pass выключен), `sky` (небо/aurora без марша
+  облаков, `screen_clouds_enabled = false`) и `clouds`. Отсутствие облаков при живом
+  фоне — это режим `sky`, а не поломка.

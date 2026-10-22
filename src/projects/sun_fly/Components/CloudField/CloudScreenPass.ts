@@ -117,9 +117,17 @@ function inlineMarchWorldPartials(fragment: string) {
     if (fragment.indexOf(hook) < 0) {
         throw new Error("[CloudScreenPass] march.fragment.glsl потерял маркер CLOUD_FIELD_WORLD_PARTIALS_HOOK");
     }
+    // partials/perlin3d.glsl держит `permute`/`taylorInvSqrt` закомментированными и
+    // ждёт их от владельца (остальные потребители берут их из MorphMesh/header.glsl).
+    // Без них вариант с CLOUD_ISLANDS не компилировался: VALIDATE_STATUS false →
+    // весь экран чёрный при включённых screen clouds (найдено 22.10.2026).
+    const perlinHelpers = [
+        "vec4 permute(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }",
+        "vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }",
+    ].join("\n");
     return fragment.replace(
         hook,
-        () => `${require("../shaders/partials/perlin3d.glsl")}\n${require("../shaders/WorldField/analytic_height.glsl")}\n`,
+        () => `${perlinHelpers}\n${require("../shaders/partials/perlin3d.glsl")}\n${require("../shaders/WorldField/analytic_height.glsl")}\n`,
     );
 }
 
