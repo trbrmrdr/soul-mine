@@ -22,7 +22,12 @@
   размер sample-batch, cap завершений за кадр и лимиты in-memory LRU. Эти значения
   не входят в identity данных чанка.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldChunk.ts`
-  Носитель данных одного чанка: `heights`, размеры, resolution, sampling.
+  Носитель данных одного чанка: матрица каналов (`channels`, `heights` — alias
+  канала `height`), размеры, resolution, sampling всех каналов.
+- `src/projects/sun_fly/Components/WorldField/WorldFieldChunkChannels.ts`
+  Чистое ядро каналов: рецепт, ключ fingerprint, layouts, прерываемый
+  `WorldFieldChunkChannelSampler` и точечные аналитические функции каналов.
+  Не импортирует three.js values/DOM/owners — кандидат на перенос в Worker (4.2).
 - `src/projects/sun_fly/Components/WorldField/WorldFieldDebugView.ts`
   Scene-debug для сетки чанков, центра, sample points, start points и preview texture.
 - `src/projects/sun_fly/Components/WorldField/ChunkLayerControl.ts`
@@ -92,9 +97,11 @@
   - `size`
   - `resolution`
   - `px`
-  - `heights: Float32Array`
-  - `revision`
+  - `channels: WorldFieldChunkChannel[]` — матрица слоёв одной cell; `heights`
+    остаётся прямым alias-ом канала `height`
+  - `minHeight`, `maxHeight`, `revision`
 - Высота внутри чанка берётся через треугольную интерполяцию `sampleHeightWorld()`.
+- Остальные каналы читаются bilinear по своей решётке `sampleChannelAt(id, x, z)`.
 - Нормаль отдельно не хранится: `sampleNormalWorld()` вычисляет её по соседним height-samples.
 
 ### Граница текущей реализации
@@ -555,6 +562,9 @@ MorphMesh не управляют сроком жизни этих production-д
   - вызывает `heightValueStatic(fieldX, fieldZ, amplitude, frequency)`
   - складывает значения в `Float32Array`
 - Генератор детерминирован по координатам и параметрам рельефа. В legacy-режиме формула не изменилась; opt-in режим `MorphMesh > Environment > Terrain height` добавляет `seed`, domain warp и macro/hills/ridge/detail слои.
+- Тот же resumable job на том же индексе height-решётки пишет каналы
+  `ground_mask` и `tree_density`, а затем второй фазой — решётку `grass_density`
+  (`WorldFieldChunkChannelSampler`, см. «Каналы чанка»).
 
 ## Как собирается surface texture
 
@@ -592,9 +602,10 @@ MorphMesh не управляют сроком жизни этих production-д
 ### Канонический content key и инвалидация
 
 - LRU/job identity состоит из canonical `(chunkX, chunkZ)` и content fingerprint:
-  версии формата данных, `chunkSize`, `chunkResolution`, `amplitude`, `frequency` и
-  полного terrain-generation key (`seed`, layers, warp, blend). Результат не зависит
-  от порядка исполнения.
+  версии формата данных (`chunk-channels-v2`), `chunkSize`, `chunkResolution`,
+  `amplitude`, `frequency`, полного terrain-generation key (`seed`, layers, warp,
+  blend) и рецептов всех остальных каналов (`mask=…|grass=…|tree=…`, см.
+  «Каналы чанка»). Результат не зависит от порядка исполнения.
 - `ch_size`, центр окна, Hero/Camera position, velocity, presentation/debug state,
   `frame_budget_ms`, `sample_batch_size`, completion cap и LRU capacity не входят в
   content fingerprint. Их изменение не пересеивает и не пересчитывает готовый чанк.
@@ -649,9 +660,16 @@ MorphMesh не управляют сроком жизни этих production-д
 
 - Завершённый чанк кэшируется по полному canonical content key. Возврат в недавно
   посещённую клетку должен давать LRU hit и ноль вызовов sampler/`buildChunk`.
-- `lru_capacity` задаёт count-cap; его ноль полностью отключает completed-cache.
-  При включённом LRU optional `lru_capacity_bytes > 0` добавляет byte-cap, а ноль
-  отключает только byte-limit. Eviction выбирает least recently used completed
+- `lru_capacity` задаёт **нижнюю границу** count-cap; его ноль полностью отключает
+  completed-cache. Эффективная ёмкость `max(lru_capacity, 2·ch_size²)`
+  (`resolveWorldFieldLruCapacity`): кэш обязан вмещать минимум два data-окна, иначе
+  путь «вперёд → разворот → назад» пересчитывает каждый чанк и выдаёт ему новый
+  `revision`, что каскадом пересобирает scatter/trees (замер 19.08.2026:
+  `hit 0 / miss 3526` при 256 < 3721; после правки 22.10 возврат к старту даёт
+  `built 0 / reused 3721 / hit-rate 100 %`). При включённом LRU optional
+  `lru_capacity_bytes > 0` добавляет byte-cap, ноль отключает только byte-limit; если
+  ёмкость была поднята выше настроенной автоматически, действует авто-потолок
+  64 МиБ (`WORLD_FIELD_LRU_AUTO_BYTE_CAP`). Eviction выбирает least recently used completed
   entry и никогда не удаляет active published chunk.
 - Hit обновляет recency, но не generation revision. Изменение budget, batch size или
   capacity только перенастраивает scheduler/trim и не инвалидирует content.
@@ -744,8 +762,9 @@ MorphMesh не управляют сроком жизни этих production-д
 ### Метрики, Debug Off и проверка
 
 - Production публикует дешёвые O(1) counters: `requested`, `built`, `reused`,
-  `pending`, `completed/total`, `staleDropped`, LRU `hits/misses/evictions`,
-  `last/maxStepMs`, partial/full texture uploads, bytes и ms. Они описывают очередь,
+  `pending`, `completed/total`, `staleDropped`, LRU `hits/misses/evictions` и
+  скользящий `hit-rate` последних 256 lookup (`WorldFieldChunkLru.recentHitRate`;
+  монитор `LRU` показывает `entries/effective capacity`), `last/maxStepMs`, partial/full texture uploads, bytes и ms. Они описывают очередь,
   а не residency/retained records, и не объединяются с их counters.
 - `D Off` не выключает production queue и не меняет её результат. Он означает ноль
   дополнительной debug-стоимости: никаких debug enumeration/sampling/draw calls,
@@ -767,6 +786,89 @@ MorphMesh не управляют сроком жизни этих production-д
   затем — на изолированном `agent_profile`. Code default `ch_size=1` не
   репрезентативен и не может служить единственным доказательством приёмки.
 
+### Каналы чанка — матрица слоёв (этап 1 плана 4.2, 22.10.2026)
+
+`WorldFieldChunk` стал набором каналов над одной canonical cell. Все каналы
+считаются одной чистой функцией от `(chunkX, chunkZ)` и одного content recipe в
+том же resumable `WorldFieldChunkBuildJob`, публикуются тем же атомарным окном и
+кэшируются тем же LRU; identity `(chunkX, chunkZ)`, `ProductionFocus`, planner,
+очередь и атлас не изменились.
+
+| Канал | Решётка | Что хранит | Рецепт (входит в fingerprint) | Кто читает |
+|---|---|---|---|---|
+| `height` | `(chunkResolution+1)²` | локальная высота, Float32 | `amplitude`, `frequency`, terrain key (как раньше) | все, как раньше (`heights` — alias) |
+| `ground_mask` | та же | `sampleGroundHeightMask(height)` | `GroundHeightMaskConfig` Morph Terrain Alpha · Height (`mask=<key>`) | Scatter, Trees (через порты); Grass, Roses, Water, Wind, Dock — по-прежнему `sampleGroundHeightMaskAtField` |
+| `grass_density` | `(samples_per_chunk+1)²` Grass Density Map | raw 3-октавный periodic value-noise **до** coverage/softness | `density_map.seed/scale_ch/samples_per_chunk` (`grass=seed:scale:samples`); period = 289/frequency | пока никто: Grass не переводится, пока автор правит траву; канал только публикуется |
+| `tree_density` | как `height` | raw 3-октавный value-noise **до** coverage/softness | `trees.density_seed/density_scale_ch` (`tree=seed:scale`) | Trees через `TreesWorldContext.sampleTreeDensityRawAtField` → `TreeGroundAuthoredLayout` |
+
+Реальные sampler-ы, найденные при аудите: ground mask —
+`WorldField.sampleGroundHeightMaskAtField` (mask от высоты); grass —
+`GrassDensityField`/`sampleGrassDensityNoise` (owner-кэш Uint16 той же решётки);
+trees — `TreeDensityField.sampleRaw` (теперь pure `sampleTreeDensityRaw` +
+`shapeTreeDensity`); scatter — только height + ground mask
+(`MorphMeshEnvironmentScatterCellSampler`). Отдельного per-point sampler-а biome
+или seed не существует: biome — глобальный флаг `environment.biome`, seeds входят
+в placement-хэши владельцев, не в поле. Канал для них не создаётся.
+
+Контракт:
+
+- Рецепт каналов нормализуется в `normalizeWorldFieldChunkChannelRecipe`;
+  выключенный канал = `null`: не считается, не хранится, не стоит ничего.
+  Ground mask уже приходит из MorphMesh (`setGroundHeightMaskConfig`); рецепты
+  grass/tree подключает composition root `Sun-FlayApp` через
+  `WorldField.setChunkChannelRecipeSource(channel, () => owner config)` —
+  read-only closure, как `readGrassDensitySeed` в World Recipe. WorldField не
+  импортирует владельцев, владельцы не получают второй config.
+- Один fingerprint на все каналы: изменение любого параметра любого канала
+  (включая ползунки Terrain Alpha или tree/grass density seed/scale) даёт новую
+  generation revision и честный live-apply всего окна (≈3721 чанков за ~3 с
+  при 4 мс/кадр). Coverage/softness обоих density-каналов в fingerprint **не
+  входят**: канал хранит raw-шум, shaping выполняется на чтении. Возможная
+  оптимизация позднее — перенос неизменных каналов из LRU-записи старого
+  fingerprint в новую (channel carry) без второго ключа.
+- Чтение: `WorldField.sampleChunkChannelAtField(id, fieldX, fieldZ)` — bilinear
+  из активного чанка, вне окна — точечная аналитика того же **опубликованного**
+  рецепта (как `getHeightParams` для высоты); `null` — канал выключен.
+  Обёртки: `sampleGroundMaskChannelAtField` (1 при off; в режиме `masked`
+  bilinear снова порогуется до 0/1), `sampleGrassDensityRawChannelAtField`,
+  `sampleTreeDensityRawChannelAtField`. Старый `sampleGroundHeightMaskAtField`
+  (mask от треугольно интерполированной высоты, с wrap по периоду) сохранён для
+  Grass и остальных consumers; владельцы переводятся по одному.
+- Переведены: Surface Objects (`MorphMeshEnvironmentScatter` → `sampleGroundMask`
+  читает канал) и Trees (`MorphMeshTreesWorldAdapter.sampleGroundHeightMaskAtField`
+  → канал; новый опциональный метод порта `sampleTreeDensityRawAtField`, который
+  neutral/static world не объявляет — layout считает тот же шум сам). Authored
+  (Map/schematic) пути обоих владельцев остались на static sampler-ах.
+- Семантика между узлами: канал — bilinear по решётке, старый путь — mask от
+  интерполированной высоты. На узлах решётки значения совпадают (≤3e-8), между
+  узлами маска в `soft`-режиме с softness 0.08 отклоняется: среднее 0.012,
+  максимум 0.37 у iso-линии cutoff; плотность деревьев с mask `multiply` —
+  среднее 0.002, максимум 0.13. Это sub-cell сдвиг границ маски в placement
+  Scatter/Trees; GPU-маска и так считается от bilinear RGBA8-высоты, поэтому
+  «точного» пути не было и раньше. Если потребуется прежняя семантика у
+  конкретного владельца — его порт возвращается на старый reader одной строкой.
+- Монитор `channels (каналы)` в `Chunks → Background Generation` показывает
+  число каналов и байты каждого в активном окне (O(1): layouts × число чанков).
+  LRU-байты теперь считают все каналы чанка.
+
+Приёмка 22.10.2026 в браузере, профиль
+`tmp/agent-profiles/claude-chunk-channels-20261022.json` (61×61, chunkSize 5,
+res 8, все четыре канала, только MorphMesh + герой, автополёт, `forceRaf`):
+
+| Проверка | Результат |
+|---|---|
+| Швы между чанками (7320 пар, 124 440 точек на общих рёбрах) | height / ground_mask / grass_density / tree_density: max |Δ| = **0** |
+| Нормали через `sampleNormalField` ±0.01 от ребра | скачок на шве 0.0033 при скачках на внутренних рёбрах клеток 0.0029–0.0038 — артефакта шва нет; единственный «шов» 0.0127 — край data-окна (чанк → аналитический fallback), как и раньше |
+| Узлы решётки vs owner-sampler-ы (2525 узлов) | mask 3e-8, tree raw 3e-8, grass (shaped vs `GrassDensityField` Uint16) 5e-8; порт Trees против `own × старая mask` на узлах 1e-7 |
+| Память | `4 ch · height 1.15 MB · ground_mask 1.15 MB · grass_density 1.15 MB · tree_density 1.15 MB · total 4.60 MB`; 1296 B/чанк; LRU 2 окна ≈ 9.6 MB |
+| Полный live-apply (смена tree seed → новый fingerprint) | queue step p50 0 / p95 3.1 / max 3.6 мс при бюджете 4 мс; 0.63 мкс/sample, ≈100 мкс на чанк; данные опубликованы через 491 кадр |
+| Старт страницы | первый queue step 35–42 мс (холодный JIT ядра, одна порция 8 samples), далее в бюджете; кадры >8 мс только в texture-фазе (GPU submit до 217 мс в фоновой forceRaf-вкладке) — путь atlas-upload не менялся |
+| Полёт вперёд ~30 с → `setCanonicalHeroPosition(start)` | **built 0, reused 3721** (3172 retained + 549 LRU hits), misses +0, hit-rate 100 % — как в A1 |
+
+Не проверено: полная сцена на физическом `v01` (сборка target-а в момент
+приёмки падала на незавершённых правках травы автора; ядро/порты собирались без
+ошибок) и визуальная регрессия Scatter/Trees с включёнными ассетами.
+
 ### Этап 4.2 (Worker)
 
 Worker переносит за main thread только pure production генераторы. Canonical key,
@@ -775,6 +877,17 @@ priority, revision/stale protocol, budgets publication, LRU ownership, один 
 camera/input ownership, saves и TP-menu остаются на своих текущих владельцах. Первые
 owner-кандидаты после WorldField — Island/Grass/Trees/Objects; они не включаются
 скрытно в реализацию этапа 4.1.
+
+Состояние на 22.10.2026: Worker **не реализован** (единственный `new Worker` в
+`src/` — дев-тикер `helper/DevRafShim.ts`), persistent cache чанков (IndexedDB/OPFS)
+отсутствует. Решённый порядок (22.10, вечер): (1) каналы чанка как матрица
+слоёв — **сделано**, см. «Каналы чанка»; ядро `WorldFieldChunkChannels.ts` уже
+свободно от three/DOM/owners; (2) Worker для этого ядра по контракту выше: DTO
+key/revision/fingerprint, transferable typed buffers, stale/backpressure/dispose,
+единственный publication owner `WorldField`, fallback на main thread, нативный
+`new Worker(new URL(...))` без worker-loader; (3) IndexedDB как третий уровень под
+LRU, opt-in `generation.persistent_cache`, никогда не источник правды. Шаги 2 и 3
+начинаются только после подтверждения автора.
 
 ## Какая сейчас иерархия источников высоты
 

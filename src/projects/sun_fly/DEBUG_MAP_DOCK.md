@@ -89,7 +89,14 @@ owner-флаг означает выключенную карту, а не ош�
 
 - CPU-карты используют Canvas2D и уже существующие CPU samplers/data. Частота ограничена
   общим `update_hz`; закрытые или невидимые карты не перерисовываются.
-- `World / Morph` читает CPU-копию height texture и показывает chunk/LOD и hero/camera.
+- `World / Morph` показывает опубликованный height-atlas, chunk/LOD и hero/camera.
+  Atlas — tiled ring (`slot = chunk mod (window + 1)`, запасной slot, дублированные
+  границы tile), поэтому Dock **не читает `image.data` линейно**, а берёт значение
+  через owner-sampler `WorldField.sampleSurfaceTextureNormalizedAtField` — тот же
+  ring-decode, что в `displace_text.glsl`. Линейное чтение давало масштаб `(n+1)/n`
+  и циклический сдвиг тайлов после пересечения чанка (исправлено 22.10.2026).
+  `null` от sampler (atlas не опубликован/неполон/точка вне окна) рисуется как
+  нейтральный фон, а не как плоскость.
 - `Ground Height`, `Grass Density` и `Tree Density` читают production samplers. Они не
   создают debug-only texture или вторую density map.
 - `Grass LOD Transition` читает фактические retained tile, их Near/Mid/Far band,
@@ -173,7 +180,10 @@ owner-флаг означает выключенную карту, а не ош�
   Quick `↗` открывают canonical input владельца, а не приблизительную соседнюю папку.
 - Размер canvas меняется только при изменении `size`; ImageData переиспользуется.
 - Availability каналов и отрисовка ограничены одним `update_hz`; при выключенном dock
-  update сразу завершается и не опрашивает владельцев.
+  update сразу завершается и не опрашивает владельцев. Cooldown `update_hz` — UI-cadence:
+  он уменьшается по большему из simulation delta и wall-clock delta (cap 1 с), поэтому в
+  Map Editor `simulation = paused` (`frameDelta = 0`) карты и их availability продолжают
+  обновляться, а выключение owner-флага из Quick убирает панель без сброса cooldown.
 - Один provider draw выполняется только для видимого channel и не вызывается при
   выключенном owner-флаге или недоступном источнике.
 - Debug Map не участвует в production physics и не имеет per-frame polling Tweakpane.
