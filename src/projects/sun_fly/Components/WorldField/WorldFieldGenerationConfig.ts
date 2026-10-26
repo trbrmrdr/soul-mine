@@ -22,6 +22,14 @@ export type WorldFieldGenerationConfig = {
     worker_enabled: boolean;
     /** Сколько чанков держать «в полёте» у worker-а (backpressure). */
     worker_inflight_chunks: number;
+    /** Этап 3: IndexedDB под LRU. Выключено = owner не создаётся, соединения нет. */
+    persistent_cache: WorldFieldPersistentCacheConfig;
+};
+
+export type WorldFieldPersistentCacheConfig = {
+    enabled: boolean;
+    /** Бюджет базы в байтах; старые по `touched` записи вытесняются. */
+    max_bytes: number;
 };
 
 export type WorldFieldGenerationConfigHost = {
@@ -39,6 +47,7 @@ export const WORLD_FIELD_GENERATION_LIMITS = Object.freeze({
     lru_capacity: Object.freeze({ min: 0, max: 8192 }),
     lru_capacity_bytes: Object.freeze({ min: 0, max: 1024 * 1024 * 1024 }),
     worker_inflight_chunks: Object.freeze({ min: 16, max: 2048 }),
+    persistent_cache_max_bytes: Object.freeze({ min: 1024 * 1024, max: 2 * 1024 * 1024 * 1024 }),
 });
 
 export const createWorldFieldGenerationDefaults = (): WorldFieldGenerationConfig => ({
@@ -58,6 +67,7 @@ export const createWorldFieldGenerationDefaults = (): WorldFieldGenerationConfig
     surface_upload_budget_bytes_per_frame: 128 * 1024,
     lru_capacity: 256,
     lru_capacity_bytes: 0,
+    persistent_cache: { enabled: false, max_bytes: 256 * 1024 * 1024 },
     worker_enabled: true,
     // 256 чанков ≈ 25 мс работы worker-а при res 8: очередь никогда не пустеет
     // между кадрами, а stale-работа при teleport ограничена этим же числом.
@@ -127,6 +137,19 @@ export function normalizeWorldFieldGenerationConfigInPlace(
         WORLD_FIELD_GENERATION_LIMITS.lru_capacity_bytes,
     );
     target.worker_enabled = source.worker_enabled !== false;
+    // Вложенный объект сохраняет identity: TP-binding и сохранение держат ссылку.
+    const persistentRaw = source.persistent_cache && typeof source.persistent_cache === "object"
+        ? source.persistent_cache
+        : null;
+    const persistentTarget = target.persistent_cache && typeof target.persistent_cache === "object"
+        ? target.persistent_cache
+        : (target.persistent_cache = { ...defaults.persistent_cache });
+    persistentTarget.enabled = persistentRaw?.enabled === true;
+    persistentTarget.max_bytes = normalizeInteger(
+        persistentRaw?.max_bytes,
+        defaults.persistent_cache.max_bytes,
+        WORLD_FIELD_GENERATION_LIMITS.persistent_cache_max_bytes,
+    );
     target.worker_inflight_chunks = normalizeInteger(
         source.worker_inflight_chunks,
         defaults.worker_inflight_chunks,

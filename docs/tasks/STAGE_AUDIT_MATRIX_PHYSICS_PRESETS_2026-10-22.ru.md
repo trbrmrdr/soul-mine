@@ -245,6 +245,63 @@ coverage/softness — нет (shaping на чтении). Между узлам�
 ассетами. Профиль: `tmp/agent-profiles/claude-chunk-channels-20261022.json`.
 Шаги 2 (Worker) и 3 (IndexedDB) ждут «да» автора.
 
+**Этап 2 плана 4.2 — Worker — сделано, проверено в браузере (22.10, ночь).**
+Ядро каналов исполняется в одном Web Worker (`WorldFieldChunkWorker.ts`, бандл
+`projects/sun-fly/sun-fly.worldfield-chunk-worker.js` ≈ 52 KB без three);
+`WorldFieldChunkWorkerPool.ts` — пачки/in-flight/drain/fallback; очередь 4.1
+раздаёт `createJobSpec` и принимает transferable буферы в том же scheduler-step,
+sampler на main thread не вызывается; `WorldField` — единственный publication
+owner. Config `generation.worker_enabled` (default on) и `worker_inflight_chunks`
+(256); монитор `worker`. `heightField.ts` разделён: three-free
+`heightFieldKernel.ts`. `createWorldFieldChunkWorker.js` (+`.d.ts`) — из-за
+`import.meta` в TS 4.5; `chunkFilename: projects/sun-fly/[name].js` в обоих
+webpack-конфигах, так как `assets_gen/**` не деплоится. Приёмка (таблица в
+`CHUNK_SYSTEM.md` §«Этап 4.2 — Worker»): 100 чанков × 4 канала бит-в-бит равны
+main-thread пути; full regen queue step p95 0.1 / max 2.0 мс (main thread: p95
+3.4 / max 3.8); longtask 0; fallback после симулированного краха доделал окно на
+main thread; teleport при 256 in-flight → 256 detached в LRU, без ошибок.
+Оговорка: часть замеров прошла при load 24/8 ядер и скрытой панели — цифры
+worker batch/rtt там недостоверны, повторить на свободной машине. Пользователь
+закоммитил промежуточное состояние (bb6d80cb) до финального three-free фикса
+worker-файлов; актуальные `WorldFieldChunkWorker*.ts`, `WorldFieldGenerationQueue.ts`
+— в рабочем дереве. Шаг 3 (IndexedDB) ждёт «да».
+
+**Этап 3 плана 4.2 — IndexedDB под LRU — сделано, проверено в браузере (23–24.10).**
+Opt-in owner `WorldFieldChunkPersistentCache.ts` (`generation.persistent_cache
+{ enabled, max_bytes }`, по умолчанию off — owner не создаётся, соединения нет);
+путь загрузки LRU miss → lookup базы пачкой → при промахе worker; построенные
+чанки пишутся пачками по 128 вне кадра; бюджет вытесняет по `touched`; база не
+источник правды. Приёмка (таблица в `CHUNK_SYSTEM.md` §«Этап 3»): Off — 0 вызовов
+`indexedDB.open`, базы нет; полёт → разворот — built 0 из LRU; reload → тот же
+маршрут — hit 4795 / miss 0, hit-rate 100 %; после фикса холодного старта
+(очередь ждёт открытия базы, а не строит мимо неё) — builtTotal 0, worker не
+задействован, longtask 0; бюджет 4 MB сведён с 11 MB, учёт байт точный. Найдено и
+исправлено на приёмке: 256 лишних build на старте, пока база открывалась.
+Приёмка заняла три попытки из-за Dev Control, запущенного не из папки Sun-Fly
+(ControlMap, Portfolio); 24.10 его поднял главный сеанс.
+
+**Интеграционная проверка на физическом v01 (25.10) — функциональная часть сделана.**
+Чистый storage-namespace, v01 засеян каталогом (`saveSel = v01`). В v01 Scatter и
+Trees выключены, поэтому каналы в этом сохранении никто не читает; для проверки
+они включались только в памяти вкладки. Trees на всём окне: собственная плотность
+через канал — 945 = 945 деревьев; с маской `multiply` 3 % деревьев у границы маски
+меняются местами симметрично (7/7 из 463). Scatter: 2.3 % (23/20 из 1870), высоты
+бит-в-бит. С ассетами: 51 дерево (18 видов), 806 scatter instances, ошибок нет.
+Ядро на v01 (layered terrain): 0.13 мс/чанк, окно ≈ 0.5 с CPU. На v01 grass/tree
+density каналы считаются без потребителя (половина памяти окна). Замеры времени
+worker не повторены: панель встроенного браузера скрыта, главный поток в ней
+насыщен (задача ждёт 0.5–4.3 с), что и объясняет прежние rtt в секунды и 26 с
+первой публикации. Нужен прогон при видимой панели. Вкладка агента переведена в
+Dev Reload `LOCKED` (только её sessionStorage), чтобы чужие пересборки не
+перезагружали замер.
+
+**Замеры worker на v01 при видимой панели (25.10) — сделано.** Холодный старт:
+данные через 7.1 с от загрузки страницы, шаг генерации max 0.9 мс. Полная
+регенерация окна (teleport): worker on — данные 1.3–1.4 с, шаг max 0.7 мс; worker
+off — 1.55–1.64 с, шаг 3.1–4.1 мс каждый кадр. Long tasks от генерации нет; texture-
+фаза ~3 с одинакова в обоих режимах. Таблица — `CHUNK_SYSTEM.md` §«Этап 4.2 —
+Worker». Критерии шага 2 подтверждены на реальном сохранении.
+
 **A6 — сделано, проверено в браузере (22.10, сессия травы).** Три шага по порядку,
 владельцы: `Components/Grass/GrassCameraTileRenderer.ts` (переписан),
 `shaders/grass/vertex.glsl` (hash-путь наземных tiles, per-root LOD), `GrassBladeMaterial.ts`

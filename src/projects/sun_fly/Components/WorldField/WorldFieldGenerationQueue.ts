@@ -1,7 +1,12 @@
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import type { WorldFieldChunkBuildJobSpec, WorldFieldChunkBuildStep } from "./WorldFieldChunkBuildJob";
-import type { WorldFieldChunkWorkerPool } from "./WorldFieldChunkWorkerPool";
-import { unpackWorldFieldChunk, type WorldFieldChunkWorkerResult } from "./WorldFieldChunkWorkerProtocol";
+import { unpackWorldFieldChunk, type WorldFieldChunkWorkerPool } from "./WorldFieldChunkWorkerPool";
+import type { WorldFieldChunkWorkerResult } from "./WorldFieldChunkWorkerProtocol";
+import {
+    WorldFieldChunkPersistentCache,
+    type WorldFieldChunkPersistentLookupResult,
+} from "./WorldFieldChunkPersistentCache";
+import { createWorldFieldChunkCacheKey } from "./WorldFieldGenerationKey";
 import type { WorldFieldWindowCoord } from "./WorldFieldWindowReuse";
 
 export type WorldFieldGenerationPriorityContext = {
@@ -68,11 +73,24 @@ export type WorldFieldGenerationAdvanceOptions = {
      */
     readonly workerPool?: WorldFieldChunkWorkerPool | null;
     readonly workerInFlightTarget?: number;
+    /**
+     * Этап 3: IndexedDB под LRU. При `available` каждая задача сначала
+     * спрашивает базу (LRU miss → DB → worker/main); промах возвращает задачу
+     * в обычный build-путь, попадание принимается как `"persistent"`.
+     */
+    readonly persistentCache?: WorldFieldChunkPersistentCache | null;
+    readonly persistentInFlightTarget?: number;
+    /** Revision для чанка из базы — та же монотонная последовательность генератора. */
+    readonly nextChunkRevision?: () => number;
     readonly onComplete?: (
         chunk: WorldFieldChunk,
         context: WorldFieldGenerationTaskContext,
+        source: WorldFieldGenerationCompletionSource,
     ) => void;
 };
+
+/** Откуда пришёл готовый chunk: построен (main/worker) или прочитан из persistent cache. */
+export type WorldFieldGenerationCompletionSource = "built" | "persistent";
 
 export type WorldFieldGenerationQueueMetrics = {
     requested: number;
@@ -92,6 +110,10 @@ export type WorldFieldGenerationQueueMetrics = {
     workerAccepted: number;
     /** Same-content результаты Worker, которые больше не desired (ушли в LRU владельца). */
     workerDetached: number;
+    /** Этап 3: попадания/промахи persistent cache среди задач этой очереди. */
+    persistentHits: number;
+    persistentMisses: number;
+    persistentDetached: number;
     lastStepMs: number;
     maxStepMs: number;
     lastStepSamples: number;
@@ -179,6 +201,9 @@ export class WorldFieldGenerationQueue {
         workerDispatched: 0,
         workerAccepted: 0,
         workerDetached: 0,
+        persistentHits: 0,
+        persistentMisses: 0,
+        persistentDetached: 0,
         lastStepMs: 0,
         maxStepMs: 0,
         lastStepSamples: 0,
@@ -224,6 +249,12 @@ export class WorldFieldGenerationQueue {
     private readonly _inFlight = new Map<string, PendingTask>();
     private _inFlightCarried = 0;
     private _workerPool: WorldFieldChunkWorkerPool | null = null;
+    /** Persistent lookups в полёте: cacheKey → task. Промахи ждут build в `_dbMissQueue`. */
+    private readonly _dbInFlight = new Map<string, PendingTask>();
+    private _dbInFlightCarried = 0;
+    private _dbMissQueue: PendingTask[] = [];
+    private _dbMissCursor = 0;
+    private _persistentCache: WorldFieldChunkPersistentCache | null = null;
 
     constructor(now: () => number = () => performance.now()) {
         this._now = now;
@@ -244,7 +275,13 @@ export class WorldFieldGenerationQueue {
     get hasWork() {
         return this._activeJob != null
             || this._nextTaskIndex < this._tasks.length
-            || this._inFlight.size > 0;
+            || this._inFlight.size > 0
+            || this._dbInFlight.size > 0
+            || this._dbMissCursor < this._dbMissQueue.length;
+    }
+
+    get persistentInFlight() {
+        return this._dbInFlight.size;
     }
 
     get workerInFlight() {
@@ -266,6 +303,8 @@ export class WorldFieldGenerationQueue {
             && this._activeJob === null
             && this._suspendedJobs.size === 0
             && this._inFlight.size === 0
+            && this._dbInFlight.size === 0
+            && this._dbMissCursor >= this._dbMissQueue.length
             && this._nextTaskIndex >= this._tasks.length;
         const unique = canAdoptPrepared ? null : new Map<string, PendingTask>();
         if (unique) {
@@ -347,6 +386,21 @@ export class WorldFieldGenerationQueue {
         let processedSamples = 0;
         let completedChunks = 0;
 
+        const cache = this._syncPersistentCache(options.persistentCache ?? null);
+        if (cache && maxCompletedChunks > 0) {
+            // Этап 3: сначала ответы базы (hit → публикация, miss → build),
+            // затем новые lookups пачкой — одна readonly-транзакция на кадр.
+            cache.drain(maxCompletedChunks, (result) => {
+                if (this._acceptPersistentResult(result, options)) completedChunks += 1;
+            });
+            if (budgetMs > 0) {
+                this._dispatchToPersistentCache(
+                    cache,
+                    Math.max(1, Math.floor(Number(options.persistentInFlightTarget) || 256)),
+                );
+            }
+        }
+
         const pool = this._syncWorkerPool(options.workerPool ?? null);
         if (pool && this._createJobSpec) {
             // Worker-режим: main thread только принимает буферы и раздаёт spec.
@@ -426,7 +480,7 @@ export class WorldFieldGenerationQueue {
                     completedChunks += 1;
                     this.metrics.built += 1;
                     this.metrics.builtTotal += 1;
-                    options.onComplete?.(chunk, this._context);
+                    options.onComplete?.(chunk, this._context, "built");
                     this._syncPendingMetric();
                 }
 
@@ -489,6 +543,162 @@ export class WorldFieldGenerationQueue {
         return pool;
     }
 
+    /**
+     * Cache меняется только через advance-options. Снятый или отказавший cache
+     * возвращает свои in-flight задачи в build-путь: их результаты (если
+     * придут) игнорируются как не-in-flight.
+     */
+    private _syncPersistentCache(cache: WorldFieldChunkPersistentCache | null) {
+        const previous = this._persistentCache;
+        if (previous && previous !== cache) this._requeuePersistentInFlight();
+        this._persistentCache = cache;
+        if (!cache) return null;
+        if (!cache.available) {
+            // Lookups отказавшей базы уже резолвлены промахом в её `_results`;
+            // дренируем их, чтобы задачи вернулись в build-путь, и дальше базу
+            // не спрашиваем.
+            if (this._dbInFlight.size > 0) this._requeuePersistentInFlight();
+            return null;
+        }
+        return cache;
+    }
+
+    private _requeuePersistentInFlight() {
+        if (this._dbInFlight.size === 0) return;
+        const tasks = Array.from(this._dbInFlight.values());
+        this._dbInFlight.clear();
+        this._dbInFlightCarried = 0;
+        for (const task of tasks) this._dbMissQueue.push(task);
+        this._syncPendingMetric();
+    }
+
+    private _takeNextTaskForLookup() {
+        while (this._nextTaskIndex < this._tasks.length) {
+            const candidate = this._tasks[this._nextTaskIndex++];
+            const key = this._taskKey(candidate.chunkX, candidate.chunkZ);
+            if (this._inFlight.has(key)) {
+                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
+                continue;
+            }
+            const cacheKey = createWorldFieldChunkCacheKey(
+                this._context.generationFingerprint,
+                candidate.chunkX,
+                candidate.chunkZ,
+            );
+            if (this._dbInFlight.has(cacheKey)) {
+                this._dbInFlightCarried = Math.max(0, this._dbInFlightCarried - 1);
+                continue;
+            }
+            return candidate;
+        }
+        return null;
+    }
+
+    /**
+     * Следующая задача для build (worker/main). При активной базе задачи идут
+     * только через её промахи; без базы — напрямую из `_tasks`.
+     */
+    private _takeNextTaskForBuild() {
+        if (this._dbMissCursor < this._dbMissQueue.length) {
+            const task = this._dbMissQueue[this._dbMissCursor++];
+            if (this._dbMissCursor >= this._dbMissQueue.length) {
+                this._dbMissQueue = [];
+                this._dbMissCursor = 0;
+            }
+            return task;
+        }
+        // Пока база открывается, задачи ждут её (обычно 1–2 кадра), а не уходят
+        // в build мимо lookup: иначе холодный старт пересчитывает уже
+        // сохранённое окно. Отказ open снимает `opening` — путь снова прямой.
+        const cache = this._persistentCache;
+        if (cache && (cache.available || cache.opening)) return null;
+        while (this._nextTaskIndex < this._tasks.length) {
+            const candidate = this._tasks[this._nextTaskIndex++];
+            const key = this._taskKey(candidate.chunkX, candidate.chunkZ);
+            if (this._inFlight.has(key)) {
+                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
+                continue;
+            }
+            return candidate;
+        }
+        return null;
+    }
+
+    private _dispatchToPersistentCache(cache: WorldFieldChunkPersistentCache, inFlightTarget: number) {
+        let dispatched = 0;
+        while (cache.lookupInFlight < inFlightTarget) {
+            const task = this._takeNextTaskForLookup();
+            if (!task) break;
+            const cacheKey = createWorldFieldChunkCacheKey(
+                this._context.generationFingerprint,
+                task.chunkX,
+                task.chunkZ,
+            );
+            if (!cache.lookup(cacheKey, this._context.generationFingerprint)) {
+                // Отказ базы посреди dispatch: задача идёт в build напрямую.
+                this._dbMissQueue.push(task);
+                break;
+            }
+            this._dbInFlight.set(cacheKey, task);
+            dispatched += 1;
+        }
+        if (dispatched > 0) cache.flushLookups();
+        this._syncPendingMetric();
+        return dispatched;
+    }
+
+    private _acceptPersistentResult(
+        result: WorldFieldChunkPersistentLookupResult,
+        options: WorldFieldGenerationAdvanceOptions,
+    ) {
+        const task = this._dbInFlight.get(result.cacheKey) ?? null;
+        if (task) this._dbInFlight.delete(result.cacheKey);
+        if (!result.record) {
+            if (task) {
+                this.metrics.persistentMisses += 1;
+                this._dbMissQueue.push(task);
+                this._syncPendingMetric();
+            }
+            return false;
+        }
+        const context = this._context;
+        if (result.fingerprint !== context.generationFingerprint) {
+            // Запись другого рецепта: не наша generation; задача (если была)
+            // возвращается в build.
+            if (task) {
+                this._dbMissQueue.push(task);
+                this._syncPendingMetric();
+            }
+            return false;
+        }
+        const chunk = WorldFieldChunkPersistentCache.unpackRecord(
+            result.record,
+            options.nextChunkRevision?.() ?? 0,
+        );
+        if (!chunk) {
+            if (task) {
+                this._dbMissQueue.push(task);
+                this._syncPendingMetric();
+            }
+            return false;
+        }
+        if (task) {
+            this.metrics.persistentHits += 1;
+            options.onComplete?.(chunk, context, "persistent");
+            this._syncPendingMetric();
+            return true;
+        }
+        // Same-content, но cell больше не desired этим request: владелец кладёт
+        // chunk в LRU (stale request revision), как detached результат worker-а.
+        this.metrics.persistentDetached += 1;
+        options.onComplete?.(chunk, {
+            requestRevision: -1,
+            generationRevision: context.generationRevision,
+            generationFingerprint: context.generationFingerprint,
+        }, "persistent");
+        return false;
+    }
+
     private _requeueInFlight(keys: readonly string[]) {
         const requeued: PendingTask[] = [];
         for (const key of keys) {
@@ -501,9 +711,10 @@ export class WorldFieldGenerationQueue {
         if (requeued.length === 0) return;
         requeued.sort((a, b) => compareWorldFieldGenerationPriority(a, b, this._priorityContext));
         // Вернувшиеся cells идут первыми: они ближе всего к focus и уже были
-        // выбраны планировщиком раньше оставшихся задач.
-        this._tasks = requeued.concat(this._tasks.slice(this._nextTaskIndex));
-        this._nextTaskIndex = 0;
+        // выбраны планировщиком раньше оставшихся задач. Базу они уже прошли.
+        const remainingMisses = this._dbMissQueue.slice(this._dbMissCursor);
+        this._dbMissQueue = requeued.concat(remainingMisses);
+        this._dbMissCursor = 0;
         this._syncPendingMetric();
     }
 
@@ -511,14 +722,10 @@ export class WorldFieldGenerationQueue {
         const createSpec = this._createJobSpec;
         if (!createSpec) return 0;
         let dispatched = 0;
-        while (pool.inFlight < inFlightTarget && this._nextTaskIndex < this._tasks.length) {
-            const task = this._tasks[this._nextTaskIndex++];
+        while (pool.inFlight < inFlightTarget) {
+            const task = this._takeNextTaskForBuild();
+            if (!task) break;
             const key = this._taskKey(task.chunkX, task.chunkZ);
-            if (this._inFlight.has(key)) {
-                // Same-content replacement: cell уже летит под прежним request.
-                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
-                continue;
-            }
             const suspended = this._suspendedJobs.get(key);
             if (suspended) {
                 // Main-thread continuation не переносится в Worker: cell пересчитывается
@@ -569,7 +776,7 @@ export class WorldFieldGenerationQueue {
             this.metrics.built += 1;
             this.metrics.builtTotal += 1;
             this.metrics.workerAccepted += 1;
-            options.onComplete?.(chunk, context);
+            options.onComplete?.(chunk, context, "built");
             this._syncPendingMetric();
             return true;
         }
@@ -580,23 +787,13 @@ export class WorldFieldGenerationQueue {
             requestRevision: result.requestRevision,
             generationRevision: result.generationRevision,
             generationFingerprint: result.generationFingerprint,
-        });
+        }, "built");
         return false;
     }
 
     private _ensureActiveJob() {
         if (this._activeJob) return true;
-        let task: PendingTask | null = null;
-        while (this._nextTaskIndex < this._tasks.length) {
-            const candidate = this._tasks[this._nextTaskIndex++];
-            const candidateKey = this._taskKey(candidate.chunkX, candidate.chunkZ);
-            if (this._inFlight.has(candidateKey)) {
-                this._inFlightCarried = Math.max(0, this._inFlightCarried - 1);
-                continue;
-            }
-            task = candidate;
-            break;
-        }
+        const task = this._takeNextTaskForBuild();
         if (!task || !this._createJob) {
             this._syncPendingMetric();
             return false;
@@ -658,6 +855,10 @@ export class WorldFieldGenerationQueue {
         this._inFlight.clear();
         this._inFlightCarried = 0;
         this._workerPool?.dropAll();
+        this._dbInFlight.clear();
+        this._dbInFlightCarried = 0;
+        this._dbMissQueue = [];
+        this._dbMissCursor = 0;
         this._tasks = [];
         this._nextTaskIndex = 0;
         this.metrics.pending = 0;
@@ -704,6 +905,22 @@ export class WorldFieldGenerationQueue {
         });
         this._inFlightCarried = carried;
 
+        // Persistent lookups: same-content desired остаются в полёте; промахи,
+        // ещё не построенные, просто проходят базу заново из новых `_tasks`.
+        let dbCarried = 0;
+        this._dbInFlight.forEach((task, cacheKey) => {
+            const key = this._taskKey(task.chunkX, task.chunkZ);
+            if (mayCarryContent && desiredKeys.has(key)) {
+                dbCarried += 1;
+                return;
+            }
+            this._dbInFlight.delete(cacheKey);
+            staleKeys.add(key);
+        });
+        this._dbInFlightCarried = dbCarried;
+        this._dbMissQueue = [];
+        this._dbMissCursor = 0;
+
         const pendingTasks = this._tasks.slice(this._nextTaskIndex);
         let droppedTasks = 0;
         pendingTasks.forEach(task => {
@@ -733,6 +950,8 @@ export class WorldFieldGenerationQueue {
     private _syncPendingMetric() {
         this.metrics.pending = Math.max(0, this._tasks.length - this._nextTaskIndex)
             + (this._activeJob ? 1 : 0)
-            + Math.max(0, this._inFlight.size - this._inFlightCarried);
+            + Math.max(0, this._inFlight.size - this._inFlightCarried)
+            + Math.max(0, this._dbInFlight.size - this._dbInFlightCarried)
+            + Math.max(0, this._dbMissQueue.length - this._dbMissCursor);
     }
 }

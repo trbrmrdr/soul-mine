@@ -210,6 +210,11 @@ export class WorldFieldGenerator {
         });
     }
 
+    /** Revision для чанка, пришедшего из persistent cache: та же монотонная последовательность. */
+    allocateChunkRevision() {
+        return ++this._revision;
+    }
+
     getChunkKey(chunkX: number, chunkZ: number) {
         return `${chunkX}:${chunkZ}`;
     }

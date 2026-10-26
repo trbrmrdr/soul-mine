@@ -27,7 +27,24 @@
 - `src/projects/sun_fly/Components/WorldField/WorldFieldChunkChannels.ts`
   Чистое ядро каналов: рецепт, ключ fingerprint, layouts, прерываемый
   `WorldFieldChunkChannelSampler` и точечные аналитические функции каналов.
-  Не импортирует three.js values/DOM/owners — кандидат на перенос в Worker (4.2).
+  Не импортирует three.js values/DOM/owners — его разделяют main thread и Worker.
+- `src/projects/sun_fly/Components/MorphMesh/heightFieldKernel.ts`
+  Three-free ядро высоты (perlin3d, seed-смещения, `StaticHeightSampler`);
+  `heightField.ts` реэкспортирует его и добавляет только Vector-обёртки.
+- `src/projects/sun_fly/Components/WorldField/WorldFieldChunkWorker.ts`
+  Worker-entry этапа 4.2: исполняет то же ядро пачками, без очереди приоритетов,
+  публикации и LRU. Собирается отдельным chunk-ом
+  `projects/sun-fly/sun-fly.worldfield-chunk-worker.js` через
+  `createWorldFieldChunkWorker.js` (нативный `new Worker(new URL(...))`).
+- `src/projects/sun_fly/Components/WorldField/WorldFieldChunkWorkerProtocol.ts`
+  DTO Worker-а: spec → transferable буфер каналов; без three.
+- `src/projects/sun_fly/Components/WorldField/WorldFieldChunkWorkerPool.ts`
+  Main-thread клиент Worker-а: пачки, in-flight, drain готовых буферов,
+  `unpackWorldFieldChunk`, отказ → fallback.
+- `src/projects/sun_fly/Components/WorldField/WorldFieldChunkPersistentCache.ts`
+  Opt-in третий уровень кэша (IndexedDB) под LRU: lookup пачкой, put пачками
+  вне кадра, бюджет с вытеснением по `touched`, инвалидация по fingerprint.
+  Никогда не источник правды.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldDebugView.ts`
   Scene-debug для сетки чанков, центра, sample points, start points и preview texture.
 - `src/projects/sun_fly/Components/WorldField/ChunkLayerControl.ts`
@@ -869,7 +886,229 @@ res 8, все четыре канала, только MorphMesh + герой, а
 приёмки падала на незавершённых правках травы автора; ядро/порты собирались без
 ошибок) и визуальная регрессия Scatter/Trees с включёнными ассетами.
 
-### Этап 4.2 (Worker)
+Интеграционная проверка на физическом `v01` (25.10.2026): отдельный чистый
+storage-namespace проекта, `v01` засеян каталогом как default (`saveSel = v01`),
+61×61, chunk 5, res 8, layered terrain, worker on, persistent cache off. В `v01`
+Scatter и Trees **выключены**, трава включена; ground mask (`soft`), grass и tree
+density рецепты включены — значит в сохранении `v01` ни один production-владелец
+каналы пока не читает. Scatter/Trees включались только в памяти вкладки
+(`applyQuickEnvironmentPatch(…, commit=false)`, `applyQuickTreePatch(…, false)`).
+
+| Проверка | Результат |
+|---|---|
+| Ядро на `v01` (layered terrain), main thread | 0.129 мс/чанк со всеми 4 каналами, 0.108 мс только height (+20 %); окно 61×61 ≈ 0.48 с CPU |
+| Trees, всё окно 3721 cells, канал vs старый reader | own density (`off`): 945 = 945, 0 расхождений; `multiply` (как в v01): 463 дерева, 7 появились / 7 исчезли (3 %); `replace`: 2.6 %; плотный count 2000: 2.1 % |
+| Scatter, 1241 cells (каждый третий чанк), mask `replace` | 1870 → 1873 объектов, 23 появились / 20 исчезли (2.3 %), высоты совпадают бит-в-бит |
+| Включение Scatter/Trees на каналах с ассетами | 46 tree records / 51 дерево (18 видов), 529 scatter records / 806 instances, окно `ready`, ошибок WorldField в консоли нет |
+
+Вывод: перевод на каналы меняет только объекты у самой границы маски, в
+пределах 2–3 % и симметрично; собственная плотность деревьев не меняется.
+Наблюдение по стоимости: на `v01` каналы `grass_density` и `tree_density`
+считаются и хранятся (2.3 MB из 4.6 MB окна, ~20 % CPU ядра), хотя потребителя
+нет: Trees выключены, трава ещё на старом sampler-е. Варианты — гейтить рецепт
+канала включённостью владельца (ценой полной регенерации при его включении) либо
+оставить как задел под перевод травы.
+
+### Этап 3 — persistent cache (IndexedDB) под LRU (реализовано 23.10, принято 24.10.2026)
+
+Третий уровень кэша чанков: `generation.persistent_cache { enabled, max_bytes }`
+в `-world_chunk_config`, по умолчанию **выключен**. Выключенный owner не
+создаётся: ни `indexedDB.open`, ни очередей, ни кадровой стоимости. База
+никогда не является источником правды — каждая запись воспроизводима worker-ом
+по тому же fingerprint, и любой отказ базы просто возвращает задачу в build.
+
+Поток загрузки клетки: **LRU miss → lookup базы → при промахе worker/main.**
+
+```text
+planner (bounded)      queue.advance (один scheduler-step)
+ LRU get → miss ──→ tasks ──→ cache.lookup(fingerprint|cell) пачкой (одна readonly tx)
+                               ├─ hit  → unpack (views) → onComplete(…, "persistent") → pending window
+                               └─ miss → _dbMissQueue → worker dispatch / main-thread job
+onComplete(…, "built") → cache.put(chunk) → macrotask: readwrite tx по 128 записей → eviction по touched
+```
+
+Контракт:
+
+- **Ключ** — `fingerprint|cell=x:z` (`createWorldFieldChunkCacheKey`), тот же, что у
+  in-memory LRU; запись хранит fingerprint отдельно (index) для инвалидации, все
+  каналы одним `ArrayBuffer` (общий `packWorldFieldChunkChannelBuffer` с Worker),
+  `bytes` и `touched`. Схема: store `chunks` (keyPath `cacheKey`, индексы
+  `fingerprint`, `touched`) + store `meta` (`bytes/count`). База
+  `sunfly-worldfield-chunks`, версия 1.
+- **Lookup** — только из scheduler-step: очередь ставит в полёт до
+  `worker_inflight_chunks` ключей, `flushLookups()` отправляет их одной
+  readonly-транзакцией; ответы копятся в owner-е и дренируются следующим
+  `advance` под `max_completed_chunks_per_frame`. Hit принимается как
+  `"persistent"`: попадает в pending window как `persistentReused` (в мониторе —
+  `reused`, не `built`), получает `chunkRevision` из той же последовательности
+  генератора (`allocateChunkRevision`) и **не** пишется обратно. Miss переводит
+  задачу в `_dbMissQueue`, откуда её берёт worker/main. Hit другого fingerprint
+  = miss.
+- **Put** — только для `"built"` чанков (worker или main), из macrotask вне
+  кадра, пачками по 128 в одной readwrite-транзакции с `get` перед `put`, чтобы
+  повторная запись ключа (touch, rebuild после LRU-eviction) не считала байты
+  дважды. `touched` обновляется на hit не чаще раза в минуту.
+- **Бюджет** — `max_bytes` (default 256 MB, min 1 MB); после каждой пачки и
+  при смене бюджета — bounded eviction по индексу `touched` (до 256 записей за
+  транзакцию, до 90 % бюджета), повторяется, пока база над бюджетом.
+  `invalidateFingerprint(fp)` удаляет все записи рецепта; кнопка
+  `clear persistent cache` очищает базу. meta-запись `bytes/count` пишется в
+  тех же транзакциях; при её отсутствии — один async-пересчёт курсором.
+- **Stale** — same-content replacement оставляет desired lookups в полёте
+  (повторно не ставятся), остальные снимаются; `_dbMissQueue` очищается, такие
+  cells проходят базу заново из новых `_tasks`. Ответ для cell, уже не desired,
+  уходит в LRU владельца как detached (`persistentDetached`). Смена generation
+  revision: ответы старого fingerprint игнорируются.
+- **Отказ/выключение** — ошибка транзакции/`versionchange` → owner `unavailable`,
+  незавершённые lookups резолвятся промахом, очередь возвращает их в build и
+  базу больше не спрашивает; выключение флага → `dispose()` закрывает
+  соединение и сбрасывает очереди. `D Off` ничего из этого не трогает.
+- **Монитор** `persistent (база)` в `Chunks → Background Generation`: on/off/
+  unavailable, записи и байты от бюджета, hit/miss и скользящий hit-rate
+  (последние 256 lookup), queue hit/miss/detached, puts и pending, evictions,
+  invalidations, ошибки, время последних lookup/put транзакций.
+- **Холодный старт.** Пока соединение открывается (`opening`, обычно 1–2 кадра),
+  очередь не отдаёт задачи в build мимо lookup — иначе уже сохранённое окно
+  пересчитывается worker-ом (найдено на приёмке: 256 лишних build на старте).
+  Ошибка open снимает `opening`, и путь снова прямой.
+- **Инвалидация.** Fingerprint входит в ключ, поэтому записи старого рецепта
+  никогда не дают hit; они стареют и вытесняются бюджетом. Явный
+  `invalidateFingerprint(fp)` есть как API owner-а, автоматически не
+  вызывается: возврат рецепта `A → B → A` должен снова попадать в базу, как и в
+  in-memory LRU.
+
+Приёмка 24.10.2026 в браузере (профиль `claude-chunk-channels-20261022` с
+`persistent_cache.enabled = true`, 61×61, res 8, 4 канала, worker on, автополёт;
+Off — профиль `claude-persistent-off-20261024`):
+
+| Проверка | Результат |
+|---|---|
+| Off: флаг выключен, полная регенерация окна | owner `null`, `indexedDB.open` вызван 0 раз, `indexedDB.databases()` пуст, монитор `db off` |
+| Первый запуск (база пуста) | все lookups — промахи, чанки построены worker-ом и записаны пачками (put 20–30 мс на транзакцию, вне кадра); 5002 чанка / 6.5 MB после полёта |
+| Полёт ~30 с вперёд → разворот (teleport к старту) | **built 0**, LRU 1708 hit / 0 miss — обратный путь целиком из in-memory LRU, база не спрашивается |
+| Reload → тот же маршрут | окно и полёт из базы: queue hit 4795 / miss 0, hit-rate 100 %; разворот снова LRU 2684 hit / built 0 |
+| Reload после фикса холодного старта | **builtTotal 0**, worker dispatched 0, hit 3843 / miss 0, longtask 0, queue step max 3.9 мс |
+| Бюджет 4 MB при 11 MB в базе | вытеснено 6400 записей по `touched`, итог 3116 / 3.85 MB ≤ бюджета; учёт байт/записей совпал с полным пересчётом курсором |
+| `invalidateFingerprint` чужого рецепта | 1 → 0 записей, `inval 1` |
+| Ошибки | 0 за все прогоны |
+
+Наблюдения: readonly-транзакция lookup на пачку 256 ключей идёт 20–850 мс
+(асинхронно, longtask нет), поэтому холодный старт из базы занимает те же
+секунды, что и worker-генерация, но с нулём CPU-работы ядра; hit старше минуты
+перезаписывает запись ради `touched` — это основная доля put после reload.
+Кандидаты на потом: хранить `touched` отдельно от буфера, увеличить пачку
+lookup на старте.
+
+
+### Этап 4.2 — Worker (реализовано 22.10.2026)
+
+Чистое ядро каналов считается в одном Web Worker; планировщик 4.1 остаётся
+владельцем приоритетов, бюджета, revision/stale, LRU и публикации. Второго
+runtime, identity или очереди нет.
+
+Поток:
+
+```text
+WorldField._finalizeWindowPlanningRequest → queue.replaceRequest({ createJob, createJobSpec })
+frame: queue.advance({ workerPool, workerInFlightTarget })
+  ├─ pool.drain(max_completed_chunks_per_frame) → unpack (views, без копии) → onComplete → pending window
+  ├─ dispatch: пока pool.inFlight < worker_inflight_chunks — createJobSpec → pool.enqueue; pool.flush() = один postMessage
+  └─ sampler на main thread НЕ вызывается (fallback — только когда pool недоступен)
+worker: один `build`-batch за macrotask → WorldFieldChunkChannelSampler → один ArrayBuffer на чанк → `built` с transfer list
+```
+
+Контракт:
+
+- **DTO.** `WorldFieldChunkBuildJobSpec` (plain: `chunkKey/cacheKey`,
+  `requestRevision/generationRevision/generationFingerprint`, `chunkRevision`,
+  cell, size/resolution, amplitude/frequency/terrain, рецепт каналов) → worker;
+  обратно `WorldFieldChunkWorkerResult`: те же identity-поля, extrema и один
+  transferable `ArrayBuffer`, в котором каналы лежат подряд (`channels[].offset/length`).
+  `chunkRevision` выдаёт main thread (`WorldFieldGenerator.createChunkBuildSpec`),
+  поэтому revision-семантика не зависит от того, кто считал.
+- **Бит-в-бит.** Worker исполняет тот же `WorldFieldChunkChannelSampler` с той же
+  нормализацией identity, что `WorldFieldChunkBuildJob`; main-thread fallback и
+  worker дают одинаковые Float32 (проверка ниже). Сам `WorldFieldChunk` в worker
+  не импортируется (он тянет three.js): worker-бандл ≈ 52 KB и содержит только
+  `heightFieldKernel`, `WorldFieldChunkChannels`, `GroundHeightMask`,
+  `GrassDensityMap`, `TreeDensityField`, `SeamlessSpawnContract`, protocol.
+- **Stale.** Результат принимается только при совпадении `generationRevision` и
+  fingerprint с текущим контекстом очереди (`staleRejected` иначе). Смена
+  generation revision шлёт worker-у `drop` — ещё не начатые jobs старой revision
+  снимаются; уже считающаяся пачка доходит и отбрасывается. Same-content
+  replacement (input/teleport): desired in-flight cells остаются в полёте и не
+  dispatch-атся повторно; недесired — считаются до конца и приходят как
+  `detached`: владелец получает chunk со stale request revision и кладёт в LRU
+  (`workerDetached`), так что возврат в ту область даёт hit.
+- **Backpressure.** `worker_inflight_chunks` (default 256 ≈ 25 мс работы worker-а
+  при res 8) ограничивает и очередь worker-а, и объём лишней работы при teleport.
+  Drain ограничен прежним `max_completed_chunks_per_frame`; dispatch и drain —
+  O(cap), sampler на main thread не исполняется.
+- **Fallback и dispose.** `worker_enabled = false`, отсутствие `Worker` в
+  платформе, ошибка конструктора, `onerror`/`messageerror`/`failed` → pool
+  `unavailable`, его in-flight ключи один раз возвращаются в main-thread задачи
+  (первыми, в priority-порядке), и очередь продолжает прежним resumable
+  путём. Повторное включение флага создаёт новый worker. `WorldField.dispose`
+  терминирует worker.
+- **Бандл.** `createWorldFieldChunkWorker.js` — единственный `new Worker`; файл
+  `.js` (+`.d.ts`), потому что `import.meta` в TS 4.5 требует `module: es2020+`.
+  Chunk именуется `/* webpackChunkName */` и кладётся рядом с бандлом
+  (`output.chunkFilename: projects/sun-fly/[name].js` в dev и release конфиге):
+  общий `assets_gen/chunks` исключён из Firebase hosting, а publicPath `auto`
+  разворачивается в корень `public/`. worker-loader не используется.
+- **Монитор** `worker` в `Chunks → Background Generation`: on/off/fallback с
+  причиной, inflight/ready, dispatched/accepted/detached/dropped, batches,
+  batch work ms и round-trip. `D Off` не затрагивает ни один из этих путей.
+
+Приёмка 22.10.2026 (тот же профиль `claude-chunk-channels-20261022`, 61×61,
+res 8, 4 канала, `forceRaf`; первый замер — панель видима, машина свободна):
+
+| Проверка | Результат |
+|---|---|
+| Бит-в-бит: 100 активных worker-чанков vs `generator.buildChunk` на main thread | 400 каналов сравнены поэлементно, **0 расхождений**, extrema/px/center равны |
+| Full live-apply 3721 чанков, worker | queue step p50 0 / p95 0.1 / p99 0.5 / **max 2.0 мс** (кадр первого dispatch 256 spec); longtask 0; worker batch 6.5–13 мс на ~200 чанков, rtt 7–17 мс |
+| То же, `worker_enabled = false` (main thread) | queue step p95 3.4 / max 3.8 мс при бюджете 4; longtask 0; данные через 452 кадра (7.2 с) |
+| Fallback: `_fail()` при 256 in-flight | ключи вернулись в задачи, окно 3721/3721 доделано на main thread, статус `worker fallback: … · main thread`; toggle off→on создал новый worker |
+| Teleport на +400 во время worker-генерации (256 in-flight) | `detached 256` → LRU, `staleRejected 256` от смены seed, ошибок 0, генерация продолжилась |
+
+Замеры времени, сделанные позже в той же сессии, при load average 24 на 8 ядрах
+(видеозвонок, сборки соседних сессий) и скрытой панели браузера, недостоверны:
+renderer в фоне deprioritized, worker batch вырастал до секунд, а wall-clock
+одного main-thread step — до 1 с при тех же O(cap) операциях (drain 32 чанков
+≤ 2.9 мс, flush ≤ 0.6 мс измерены отдельно). Повторить замер на свободной
+машине с видимой панелью перед релизом.
+
+Причина недостоверных замеров найдена 25.10 на полной сцене `v01`: при скрытой
+панели встроенного браузера главный поток насыщен кадрами `forceRaf`, и любая
+задача ждёт в очереди — `MessageChannel` 0.5–4.3 с, `setTimeout(0)` 136 мс.
+Результаты worker-а (работа 40–240 мс на пачку) поэтому доходят с rtt 4–6 с, а
+первая публикация окна `v01` растягивается до 26 с, хотя всё окно — около 0.5 с
+CPU ядра. Это артефакт скрытой панели, а не pipeline; замеры времени делать
+только при видимой панели.
+
+Повторный замер на физическом `v01` 25.10.2026 при **видимой** панели (кадры
+8–17 мс, задача ждёт ~1 мс; load average 7 на 8 ядрах; полная сцена с травой,
+Scatter/Trees выключены как в сохранении). Регенерация всего окна — дальний
+teleport в новые клетки (3782 чанка с тем же fingerprint):
+
+| Сценарий | До публикации данных | До `ready` (с texture) | Шаг генерации p50 / p95 / max | Long tasks в фазе генерации |
+|---|---|---|---|---|
+| Холодный старт, worker on | 7.1 с от загрузки страницы | 31 с (первая texture-фаза после старта) | 0.1 / 0.6 / 0.9 мс | 6 — инициализация приложения; кадр генерации ≤ 3.6 мс |
+| Teleport, worker on (#1 / #2) | 1.40 / 1.33 с | 18.3 / 4.1 с | 0.1 / 0.5 / 0.7 мс | 1 — кадр самого teleport (~120 мс) |
+| Teleport, worker off (#1 / #2) | 1.64 / 1.55 с | 4.7 / 4.5 с | 3.1 / 3.5 / 4.1 мс | 1 — тот же кадр teleport (~110 мс) |
+
+Worker: пачка 6–11 мс работы, round-trip 9–29 мс. Выводы: критерий шага
+≤ 1 мс выполнен (max 0.9 мс против 4.1 мс на main thread); по времени до
+данных worker быстрее на ~15 %, главное — он освобождает ~3 мс главного потока
+в каждом кадре генерации. Long tasks от генерации нет ни в одном режиме:
+единственный long task в фазе — кадр teleport-а, он одинаков с worker и без.
+Texture-фаза одинакова (~3 с) и остаётся основной частью времени до `ready`;
+выброс 18 с в первом прогоне после холодного старта не повторился.
+
+Не сделано/отложено: несколько worker-ов (сейчас один), перенос owner-ядер
+(root-бакеты травы, scatter records) — следующие кандидаты по контракту выше.
+
+### Этап 4.2 (Worker) — контракт
 
 Worker переносит за main thread только pure production генераторы. Canonical key,
 priority, revision/stale protocol, budgets publication, LRU ownership, один snapshot
@@ -878,16 +1117,10 @@ camera/input ownership, saves и TP-menu остаются на своих тек
 owner-кандидаты после WorldField — Island/Grass/Trees/Objects; они не включаются
 скрытно в реализацию этапа 4.1.
 
-Состояние на 22.10.2026: Worker **не реализован** (единственный `new Worker` в
-`src/` — дев-тикер `helper/DevRafShim.ts`), persistent cache чанков (IndexedDB/OPFS)
-отсутствует. Решённый порядок (22.10, вечер): (1) каналы чанка как матрица
-слоёв — **сделано**, см. «Каналы чанка»; ядро `WorldFieldChunkChannels.ts` уже
-свободно от three/DOM/owners; (2) Worker для этого ядра по контракту выше: DTO
-key/revision/fingerprint, transferable typed buffers, stale/backpressure/dispose,
-единственный publication owner `WorldField`, fallback на main thread, нативный
-`new Worker(new URL(...))` без worker-loader; (3) IndexedDB как третий уровень под
-LRU, opt-in `generation.persistent_cache`, никогда не источник правды. Шаги 2 и 3
-начинаются только после подтверждения автора.
+Состояние на 23.10.2026: (1) каналы чанка — **сделано**; (2) Worker для ядра
+каналов — **сделано**; (3) opt-in IndexedDB под LRU — **сделано**, см. «Этап 3».
+Следующие кандидаты: перенос owner-ядер (root-бакеты травы, scatter records)
+в тот же worker/очередь, несколько worker-ов.
 
 ## Какая сейчас иерархия источников высоты
 

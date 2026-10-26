@@ -40,6 +40,7 @@ import {
 } from "./WorldFieldGenerationConfig";
 import { WorldFieldGenerationQueue } from "./WorldFieldGenerationQueue";
 import { WorldFieldChunkWorkerPool } from "./WorldFieldChunkWorkerPool";
+import { WorldFieldChunkPersistentCache } from "./WorldFieldChunkPersistentCache";
 import { createWorldFieldChunkWorker } from "./createWorldFieldChunkWorker";
 import { WorldFieldChunkLru } from "./WorldFieldChunkLru";
 import { createWorldFieldChunkCacheKey } from "./WorldFieldGenerationKey";
@@ -134,6 +135,7 @@ const WORLD_GENERATION_INFO: ConfigDescriptionItem[] = [
     { name: "LRU", desc: "Хранит недавно покинутые immutable чанки со всеми каналами. Возврат в клетку не вызывает повторный build при совпадении content fingerprint." },
     { name: "generation", desc: "Live Apply, дальний placement и обычный shell-crossing проходят через одну очередь; Camera jobs не создаёт." },
     { name: "worker", desc: "Этап 4.2: чистое ядро каналов считается в Web Worker тем же WorldFieldChunkBuildJob (результат бит-в-бит равен main thread). Планировщик 4.1 остаётся владельцем приоритетов, бюджета, LRU и публикации: он раздаёт spec пачками и принимает transferable буферы в том же scheduler-step. Без Worker или после его ошибки — main-thread fallback без второго runtime. in-flight ограничивает backpressure и stale-работу при teleport." },
+    { name: "persistent cache", desc: "Этап 3: IndexedDB как третий уровень под LRU, opt-in. Выключено — owner не создаётся и соединение не открывается (ноль стоимости). Включено: LRU miss → запрос базы по ключу fingerprint+cell → при промахе worker; построенные чанки пишутся пачками вне кадра; бюджет вытесняет самые давно использованные; база никогда не источник правды — всё воспроизводимо worker-ом." },
     { name: "channels", desc: "Каналы чанка (матрица слоёв): height, ground mask (Morph Terrain Alpha · Height), grass density raw, tree density raw. Считаются одной чистой функцией в build job, публикуются одним окном, параметры всех каналов входят в один fingerprint. Монитор показывает байты каждого канала в активном окне." },
 ];
 
@@ -161,6 +163,8 @@ type WorldFieldPendingWindow = {
     readonly pendingReused: number;
     readonly cacheReused: number;
     built: number;
+    /** Чанки, пришедшие из persistent cache (этап 3): reused, не built. */
+    persistentReused: number;
     localMinHeight: number;
     localMaxHeight: number;
 };
@@ -307,6 +311,7 @@ export class WorldField {
     private readonly _generationQueue = new WorldFieldGenerationQueue();
     private _chunkWorkerPool: WorldFieldChunkWorkerPool | null = null;
     private _chunkWorkerUnavailableReason: string | null = null;
+    private _chunkPersistentCache: WorldFieldChunkPersistentCache | null = null;
     private readonly _chunkLru = new WorldFieldChunkLru();
     private readonly _generationLoader = new WorldFieldGenerationLoader();
     private _windowPlanningRequest: WorldFieldWindowPlanningRequest | null = null;
@@ -373,6 +378,7 @@ export class WorldField {
         channelBytes: 0,
         channelStatus: "height only · 0 B",
         workerStatus: "worker off",
+        persistentStatus: "db off",
         surfacePartialUploadBytes: 0,
         surfacePartialUploadRects: 0,
         surfaceUploadMs: 0,
@@ -757,6 +763,17 @@ export class WorldField {
             ...WORLD_FIELD_GENERATION_LIMITS.worker_inflight_chunks,
             step: 16,
         }).on("change", saveGeneration);
+        generationFolder.addInput(generation.persistent_cache, "enabled", {
+            label: "persistent cache (База)",
+        }).on("change", saveGeneration);
+        generationFolder.addInput(generation.persistent_cache, "max_bytes", {
+            label: "db budget, bytes (Бюджет)",
+            ...WORLD_FIELD_GENERATION_LIMITS.persistent_cache_max_bytes,
+            step: 16 * 1024 * 1024,
+        }).on("change", saveGeneration);
+        generationFolder.addButton({ title: "clear persistent cache (Очистить базу)" }).on("click", () => {
+            this._chunkPersistentCache?.clear();
+        });
         generationFolder.addMonitor(this.chunkDebug, "requestedChunkCount", {
             label: "requested",
             readonly: true,
@@ -796,6 +813,7 @@ export class WorldField {
         generationFolder.addMonitor(this.chunkDebug, "lruStatus", { label: "LRU" });
         generationFolder.addMonitor(this.chunkDebug, "channelStatus", { label: "channels (каналы)" });
         generationFolder.addMonitor(this.chunkDebug, "workerStatus", { label: "worker" });
+        generationFolder.addMonitor(this.chunkDebug, "persistentStatus", { label: "persistent (база)" });
         generationFolder.addMonitor(this.chunkDebug, "surfaceUploadStatus", { label: "surface upload" });
 
         const debugFolder = folder.addFolder({ title: "Layout Trace (Трассировка)", expanded: false });
@@ -917,6 +935,7 @@ export class WorldField {
         const generationElapsed = Math.max(0, performance.now() - stepStartedAt);
         const queueBudgetMs = Math.max(0, generation.frame_budget_ms - generationElapsed);
         const workerPool = this._resolveChunkWorkerPool(generation);
+        const persistentCache = this._resolveChunkPersistentCache(generation);
         if (this._pendingWindow && this._generationQueue.hasWork) {
             this._generationQueue.advance({
                 budgetMs: queueBudgetMs,
@@ -924,21 +943,31 @@ export class WorldField {
                 maxCompletedChunks: generation.max_completed_chunks_per_frame,
                 workerPool,
                 workerInFlightTarget: generation.worker_inflight_chunks,
-                onComplete: (chunk, context) => {
+                persistentCache,
+                persistentInFlightTarget: generation.worker_inflight_chunks,
+                nextChunkRevision: () => this.generator.allocateChunkRevision(),
+                onComplete: (chunk, context, source) => {
+                    const cacheKey = createWorldFieldChunkCacheKey(
+                        context.generationFingerprint,
+                        chunk.chunkX,
+                        chunk.chunkZ,
+                    );
+                    // Построенный чанк уходит в базу пачками вне кадра; чанк из
+                    // базы обратно не пишется.
+                    if (source === "built") {
+                        this._chunkPersistentCache?.put(cacheKey, context.generationFingerprint, chunk);
+                    }
                     const pending = this._pendingWindow;
                     if (!pending
                         || pending.requestRevision !== context.requestRevision
                         || pending.generationRevision !== context.generationRevision
                         || pending.generationFingerprint !== context.generationFingerprint) {
-                        this._chunkLru.set(
-                            createWorldFieldChunkCacheKey(context.generationFingerprint, chunk.chunkX, chunk.chunkZ),
-                            context.generationFingerprint,
-                            chunk,
-                        );
+                        this._chunkLru.set(cacheKey, context.generationFingerprint, chunk);
                         return;
                     }
                     pending.chunks.set(chunk.key, chunk);
-                    pending.built += 1;
+                    if (source === "persistent") pending.persistentReused += 1;
+                    else pending.built += 1;
                     pending.localMinHeight = Math.min(pending.localMinHeight, chunk.minHeight);
                     pending.localMaxHeight = Math.max(pending.localMaxHeight, chunk.maxHeight);
                 },
@@ -950,6 +979,9 @@ export class WorldField {
                 maxCompletedChunks: generation.max_completed_chunks_per_frame,
                 workerPool,
                 workerInFlightTarget: generation.worker_inflight_chunks,
+                persistentCache,
+                persistentInFlightTarget: generation.worker_inflight_chunks,
+                nextChunkRevision: () => this.generator.allocateChunkRevision(),
             });
         }
 
@@ -1547,6 +1579,54 @@ export class WorldField {
         return pool;
     }
 
+    /**
+     * Owner базы создаётся только при включённом флаге; выключение закрывает
+     * соединение. Отказ базы оставляет owner `unavailable` до переключения флага.
+     */
+    private _resolveChunkPersistentCache(generation: WorldFieldGenerationConfig) {
+        const config = generation.persistent_cache;
+        if (!config.enabled) {
+            if (this._chunkPersistentCache) {
+                this._chunkPersistentCache.dispose();
+                this._chunkPersistentCache = null;
+            }
+            return null;
+        }
+        if (!this._chunkPersistentCache) {
+            this._chunkPersistentCache = new WorldFieldChunkPersistentCache({ maxBytes: config.max_bytes });
+        } else {
+            this._chunkPersistentCache.configure({ maxBytes: config.max_bytes });
+        }
+        return this._chunkPersistentCache;
+    }
+
+    private _syncPersistentDebug(generation: WorldFieldGenerationConfig) {
+        const cache = this._chunkPersistentCache;
+        if (!generation.persistent_cache.enabled || !cache) {
+            this.chunkDebug.persistentStatus = "db off";
+            return;
+        }
+        const m = cache.metrics;
+        const q = this._generationQueue.metrics;
+        if (!cache.available) {
+            this.chunkDebug.persistentStatus = cache.opening
+                ? "db opening"
+                : `db unavailable: ${cache.unavailableReason ?? "unknown"}`;
+            return;
+        }
+        const recent = cache.recentLookupCount > 0
+            ? ` · hit-rate ${Math.round(cache.recentHitRate * 100)}% (last ${cache.recentLookupCount})`
+            : "";
+        this.chunkDebug.persistentStatus = [
+            `db on · ${m.count} chunks / ${this._formatBytes(m.bytes)} of ${this._formatBytes(cache.maxBytes)}`,
+            `hit ${m.hits} / miss ${m.misses}${recent}`,
+            `queue hit ${q.persistentHits} / miss ${q.persistentMisses} / detached ${q.persistentDetached}`,
+            `puts ${m.puts} (pending ${m.pendingPuts})`,
+            `evict ${m.evictions} · inval ${m.invalidations} · err ${m.errors}`,
+            `lookup ${m.lastLookupMs.toFixed(1)} ms · put ${m.lastPutMs.toFixed(1)} ms`,
+        ].join(" · ");
+    }
+
     private _syncWorkerDebug(generation: WorldFieldGenerationConfig) {
         const pool = this._chunkWorkerPool;
         const queue = this._generationQueue.metrics;
@@ -1794,6 +1874,7 @@ export class WorldField {
             pendingReused: result.pendingReused,
             cacheReused: result.cacheReused,
             built: 0,
+            persistentReused: 0,
             localMinHeight: result.localMinHeight,
             localMaxHeight: result.localMaxHeight,
         };
@@ -2344,7 +2425,8 @@ export class WorldField {
         this._lastCompletedBuiltChunks = pending.built;
         this._lastCompletedReusedChunks = pending.retained
             + pending.pendingReused
-            + pending.cacheReused;
+            + pending.cacheReused
+            + pending.persistentReused;
         this.chunkDebug.topologyRevision += 1;
         if (centerChanged) {
             this.chunkDebug.dataWindowRelocationCount += 1;
@@ -2461,7 +2543,7 @@ export class WorldField {
         this.chunkDebug.reusedChunkCount = planning
             ? 0
             : pending
-            ? pending.retained + pending.pendingReused + pending.cacheReused
+            ? pending.retained + pending.pendingReused + pending.cacheReused + pending.persistentReused
             : this._lastCompletedReusedChunks;
         this.chunkDebug.pendingChunkCount = pendingCount;
         this.chunkDebug.generationLastStepMs = this._generationLastFrameStepMs;
@@ -2488,6 +2570,7 @@ export class WorldField {
             this.chunkDebug.surfaceUploadStatus = `texture ${textureComplete}/${textureTotal}`;
         }
         this._syncWorkerDebug(ensureWorldFieldGenerationConfig(this.chunkConfig));
+        this._syncPersistentDebug(ensureWorldFieldGenerationConfig(this.chunkConfig));
         this.chunkDebug.lruHits = lruMetrics.hits;
         this.chunkDebug.lruMisses = lruMetrics.misses;
         this.chunkDebug.lruEvictions = lruMetrics.evictions;
@@ -2784,6 +2867,8 @@ export class WorldField {
         this._generationQueue.clear();
         this._chunkWorkerPool?.dispose();
         this._chunkWorkerPool = null;
+        this._chunkPersistentCache?.dispose();
+        this._chunkPersistentCache = null;
         this._chunkLru.clear();
         this._pendingWindow = null;
         this._surfaceTextureConsumers.clear();

@@ -1,7 +1,10 @@
-import { WorldFieldChunkBuildJob } from "./WorldFieldChunkBuildJob";
 import type { WorldFieldChunkBuildJobSpec } from "./WorldFieldChunkBuildJob";
 import {
-    packWorldFieldChunk,
+    WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    WorldFieldChunkChannelSampler,
+} from "./WorldFieldChunkChannels";
+import {
+    packWorldFieldChunkChannels,
     type WorldFieldChunkWorkerRequest,
     type WorldFieldChunkWorkerResponse,
 } from "./WorldFieldChunkWorkerProtocol";
@@ -10,10 +13,13 @@ import {
  * Worker-entry генерации чанков (CHUNK_SYSTEM, этап 4.2).
  *
  * Здесь нет ни своей очереди приоритетов, ни публикации, ни LRU: worker
- * исполняет тот же `WorldFieldChunkBuildJob`, что и main thread (бит-в-бит
- * одинаковый результат), пачками по одному `build`-сообщению за macrotask.
- * Между пачками обрабатываются `drop`, поэтому stale revision не доделывается.
- * Этот файл собирается отдельным chunk-ом через `createWorldFieldChunkWorker.js`.
+ * исполняет то же чистое ядро `WorldFieldChunkChannelSampler`, что и
+ * main-thread `WorldFieldChunkBuildJob` (бит-в-бит одинаковый результат),
+ * пачками по одному `build`-сообщению за macrotask. Между пачками
+ * обрабатываются `drop`, поэтому stale revision не доделывается. Сам
+ * `WorldFieldChunk` здесь не импортируется: он тянет three.js, а worker-бандл
+ * остаётся чистым ядром. Собирается отдельным chunk-ом через
+ * `createWorldFieldChunkWorker.js`.
  */
 
 type WorkerScope = {
@@ -32,6 +38,39 @@ type PendingBatch = {
 const pending: PendingBatch[] = [];
 let scheduled = false;
 
+/** Та же нормализация identity/геометрии cell, что в `WorldFieldChunkBuildJob`. */
+function buildOne(spec: WorldFieldChunkBuildJobSpec) {
+    const chunkX = Number.isFinite(spec.chunkX) ? Math.trunc(spec.chunkX) : 0;
+    const chunkZ = Number.isFinite(spec.chunkZ) ? Math.trunc(spec.chunkZ) : 0;
+    const size = Math.max(1, Number(spec.size) || 1);
+    const resolution = Math.max(2, Math.floor(Number(spec.resolution) || 2));
+    const sampler = new WorldFieldChunkChannelSampler({
+        chunkX,
+        chunkZ,
+        size,
+        resolution,
+        amplitude: Number.isFinite(spec.amplitude) ? spec.amplitude : 0,
+        frequency: Number.isFinite(spec.frequency) ? spec.frequency : 1,
+        terrain: spec.terrain?.enabled ? { ...spec.terrain } : null,
+        recipe: spec.channels ?? WORLD_FIELD_EMPTY_CHANNEL_RECIPE,
+    });
+    sampler.step(sampler.totalSamples);
+    if (!sampler.done) throw new Error(`chunk ${spec.chunkKey} did not finish`);
+    return packWorldFieldChunkChannels({
+        spec,
+        chunkX,
+        chunkZ,
+        centerX: chunkX * size,
+        centerZ: chunkZ * size,
+        size,
+        resolution,
+        px: size / resolution,
+        minHeight: sampler.minHeight,
+        maxHeight: sampler.maxHeight,
+        channels: sampler.channels(),
+    });
+}
+
 function schedule() {
     if (scheduled) return;
     scheduled = true;
@@ -47,11 +86,7 @@ function processNextBatch() {
         const results = [];
         const transfer: Transferable[] = [];
         for (const spec of batch.jobs) {
-            const job = new WorldFieldChunkBuildJob(spec);
-            job.stepSamples(job.remainingSamples);
-            const chunk = job.finish();
-            if (!chunk) throw new Error(`chunk ${spec.chunkKey} did not finish`);
-            const result = packWorldFieldChunk(chunk, spec);
+            const result = buildOne(spec);
             results.push(result);
             transfer.push(result.buffer);
         }

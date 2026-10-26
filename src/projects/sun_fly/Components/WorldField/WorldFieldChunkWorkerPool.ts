@@ -1,9 +1,43 @@
+import { WorldFieldChunk } from "./WorldFieldChunk";
 import type { WorldFieldChunkBuildJobSpec } from "./WorldFieldChunkBuildJob";
+import type { WorldFieldChunkChannel } from "./WorldFieldChunkChannels";
 import type {
     WorldFieldChunkWorkerRequest,
     WorldFieldChunkWorkerResponse,
     WorldFieldChunkWorkerResult,
 } from "./WorldFieldChunkWorkerProtocol";
+
+/** Восстанавливает immutable chunk из transferable буфера без копирования. */
+export function unpackWorldFieldChunk(result: WorldFieldChunkWorkerResult): WorldFieldChunk | null {
+    const packed = new Float32Array(result.buffer);
+    let heights: Float32Array | null = null;
+    const extra: WorldFieldChunkChannel[] = [];
+    for (const layout of result.channels) {
+        if (layout.offset < 0 || layout.offset + layout.length > packed.length) return null;
+        const values = packed.subarray(layout.offset, layout.offset + layout.length);
+        if (layout.id === "height") {
+            heights = values;
+        } else {
+            extra.push({ id: layout.id, resolution: layout.resolution, values });
+        }
+    }
+    if (!heights) return null;
+    return new WorldFieldChunk({
+        key: result.chunkKey,
+        chunkX: result.chunkX,
+        chunkZ: result.chunkZ,
+        centerX: result.centerX,
+        centerZ: result.centerZ,
+        size: result.size,
+        resolution: result.resolution,
+        px: result.px,
+        heights,
+        channels: extra,
+        minHeight: result.minHeight,
+        maxHeight: result.maxHeight,
+        revision: result.chunkRevision,
+    });
+}
 
 export type WorldFieldChunkWorkerPoolMetrics = {
     dispatched: number;
