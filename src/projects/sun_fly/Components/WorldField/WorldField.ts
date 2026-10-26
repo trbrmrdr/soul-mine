@@ -143,6 +143,8 @@ type WorldFieldPendingWindow = {
     readonly requestRevision: number;
     readonly generationRevision: number;
     readonly generationFingerprint: string;
+    /** Ключ только высот (без mask/density): по нему живёт surface atlas. */
+    readonly surfaceKey: string;
     readonly buildStateKey: string;
     readonly centerChunkX: number;
     readonly centerChunkZ: number;
@@ -173,6 +175,7 @@ type WorldFieldWindowPlanningRequest = {
     readonly requestRevision: number;
     readonly generationRevision: number;
     readonly generationFingerprint: string;
+    readonly surfaceKey: string;
     readonly buildStateKey: string;
     readonly centerChunkX: number;
     readonly centerChunkZ: number;
@@ -193,7 +196,11 @@ type WorldFieldWindowPlanningRequest = {
 type WorldFieldSurfaceTarget = {
     readonly requestRevision: number;
     readonly buildStateKey: string;
-    readonly generationFingerprint: string;
+    /**
+     * Ключ атласа = fingerprint только высот. Смена рецепта mask/density
+     * меняет fingerprint данных, но не высоты, поэтому atlas не перезаливается.
+     */
+    readonly surfaceKey: string;
     readonly centerChunkX: number;
     readonly centerChunkZ: number;
     readonly windowSize: number;
@@ -388,6 +395,8 @@ export class WorldField {
     }
     private _chunkBuildStateKey = "";
     private _chunkDataStateKey = "";
+    /** Height-only ключ опубликованного data snapshot (см. WorldFieldSurfaceTarget.surfaceKey). */
+    private _publishedSurfaceKey = "";
     private _hasBuiltChunkWindow = false;
     private _publishedWindowSize = 0;
     private _publishedChunkSize = 0;
@@ -1251,7 +1260,7 @@ export class WorldField {
         this.heightTextureSize = Math.max(0, Number(size) || 0);
         this.heightTexturePx = Math.max(0, Number(px) || 0);
         this._surfaceTextureDataKey = texture
-            ? this._chunkDataStateKey || "external"
+            ? this._publishedSurfaceKey || "external"
             : "";
         this._surfaceTextureAmplitude = this._hasBuiltChunkWindow
             ? this._publishedAmplitude
@@ -1700,7 +1709,7 @@ export class WorldField {
     private _sampleHeightFromSurfaceGrid(posWorld: Vector3) {
         const snapshot = this._surfaceTexturePublication.current;
         if (!snapshot
-            || snapshot.dataKey !== this._chunkDataStateKey
+            || snapshot.dataKey !== this._publishedSurfaceKey
             || snapshot.dataKey !== this._surfaceTextureDataKey
             || snapshot.texture !== this.heightTexture
             || this.heightTextureSize <= 0) return null;
@@ -1746,6 +1755,13 @@ export class WorldField {
             terrain,
             channels,
         );
+        // Ключ атласа: тот же fingerprint без рецептов mask/density.
+        const surfaceKey = this.generator.getGenerationFingerprint(
+            this.amplitude,
+            this.frequency,
+            this.chunkConfig,
+            terrain,
+        );
         const previousRequestedFingerprint = this._latestGenerationFingerprint;
         if (previousRequestedFingerprint !== generationFingerprint) {
             this._generationRevision += 1;
@@ -1764,7 +1780,7 @@ export class WorldField {
         this._pendingWindow = null;
         const inFlightSurface = this._surfaceTransition;
         const canCarrySurfaceProgress = !!inFlightSurface
-            && inFlightSurface.target.generationFingerprint === generationFingerprint
+            && inFlightSurface.target.surfaceKey === surfaceKey
             && inFlightSurface.target.windowSize === windowSize
             && inFlightSurface.target.chunkSize === this.chunkConfig.chunkSize
             && inFlightSurface.target.chunkResolution === this.chunkConfig.chunkResolution;
@@ -1824,6 +1840,7 @@ export class WorldField {
             requestRevision,
             generationRevision: this._generationRevision,
             generationFingerprint,
+            surfaceKey,
             buildStateKey,
             centerChunkX,
             centerChunkZ,
@@ -1854,6 +1871,7 @@ export class WorldField {
             requestRevision: planning.requestRevision,
             generationRevision: planning.generationRevision,
             generationFingerprint: planning.generationFingerprint,
+            surfaceKey: planning.surfaceKey,
             buildStateKey: planning.buildStateKey,
             centerChunkX: planning.centerChunkX,
             centerChunkZ: planning.centerChunkZ,
@@ -2148,11 +2166,11 @@ export class WorldField {
     }
 
     private _resolveSurfaceTarget(): WorldFieldSurfaceTarget | null {
-        if (this.activeChunks.size === 0 || !this._chunkDataStateKey) return null;
+        if (this.activeChunks.size === 0 || !this._publishedSurfaceKey) return null;
         return {
             requestRevision: this._publishedWindowRequestRevision,
             buildStateKey: this._chunkBuildStateKey,
-            generationFingerprint: this._chunkDataStateKey,
+            surfaceKey: this._publishedSurfaceKey,
             centerChunkX: this.chunkDebug.centerChunkX,
             centerChunkZ: this.chunkDebug.centerChunkZ,
             windowSize: this._publishedWindowSize,
@@ -2184,7 +2202,7 @@ export class WorldField {
         const axisAlignedCarry = (centerDeltaX === 0) !== (centerDeltaZ === 0)
             && Math.max(Math.abs(centerDeltaX), Math.abs(centerDeltaZ)) <= target.windowSize;
         const sameAtlasShape = !!published
-            && published.dataKey === target.generationFingerprint
+            && published.dataKey === target.surfaceKey
             && published.windowSize === target.windowSize
             && published.chunkResolution === target.chunkResolution
             && published.chunkSize === target.chunkSize;
@@ -2236,7 +2254,7 @@ export class WorldField {
             );
         } else {
             atlas = new WorldFieldSurfaceTextureAtlas({
-                dataKey: target.generationFingerprint,
+                dataKey: target.surfaceKey,
                 centerChunkX: target.centerChunkX,
                 centerChunkZ: target.centerChunkZ,
                 windowSize: target.windowSize,
@@ -2281,7 +2299,7 @@ export class WorldField {
         transition: WorldFieldSurfaceTransition,
         target: WorldFieldSurfaceTarget,
     ) {
-        return transition.target.generationFingerprint === target.generationFingerprint
+        return transition.target.surfaceKey === target.surfaceKey
             && transition.target.windowSize === target.windowSize
             && transition.target.chunkResolution === target.chunkResolution
             && transition.target.chunkSize === target.chunkSize;
@@ -2296,7 +2314,7 @@ export class WorldField {
         snapshot: WorldFieldSurfaceTexturePublishedSnapshot,
         target: WorldFieldSurfaceTarget,
     ) {
-        return snapshot.dataKey === target.generationFingerprint
+        return snapshot.dataKey === target.surfaceKey
             && snapshot.centerChunkX === target.centerChunkX
             && snapshot.centerChunkZ === target.centerChunkZ
             && snapshot.windowSize === target.windowSize
@@ -2327,7 +2345,7 @@ export class WorldField {
         snapshot: WorldFieldSurfaceTexturePublishedSnapshot,
         target: WorldFieldSurfaceTarget | null = null,
     ) {
-        if (target && snapshot.dataKey !== target.generationFingerprint) {
+        if (target && snapshot.dataKey !== target.surfaceKey) {
             throw new Error("[WorldField] Surface snapshot metadata does not match its target");
         }
         this.heightTexture = snapshot.texture;
@@ -2420,6 +2438,7 @@ export class WorldField {
         this._publishedChunkSize = pending.config.chunkSize;
         this._publishedChunkResolution = pending.config.chunkResolution;
         this._chunkDataStateKey = pending.generationFingerprint;
+        this._publishedSurfaceKey = pending.surfaceKey;
         this._chunkBuildStateKey = pending.buildStateKey;
         this._lastCompletedRequestedChunks = pending.total;
         this._lastCompletedBuiltChunks = pending.built;
@@ -2455,6 +2474,7 @@ export class WorldField {
         this.activeChunks.clear();
         this._chunkBuildStateKey = "";
         this._chunkDataStateKey = "";
+        this._publishedSurfaceKey = "";
         this._publishedWindowSize = 0;
         this._publishedChunkSize = 0;
         this._publishedChunkResolution = 0;
@@ -2627,7 +2647,7 @@ export class WorldField {
     private _estimateSurfacePatchCount(target: WorldFieldSurfaceTarget) {
         const published = this._surfaceTexturePublication.current;
         if (!published
-            || published.dataKey !== target.generationFingerprint
+            || published.dataKey !== target.surfaceKey
             || published.windowSize !== target.windowSize
             || published.chunkResolution !== target.chunkResolution
             || published.chunkSize !== target.chunkSize
@@ -2635,6 +2655,10 @@ export class WorldField {
             || Math.abs(published.centerChunkZ - target.centerChunkZ) > 1) {
             return target.coords.length;
         }
+        // Тот же surface key и тот же центр: atlas уже покрывает окно, даже
+        // если data fingerprint сменился (правка mask/density) — заливать нечего.
+        if (published.centerChunkX === target.centerChunkX
+            && published.centerChunkZ === target.centerChunkZ) return 0;
         // For a compatible one-cell relocation the bounded planner already
         // classified the exact non-retained shell. Reuse that O(1) count; do
         // not rescan the whole desired window merely to update a monitor.
@@ -2644,7 +2668,7 @@ export class WorldField {
     private _estimatePendingSurfacePatchCount(pending: WorldFieldPendingWindow) {
         const published = this._surfaceTexturePublication.current;
         if (!published
-            || published.dataKey !== pending.generationFingerprint
+            || published.dataKey !== pending.surfaceKey
             || published.windowSize !== pending.windowSize
             || published.chunkResolution !== pending.config.chunkResolution
             || published.chunkSize !== pending.config.chunkSize
@@ -2652,6 +2676,8 @@ export class WorldField {
             || Math.abs(published.centerChunkZ - pending.centerChunkZ) > 1) {
             return pending.total;
         }
+        if (published.centerChunkX === pending.centerChunkX
+            && published.centerChunkZ === pending.centerChunkZ) return 0;
         return pending.changedCoords.length;
     }
 
@@ -2875,6 +2901,7 @@ export class WorldField {
         this.disposeSurfaceTexture();
         this._chunkBuildStateKey = "";
         this._chunkDataStateKey = "";
+        this._publishedSurfaceKey = "";
         this.activeChunks.clear();
         this._publishedWindowCoords = [];
         this._publishedSurfaceChangedCoords = [];
